@@ -146,6 +146,7 @@ passés comme slug UUID dans les routes, identifiant canonique dans les données
 | Méthode et chemin | Entrée / sortie | Scope et droit |
 |---|---|---|
 | GET `/state` | snapshot projeté, version et last_seq | read, membre |
+| PUT `/state` | opération/version, état complet validé ; reçu | write, MJ |
 | GET `/events`, `/rolls`, `/presence` | page visible ; events after_seq>=0 optionnel | read, membre |
 | POST `/chat` | operation_id, text 1..2000 ; message confirmé | state, humain membre |
 | PATCH `/map` | operation_id, expected_version, asset_ref/grille | write, MJ |

@@ -7,19 +7,16 @@ from typing import Literal
 from uuid import UUID
 
 from fastapi import WebSocket, WebSocketDisconnect
-from pydantic import BaseModel, ConfigDict, Field, StrictInt, ValidationError
+from pydantic import Field, StrictInt, ValidationError
 
+from rpg_table.schemas import Strict
 from rpg_table.auth import bearer
 from rpg_table.errors import TableError, envelope, request_id
 
 
-class Strict(BaseModel):
-    model_config = ConfigDict(extra='forbid')
-
-
 class Command(Strict):
     v: StrictInt = Field(ge=1, le=1)
-    type: Literal['resume', 'ping', 'chat.send']
+    type: Literal['resume', 'ping', 'chat.send', 'state.replace']
     request_id: UUID
     payload: dict
 
@@ -82,8 +79,9 @@ class Rooms:
             while True:
                 message = await peer.queue.get()
                 # Membership/session/expiration checked at delivery as well as command time.
-                await self.hub.authorize(peer.actor, peer.session_id, request_id(), permission='read')
-                await asyncio.wait_for(peer.socket.send_json(message), timeout=5)
+                context = await self.hub.authorize(peer.actor, peer.session_id, request_id(), permission='read')
+                from rpg_table.state import project_event
+                await asyncio.wait_for(peer.socket.send_json(project_event(message, context['role'])), timeout=5)
         except (WebSocketDisconnect, RuntimeError, asyncio.TimeoutError):
             with suppress(RuntimeError):
                 await peer.socket.close(code=1013)
@@ -123,10 +121,26 @@ class Rooms:
             raise TableError(422)
         room = self.rooms.setdefault(session_id, Room())
         async with room.lock:
+            context = await self.hub.authorize(actor, session_id, rid)
             event, created = self.store.chat(session_id, context['campaign_ref'], actor['sub'], str(body.operation_id), body.text)
             if created:
                 await self.broadcast(room, event)
         return {'operation_id': str(body.operation_id), 'event_id': event['event_id'], 'seq': event['seq'], 'journal_status': self.store.delivery_status(event['event_id'])}
+
+    async def replace_state(self, actor, session_id, command, rid):
+        context = await self.hub.authorize(actor, session_id, rid, permission='write', gm=True)
+        owners = await self.hub.owners(context, session_id, rid)
+        # Recheck dates after all roster pagination as well.
+        from rpg_table.auth import scope
+        scope(actor, 'write')
+        room = self.rooms.setdefault(session_id, Room())
+        async with room.lock:
+            context = await self.hub.authorize(actor, session_id, rid, permission='write', gm=True)
+            event, created = self.store.update_state(session_id, context['campaign_ref'], actor['sub'], command, owners)
+            if created:
+                await self.broadcast(room, event)
+        return {'operation_id': str(command.operation_id), 'event_id': event['event_id'],
+            'version': event['payload']['version'], 'seq': event['seq']}
 
     async def read_command(self, socket, timeout, actor):
         frame = await asyncio.wait_for(socket.receive(), timeout=timeout)
@@ -179,7 +193,7 @@ class Rooms:
             peer = Peer(socket, actor, session_id)
             peer.task = asyncio.create_task(self.sender(peer))
             async with room.lock:
-                snapshot = self.store.snapshot(session_id, context['campaign_ref'])
+                snapshot = self.store.snapshot(session_id, context['campaign_ref'], role=context['role'])
                 if resume.after_seq > snapshot['last_seq']:
                     raise TableError(409)
                 if sum(len(r.peers) for r in self.rooms.values()) >= 500:
@@ -189,7 +203,7 @@ class Rooms:
                 await self.queue(peer, {'v': 1, 'type': 'state.snapshot', 'payload': snapshot})
                 after = resume.after_seq
                 while after < snapshot['last_seq']:
-                    events, _ = self.store.messages(session_id, after, limit=50)
+                    events, _ = self.store.messages(session_id, after, limit=50, role=context['role'])
                     if not events:
                         break
                     for event in events:
@@ -212,6 +226,10 @@ class Rooms:
                         await self.queue(peer, {'v': 1, 'type': 'pong', 'request_id': rid, 'payload': {}})
                     elif command.type == 'chat.send':
                         result = await self.chat(actor, session_id, Chat.model_validate(command.payload), rid, check_rate=False)
+                        await self.queue(peer, {'v': 1, 'type': 'ack', 'request_id': rid, 'payload': result})
+                    elif command.type == 'state.replace':
+                        from rpg_table.state import Update
+                        result = await self.replace_state(actor, session_id, Update.model_validate(command.payload), rid)
                         await self.queue(peer, {'v': 1, 'type': 'ack', 'request_id': rid, 'payload': result})
                     else:
                         raise TableError(400)

@@ -45,6 +45,7 @@ aussi à l'auteur et dédupliqué. Un ack perdu ne justifie pas un nouvel effet.
 | Commande | Payload et événement |
 |---|---|
 | ping | objet vide ; pong privé |
+| state.replace | opération/version, état complet validé ; state.updated |
 | chat.send | operation_id,text ; chat.message |
 | token.move | operation_id,expected_version,token_id,x,y ; token.moved |
 | map.update | opération/version,asset_ref,grille ; map.updated |

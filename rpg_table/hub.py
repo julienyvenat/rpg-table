@@ -80,3 +80,26 @@ class Hub:
 
     async def append(self, session_id, entry, rid):
         return await self.request('POST', f'/api/v1/sessions/{session_id}/journal', rid, json=entry)
+
+    async def owners(self, context, session_id, rid):
+        result = {}
+        page, offset = context, 0
+        try:
+            while True:
+                for participant in page['participants']:
+                    ref = participant.get('character_ref')
+                    if ref:
+                        subject = participant['user_id']
+                        if ref in result and result[ref] != subject:
+                            raise TableError(503)
+                        result[ref] = subject
+                offset += len(page['participants'])
+                if offset >= page['total']:
+                    return result
+                if not page['participants'] or offset > 10000:
+                    raise TableError(503)
+                page = await self.request('GET', f'/api/v1/sessions/{session_id}/context', rid, params={'limit': 200, 'offset': offset})
+                if page.get('campaign_ref') != context['campaign_ref'] or page.get('session', {}).get('id') != 'session/' + session_id:
+                    raise TableError(503)
+        except (KeyError, TypeError):
+            raise TableError(503) from None

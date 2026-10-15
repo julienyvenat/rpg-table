@@ -1,0 +1,84 @@
+"""Validated table state and audience-specific projections."""
+from copy import deepcopy
+from typing import Literal
+from uuid import UUID
+
+from pydantic import Field, StrictInt, field_validator, model_validator
+from rpg_table.schemas import Strict
+
+REF = r'[a-z0-9]+(?:[_-][a-z0-9]+)*'
+
+
+class Name(Strict):
+    en: str | None = Field(default=None, max_length=200)
+    fr: str | None = Field(default=None, max_length=200)
+
+    @model_validator(mode='after')
+    def not_empty(self):
+        if not any(value and value.strip() for value in (self.en, self.fr)):
+            raise ValueError('Name required')
+        return self
+
+
+class Map(Strict):
+    asset_ref: str | None = Field(default=None, pattern=r'^media:asset/' + REF + r'$', max_length=160)
+    width: StrictInt = Field(default=15, ge=1, le=200)
+    height: StrictInt = Field(default=15, ge=1, le=200)
+    cell_size: StrictInt = Field(default=48, ge=16, le=256)
+    distance_per_cell: float = Field(default=5, gt=0, le=1000, strict=True, allow_inf_nan=False)
+    unit: Literal['ft', 'm'] = 'ft'
+
+
+class Token(Strict):
+    id: str = Field(pattern=r'^token/[0-9a-f-]{36}$')
+    source_ref: str = Field(pattern=r'^(characters:character|codex:(npc|monster))/' + REF + r'$', max_length=160)
+    name: Name
+    x: StrictInt = Field(ge=0)
+    y: StrictInt = Field(ge=0)
+    size: StrictInt = Field(default=1, ge=1, le=4)
+    visibility: Literal['public', 'gm'] = 'gm'
+    asset_ref: str | None = Field(default=None, pattern=r'^media:asset/' + REF + r'$', max_length=160)
+
+    @field_validator('id')
+    @classmethod
+    def canonical_id(cls, value):
+        if str(UUID(value[6:])) != value[6:]:
+            raise ValueError('Canonical UUID required')
+        return value
+
+
+class State(Strict):
+    map: Map = Field(default_factory=Map)
+    tokens: list[Token] = Field(default_factory=list, max_length=200)
+    phase: Literal['narrative', 'combat'] = 'narrative'
+
+    @model_validator(mode='after')
+    def token_invariants(self):
+        if len({token.id for token in self.tokens}) != len(self.tokens):
+            raise ValueError('Duplicate token')
+        for token in self.tokens:
+            if token.x + token.size > self.map.width or token.y + token.size > self.map.height:
+                raise ValueError('Token outside map')
+        return self
+
+
+class Update(Strict):
+    operation_id: UUID
+    expected_version: StrictInt = Field(ge=1)
+    state: State
+
+
+def project_state(state: dict, role: str):
+    result = deepcopy(state)
+    if role != 'gm':
+        result['tokens'] = [token for token in result.get('tokens', []) if token['visibility'] == 'public']
+    return result
+
+
+def project_event(event: dict, role: str):
+    result = deepcopy(event)
+    if event.get('type') == 'state.updated':
+        result['payload']['state'] = project_state(event['payload']['state'], role)
+    elif event.get('type') == 'state.snapshot':
+        result['payload'] = project_state(event['payload'], role)
+    return result

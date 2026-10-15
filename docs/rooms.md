@@ -74,3 +74,30 @@ aucune permission machine fictive ni tolérance de présence périmée ici.
 Le stockage chat est le schéma initial SQLModel/SQLite. L'état complet et les
 migrations d'évolution, puis la preuve PostgreSQL, restent aux étapes suivantes.
 Pas de prétention de conformité production multi-instance.
+
+## État persistant — livraison 03
+
+`PUT /api/v1/sessions/{uuid}/state` ou WS `state.replace` (MJ, table:write)
+remplace atomiquement la carte/grille, les jetons et la phase avec
+`operation_id`, `expected_version` et `state`. L'API valide limites de grille,
+empreintes, identifiants/refs canoniques et unicité des jetons ; aucune écriture
+partielle en cas d'erreur. Le propriétaire d'un PJ est dérivé du roster hub
+paginé, jamais fourni dans la commande. Une fiche absente du roster est refusée.
+Les fonctionnalités de déplacement/combat seront ajoutées aux tâches05/06.
+
+Une version périmée répond409 ; une répétition exacte du même operation_id
+renvoie le reçu existant, sans nouvel événement. Réutiliser cet identifiant
+avec un autre état ou un message chat répond409. Chaque événement state.updated
+porte l'état correspondant à sa version. Snapshot, événements paginés et WS
+live/replay sont projetés par rôle, sans jeton gm dans les vues joueur.
+Les textes de nom bilingues sont explicitement conservés avec clés en/fr.
+
+Le schéma est désormais versionné dans table_schema_version : migration1
+adopte les trois tables initiales02 sans supprimer de message/outbox ; migration2
+ajoute persistentstate et stateevent ; migration3 conserve l'identité des
+jetons pour interdire la réattribution d'un id supprimé à une autre source/salle. L'ordre de migration et le marqueur de
+version sont atomiques ; base d'une version future ou ancien schéma inconnu
+refusés. Lancer une version plus ancienne après migration n'est pas supporté.
+Les migrations sont exécutées au démarrage, sous verrou SQL ; faire une copie
+de sauvegarde avant mise à niveau. SQLite et reconnexion/redémarrage sont
+prouvés par tests, PostgreSQL reste à valider avant conformité production.

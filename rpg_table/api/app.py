@@ -25,6 +25,7 @@ from rpg_table.hub import Hub
 from rpg_table.mcp.server import create_mcp
 from rpg_table.realtime import Rooms, Chat, deliver_outbox
 from rpg_table.store import Store
+from rpg_table.state import Update
 
 logger = logging.getLogger('rpg-table.requests')
 
@@ -121,7 +122,14 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
     async def state(ident: UUID, request: Request, lang: Literal['en', 'fr'] = 'en'):
         query(request, {'lang'})
         context = await hub.authorize(await actor(request), str(ident), request.state.request_id, permission='read', running=False)
-        return store.snapshot(str(ident), context['campaign_ref']) | {'lang': lang}
+        return store.snapshot(str(ident), context['campaign_ref'], role=context['role']) | {'lang': lang}
+
+    @app.put('/api/v1/sessions/{ident}/state')
+    async def replace_state(ident: UUID, body: Update, request: Request):
+        query(request, set())
+        principal = await actor(request)
+        rooms.rate(principal['sub'])
+        return await rooms.replace_state(principal, str(ident), body, request.state.request_id)
 
     @app.get('/api/v1/sessions/{ident}/events')
     async def events(ident: UUID, request: Request, lang: Literal['en', 'fr'] = 'en',
@@ -129,7 +137,7 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
         query(request, {'lang', 'limit', 'offset', 'after_seq'})
         context = await hub.authorize(await actor(request), str(ident), request.state.request_id, permission='read', running=False)
         store.snapshot(str(ident), context['campaign_ref'])
-        items, total = store.messages(str(ident), after_seq, limit, offset)
+        items, total = store.messages(str(ident), after_seq, limit, offset, role=context['role'])
         return {'items': items, 'total': total, 'limit': limit, 'offset': offset, 'lang': lang}
 
     @app.get('/api/v1/sessions/{ident}/presence')
