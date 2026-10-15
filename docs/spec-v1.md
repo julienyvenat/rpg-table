@@ -86,6 +86,14 @@ les sockets inactives. Exclusion/désactivation/fermeture de session retire la
 connexion ; aucun événement privé ultérieur ne lui est livré. La présence
 locale ne remplace pas les participants hub : `PUT /sessions/{uuid}/presence`
 est envoyé par l'humain via son identité hub dédiée, heartbeat < 90 s.
+Le SSO table émet un JWT audience rpg-table qui ne peut pas appeler cette
+route hub:state ; table ne peut pas non plus y substituer son jeton machine
+(route humaine uniquement). Le parcours réel de renouvellement via le hub
+reste à prouver aux tickets02/10 ; s'il empêche le fonctionnement bout en
+bout, noter le blocage technique et sa reproduction, sans élargir l'audience
+ni exposer de JWT navigateur. Le contexte est paginé (max200) : parcourir
+toutes les pages nécessaires pour vérifier une assignation, pas seulement
+la première page de50 participants.
 
 ## Données et transactions
 
@@ -154,7 +162,7 @@ passés comme slug UUID dans les routes, identifiant canonique dans les données
 | POST `/media` | opération, asset_ref/job_ref, kind, visibility | write, MJ |
 
 Chargement initial crée la table seulement par commande MJ explicite (POST
-`/api/v1/sessions/{uuid}/table`, scope gm, contexte hub validé), jamais par GET.
+`/api/v1/sessions/{uuid}/table`, scope table:write, contexte hub validé), jamais par GET.
 `service_info`, `/healthz`, `/api/docs`, `/api/openapi.json` restent publics.
 UI `/sessions/{uuid}` hors préfixe API ; websocket décrit séparément.
 
@@ -255,7 +263,7 @@ refusés. Aucun outil ne prend de subject ou rôle faisant autorité du client.
 | service_info | aucun | technique public |
 | get_table_state | session_id, lang | projection, table:read |
 | move_token | session_id, token_id, x,y, expected_version, operation_id | déplacement, table:state ou MJ table:write |
-| roll | session_id, expression, visibility, reason, operation_id, lang | jet persistant, table:state (+gm secret) |
+| roll | session_id, expression, visibility, reason, operation_id, lang | jet persistant, table:state (+table:write et rôle MJ pour secret) |
 | start_combat | session_id, token_ids, expected_version, operation_id | initiatives persistées, table:write/MJ |
 | next_turn | session_id, expected_version, operation_id | prochain tour, table:write/MJ |
 
