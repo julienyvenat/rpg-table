@@ -41,7 +41,7 @@ TTL utilisateur <= 900 s, machine <= 300 s, aucune tolérance temporelle.
 Issuer production `https://hub.jdr.yvenat.eu` ; JWKS HTTPS configuré, timeout
 5 s, 64 Kio, 8 clés maximum, cache 300 s et un rafraîchissement kid inconnu
 par 30 s. Ignorer jku/x5u. Aucun fallback permissif ; cache expiré = refus.
-Issuer dev `urn:rpg-platform:dev` seulement sous activation explicite hors
+Issuer dev `urn:rpg:dev:local` seulement sous activation explicite hors
 production ; clé/JWKS local interdit en production. Jetons jamais journalisés.
 
 REST/MCP HTTP : Bearer sous TLS. Stdio : fichier privé `RPG_TOKEN_FILE`,
@@ -54,11 +54,11 @@ aucun secret machine ni JWT transmis au navigateur.
 |---|---|
 | `table:read` | État, historique visible et présence |
 | `table:state` | Connexion, chat, jets publics, déplacement autorisé, actions joueur |
-| `table:gm` | Carte, jetons, phase, combat, narration officielle, secrets, consultations et médias |
+| `table:write` | Carte, jetons, phase, combat, narration officielle, secrets, consultations et médias |
 
-`table:gm` ne remplace pas `table:read` ou `table:state` ; chaque opération
-indique son scope. Le rôle MJ courant est obligatoire en plus de `table:gm`.
-Le service gm-agents dispose de `table:read/state/gm` uniquement pour ses
+`table:write` ne remplace pas `table:read` ou `table:state` ; chaque opération
+indique son scope. Le rôle MJ courant est obligatoire en plus de `table:write`.
+Le service gm-agents dispose de `table:read/state/write` uniquement pour ses
 campagnes allouées ; pas de droit implicite de propriétaire. Admin global sans
 appartenance n'accède à rien. Les services ne peuvent se présenter comme un PJ.
 
@@ -140,18 +140,18 @@ passés comme slug UUID dans les routes, identifiant canonique dans les données
 | GET `/state` | snapshot projeté, version et last_seq | read, membre |
 | GET `/events`, `/rolls`, `/presence` | page visible ; events after_seq>=0 optionnel | read, membre |
 | POST `/chat` | operation_id, text 1..2000 ; message confirmé | state, humain membre |
-| PATCH `/map` | operation_id, expected_version, asset_ref/grille | gm, MJ |
-| POST `/tokens` | operation_id, expected_version, source_ref/position/visibilité | gm, MJ |
-| PATCH/DELETE `/tokens/{uuid}` | opération/version ; reçu | gm MJ ; déplacement seul selon règle ci-dessous |
-| POST `/tokens/{uuid}/move` | opération/version, x,y ; reçu | state propriétaire du PJ ou gm MJ |
-| POST `/rolls` | opération, expression <=128, visibility, reason <=200 | state, membre ; secret = gm MJ |
-| POST `/combat/start` | opération/version, token_ids ; initiatives serveur | gm, MJ |
-| POST `/combat/next`, `/combat/end` | opération/version ; reçu | gm, MJ |
+| PATCH `/map` | operation_id, expected_version, asset_ref/grille | write, MJ |
+| POST `/tokens` | operation_id, expected_version, source_ref/position/visibilité | write, MJ |
+| PATCH/DELETE `/tokens/{uuid}` | opération/version ; reçu | write MJ ; déplacement seul selon règle ci-dessous |
+| POST `/tokens/{uuid}/move` | opération/version, x,y ; reçu | state propriétaire du PJ ou write MJ |
+| POST `/rolls` | opération, expression <=128, visibility, reason <=200 | state, membre ; secret = write MJ |
+| POST `/combat/start` | opération/version, token_ids ; initiatives serveur | write, MJ |
+| POST `/combat/next`, `/combat/end` | opération/version ; reçu | write, MJ |
 | POST `/actions` | opération, text, character_ref ; action_id 202 | state, propriétaire PJ |
-| DELETE `/actions/{uuid}` | annulation explicite ; reçu | state auteur ou gm MJ |
-| POST `/narrations` | opération, text ; événement officiel | gm, MJ humain |
-| POST `/consult/{narrator,arbiter,scene}` | opération, text, contexte borné ; action_id | gm, MJ humain |
-| POST `/media` | opération, asset_ref/job_ref, kind, visibility | gm, MJ |
+| DELETE `/actions/{uuid}` | annulation explicite ; reçu | state auteur ou write MJ |
+| POST `/narrations` | opération, text ; événement officiel | write, MJ humain |
+| POST `/consult/{narrator,arbiter,scene}` | opération, text, contexte borné ; action_id | write, MJ humain |
+| POST `/media` | opération, asset_ref/job_ref, kind, visibility | write, MJ |
 
 Chargement initial crée la table seulement par commande MJ explicite (POST
 `/api/v1/sessions/{uuid}/table`, scope gm, contexte hub validé), jamais par GET.
@@ -254,10 +254,10 @@ refusés. Aucun outil ne prend de subject ou rôle faisant autorité du client.
 |---|---|---|
 | service_info | aucun | technique public |
 | get_table_state | session_id, lang | projection, table:read |
-| move_token | session_id, token_id, x,y, expected_version, operation_id | déplacement, table:state ou MJ table:gm |
+| move_token | session_id, token_id, x,y, expected_version, operation_id | déplacement, table:state ou MJ table:write |
 | roll | session_id, expression, visibility, reason, operation_id, lang | jet persistant, table:state (+gm secret) |
-| start_combat | session_id, token_ids, expected_version, operation_id | initiatives persistées, table:gm/MJ |
-| next_turn | session_id, expected_version, operation_id | prochain tour, table:gm/MJ |
+| start_combat | session_id, token_ids, expected_version, operation_id | initiatives persistées, table:write/MJ |
+| next_turn | session_id, expected_version, operation_id | prochain tour, table:write/MJ |
 
 Descriptions indiquant quand appeler et effets d'écriture. Erreur métier MCP
 isError=true, code commun dans contenu structuré, pas enveloppe HTTP ; erreur
