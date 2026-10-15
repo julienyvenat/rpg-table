@@ -1,0 +1,90 @@
+# WebSocket table v1
+
+Cible : `/api/v1/sessions/{hub_uuid}/ws`, sous-protocole obligatoire
+`rpg-table.v1`. Incompatible => fermeture1002. TLS en production. Pas de JWT,
+code OAuth ou identité en URL ni dans le sous-protocole. Session hub running,
+roster et appartenance sont vérifiés avant adhésion à une salle.
+
+## Connexion
+
+Navigateur : cookie opaque de la session SSO locale ; Origin exact obligatoire
+avant accept, pas d'Origin absent/null. Backend/MCP distant : Bearer header
+(sans cookie et sans Origin navigateur), JWT vérifié audience rpg-table.
+Pas de mélange ambigu cookie/Bearer. L'identité, rôle et PJ viennent du serveur.
+
+Le premier message est `resume` sous5s, sinon fermeture1008 :
+
+```json
+{"v":1,"type":"resume","request_id":"<uuid>","payload":{"after_seq":0,"lang":"en"}}
+```
+
+Langue en/fr, défaut en ; after_seq entier>=0. Le serveur vérifie
+l'autorisation puis envoie `session.ready`, un snapshot projeté `state.snapshot`
+et les événements visibles après after_seq. Sous verrou de table, il capture
+la borne S du snapshot ; rejoue les événements visibles <=S et >after_seq,
+puis libère les événements live >S. Le client remplace son état par le snapshot,
+ne réapplique pas à celui-ci les mutations de replay <=S ; le replay sert
+l'historique. Les doublons event_id sont ignorés. after_seq>S => erreur conflict
+avec resync_required, reconnexion after_seq0. Pas d'hypothèse de séquences
+contiguës, les secrets produisent des trous. Reconnexion = droits revérifiés.
+
+## Enveloppes
+
+Commande : objet strict `{v:1,type,request_id:UUID,payload:{…}}`.
+Mutations : payload porte operation_id UUID ; état versionné expected_version.
+request_id identifie une tentative, operation_id le même effet après retry.
+Ne pas changer operation_id lors d'une reconnexion. Voir [spec](spec-v1.md)
+pour bornes, scopes, modèles, idempotence et droits de chaque opération.
+
+Réponse technique : `{v:1,type,request_id,payload}`. Événement durable :
+`{v:1,type,event_id,seq,created_at,payload}`, champs émis par serveur, dates UTC Z.
+Aucune identité/visibilité déclarative ne fait autorité. `ack` privé confirme
+la commande avec operation_id, event_id et version ; l'événement est envoyé
+aussi à l'auteur et dédupliqué. Un ack perdu ne justifie pas un nouvel effet.
+
+| Commande | Payload et événement |
+|---|---|
+| ping | objet vide ; pong privé |
+| chat.send | operation_id,text ; chat.message |
+| token.move | operation_id,expected_version,token_id,x,y ; token.moved |
+| map.update | opération/version,asset_ref,grille ; map.updated |
+| token.create/update/delete | mêmes données REST ; token.created/updated/deleted |
+| roll.request | operation_id,expression,visibility,reason ; roll.result |
+| combat.start/next/end | opération/version,token_ids pour start ; combat.updated |
+| action.submit/cancel | opération,text,character_ref / action_id ; action.queued/started/completed/failed/cancelled |
+| narration.publish | opération,text ; narration.published |
+| consult.request | opération,kind,text ; consult.result privé MJ |
+| media.publish | opération,asset_ref/job_ref,kind,visibility ; scene.ready/audio.ready/map.updated |
+
+Chaque commande est validée entièrement avant effet, même si type inconnu.
+Les types hors catalogue renvoient bad_request, jamais une action par défaut.
+Les événements `presence.updated` sont éphémères sans seq, contiennent seulement
+les sujets/refs visibles actuellement connectés ; deux onglets = un sujet.
+Une déconnexion retire la connexion, pas les participants persistants hub.
+
+Les événements de tour IA sont encapsulés `agent.event` avec action_id,
+turn_id, upstream_seq, event et data validés ; la visibilité calculée serveur
+est filtrée à la livraison et au replay, y compris narration et médias différés.
+Une consultation MJ ne rejoint jamais l'historique joueur ni un broadcast brut.
+
+## Erreurs et fin de connexion
+
+```json
+{"v":1,"type":"error","request_id":"<uuid>","payload":{"error":{"code":"conflict","message":"State changed","details":[]},"request_id":"<uuid>"}}
+```
+
+Code commun stable, détails sans corps brut/secret. Erreur de commande non
+fatale laisse la socket ouverte ; aucune mutation partielle. Auth invalide
+avant handshake => refus401/403 ; après accept =>1008 puis réauthentification.
+Message invalide/non JSON/binaire =>bad_request puis1003 pour binaire,
+version inconnue=>1002 ; trop gros=>1009 ; surcharge/lecteur lent=>1013.
+Erreur interne=>1011 avec message générique. Hub indisponible pendant contrôle
+courant : service_unavailable puis1013, pas de diffusion privée. Fermeture
+session hub=>1008, expiration JWT=>1008, fermeture normale client=>1000.
+
+Ping client toutes20s ; contrôle membership/contexte et expiration au plus30s,
+même sans message. Reconnexion sur panne transitoire avec backoff1/2/4/8/16/30s
+et jitter ; 1008 impose passage SSO. Rafraîchir JWT uniquement côté serveur.
+Message <=64Kio,10 commandes/s burst20 par sujet, file sortie100 ; commandes
+refusées avant effet si capacité indisponible. Ne jamais journaliser trames,
+headers, cookies ni URL query. Chaque commande dispose d'un request_id corrélé.
