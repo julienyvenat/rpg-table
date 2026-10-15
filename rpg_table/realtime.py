@@ -1,0 +1,265 @@
+import asyncio
+from contextlib import suppress
+from dataclasses import dataclass, field
+import json
+from time import monotonic, time
+from typing import Literal
+from uuid import UUID
+
+from fastapi import WebSocket, WebSocketDisconnect
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, ValidationError
+
+from rpg_table.auth import bearer
+from rpg_table.errors import TableError, envelope, request_id
+
+
+class Strict(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+
+
+class Command(Strict):
+    v: StrictInt = Field(ge=1, le=1)
+    type: Literal['resume', 'ping', 'chat.send']
+    request_id: UUID
+    payload: dict
+
+
+class Resume(Strict):
+    after_seq: StrictInt = Field(default=0, ge=0)
+    lang: Literal['en', 'fr'] = 'en'
+
+
+class Chat(Strict):
+    operation_id: UUID
+    text: str = Field(min_length=1, max_length=2000, strict=True)
+
+
+@dataclass(eq=False)
+class Peer:
+    socket: WebSocket
+    actor: dict
+    session_id: str
+    queue: asyncio.Queue = field(default_factory=lambda: asyncio.Queue(maxsize=100))
+    task: asyncio.Task | None = None
+
+
+class Room:
+    def __init__(self):
+        self.peers = set()
+        self.lock = asyncio.Lock()
+
+
+class Rooms:
+    def __init__(self, identity, hub, store):
+        self.identity, self.hub, self.store = identity, hub, store
+        self.rooms = {}
+        self.rates = {}
+
+    def rate(self, sub):
+        now = monotonic()
+        # Drop idle subjects; bound memory even if valid callers continually change.
+        if len(self.rates) > 1024:
+            self.rates = {k: v for k, v in self.rates.items() if now - v[1] < 60}
+            if len(self.rates) > 1024 and sub not in self.rates:
+                raise TableError(429)
+        count, previous = self.rates.get(sub, (20, now))
+        count = min(20, count + (now - previous) * 10)
+        if count < 1:
+            self.rates[sub] = (count, now)
+            raise TableError(429)
+        self.rates[sub] = (count - 1, now)
+
+    async def queue(self, peer, message):
+        try:
+            peer.queue.put_nowait(message)
+        except asyncio.QueueFull:
+            await peer.socket.close(code=1013)
+            if peer.task:
+                peer.task.cancel()
+
+    async def sender(self, peer):
+        try:
+            while True:
+                message = await peer.queue.get()
+                # Membership/session/expiration checked at delivery as well as command time.
+                await self.hub.authorize(peer.actor, peer.session_id, request_id(), permission='read')
+                await asyncio.wait_for(peer.socket.send_json(message), timeout=5)
+        except (WebSocketDisconnect, RuntimeError, asyncio.TimeoutError):
+            with suppress(RuntimeError):
+                await peer.socket.close(code=1013)
+        except TableError as error:
+            with suppress(RuntimeError):
+                await peer.socket.close(code=1013 if error.status == 503 else 1008)
+
+    async def broadcast(self, room, event):
+        for peer in tuple(room.peers):
+            await self.queue(peer, event)
+
+    async def subjects(self, room):
+        subjects = set()
+        for peer in tuple(room.peers):
+            try:
+                await self.hub.authorize(peer.actor, peer.session_id, request_id(), permission='read')
+                subjects.add(peer.actor['sub'])
+            except TableError as error:
+                room.peers.discard(peer)
+                with suppress(RuntimeError):
+                    await peer.socket.close(code=1013 if error.status == 503 else 1008)
+                if peer.task:
+                    peer.task.cancel()
+        return sorted(subjects)
+
+    async def presence(self, room):
+        subjects = await self.subjects(room)
+        await self.broadcast(room, {'v': 1, 'type': 'presence.updated', 'payload': {'subjects': subjects}})
+
+    async def chat(self, actor, session_id, body, rid):
+        self.rate(actor['sub'])
+        context = await self.hub.authorize(actor, session_id, rid)
+        if actor['token_use'] != 'user':
+            raise TableError(403)
+        if not body.text.strip():
+            raise TableError(422)
+        room = self.rooms.setdefault(session_id, Room())
+        async with room.lock:
+            event, created = self.store.chat(session_id, context['campaign_ref'], actor['sub'], str(body.operation_id), body.text)
+            if created:
+                await self.broadcast(room, event)
+        return {'operation_id': str(body.operation_id), 'event_id': event['event_id'], 'seq': event['seq'], 'journal_status': self.store.delivery_status(event['event_id'])}
+
+    async def read_command(self, socket, timeout):
+        frame = await asyncio.wait_for(socket.receive(), timeout=timeout)
+        if frame['type'] == 'websocket.disconnect':
+            raise WebSocketDisconnect()
+        if frame.get('bytes') is not None:
+            await socket.close(code=1003)
+            raise WebSocketDisconnect()
+        raw = frame.get('text', '')
+        if len(raw.encode()) > 65536:
+            await socket.close(code=1009)
+            raise WebSocketDisconnect()
+        try:
+            return Command.model_validate_json(raw)
+        except ValidationError:
+            # Unsupported versions are fatal; unknown types remain ordinary bad_request.
+            try:
+                value = json.loads(raw)
+                if isinstance(value, dict) and value.get('v') != 1:
+                    await socket.close(code=1002)
+                    raise WebSocketDisconnect()
+            except (ValueError, TypeError):
+                pass
+            raise TableError(400) from None
+
+    async def connect(self, socket, session_id):
+        peer = None
+        room = None
+        try:
+            if socket.query_params or 'rpg-table.v1' not in socket.scope.get('subprotocols', []):
+                await socket.close(code=1002)
+                return
+            origin = socket.headers.get('origin')
+            if origin is not None:
+                # Browser cookies arrive with SSO in ticket10; Bearer is backend-only.
+                await socket.close(code=1008)
+                return
+            actor = await self.identity.verify(bearer(socket.headers))
+            context = await self.hub.authorize(actor, session_id, request_id())
+            from rpg_table.auth import scope
+            scope(actor, 'read')
+            self.store.snapshot(session_id, context['campaign_ref'])
+            await socket.accept(subprotocol='rpg-table.v1')
+            command = await self.read_command(socket, 5)
+            if command.type != 'resume':
+                raise TableError(400)
+            resume = Resume.model_validate(command.payload)
+            room = self.rooms.setdefault(session_id, Room())
+            peer = Peer(socket, actor, session_id)
+            peer.task = asyncio.create_task(self.sender(peer))
+            async with room.lock:
+                snapshot = self.store.snapshot(session_id, context['campaign_ref'])
+                if resume.after_seq > snapshot['last_seq']:
+                    raise TableError(409)
+                if sum(len(r.peers) for r in self.rooms.values()) >= 500:
+                    raise TableError(429)
+                await self.queue(peer, {'v': 1, 'type': 'session.ready', 'request_id': str(command.request_id),
+                    'payload': {'session_id': session_id, 'role': context['role'], 'lang': resume.lang}})
+                await self.queue(peer, {'v': 1, 'type': 'state.snapshot', 'payload': snapshot})
+                after = resume.after_seq
+                while after < snapshot['last_seq']:
+                    events, _ = self.store.messages(session_id, after, limit=50)
+                    if not events:
+                        break
+                    for event in events:
+                        await asyncio.wait_for(peer.queue.put(event), timeout=5)
+                    after = events[-1]['seq']
+                room.peers.add(peer)
+                await self.presence(room)
+            while True:
+                remaining = actor['exp'] - time()
+                if remaining <= 0:
+                    raise TableError(401)
+                rid = request_id()
+                try:
+                    command = await self.read_command(socket, min(30, remaining))
+                    rid = str(command.request_id)
+                    await self.hub.authorize(actor, session_id, rid)
+                    if command.type == 'ping':
+                        if command.payload:
+                            raise TableError(400)
+                        self.rate(actor['sub'])
+                        await self.queue(peer, {'v': 1, 'type': 'pong', 'request_id': rid, 'payload': {}})
+                    elif command.type == 'chat.send':
+                        result = await self.chat(actor, session_id, Chat.model_validate(command.payload), rid)
+                        await self.queue(peer, {'v': 1, 'type': 'ack', 'request_id': rid, 'payload': result})
+                    else:
+                        raise TableError(400)
+                except asyncio.TimeoutError:
+                    await self.hub.authorize(actor, session_id, rid)
+                except ValidationError:
+                    await self.queue(peer, {'v': 1, 'type': 'error', 'request_id': rid, 'payload': envelope(TableError(422), rid)})
+                except TableError as error:
+                    if error.status in (401,404,503):
+                        raise
+                    await self.queue(peer, {'v': 1, 'type': 'error', 'request_id': rid, 'payload': envelope(error, rid)})
+        except (WebSocketDisconnect, RuntimeError):
+            pass
+        except (asyncio.TimeoutError, ValidationError):
+            with suppress(RuntimeError):
+                await socket.close(code=1008)
+        except TableError as error:
+            with suppress(RuntimeError):
+                await socket.close(code=1013 if error.status == 503 else 1008)
+        except Exception:
+            with suppress(RuntimeError):
+                await socket.close(code=1011)
+        finally:
+            if peer:
+                if room:
+                    room.peers.discard(peer)
+                    await self.presence(room)
+                if peer.task:
+                    peer.task.cancel()
+                    with suppress(asyncio.CancelledError):
+                        await peer.task
+
+    async def close(self):
+        for room in tuple(self.rooms.values()):
+            for peer in tuple(room.peers):
+                with suppress(RuntimeError):
+                    await peer.socket.close(code=1001)
+                if peer.task:
+                    peer.task.cancel()
+
+
+async def deliver_outbox(hub, store):
+    while True:
+        for row in store.pending(time()):
+            try:
+                result = await hub.append(row.session_id, row.entry, request_id())
+                if result.get('event_id') != row.event_id:
+                    raise TableError(503)
+                store.delivery(row.event_id, sent=True)
+            except TableError as error:
+                store.delivery(row.event_id, failed=error.status == 409, now=time())
+        await asyncio.sleep(1)

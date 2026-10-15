@@ -1,35 +1,161 @@
 from __future__ import annotations
 
+import asyncio
+from contextlib import asynccontextmanager, suppress
+import json
+import logging
 import os
-from contextlib import asynccontextmanager
+from pathlib import Path
+from time import monotonic
+from typing import Literal
+from uuid import UUID
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request, Query, WebSocket
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 from mcp.server.transport_security import TransportSecuritySettings
+from sqlalchemy.engine import make_url
+from starlette.exceptions import HTTPException
 from starlette.routing import Route
 
+from rpg_table.auth import IdentityVerifier, bearer
+from rpg_table.config import Settings
+from rpg_table.errors import TableError, envelope, request_id
+from rpg_table.hub import Hub
 from rpg_table.mcp.server import create_mcp
+from rpg_table.realtime import Rooms, Chat, deliver_outbox
+from rpg_table.store import Store
+
+logger = logging.getLogger('rpg-table.requests')
 
 
-def create_app() -> FastAPI:
+def create_app(settings: Settings | None = None, *, hub_transport=None, identity_transport=None) -> FastAPI:
+    settings = settings or Settings.from_env()
+    database = make_url(settings.database_url)
+    if database.drivername.startswith('sqlite') and database.database not in (None, '', ':memory:'):
+        Path(database.database).parent.mkdir(parents=True, exist_ok=True)
+    store = Store(settings.database_url)
+    hub = Hub(settings, transport=hub_transport)
+    identity = IdentityVerifier(settings, transport=identity_transport)
+    rooms = Rooms(identity, hub, store)
     mcp = create_mcp()
-    allowed_hosts = ["localhost", "localhost:*", "127.0.0.1", "127.0.0.1:*", "[::1]", "[::1]:*"]
-    allowed_hosts.extend(h.strip() for h in os.environ.get("TABLE_ALLOWED_HOSTS", "").split(",") if h.strip())
+    allowed_hosts = ['localhost', 'localhost:*', '127.0.0.1', '127.0.0.1:*', '[::1]', '[::1]:*']
+    allowed_hosts.extend(h.strip() for h in os.environ.get('TABLE_ALLOWED_HOSTS', '').split(',') if h.strip())
     mcp_app = mcp.streamable_http_app(json_response=True, stateless_http=True,
-        transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=True, allowed_hosts=allowed_hosts,
-            allowed_origins=["http://localhost:*", "http://127.0.0.1:*"]))
+        transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=True,
+            allowed_hosts=allowed_hosts, allowed_origins=list(settings.allowed_origins)))
 
     @asynccontextmanager
     async def lifespan(app):
-        async with mcp_app.router.lifespan_context(mcp_app):
-            yield
+        worker = asyncio.create_task(deliver_outbox(hub, store))
+        try:
+            async with mcp_app.router.lifespan_context(mcp_app):
+                yield
+        finally:
+            worker.cancel()
+            with suppress(asyncio.CancelledError):
+                await worker
+            await rooms.close()
+            store.engine.dispose()
 
-    app = FastAPI(title="rpg-table", version="0.1.0", docs_url="/api/docs", redoc_url=None,
-                  openapi_url="/api/openapi.json", lifespan=lifespan)
-    app.state.mcp = mcp
+    app = FastAPI(title='rpg-table', version='0.1.0', docs_url='/api/docs', redoc_url=None,
+                  openapi_url='/api/openapi.json', lifespan=lifespan)
+    app.state.mcp, app.state.store, app.state.hub = mcp, store, hub
+    app.state.identity, app.state.rooms, app.state.settings = identity, rooms, settings
 
-    @app.get("/healthz", include_in_schema=False)
+    def response(error, rid, headers=None):
+        return JSONResponse(envelope(error, rid), status_code=error.status, headers=headers)
+
+    @app.middleware('http')
+    async def correlation(request, call_next):
+        rid = request_id(request.headers.get('x-request-id'))
+        request.state.request_id = rid
+        started = monotonic()
+        try:
+            result = await call_next(request)
+        except Exception:
+            result = response(TableError(500), rid)
+        result.headers['X-Request-ID'] = rid
+        if request.url.path.startswith('/api/v1/'):
+            result.headers['Cache-Control'] = 'no-store'
+        # Fixed field allowlist: never serialize URLs, exceptions, bodies or headers.
+        from datetime import datetime, timezone
+        logger.info(json.dumps({'timestamp': datetime.now(timezone.utc).isoformat().replace('+00:00', 'Z'),
+            'level': 'INFO', 'service': 'rpg-table', 'event': 'http.completed', 'message': 'Request completed',
+            'request_id': rid, 'method': request.method,
+            'route': getattr(request.scope.get('route'), 'path', 'unmatched'),
+            'status': result.status_code, 'duration_ms': round((monotonic() - started) * 1000, 2)}))
+        return result
+
+    @app.exception_handler(TableError)
+    async def table_error(request, error):
+        headers = {'WWW-Authenticate': 'Bearer'} if error.status == 401 else {'Retry-After': '1'} if error.status == 429 else None
+        return response(error, request.state.request_id, headers)
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_error(request, error):
+        return response(TableError(422), request.state.request_id)
+
+    @app.exception_handler(HTTPException)
+    async def http_error(request, error):
+        return response(TableError(error.status_code), request.state.request_id, error.headers)
+
+    async def actor(request):
+        return await identity.verify(bearer(request.headers))
+
+    def query(request, allowed):
+        if any(key not in allowed or len(request.query_params.getlist(key)) != 1 for key in request.query_params):
+            raise TableError(422)
+
+    @app.get('/healthz', include_in_schema=False)
     def healthz():
-        return {"status": "ok", "service": "rpg-table"}
+        return {'status': 'ok', 'service': 'rpg-table'}
 
-    app.router.routes.append(Route("/mcp", endpoint=mcp_app, methods=["GET", "POST", "DELETE"]))
+    @app.post('/api/v1/sessions/{ident}/table', status_code=201)
+    async def create_table(ident: UUID, request: Request):
+        query(request, set())
+        context = await hub.authorize(await actor(request), str(ident), request.state.request_id, permission='write', gm=True)
+        return store.create(str(ident), context['campaign_ref'])
+
+    @app.get('/api/v1/sessions/{ident}/state')
+    async def state(ident: UUID, request: Request, lang: Literal['en', 'fr'] = 'en'):
+        query(request, {'lang'})
+        context = await hub.authorize(await actor(request), str(ident), request.state.request_id, permission='read', running=False)
+        return store.snapshot(str(ident), context['campaign_ref']) | {'lang': lang}
+
+    @app.get('/api/v1/sessions/{ident}/events')
+    async def events(ident: UUID, request: Request, lang: Literal['en', 'fr'] = 'en',
+                     limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0), after_seq: int = Query(0, ge=0)):
+        query(request, {'lang', 'limit', 'offset', 'after_seq'})
+        context = await hub.authorize(await actor(request), str(ident), request.state.request_id, permission='read', running=False)
+        store.snapshot(str(ident), context['campaign_ref'])
+        items, total = store.messages(str(ident), after_seq, limit, offset)
+        return {'items': items, 'total': total, 'limit': limit, 'offset': offset, 'lang': lang}
+
+    @app.get('/api/v1/sessions/{ident}/presence')
+    async def presence(ident: UUID, request: Request, lang: Literal['en', 'fr'] = 'en',
+                       limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0)):
+        query(request, {'lang', 'limit', 'offset'})
+        await hub.authorize(await actor(request), str(ident), request.state.request_id, permission='read')
+        room = rooms.rooms.get(str(ident))
+        subjects = await rooms.subjects(room) if room else []
+        return {'items': [{'subject': sub} for sub in subjects[offset:offset + limit]], 'total': len(subjects),
+            'limit': limit, 'offset': offset, 'lang': lang}
+
+    @app.post('/api/v1/sessions/{ident}/chat')
+    async def chat(ident: UUID, body: Chat, request: Request):
+        query(request, set())
+        return await rooms.chat(await actor(request), str(ident), body, request.state.request_id)
+
+    @app.websocket('/api/v1/sessions/{ident}/ws')
+    async def websocket(socket: WebSocket, ident: str):
+        try:
+            if str(UUID(ident)) != ident:
+                raise ValueError()
+        except ValueError:
+            await socket.close(code=1008)
+            return
+        await rooms.connect(socket, ident)
+
+    app.router.routes.append(Route('/mcp', endpoint=mcp_app, methods=['GET', 'POST', 'DELETE']))
     return app

@@ -1,0 +1,49 @@
+from dataclasses import dataclass
+import os
+from pathlib import Path
+from urllib.parse import urlsplit
+
+
+def trusted_url(value: str, development: bool, *, origin=False):
+    url = urlsplit(value)
+    if (not url.hostname or url.username or url.password or url.query or url.fragment
+            or url.scheme != 'https' and not (development and url.scheme == 'http'
+                and url.hostname in ('localhost', '127.0.0.1', '::1'))
+            or origin and url.path not in ('', '/')):
+        raise ValueError('Invalid trusted endpoint')
+
+
+@dataclass(frozen=True)
+class Settings:
+    database_url: str = 'sqlite:///./var/table.sqlite'
+    development: bool = False
+    issuer: str = 'https://hub.jdr.yvenat.eu'
+    jwks_url: str = 'https://hub.jdr.yvenat.eu/.well-known/jwks.json'
+    hub_origin: str = 'https://hub.jdr.yvenat.eu'
+    hub_secret_file: Path | None = None
+    allowed_origins: tuple[str, ...] = ('https://table.jdr.yvenat.eu',)
+
+    def __post_init__(self):
+        trusted_url(self.hub_origin, self.development, origin=True)
+        trusted_url(self.jwks_url, self.development)
+        if self.issuer == 'urn:rpg:dev:local':
+            if not self.development:
+                raise ValueError('Development issuer is forbidden')
+        else:
+            trusted_url(self.issuer, self.development, origin=True)
+        for origin in self.allowed_origins:
+            trusted_url(origin, self.development, origin=True)
+
+    @classmethod
+    def from_env(cls):
+        mode = os.environ.get('TABLE_DEVELOPMENT', 'false')
+        if mode not in ('true', 'false'):
+            raise ValueError('Invalid development setting')
+        if os.environ.get('WEB_CONCURRENCY', '1') != '1':
+            raise ValueError('Table requires one worker')
+        return cls(database_url=os.environ.get('TABLE_DATABASE_URL', cls.database_url),
+            development=mode == 'true', issuer=os.environ.get('TABLE_ISSUER', cls.issuer),
+            jwks_url=os.environ.get('TABLE_JWKS_URL', cls.jwks_url),
+            hub_origin=os.environ.get('TABLE_HUB_ORIGIN', cls.hub_origin),
+            hub_secret_file=Path(os.environ['TABLE_HUB_SECRET_FILE']) if os.environ.get('TABLE_HUB_SECRET_FILE') else None,
+            allowed_origins=tuple(o.strip() for o in os.environ.get('TABLE_ALLOWED_ORIGINS', cls.allowed_origins[0]).split(',') if o.strip()))

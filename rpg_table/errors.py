@@ -1,0 +1,25 @@
+from uuid import UUID, uuid4
+
+MESSAGES = {400: 'Invalid request', 401: 'Authentication required', 403: 'Forbidden',
+    404: 'Not found', 409: 'State changed', 422: 'Invalid parameters',
+    429: 'Rate limit exceeded', 500: 'Internal error', 503: 'Service unavailable'}
+CODES = {400: 'bad_request', 401: 'unauthorized', 403: 'forbidden', 404: 'not_found',
+    409: 'conflict', 422: 'validation_error', 429: 'rate_limited',
+    500: 'internal_error', 503: 'service_unavailable'}
+
+
+class TableError(Exception):
+    def __init__(self, status: int, *, code=None):
+        self.status = status
+        self.code = code or CODES.get(status, 'internal_error')
+
+
+def request_id(value=None):
+    try:
+        return str(UUID(value))
+    except (ValueError, TypeError, AttributeError):
+        return str(uuid4())
+
+
+def envelope(error: TableError, rid: str):
+    return {'error': {'code': error.code, 'message': MESSAGES.get(error.status, 'Request failed'), 'details': []}, 'request_id': rid}

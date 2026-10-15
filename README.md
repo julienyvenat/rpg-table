@@ -1,6 +1,6 @@
 # rpg-table
 
-Service de la plateforme JDR (dossier racine `/home/julieny/rpg-platform`). Spec : `docs/spec-v1.md` (à écrire, tâche 01).
+Service de la plateforme JDR (dossier racine `/home/julieny/rpg-platform`). Spec : [docs/spec-v1.md](docs/spec-v1.md).
 
 ## Installation
 
@@ -11,3 +11,7 @@ python3.10 -m venv .venv
 .venv/bin/rpg-table serve      # http://127.0.0.1:8000 : /healthz, /api/docs, /mcp
 .venv/bin/rpg-table mcp        # MCP en stdio
 ```
+
+Salles, JWT du hub et chat persistant : [guide backend](docs/rooms.md).
+Tests avec le vrai hub local : installer `.[dev,integration]` et disposer de
+`../rpg-hub`, puis exécuter `.venv/bin/pytest -q`.
