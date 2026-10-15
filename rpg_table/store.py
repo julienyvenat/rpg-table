@@ -155,6 +155,8 @@ class Store:
                 token['owner_sub'] = owners.get(token['source_ref'])
                 if token['source_ref'].startswith('characters:') and not token['owner_sub']:
                     raise TableError(422)
+            if len(json.dumps(state, ensure_ascii=False, separators=(',', ':')).encode('utf-8')) > 60000:
+                raise TableError(422)
             room.version += 1
             room.seq += 1
             row = StateEvent(id=str(uuid4()), session_id=session_id, seq=room.seq, actor_sub=actor_sub,

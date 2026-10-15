@@ -81,7 +81,8 @@ Pas de prétention de conformité production multi-instance.
 remplace atomiquement la carte/grille, les jetons et la phase avec
 `operation_id`, `expected_version` et `state`. L'API valide limites de grille,
 empreintes, identifiants/refs canoniques et unicité des jetons ; aucune écriture
-partielle en cas d'erreur. Le propriétaire d'un PJ est dérivé du roster hub
+partielle en cas d'erreur. État sérialisé limité60000octets UTF-8 (propriétaires
+inclus) pour garder snapshot et événement sous la limite WS64Kio. Le propriétaire d'un PJ est dérivé du roster hub
 paginé, jamais fourni dans la commande. Une fiche absente du roster est refusée.
 Les fonctionnalités de déplacement/combat seront ajoutées aux tâches05/06.
 

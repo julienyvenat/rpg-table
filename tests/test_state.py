@@ -154,3 +154,35 @@ def test_token_identifier_cannot_be_reassigned(live):
     changed['state']['tokens'][0]['source_ref'] = 'codex:npc/impostor'
     assert live.client.put(path(live, 'state'), headers=auth(live), json=changed).status_code == 409
     assert live.client.get(path(live, 'state'), headers=auth(live)).json()['tokens'] == []
+
+
+def test_large_state_rejected_before_persistence_or_broadcast(live):
+    command = body()
+    template = command['state']['tokens'][0]
+    template['name'] = {'en': 'é' * 200, 'fr': 'é' * 200}
+    command['state']['tokens'] = [dict(template, id='token/' + str(uuid4())) for _ in range(100)]
+    response = live.client.put(path(live, 'state'), headers=auth(live), json=command)
+    assert response.status_code == 422
+    snapshot = live.client.get(path(live, 'state'), headers=auth(live)).json()
+    assert snapshot['version'] == 1 and snapshot['tokens'] == []
+    assert live.client.get(path(live, 'events'), headers=auth(live)).json()['total'] == 0
+
+
+def test_multibyte_snapshot_and_event_fit_wire_limit(live):
+    import json
+    command = body()
+    template = command['state']['tokens'][0]
+    template['name'] = {'en': 'é' * 200, 'fr': 'é' * 200}
+    command['state']['tokens'] = [dict(template, id='token/' + str(uuid4())) for _ in range(40)]
+    with live.client.websocket_connect(path(live), headers=auth(live), subprotocols=['rpg-table.v1']) as gm:
+        resume(gm); until(gm, 'presence.updated')
+        assert live.client.put(path(live, 'state'), headers=auth(live), json=command).status_code == 200
+        raw = gm.receive_text()
+        assert len(raw.encode('utf-8')) <= 65536
+        assert json.loads(raw)['type'] == 'state.updated'
+    with live.client.websocket_connect(path(live), headers=auth(live), subprotocols=['rpg-table.v1']) as gm:
+        gm.send_json({'v': 1, 'type': 'resume', 'request_id': str(uuid4()), 'payload': {}})
+        until(gm, 'session.ready')
+        raw = gm.receive_text()
+        assert len(raw.encode('utf-8')) <= 65536
+        assert len(json.loads(raw)['payload']['tokens']) == 40
