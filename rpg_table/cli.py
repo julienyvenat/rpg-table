@@ -12,6 +12,9 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("mcp", help="servir les outils MCP en stdio")
     args = parser.parse_args(argv)
 
+    from rpg_table.logging_utils import configure_logging
+    configure_logging()
+
     if args.cmd == "serve":
         import uvicorn
         from rpg_table.api.app import create_app

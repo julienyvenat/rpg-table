@@ -89,7 +89,7 @@ class Rooms:
                 await peer.socket.close(code=1013)
         except TableError as error:
             with suppress(RuntimeError):
-                await peer.socket.close(code=1013 if error.status == 503 else 1008)
+                await peer.socket.close(code=1013 if error.status in (429,503) else 1008)
 
     async def broadcast(self, room, event):
         for peer in tuple(room.peers):
@@ -104,7 +104,7 @@ class Rooms:
             except TableError as error:
                 room.peers.discard(peer)
                 with suppress(RuntimeError):
-                    await peer.socket.close(code=1013 if error.status == 503 else 1008)
+                    await peer.socket.close(code=1013 if error.status in (429,503) else 1008)
                 if peer.task:
                     peer.task.cancel()
         return sorted(subjects)
@@ -113,8 +113,9 @@ class Rooms:
         subjects = await self.subjects(room)
         await self.broadcast(room, {'v': 1, 'type': 'presence.updated', 'payload': {'subjects': subjects}})
 
-    async def chat(self, actor, session_id, body, rid):
-        self.rate(actor['sub'])
+    async def chat(self, actor, session_id, body, rid, *, check_rate=True):
+        if check_rate:
+            self.rate(actor['sub'])
         context = await self.hub.authorize(actor, session_id, rid)
         if actor['token_use'] != 'user':
             raise TableError(403)
@@ -127,13 +128,14 @@ class Rooms:
                 await self.broadcast(room, event)
         return {'operation_id': str(body.operation_id), 'event_id': event['event_id'], 'seq': event['seq'], 'journal_status': self.store.delivery_status(event['event_id'])}
 
-    async def read_command(self, socket, timeout):
+    async def read_command(self, socket, timeout, actor):
         frame = await asyncio.wait_for(socket.receive(), timeout=timeout)
         if frame['type'] == 'websocket.disconnect':
             raise WebSocketDisconnect()
         if frame.get('bytes') is not None:
             await socket.close(code=1003)
             raise WebSocketDisconnect()
+        self.rate(actor['sub'])
         raw = frame.get('text', '')
         if len(raw.encode()) > 65536:
             await socket.close(code=1009)
@@ -169,7 +171,7 @@ class Rooms:
             scope(actor, 'read')
             self.store.snapshot(session_id, context['campaign_ref'])
             await socket.accept(subprotocol='rpg-table.v1')
-            command = await self.read_command(socket, 5)
+            command = await self.read_command(socket, 5, actor)
             if command.type != 'resume':
                 raise TableError(400)
             resume = Resume.model_validate(command.payload)
@@ -201,16 +203,15 @@ class Rooms:
                     raise TableError(401)
                 rid = request_id()
                 try:
-                    command = await self.read_command(socket, min(30, remaining))
+                    command = await self.read_command(socket, min(30, remaining), actor)
                     rid = str(command.request_id)
                     await self.hub.authorize(actor, session_id, rid)
                     if command.type == 'ping':
                         if command.payload:
                             raise TableError(400)
-                        self.rate(actor['sub'])
                         await self.queue(peer, {'v': 1, 'type': 'pong', 'request_id': rid, 'payload': {}})
                     elif command.type == 'chat.send':
-                        result = await self.chat(actor, session_id, Chat.model_validate(command.payload), rid)
+                        result = await self.chat(actor, session_id, Chat.model_validate(command.payload), rid, check_rate=False)
                         await self.queue(peer, {'v': 1, 'type': 'ack', 'request_id': rid, 'payload': result})
                     else:
                         raise TableError(400)
@@ -219,7 +220,7 @@ class Rooms:
                 except ValidationError:
                     await self.queue(peer, {'v': 1, 'type': 'error', 'request_id': rid, 'payload': envelope(TableError(422), rid)})
                 except TableError as error:
-                    if error.status in (401,404,503):
+                    if error.status in (401,404,429,503):
                         raise
                     await self.queue(peer, {'v': 1, 'type': 'error', 'request_id': rid, 'payload': envelope(error, rid)})
         except (WebSocketDisconnect, RuntimeError):
@@ -229,7 +230,7 @@ class Rooms:
                 await socket.close(code=1008)
         except TableError as error:
             with suppress(RuntimeError):
-                await socket.close(code=1013 if error.status == 503 else 1008)
+                await socket.close(code=1013 if error.status in (429,503) else 1008)
         except Exception:
             with suppress(RuntimeError):
                 await socket.close(code=1011)

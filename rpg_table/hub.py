@@ -73,6 +73,7 @@ class Hub:
                         params={'limit': 200, 'offset': offset})
                     if page.get('campaign_ref') != campaign or page.get('session', {}).get('id') != 'session/' + session_id:
                         raise TableError(503)
+            scope(actor, permission)
             return context | {'role': claimed}
         except (ValueError, TypeError, KeyError, AttributeError):
             raise TableError(503) from None

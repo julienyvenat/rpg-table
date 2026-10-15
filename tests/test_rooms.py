@@ -284,3 +284,45 @@ def test_socket_expires_without_client_activity(live):
         with pytest.raises(WebSocketDisconnect) as error:
             socket.receive_json()
         assert error.value.code == 1008
+
+
+def test_invalid_frames_share_subject_rate_limit(live):
+    from rpg_table.realtime import Room, Peer
+    from unittest.mock import AsyncMock
+    class Frames:
+        async def receive(self):
+            return {'type': 'websocket.receive', 'text': '{invalid'}
+    async def flood():
+        actor = await live.app.state.identity.verify(live.tokens['gm'])
+        rooms = live.app.state.rooms
+        rooms.rates[actor['sub']] = (0, monotonic())
+        # The parser must debit malformed input before emitting replies or calling hub.
+        with pytest.raises(TableError) as error:
+            await rooms.read_command(Frames(), 1, actor)
+        assert error.value.status == 429
+        socket = AsyncMock()
+        peer = Peer(socket, actor, live.session_id)
+        for i in range(101):
+            await rooms.queue(peer, {'type': 'test'})
+        socket.close.assert_awaited_once_with(code=1013)
+    live.client.portal.call(flood)
+
+
+def test_configured_logs_stderr_redacted_and_correlated(live, capsys):
+    import json
+    import logging
+    from rpg_table.logging_utils import configure_logging
+    logger = logging.getLogger('rpg-table.requests')
+    old = logger.handlers[:], logger.level, logger.propagate
+    try:
+        configure_logging()
+        response = live.client.get(path(live, 'events') + '?unknown=SECRET_QUERY',
+            headers=auth(live) | {'X-Request-ID': str(uuid4())})
+        captured = capsys.readouterr()
+        assert captured.out == ''
+        records = [json.loads(line) for line in captured.err.splitlines() if line]
+        record = next(row for row in records if row['request_id'] == response.headers['x-request-id'])
+        assert record['timestamp'].endswith('Z') and record['status'] == 422
+        assert 'SECRET_QUERY' not in captured.err and live.tokens['gm'] not in captured.err
+    finally:
+        logger.handlers, logger.level, logger.propagate = old
