@@ -37,7 +37,7 @@ Les lectures SSE ont un délai15secondes ; les requêtes JSON5secondes.
 
 Les statuts sont `queued`, `running`, `completed`, `failed`, `cancelled` ou
 `uncertain`. Les événements `action.*` et `agent.*` partagent le compteur durable
-avec le chat, l'état et les jets. Chaque opération utilise un UUID stable :
+avec le chat, l'état et les jets. Chaque opération utilise un UUID stable. Les UUID distants sont dérivés avec un espace de noms propre à chaque action/acteur pour respecter le namespace global de gm-agents :
 identique et même corps retourne le reçu ; changement de corps ou réutilisation
 pour une autre commande donne409. L'autorisation actuelle précède toute relecture.
 

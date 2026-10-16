@@ -316,7 +316,7 @@ def test_roster_sync_explicit_mj_persistent_receipt_and_operation_namespace(brid
         async def request(method,path,rid,*,body=None,subject=None):
             calls.append((method,path,body,subject))
             return {'session_id':link.gm_session_id,'table_session_id':b.session,
-                'operation_id':str(cmd.operation_id),'roster_revision':2,'character_refs':[b.ref]}
+                'operation_id':body['operation_id'],'roster_revision':2,'character_refs':[b.ref]}
         b.remote.request=request
         with pytest.raises(TableError):
             await b.agents.roster(b.alice,b.session,'rid',cmd)
@@ -346,7 +346,7 @@ def test_roster_lost_response_retries_same_remote_operation_and_rechecks_rights(
             if len(calls)==1:
                 raise TableError(503)
             return {'session_id':b.store.agent_link(b.session).gm_session_id,'table_session_id':b.session,
-                'operation_id':str(cmd.operation_id),'roster_revision':2,'character_refs':[b.ref]}
+                'operation_id':body['operation_id'],'roster_revision':2,'character_refs':[b.ref]}
         b.remote.request=request
         with pytest.raises(TableError):
             await b.agents.roster(b.gm,b.session,'rid',cmd)

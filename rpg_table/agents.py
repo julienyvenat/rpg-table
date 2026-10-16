@@ -23,6 +23,11 @@ class Agents:
     def room(self, session):
         return self.rooms.rooms.setdefault(session, Room())
 
+    @staticmethod
+    def upstream_operation(action):
+        # Local operations are actor-scoped; gm-agents operations are session-global.
+        return str(uuid5(NAMESPACE_URL, 'rpg-table:action:' + action.session_id + ':' + action.id))
+
     async def human(self, actor, session, rid, *, gm=False, running=True):
         if actor['token_use'] != 'user':
             raise TableError(403)
@@ -81,7 +86,8 @@ class Agents:
                 if old is not None:
                     return old
                 value = await self.client.request('POST', f'/sessions/{link.gm_session_id}/roster/sync', rid,
-                    body=command.model_dump(mode='json') | {'subject_sub': actor['sub']})
+                    body=command.model_dump(mode='json') | {'subject_sub': actor['sub'],
+                        'operation_id': str(uuid5(NAMESPACE_URL, 'rpg-table:roster:' + session + ':' + actor['sub'] + ':' + str(command.operation_id)))})
             else:
                 value = await self.client.request('GET', f'/sessions/{link.gm_session_id}/roster', rid, subject=actor['sub'])
             try:
@@ -92,13 +98,15 @@ class Agents:
                 for ref in value['character_refs']:
                     if ref != 'characters:character/' + str(UUID(ref.removeprefix('characters:character/'))):
                         raise ValueError()
-                if command and (value['operation_id'] != str(command.operation_id)
+                if command and (value['operation_id'] != str(uuid5(NAMESPACE_URL,
+                        'rpg-table:roster:' + session + ':' + actor['sub'] + ':' + str(command.operation_id)))
                         or value['roster_revision'] != command.expected_roster_revision + 1):
                     raise ValueError()
             except (KeyError, TypeError, ValueError, AttributeError):
                 raise TableError(503) from None
             await self.human(actor, session, rid, gm=True)
             if command:
+                value = value | {'operation_id': str(command.operation_id)}
                 self.store.complete_control(session, actor['sub'], str(command.operation_id), value)
             return value
 
@@ -178,7 +186,7 @@ class Agents:
             return action_view(action)
         # The current caller must still be authorized after the remote lookup.
         link = self.store.agent_link(session)
-        status, _, frames = await self.client.lookup_turn(link.gm_session_id, action.operation_id, actor['sub'], rid)
+        status, _, frames = await self.client.lookup_turn(link.gm_session_id, self.upstream_operation(action), actor['sub'], rid)
         await self.authorized_action(actor, session, ident, rid)
         for frame in frames:
             await self.emit(action, frame=frame)
@@ -198,7 +206,7 @@ class Agents:
 
     async def recover(self, action, rid):
         link = self.store.agent_link(action.session_id)
-        status, _, frames = await self.client.lookup_turn(link.gm_session_id, action.operation_id, action.actor_sub, rid)
+        status, _, frames = await self.client.lookup_turn(link.gm_session_id, self.upstream_operation(action), action.actor_sub, rid)
         for frame in frames:
             await self.emit(action, frame=frame)
         return status
@@ -219,7 +227,7 @@ class Agents:
             return
         await self.emit(action, status='running')
         link = self.store.agent_link(action.session_id)
-        body = {'subject_sub': action.actor_sub, 'operation_id': action.operation_id,
+        body = {'subject_sub': action.actor_sub, 'operation_id': self.upstream_operation(action),
             'actor': {'character_ref': action.payload['character_ref'], 'name': name},
             'text': action.payload['text'], 'lang': action.payload['lang'], 'mode': 'ai_gm'}
         terminal = None
