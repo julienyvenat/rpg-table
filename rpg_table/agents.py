@@ -28,6 +28,10 @@ class Agents:
         # Local operations are actor-scoped; gm-agents operations are session-global.
         return str(uuid5(NAMESPACE_URL, 'rpg-table:action:' + action.session_id + ':' + action.id))
 
+    @staticmethod
+    def control_operation(kind, session, subject, operation):
+        return str(uuid5(NAMESPACE_URL, f'rpg-table:{kind}:{session}:{subject}:{operation}'))
+
     async def human(self, actor, session, rid, *, gm=False, running=True):
         if actor['token_use'] != 'user':
             raise TableError(403)
@@ -45,7 +49,8 @@ class Agents:
             owners = await self.hub.owners(context, session, rid)
             if not 1 <= len(owners) <= 12:
                 raise TableError(422)
-            body = {'table_session_id': session, 'operation_id': str(command.operation_id),
+            body = {'table_session_id': session,
+                'operation_id': self.control_operation('setup', session, actor['sub'], command.operation_id),
                 'subject_sub': actor['sub'], 'campaign_ref': context['campaign_ref'],
                 'universe_ref': context['universe_ref'], 'edition_id': context['edition_id'],
                 'character_refs': sorted(owners), 'lang': command.lang}
@@ -87,7 +92,7 @@ class Agents:
                     return old
                 value = await self.client.request('POST', f'/sessions/{link.gm_session_id}/roster/sync', rid,
                     body=command.model_dump(mode='json') | {'subject_sub': actor['sub'],
-                        'operation_id': str(uuid5(NAMESPACE_URL, 'rpg-table:roster:' + session + ':' + actor['sub'] + ':' + str(command.operation_id)))})
+                        'operation_id': self.control_operation('roster', session, actor['sub'], command.operation_id)})
             else:
                 value = await self.client.request('GET', f'/sessions/{link.gm_session_id}/roster', rid, subject=actor['sub'])
             try:
@@ -98,8 +103,7 @@ class Agents:
                 for ref in value['character_refs']:
                     if ref != 'characters:character/' + str(UUID(ref.removeprefix('characters:character/'))):
                         raise ValueError()
-                if command and (value['operation_id'] != str(uuid5(NAMESPACE_URL,
-                        'rpg-table:roster:' + session + ':' + actor['sub'] + ':' + str(command.operation_id)))
+                if command and (value['operation_id'] != self.control_operation('roster', session, actor['sub'], command.operation_id)
                         or value['roster_revision'] != command.expected_roster_revision + 1):
                     raise ValueError()
             except (KeyError, TypeError, ValueError, AttributeError):

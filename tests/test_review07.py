@@ -42,3 +42,28 @@ def test_human_scoped_operation_ids_do_not_collide_in_upstream_session(bridge):
         assert len({body['operation_id'] for body in b.remote.posts}) == 2
 
     asyncio.run(run())
+
+
+def test_setup_operations_are_namespaced_across_table_sessions(bridge):
+    from rpg_table.actions import AgentSetup
+    b = bridge
+    # gm17's creation receipt key is globally operation_id, without table UUID.
+    original = b.store.agent_link(b.session)
+    original_request = deepcopy(original.request)
+    second_session = str(uuid4())
+    b.store.create(second_session, b.campaign)
+
+    async def create(method, path, rid, *, body=None, subject=None):
+        assert path == '/sessions'
+        if body['operation_id'] == original_request['operation_id']:
+            raise TableError(409)
+        return dict(body, id=str(uuid4()))
+
+    b.remote.request = create
+
+    async def run():
+        await b.agents.setup(b.gm, second_session,
+            AgentSetup(operation_id=original.operation_id), 'rid')
+        assert b.store.agent_link(second_session).status == 'ready'
+
+    asyncio.run(run())
