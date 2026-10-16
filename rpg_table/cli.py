@@ -21,7 +21,7 @@ def main(argv: list[str] | None = None) -> int:
         uvicorn.run(create_app(), host=args.host, port=args.port, workers=1, ws_max_size=65536, access_log=False)
     elif args.cmd == "mcp":
         from rpg_table.mcp.server import create_mcp
-        create_mcp().run("stdio")
+        create_mcp(transport="stdio").run("stdio")
     return 0
 
 

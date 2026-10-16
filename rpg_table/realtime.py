@@ -16,7 +16,7 @@ from rpg_table.errors import TableError, envelope, request_id
 
 class Command(Strict):
     v: StrictInt = Field(ge=1, le=1)
-    type: Literal['resume', 'ping', 'chat.send', 'state.replace']
+    type: Literal['resume', 'ping', 'chat.send', 'state.replace', 'roll.request']
     request_id: UUID
     payload: dict
 
@@ -38,6 +38,7 @@ class Peer:
     session_id: str
     queue: asyncio.Queue = field(default_factory=lambda: asyncio.Queue(maxsize=100))
     task: asyncio.Task | None = None
+    role: str = 'player'
 
 
 class Room:
@@ -81,7 +82,9 @@ class Rooms:
                 # Membership/session/expiration checked at delivery as well as command time.
                 context = await self.hub.authorize(peer.actor, peer.session_id, request_id(), permission='read')
                 from rpg_table.state import project_event
-                await asyncio.wait_for(peer.socket.send_json(project_event(message, context['role'])), timeout=5)
+                projected = project_event(message, context['role'])
+                if projected is not None:
+                    await asyncio.wait_for(peer.socket.send_json(projected), timeout=5)
         except (WebSocketDisconnect, RuntimeError, asyncio.TimeoutError):
             with suppress(RuntimeError):
                 await peer.socket.close(code=1013)
@@ -91,6 +94,8 @@ class Rooms:
 
     async def broadcast(self, room, event):
         for peer in tuple(room.peers):
+            if event.get('type') == 'roll.result' and event['payload']['visibility'] == 'gm' and peer.role != 'gm':
+                continue
             await self.queue(peer, event)
 
     async def subjects(self, room):
@@ -142,6 +147,21 @@ class Rooms:
         return {'operation_id': str(command.operation_id), 'event_id': event['event_id'],
             'version': event['payload']['version'], 'seq': event['seq']}
 
+    async def roll(self, actor, session_id, command, rid, *, check_rate=True):
+        if check_rate:
+            self.rate(actor['sub'])
+        from rpg_table.auth import scope
+        scope(actor, 'state')
+        room = self.rooms.setdefault(session_id, Room())
+        async with room.lock:
+            secret = command.visibility == 'gm'
+            context = await self.hub.authorize(actor, session_id, rid, permission='write' if secret else 'state', gm=secret)
+            event, created = self.store.roll(session_id, context['campaign_ref'], actor['sub'], command)
+            if created:
+                await self.broadcast(room, event)
+        return event['payload'] | {'event_id': event['event_id'], 'seq': event['seq'],
+            'journal_status': self.store.delivery_status(event['event_id'])}
+
     async def read_command(self, socket, timeout, actor):
         frame = await asyncio.wait_for(socket.receive(), timeout=timeout)
         if frame['type'] == 'websocket.disconnect':
@@ -190,7 +210,7 @@ class Rooms:
                 raise TableError(400)
             resume = Resume.model_validate(command.payload)
             room = self.rooms.setdefault(session_id, Room())
-            peer = Peer(socket, actor, session_id)
+            peer = Peer(socket, actor, session_id, role=context['role'])
             peer.task = asyncio.create_task(self.sender(peer))
             async with room.lock:
                 snapshot = self.store.snapshot(session_id, context['campaign_ref'], role=context['role'])
@@ -226,6 +246,10 @@ class Rooms:
                         await self.queue(peer, {'v': 1, 'type': 'pong', 'request_id': rid, 'payload': {}})
                     elif command.type == 'chat.send':
                         result = await self.chat(actor, session_id, Chat.model_validate(command.payload), rid, check_rate=False)
+                        await self.queue(peer, {'v': 1, 'type': 'ack', 'request_id': rid, 'payload': result})
+                    elif command.type == 'roll.request':
+                        from rpg_table.dice import RollCommand
+                        result = await self.roll(actor, session_id, RollCommand.model_validate(command.payload), rid, check_rate=False)
                         await self.queue(peer, {'v': 1, 'type': 'ack', 'request_id': rid, 'payload': result})
                     elif command.type == 'state.replace':
                         from rpg_table.state import Update

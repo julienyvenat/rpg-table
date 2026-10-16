@@ -1,13 +1,117 @@
 from __future__ import annotations
 
-from mcp.server.mcpserver import MCPServer
+from contextlib import asynccontextmanager
+import json
+import os
+from pathlib import Path
+from typing import Annotated, Literal
+from uuid import UUID
+
+import httpx
+from mcp.server.mcpserver import Context, MCPServer
+from mcp.types import CallToolResult, TextContent
+from pydantic import Field
+
+from rpg_table.auth import private_text
+from rpg_table.errors import TableError, envelope, request_id
 
 
-def create_mcp() -> MCPServer:
-    server = MCPServer("rpg-table", instructions="Service rpg-table de la plateforme JDR.")
+def result(payload, failed=False):
+    return CallToolResult(content=[TextContent(type='text', text=json.dumps(payload, ensure_ascii=False))],
+        structured_content=payload, is_error=failed)
 
-    @server.tool(description="Vérifier que le service rpg-table répond et connaître sa version.")
+
+async def normalize_errors(ctx, call_next):
+    if ctx.method == 'tools/call' and (ctx.params or {}).get('name') in ('roll', 'get_table_state'):
+        arguments = (ctx.params or {}).get('arguments', {})
+        allowed = {'session_id', 'operation_id', 'expression', 'visibility', 'reason', 'lang'}
+        if (ctx.params or {}).get('name') == 'get_table_state':
+            allowed = {'session_id', 'lang'}
+        if not isinstance(arguments, dict) or set(arguments) - allowed:
+            return result(envelope(TableError(422), request_id()), True)
+    value = await call_next(ctx)
+    parsed = CallToolResult.model_validate(value) if ctx.method == 'tools/call' and isinstance(value, dict) else value
+    if ctx.method == 'tools/call' and isinstance(parsed, CallToolResult) and parsed.is_error and parsed.structured_content is None:
+        code = 422 if (ctx.params or {}).get('name') in ('service_info', 'roll', 'get_table_state') else 404
+        return result(envelope(TableError(code), request_id()), True)
+    return value
+
+
+def create_mcp(app_getter=None, *, transport='http') -> MCPServer:
+    if transport not in ('http', 'stdio'):
+        raise ValueError('Invalid transport')
+    holder = {}
+
+    def get_app():
+        if app_getter:
+            return app_getter()
+        if 'app' not in holder:
+            from rpg_table.api.app import create_app
+            holder['app'] = create_app()
+        return holder['app']
+
+    @asynccontextmanager
+    async def lifespan(server):
+        if transport == 'stdio':
+            app = get_app()
+            async with app.router.lifespan_context(app):
+                yield {}
+        else:
+            yield {}
+
+    server = MCPServer('rpg-table', instructions='Dés autoritaires de la table. Utiliser un operation_id stable pour chaque jet ; ne jamais relancer pour choisir un résultat.',
+        middleware=[normalize_errors], lifespan=lifespan)
+
+    @server.tool(description='Vérifier que le service rpg-table répond et connaître sa version (public, aucun effet).')
     def service_info() -> dict:
-        return {"service": "rpg-table", "version": "0.1.0"}
+        return {'service': 'rpg-table', 'version': '0.1.0'}
+
+    @server.tool(description=('Tirer et persister un dé autoritaire pour une action. session_id est le UUID hub/table ; '
+        'expression additive NdM+K, adv/dis sur1d20, reason explique le jet. operation_id UUID stable obligatoire : '
+        'un retry rend le même reçu sans nouveau tirage. visibility public ou gm (MJ courant + table:write). '
+        'table:state obligatoire ; renvoie roll_id, dés bruts/retenus, total, natural/crit, séquence et état du journal hub.'))
+    async def roll(session_id: UUID, operation_id: UUID,
+                   expression: Annotated[str, Field(min_length=1, max_length=128, strict=True)], ctx: Context,
+                   visibility: Literal['public', 'gm'] = 'public',
+                   reason: Annotated[str, Field(max_length=200, strict=True)] = '', lang: Literal['en', 'fr'] = 'en') -> CallToolResult:
+        return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/rolls', body={
+            'operation_id': str(operation_id), 'expression': expression, 'visibility': visibility, 'reason': reason, 'lang': lang})
+
+    @server.tool(description='Lire l’état de table visible et ses références hub/campagne/univers/édition vérifiées. table:read, membre courant ; sans écriture. Utiliser pour lier une session gm-agents à sa véritable table.')
+    async def get_table_state(session_id: UUID, ctx: Context, lang: Literal['en', 'fr'] = 'en') -> CallToolResult:
+        return await call(ctx, 'GET', f'/api/v1/sessions/{session_id}/state', params={'lang': lang})
+
+    async def call(ctx, method, path, *, body=None, params=None):
+        rid = request_id()
+        try:
+            if transport == 'stdio':
+                filename = os.environ.get('RPG_TOKEN_FILE')
+                if not filename:
+                    raise TableError(401)
+                try:
+                    token = private_text(Path(filename))
+                except TableError:
+                    raise TableError(401) from None
+            else:
+                try:
+                    req = ctx.request_context.request
+                except (ValueError, LookupError, AttributeError):
+                    req = None
+                if req is None or req.headers.get('cookie'):
+                    raise TableError(401)
+                scheme, _, token = req.headers.get('authorization', '').partition(' ')
+                if scheme.lower() != 'bearer' or not token:
+                    raise TableError(401)
+                rid = request_id(req.headers.get('x-request-id'))
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=get_app()), base_url='http://localhost', trust_env=False) as client:
+                response = await client.request(method, path,
+                    headers={'Authorization': 'Bearer ' + token, 'X-Request-ID': rid},
+                    json=body, params=params)
+            return result(response.json(), response.status_code >= 400)
+        except TableError as error:
+            return result(envelope(error, rid), True)
+        except Exception:
+            return result(envelope(TableError(500), rid), True)
+
 
     return server

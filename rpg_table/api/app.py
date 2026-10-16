@@ -26,6 +26,7 @@ from rpg_table.mcp.server import create_mcp
 from rpg_table.realtime import Rooms, Chat, deliver_outbox
 from rpg_table.store import Store
 from rpg_table.state import Update
+from rpg_table.dice import RollCommand
 
 logger = logging.getLogger('rpg-table.requests')
 
@@ -39,7 +40,7 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
     hub = Hub(settings, transport=hub_transport)
     identity = IdentityVerifier(settings, transport=identity_transport)
     rooms = Rooms(identity, hub, store)
-    mcp = create_mcp()
+    mcp = create_mcp(lambda: app)
     allowed_hosts = ['localhost', 'localhost:*', '127.0.0.1', '127.0.0.1:*', '[::1]', '[::1]:*']
     allowed_hosts.extend(h.strip() for h in os.environ.get('TABLE_ALLOWED_HOSTS', '').split(',') if h.strip())
     mcp_app = mcp.streamable_http_app(json_response=True, stateless_http=True,
@@ -77,7 +78,7 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
         except Exception:
             result = response(TableError(500), rid)
         result.headers['X-Request-ID'] = rid
-        if request.url.path.startswith('/api/v1/'):
+        if request.url.path.startswith('/api/v1/') or request.url.path == '/mcp':
             result.headers['Cache-Control'] = 'no-store'
         # Fixed field allowlist: never serialize URLs, exceptions, bodies or headers.
         from datetime import datetime, timezone
@@ -122,7 +123,10 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
     async def state(ident: UUID, request: Request, lang: Literal['en', 'fr'] = 'en'):
         query(request, {'lang'})
         context = await hub.authorize(await actor(request), str(ident), request.state.request_id, permission='read', running=False)
-        return store.snapshot(str(ident), context['campaign_ref'], role=context['role']) | {'lang': lang}
+        return store.snapshot(str(ident), context['campaign_ref'], role=context['role']) | {
+            'lang': lang, 'session_id': str(ident), 'campaign_ref': context['campaign_ref'],
+            'universe_ref': context['universe_ref'], 'edition_id': context['edition_id'],
+            'session_state': context['session']['state'], 'gm_type': context['gm_type']}
 
     @app.put('/api/v1/sessions/{ident}/state')
     async def replace_state(ident: UUID, body: Update, request: Request):
@@ -154,6 +158,20 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
     async def chat(ident: UUID, body: Chat, request: Request):
         query(request, set())
         return await rooms.chat(await actor(request), str(ident), body, request.state.request_id)
+
+    @app.post('/api/v1/sessions/{ident}/rolls')
+    async def roll(ident: UUID, body: RollCommand, request: Request):
+        query(request, set())
+        return await rooms.roll(await actor(request), str(ident), body, request.state.request_id)
+
+    @app.get('/api/v1/sessions/{ident}/rolls')
+    async def rolls(ident: UUID, request: Request, lang: Literal['en', 'fr'] = 'en',
+                    limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0)):
+        query(request, {'lang', 'limit', 'offset'})
+        context = await hub.authorize(await actor(request), str(ident), request.state.request_id, permission='read', running=False)
+        store.snapshot(str(ident), context['campaign_ref'])
+        items, total = store.rolls(str(ident), role=context['role'], limit=limit, offset=offset)
+        return {'items': items, 'total': total, 'limit': limit, 'offset': offset, 'lang': lang}
 
     @app.websocket('/api/v1/sessions/{ident}/ws')
     async def websocket(socket: WebSocket, ident: str):

@@ -12,6 +12,7 @@ from sqlalchemy.pool import StaticPool
 from rpg_table.errors import TableError
 from rpg_table.state import State, project_state, project_event
 from rpg_table.migrations import upgrade
+from rpg_table.dice import parse, evaluate
 
 
 class RoomRecord(SQLModel, table=True):
@@ -66,6 +67,24 @@ class TokenIdentity(SQLModel, table=True):
     source_ref: str
 
 
+
+class RollRecord(SQLModel, table=True):
+    __table_args__ = (UniqueConstraint('session_id', 'seq'), UniqueConstraint('session_id', 'actor_sub', 'operation_id'))
+    id: str = Field(primary_key=True)
+    session_id: str = Field(index=True)
+    seq: int
+    actor_sub: str
+    operation_id: str
+    command_hash: str
+    visibility: str = Field(index=True)
+    payload: dict = Field(sa_column=Column(JSON, nullable=False))
+    created_at: str
+
+
+def roll_view(row):
+    return {'v': 1, 'type': 'roll.result', 'event_id': row.id, 'seq': row.seq,
+        'created_at': row.created_at, 'payload': row.payload}
+
 def state_view(row, role):
     return project_event({'v': 1, 'type': 'state.updated', 'event_id': row.id, 'seq': row.seq,
         'created_at': row.created_at, 'payload': row.payload}, role)
@@ -85,7 +104,7 @@ class Store:
         self.engine = create_engine(database_url, **options)
         self.lock = RLock()
         upgrade(self.engine, [RoomRecord.__table__, ChatEvent.__table__, JournalDelivery.__table__],
-            [PersistentState.__table__, StateEvent.__table__, TokenIdentity.__table__])
+            [PersistentState.__table__, StateEvent.__table__, TokenIdentity.__table__], RollRecord.__table__)
 
     def transaction(self, db):
         if self.engine.dialect.name == 'sqlite':
@@ -115,15 +134,20 @@ class Store:
 
     def messages(self, session_id, after=0, limit=50, offset=0, role='player'):
         with self.lock, Session(self.engine) as db:
+            visible_rolls = select(RollRecord.id.label('event_id'), RollRecord.seq.label('seq'), literal('roll').label('kind')).where(
+                RollRecord.session_id == session_id, RollRecord.seq > after)
+            if role != 'gm':
+                visible_rolls = visible_rolls.where(RollRecord.visibility == 'public')
             index = union_all(
                 select(ChatEvent.id.label('event_id'), ChatEvent.seq.label('seq'), literal('chat').label('kind'))
                     .where(ChatEvent.session_id == session_id, ChatEvent.seq > after),
                 select(StateEvent.id.label('event_id'), StateEvent.seq.label('seq'), literal('state').label('kind'))
-                    .where(StateEvent.session_id == session_id, StateEvent.seq > after)).subquery()
+                    .where(StateEvent.session_id == session_id, StateEvent.seq > after), visible_rolls).subquery()
             total = db.exec(select(func.count()).select_from(index)).one()
             page = db.execute(select(index).order_by(index.c.seq, index.c.event_id).offset(offset).limit(limit)).all()
             rows = [chat_view(db.get(ChatEvent, row.event_id)) if row.kind == 'chat'
-                else state_view(db.get(StateEvent, row.event_id), role) for row in page]
+                else state_view(db.get(StateEvent, row.event_id), role) if row.kind == 'state'
+                else roll_view(db.get(RollRecord, row.event_id)) for row in page]
             return rows, total
 
     def update_state(self, session_id, campaign, actor_sub, command, owners):
@@ -134,6 +158,9 @@ class Store:
             if room is None or room.campaign_ref != campaign:
                 raise TableError(404)
             operation = str(command.operation_id)
+            if db.exec(select(RollRecord).where(RollRecord.session_id == session_id,
+                    RollRecord.actor_sub == actor_sub, RollRecord.operation_id == operation)).first():
+                raise TableError(409)
             if db.exec(select(ChatEvent).where(ChatEvent.session_id == session_id,
                     ChatEvent.actor_sub == actor_sub, ChatEvent.operation_id == operation)).first():
                 raise TableError(409)
@@ -175,6 +202,9 @@ class Store:
             room = db.get(RoomRecord, session_id)
             if room is None or room.campaign_ref != campaign:
                 raise TableError(404)
+            if db.exec(select(RollRecord).where(RollRecord.session_id == session_id,
+                    RollRecord.actor_sub == actor_sub, RollRecord.operation_id == operation_id)).first():
+                raise TableError(409)
             if db.exec(select(StateEvent).where(StateEvent.session_id == session_id,
                     StateEvent.actor_sub == actor_sub, StateEvent.operation_id == operation_id)).first():
                 raise TableError(409)
@@ -214,3 +244,44 @@ class Store:
     def delivery_status(self, event_id):
         with self.lock, Session(self.engine) as db:
             return db.get(JournalDelivery, event_id).status
+
+    def roll(self, session_id, campaign, actor_sub, command):
+        expression = parse(command.expression)
+        request = command.model_dump(mode='json') | {'expression': expression.normalized}
+        command_hash = hashlib.sha256(json.dumps(request, sort_keys=True).encode()).hexdigest()
+        operation = str(command.operation_id)
+        with self.lock, Session(self.engine) as db:
+            self.transaction(db)
+            room = db.get(RoomRecord, session_id)
+            if room is None or room.campaign_ref != campaign:
+                raise TableError(404)
+            for model in (ChatEvent, StateEvent):
+                if db.exec(select(model).where(model.session_id == session_id, model.actor_sub == actor_sub, model.operation_id == operation)).first():
+                    raise TableError(409)
+            old = db.exec(select(RollRecord).where(RollRecord.session_id == session_id, RollRecord.actor_sub == actor_sub, RollRecord.operation_id == operation)).first()
+            if old:
+                if old.command_hash != command_hash:
+                    raise TableError(409)
+                return roll_view(old), False
+            result = evaluate(expression)
+            ident = str(uuid4())
+            room.seq += 1
+            payload = result | {'roll_id': 'roll/' + ident, 'actor_sub': actor_sub, 'operation_id': operation,
+                'visibility': command.visibility, 'reason': command.reason, 'lang': command.lang}
+            row = RollRecord(id=ident, session_id=session_id, seq=room.seq, actor_sub=actor_sub,
+                operation_id=operation, command_hash=command_hash, visibility=command.visibility, payload=payload,
+                created_at=datetime.now(timezone.utc).isoformat().replace('+00:00', 'Z'))
+            entry = {'event_id': ident, 'type': 'roll', 'text': command.reason,
+                'visibility': command.visibility, 'data': payload | {'source_ref': 'table:table/' + session_id}}
+            db.add_all([room, row, JournalDelivery(event_id=ident, session_id=session_id, entry=entry)])
+            db.commit()
+            return roll_view(row), True
+
+    def rolls(self, session_id, role='player', limit=50, offset=0):
+        with self.lock, Session(self.engine) as db:
+            statement = select(RollRecord).where(RollRecord.session_id == session_id)
+            if role != 'gm':
+                statement = statement.where(RollRecord.visibility == 'public')
+            total = db.exec(select(func.count()).select_from(statement.subquery())).one()
+            rows = db.exec(statement.order_by(RollRecord.seq, RollRecord.id).offset(offset).limit(limit)).all()
+            return [roll_view(row) for row in rows], total

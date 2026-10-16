@@ -330,3 +330,8 @@ pathfinding/collisions automatiques, moteur exhaustif d'attaques et réactions,
 chat vocal temps réel, hébergement public et politique de purge des historiques.
 Toute question produit nouvelle exigeant Julien passe le ticket human_decision
 avec question précise ; tout obstacle technique reproduit passe blocked.
+
+Livraison04 : [dés autoritaires](dice.md). get_table_state est exposé dès04
+pour que le consommateur vérifie la liaison authentifiée à la session hub ;
+la façade complète reste suivie en11. La bascule effective de gm-agents
+est suivie par son ticket15, dépendance explicite de la clôture04.

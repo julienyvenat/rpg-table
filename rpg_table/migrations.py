@@ -3,10 +3,10 @@ from sqlalchemy import Column, Integer, MetaData, Table, inspect, select
 
 SCHEMA = MetaData()
 VERSION = Table('table_schema_version', SCHEMA, Column('id', Integer, primary_key=True), Column('version', Integer, nullable=False))
-LATEST = 3
+LATEST = 4
 
 
-def upgrade(engine, initial_tables, state_tables):
+def upgrade(engine, initial_tables, state_tables, roll_table):
     with engine.begin() as connection:
         if engine.dialect.name == 'sqlite':
             connection.exec_driver_sql('BEGIN IMMEDIATE')
@@ -41,3 +41,6 @@ def upgrade(engine, initial_tables, state_tables):
                 for token in state.get('tokens', []):
                     connection.execute(state_tables[2].insert().values(id=token['id'], session_id=session_id, source_ref=token['source_ref']))
             connection.execute(VERSION.update().where(VERSION.c.id == 1).values(version=3))
+        if version < 4:
+            roll_table.create(connection)
+            connection.execute(VERSION.update().where(VERSION.c.id == 1).values(version=4))

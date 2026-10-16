@@ -76,6 +76,8 @@ def project_state(state: dict, role: str):
 
 
 def project_event(event: dict, role: str):
+    if event.get('type') == 'roll.result' and event['payload']['visibility'] == 'gm' and role != 'gm':
+        return None
     result = deepcopy(event)
     if event.get('type') == 'state.updated':
         result['payload']['state'] = project_state(event['payload']['state'], role)
