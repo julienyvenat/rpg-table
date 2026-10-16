@@ -16,7 +16,7 @@ from rpg_table.errors import TableError, envelope, request_id
 
 class Command(Strict):
     v: StrictInt = Field(ge=1, le=1)
-    type: Literal['resume', 'ping', 'chat.send', 'state.replace', 'roll.request']
+    type: Literal['resume', 'ping', 'chat.send', 'state.replace', 'roll.request', 'map.update', 'token.create', 'token.update', 'token.delete', 'token.move']
     request_id: UUID
     payload: dict
 
@@ -48,8 +48,9 @@ class Room:
 
 
 class Rooms:
-    def __init__(self, identity, hub, store):
+    def __init__(self, identity, hub, store, sources=None):
         self.identity, self.hub, self.store = identity, hub, store
+        self.sources = sources
         self.rooms = {}
         self.rates = {}
 
@@ -133,19 +134,58 @@ class Rooms:
         return {'operation_id': str(body.operation_id), 'event_id': event['event_id'], 'seq': event['seq'], 'journal_status': self.store.delivery_status(event['event_id'])}
 
     async def replace_state(self, actor, session_id, command, rid):
-        context = await self.hub.authorize(actor, session_id, rid, permission='write', gm=True)
-        owners = await self.hub.owners(context, session_id, rid)
-        # Recheck dates after all roster pagination as well.
-        from rpg_table.auth import scope
-        scope(actor, 'write')
         room = self.rooms.setdefault(session_id, Room())
         async with room.lock:
             context = await self.hub.authorize(actor, session_id, rid, permission='write', gm=True)
-            event, created = self.store.update_state(session_id, context['campaign_ref'], actor['sub'], command, owners)
+            old = self.store.state_operation(session_id, context['campaign_ref'], actor['sub'], command)
+            if old:
+                event, created = old, False
+            else:
+                if self.sources:
+                    await self.sources.validate_state(command.state, context, rid)
+                owners = await self.hub.owners(context, session_id, rid)
+                context = await self.hub.authorize(actor, session_id, rid, permission='write', gm=True)
+                event, created = self.store.update_state(session_id, context['campaign_ref'], actor['sub'], command, owners)
             if created:
                 await self.broadcast(room, event)
         return {'operation_id': str(command.operation_id), 'event_id': event['event_id'],
             'version': event['payload']['version'], 'seq': event['seq']}
+
+    async def battlemap(self, actor, session_id, command, rid, *, action, token_id=None):
+        from rpg_table.battlemap import change_state
+        from pydantic import ValidationError
+        from rpg_table.auth import scope
+        room = self.rooms.setdefault(session_id, Room())
+        async with room.lock:
+            # Move accepts the MJ write scope alone; other moves require state.
+            gm = actor['campaigns'] and 'table:write' in actor['scope']
+            context = await self.hub.authorize(actor, session_id, rid,
+                permission='write' if action != 'move' or gm else 'state', gm=action != 'move')
+            if action == 'move' and context['role'] == 'gm':
+                scope(actor, 'write')
+            owners = await self.hub.owners(context, session_id, rid)
+            context = await self.hub.authorize(actor, session_id, rid,
+                permission='write' if context['role'] == 'gm' else 'state', gm=action != 'move')
+            old = self.store.state_operation(session_id, context['campaign_ref'], actor['sub'], command,
+                action=action, token_id=token_id)
+            if old:
+                event, created = old, False
+            else:
+                try:
+                    current = self.store.snapshot(session_id, context['campaign_ref'], role='gm')
+                    candidate = change_state(current, action, command, token_id, actor=actor, role=context['role'], owners=owners)
+                    if self.sources:
+                        await self.sources.validate_state(candidate, context, rid)
+                    context = await self.hub.authorize(actor, session_id, rid,
+                        permission='write' if context['role'] == 'gm' else 'state', gm=action != 'move')
+                    event, created = self.store.update_state(session_id, context['campaign_ref'], actor['sub'], command, owners,
+                        action=action, token_id=token_id, transform=lambda state: candidate)
+                except ValidationError:
+                    raise TableError(422) from None
+            if created:
+                await self.broadcast(room, event)
+            return {'operation_id': str(command.operation_id), 'event_id': event['event_id'],
+                'version': event['payload']['version'], 'seq': event['seq']}
 
     async def roll(self, actor, session_id, command, rid, *, check_rate=True):
         if check_rate:
@@ -251,6 +291,18 @@ class Rooms:
                         from rpg_table.dice import RollCommand
                         result = await self.roll(actor, session_id, RollCommand.model_validate(command.payload), rid, check_rate=False)
                         await self.queue(peer, {'v': 1, 'type': 'ack', 'request_id': rid, 'payload': result})
+                    elif command.type.startswith(('map.', 'token.')):
+                        from rpg_table.battlemap import MapPatch, TokenCreate, TokenPatch, Versioned, Move
+                        action, model = {'map.update': ('map', MapPatch), 'token.create': ('create', TokenCreate),
+                            'token.update': ('patch', TokenPatch), 'token.delete': ('delete', Versioned),
+                            'token.move': ('move', Move)}[command.type]
+                        payload = dict(command.payload)
+                        token_id = None
+                        if action in ('patch', 'delete', 'move'):
+                            token_id = 'token/' + str(UUID(payload.pop('token_id')))
+                        result = await self.battlemap(actor, session_id, model.model_validate(payload), rid,
+                            action=action, token_id=token_id)
+                        await self.queue(peer, {'v': 1, 'type': 'ack', 'request_id': rid, 'payload': result})
                     elif command.type == 'state.replace':
                         from rpg_table.state import Update
                         result = await self.replace_state(actor, session_id, Update.model_validate(command.payload), rid)
@@ -259,7 +311,7 @@ class Rooms:
                         raise TableError(400)
                 except asyncio.TimeoutError:
                     await self.hub.authorize(actor, session_id, rid)
-                except ValidationError:
+                except (ValidationError, ValueError, KeyError, TypeError):
                     await self.queue(peer, {'v': 1, 'type': 'error', 'request_id': rid, 'payload': envelope(TableError(422), rid)})
                 except TableError as error:
                     if error.status in (401,404,429,503):

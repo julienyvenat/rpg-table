@@ -12,7 +12,8 @@ from uuid import UUID
 
 from fastapi import FastAPI, Request, Query, WebSocket
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
+from fastapi.staticfiles import StaticFiles
 from mcp.server.transport_security import TransportSecuritySettings
 from sqlalchemy.engine import make_url
 from starlette.exceptions import HTTPException
@@ -27,11 +28,12 @@ from rpg_table.realtime import Rooms, Chat, deliver_outbox
 from rpg_table.store import Store
 from rpg_table.state import Update
 from rpg_table.dice import RollCommand
+from rpg_table.battlemap import MapPatch, TokenCreate, TokenPatch, Versioned, Move
 
 logger = logging.getLogger('rpg-table.requests')
 
 
-def create_app(settings: Settings | None = None, *, hub_transport=None, identity_transport=None) -> FastAPI:
+def create_app(settings: Settings | None = None, *, hub_transport=None, identity_transport=None, sources=None) -> FastAPI:
     settings = settings or Settings.from_env()
     database = make_url(settings.database_url)
     if database.drivername.startswith('sqlite') and database.database not in (None, '', ':memory:'):
@@ -39,7 +41,9 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
     store = Store(settings.database_url)
     hub = Hub(settings, transport=hub_transport)
     identity = IdentityVerifier(settings, transport=identity_transport)
-    rooms = Rooms(identity, hub, store)
+    from rpg_table.sources import Sources
+    sources = sources or Sources(settings, hub=hub)
+    rooms = Rooms(identity, hub, store, sources)
     mcp = create_mcp(lambda: app)
     allowed_hosts = ['localhost', 'localhost:*', '127.0.0.1', '127.0.0.1:*', '[::1]', '[::1]:*']
     allowed_hosts.extend(h.strip() for h in os.environ.get('TABLE_ALLOWED_HOSTS', '').split(',') if h.strip())
@@ -64,6 +68,7 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
                   openapi_url='/api/openapi.json', lifespan=lifespan)
     app.state.mcp, app.state.store, app.state.hub = mcp, store, hub
     app.state.identity, app.state.rooms, app.state.settings = identity, rooms, settings
+    app.state.sources = sources
 
     def response(error, rid, headers=None):
         return JSONResponse(envelope(error, rid), status_code=error.status, headers=headers)
@@ -135,6 +140,53 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
         rooms.rate(principal['sub'])
         return await rooms.replace_state(principal, str(ident), body, request.state.request_id)
 
+    async def map_command(ident, body, request, action, token=None):
+        query(request, set())
+        principal = await actor(request)
+        rooms.rate(principal['sub'])
+        return await rooms.battlemap(principal, str(ident), body, request.state.request_id,
+            action=action, token_id='token/' + str(token) if token else None)
+
+    @app.patch('/api/v1/sessions/{ident}/map')
+    async def map_update(ident: UUID, body: MapPatch, request: Request):
+        return await map_command(ident, body, request, 'map')
+
+    @app.post('/api/v1/sessions/{ident}/tokens')
+    async def token_create(ident: UUID, body: TokenCreate, request: Request):
+        return await map_command(ident, body, request, 'create')
+
+    @app.patch('/api/v1/sessions/{ident}/tokens/{token}')
+    async def token_update(ident: UUID, token: UUID, body: TokenPatch, request: Request):
+        return await map_command(ident, body, request, 'patch', token)
+
+    @app.delete('/api/v1/sessions/{ident}/tokens/{token}')
+    async def token_delete(ident: UUID, token: UUID, body: Versioned, request: Request):
+        return await map_command(ident, body, request, 'delete', token)
+
+    @app.post('/api/v1/sessions/{ident}/tokens/{token}/move')
+    async def token_move(ident: UUID, token: UUID, body: Move, request: Request):
+        return await map_command(ident, body, request, 'move', token)
+
+    @app.get('/api/v1/sessions/{ident}/assets/{asset}/file')
+    async def asset_file(ident: UUID, asset: UUID, request: Request):
+        query(request, set())
+        principal = await actor(request)
+        context = await hub.authorize(principal, str(ident), request.state.request_id, permission='read', running=False)
+        snapshot = store.snapshot(str(ident), context['campaign_ref'], role=context['role'])
+        ref = 'media:asset/' + str(asset)
+        is_map = snapshot['map']['asset_ref'] == ref
+        if not is_map and not any(t['asset_ref'] == ref for t in snapshot['tokens']):
+            raise TableError(404)
+        try:
+            raw, mime = await sources.file(ref, context, request.state.request_id,
+                public=context['role'] != 'gm', kind='battlemap' if is_map else 'token')
+        except TableError as error:
+            if error.status == 422:
+                raise TableError(404) from None
+            raise
+        await hub.authorize(principal, str(ident), request.state.request_id, permission='read', running=False)
+        return Response(raw, media_type=mime, headers={'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'})
+
     @app.get('/api/v1/sessions/{ident}/events')
     async def events(ident: UUID, request: Request, lang: Literal['en', 'fr'] = 'en',
                      limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0), after_seq: int = Query(0, ge=0)):
@@ -183,5 +235,6 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
             return
         await rooms.connect(socket, ident)
 
+    app.mount('/static', StaticFiles(directory=str(Path(__file__).resolve().parents[1] / 'static')), name='static')
     app.router.routes.append(Route('/mcp', endpoint=mcp_app, methods=['GET', 'POST', 'DELETE']))
     return app

@@ -61,7 +61,7 @@ def test_roll_retry_histories_and_transactional_journal(live, monkeypatch):
         delivery = db.get(JournalDelivery, roll.id)
         assert delivery.entry['type'] == 'roll' and delivery.entry['visibility'] == 'public'
         assert delivery.entry['data']['total'] == 3
-    app = create_app(live.settings, hub_transport=live.transport, identity_transport=live.transport)
+    app = create_app(live.settings, hub_transport=live.transport, identity_transport=live.transport, sources=live.app.state.sources)
     with TestClient(app) as client:
         response = client.get(path(live, 'rolls'), headers=auth(live, 'alice'))
         assert response.json()['total'] == 1 and response.json()['items'][0]['payload']['total'] == 3

@@ -1,0 +1,171 @@
+"""Fixed-origin, bounded reference validation against authoritative services."""
+import asyncio
+import re
+from time import monotonic
+from uuid import UUID
+
+import httpx
+
+from rpg_table.auth import bounded_json, private_text
+from rpg_table.config import trusted_url
+from rpg_table.errors import TableError
+from rpg_table.hub import Hub
+
+SLUG = r'[a-z0-9]+(?:[_-][a-z0-9]+)*'
+
+
+class Sources:
+    def __init__(self, settings, *, hub=None, transport=None, transports=None):
+        self.settings = settings
+        self.transports = transports or {}
+        self.transport = transport
+        self.hub = hub or Hub(settings, transport=self.transports.get('hub', transport))
+        self.origins = {}
+        for service in ('media', 'characters', 'codex', 'rules'):
+            origin = getattr(settings, service + '_origin', 'https://' + service + '.jdr.yvenat.eu')
+            trusted_url(origin, settings.development, origin=True)
+            self.origins[service] = origin.rstrip('/')
+        self.tokens = {}
+        self.lock = asyncio.Lock()
+
+    async def _token(self, service, rid):
+        async with self.lock:
+            cached = self.tokens.get(service)
+            if cached and cached[1] > monotonic():
+                return cached[0]
+            async with httpx.AsyncClient(timeout=5, trust_env=False, follow_redirects=False,
+                    transport=self.transports.get('hub', self.transport)) as client:
+                body = await bounded_json(client, 'POST', self.settings.hub_origin.rstrip('/') + '/api/v1/auth/service-token',
+                    headers={'X-Request-ID': rid}, json={'service': 'table',
+                        'secret': private_text(self.settings.hub_secret_file, 128),
+                        'audience': 'rpg-' + service, 'scopes': [service + ':read']})
+            token, ttl = body.get('access_token'), body.get('expires_in')
+            if not isinstance(token, str) or not token or len(token) > 16384 or type(ttl) is not int or not 1 <= ttl <= 300:
+                raise TableError(503)
+            self.tokens[service] = token, monotonic() + max(0, ttl - 15)
+            return token
+
+    async def read(self, service, path, rid, *, params=None):
+        """No caller-controlled origins, redirects, ambient proxies or cross-audience JWTs."""
+        if service not in self.origins or not path.startswith('/api/v1/') or '?' in path or '#' in path or '..' in path:
+            raise TableError(422)
+        try:
+            headers = {'X-Request-ID': rid, 'Accept': 'application/json'}
+            if service != 'rules':
+                headers['Authorization'] = 'Bearer ' + await self._token(service, rid)
+            async with httpx.AsyncClient(timeout=5, trust_env=False, follow_redirects=False,
+                    transport=self.transports.get(service, self.transport)) as client:
+                return await bounded_json(client, 'GET', self.origins[service] + path,
+                    maximum=262144, headers=headers, params=params)
+        except TableError as error:
+            # Hidden, missing and invalid references share one non-disclosing error.
+            raise TableError(422 if error.status in (404, 422) else 503) from None
+        except (httpx.HTTPError, OSError, ValueError, TypeError, KeyError):
+            raise TableError(503) from None
+
+    @staticmethod
+    def _uuid(ref, prefix):
+        if not isinstance(ref, str) or not ref.startswith(prefix):
+            raise TableError(422)
+        ident = ref.removeprefix(prefix)
+        try:
+            if str(UUID(ident)) != ident:
+                raise ValueError()
+        except ValueError:
+            raise TableError(422) from None
+        return ident
+
+    async def media(self, ref, context, rid, *, public=False, battlemap=False):
+        ident = self._uuid(ref, 'media:asset/')
+        body = await self.read('media', '/api/v1/assets/' + ident, rid)
+        if (body.get('id') != 'asset/' + ident or body.get('campaign_ref') != context['campaign_ref']
+                or body.get('universe_ref') != context['universe_ref']
+                or body.get('mime') not in ('image/png', 'image/jpeg')
+                or body.get('type') not in (('battlemap',) if battlemap else ('portrait', 'scene', 'battlemap', 'cover'))
+                or public and body.get('revealed') is not True
+                or body.get('url') != '/api/v1/assets/' + ident + '/file'):
+            raise TableError(422)
+        return body
+
+    async def asset(self, ref, context, rid, *, public=False, kind='token'):
+        if kind not in ('battlemap', 'token'):
+            raise TableError(422)
+        return await self.media(ref, context, rid, public=public, battlemap=kind == 'battlemap')
+
+    async def file(self, ref, context, rid, *, public=False, kind='token'):
+        asset = await self.asset(ref, context, rid, public=public, kind=kind)
+        ident = self._uuid(ref, 'media:asset/')
+        try:
+            headers = {'Authorization': 'Bearer ' + await self._token('media', rid), 'X-Request-ID': rid}
+            async with httpx.AsyncClient(timeout=5, trust_env=False, follow_redirects=False,
+                    transport=self.transports.get('media', self.transport)) as client:
+                async with client.stream('GET', self.origins['media'] + '/api/v1/assets/' + ident + '/file',
+                        headers=headers) as response:
+                    if response.status_code != 200:
+                        raise TableError(422 if response.status_code == 404 else 503)
+                    mime = response.headers.get('content-type', '').split(';')[0].strip().lower()
+                    if mime != asset['mime'] or mime not in ('image/png', 'image/jpeg'):
+                        raise TableError(503)
+                    raw = bytearray()
+                    async for chunk in response.aiter_bytes():
+                        raw.extend(chunk)
+                        if len(raw) > 8 * 1024 * 1024:
+                            raise TableError(503)
+            if not raw:
+                raise TableError(503)
+            return bytes(raw), mime
+        except (httpx.HTTPError, ValueError, TypeError, KeyError):
+            raise TableError(503) from None
+
+    async def character(self, ref, context, rid, *, owners=None):
+        ident = self._uuid(ref, 'characters:character/')
+        body = await self.read('characters', '/api/v1/characters/' + ident, rid)
+        if (body.get('id') != 'character/' + ident or body.get('campaign_ref') != context['campaign_ref']
+                or body.get('universe_ref') != context['universe_ref']
+                or body.get('edition_id') != context['edition_id']
+                or owners is not None and body.get('owner_sub') != owners.get(ref)):
+            raise TableError(422)
+        return body
+
+    async def npc(self, ref, context, rid):
+        if not re.fullmatch('codex:npc/' + SLUG, ref):
+            raise TableError(422)
+        universe = context['universe_ref']
+        if not re.fullmatch('codex:universe/' + SLUG, universe):
+            raise TableError(503)
+        path = '/api/v1/universes/' + universe.split('/')[-1] + '/entities/npc/' + ref.split('/')[-1]
+        body = await self.read('codex', path, rid, params={'campaign_ref': context['campaign_ref'], 'lang': 'en'})
+        if (body.get('id') != ref.removeprefix('codex:') or body.get('type') != 'npc'
+                or body.get('universe_id') != universe.removeprefix('codex:')):
+            raise TableError(422)
+        # An NPC may be narrative-only; combat resolves its optional stat block separately.
+        block = (body.get('data') or {}).get('stat_block')
+        if block is not None and (not isinstance(block, dict) or not isinstance(block.get('base'), dict)
+                or block['base'].get('edition_id') != context['edition_id']):
+            raise TableError(422)
+        return body
+
+    async def validate_state(self, state, context, rid):
+        """Validate before persistence; return metadata only to the server caller."""
+        try:
+            result = {}
+            if state.map.asset_ref:
+                result[state.map.asset_ref] = await self.media(state.map.asset_ref, context, rid, public=True, battlemap=True)
+            owners = None
+            if any(token.source_ref.startswith('characters:') for token in state.tokens):
+                session_id = context['session']['id'].removeprefix('session/')
+                owners = await self.hub.owners(context, session_id, rid)
+            for token in state.tokens:
+                if token.source_ref not in result:
+                    if token.source_ref.startswith('characters:'):
+                        if token.source_ref not in owners:
+                            raise TableError(422)
+                        result[token.source_ref] = await self.character(token.source_ref, context, rid, owners=owners)
+                    else:
+                        result[token.source_ref] = await self.npc(token.source_ref, context, rid)
+                if token.asset_ref:
+                    # Each usage is checked: a previously secret usage must not bypass public revelation.
+                    result[token.asset_ref] = await self.media(token.asset_ref, context, rid, public=token.visibility == 'public')
+            return result
+        except (KeyError, TypeError, AttributeError, ValueError):
+            raise TableError(503) from None

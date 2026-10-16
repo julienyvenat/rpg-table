@@ -22,9 +22,11 @@ def result(payload, failed=False):
 
 
 async def normalize_errors(ctx, call_next):
-    if ctx.method == 'tools/call' and (ctx.params or {}).get('name') in ('roll', 'get_table_state'):
+    if ctx.method == 'tools/call' and (ctx.params or {}).get('name') in ('roll', 'get_table_state', 'move_token'):
         arguments = (ctx.params or {}).get('arguments', {})
         allowed = {'session_id', 'operation_id', 'expression', 'visibility', 'reason', 'lang'}
+        if (ctx.params or {}).get('name') == 'move_token':
+            allowed = {'session_id', 'token_id', 'x', 'y', 'operation_id', 'expected_version'}
         if (ctx.params or {}).get('name') == 'get_table_state':
             allowed = {'session_id', 'lang'}
         if not isinstance(arguments, dict) or set(arguments) - allowed:
@@ -32,7 +34,7 @@ async def normalize_errors(ctx, call_next):
     value = await call_next(ctx)
     parsed = CallToolResult.model_validate(value) if ctx.method == 'tools/call' and isinstance(value, dict) else value
     if ctx.method == 'tools/call' and isinstance(parsed, CallToolResult) and parsed.is_error and parsed.structured_content is None:
-        code = 422 if (ctx.params or {}).get('name') in ('service_info', 'roll', 'get_table_state') else 404
+        code = 422 if (ctx.params or {}).get('name') in ('service_info', 'roll', 'get_table_state', 'move_token') else 404
         return result(envelope(TableError(code), request_id()), True)
     return value
 
@@ -71,6 +73,14 @@ def create_mcp(app_getter=None, *, transport='http') -> MCPServer:
     @server.tool(description='Lire l’état de table visible et ses références hub/campagne/univers/édition vérifiées. table:read, membre courant ; sans écriture. Utiliser pour lier une session gm-agents à sa véritable table.')
     async def get_table_state(session_id: UUID, ctx: Context, lang: Literal['en', 'fr'] = 'en') -> CallToolResult:
         return await call(ctx, 'GET', f'/api/v1/sessions/{session_id}/state', params={'lang': lang})
+
+    @server.tool(description='Déplacer un jeton par intention serveur : case x/y, expected_version et operation_id stable. table:state et PJ révélé actuellement assigné, ou table:write et MJ. Le serveur valide empreinte et version ; le client ne donne jamais de propriétaire.')
+    async def move_token(session_id: UUID, token_id: UUID, operation_id: UUID,
+                         expected_version: Annotated[int, Field(ge=1, strict=True)],
+                         x: Annotated[int, Field(ge=0, strict=True)], y: Annotated[int, Field(ge=0, strict=True)],
+                         ctx: Context) -> CallToolResult:
+        return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/tokens/{token_id}/move', body={
+            'operation_id': str(operation_id), 'expected_version': expected_version, 'x': x, 'y': y})
 
     async def call(ctx, method, path, *, body=None, params=None):
         rid = request_id()

@@ -150,8 +150,27 @@ class Store:
                 else roll_view(db.get(RollRecord, row.event_id)) for row in page]
             return rows, total
 
-    def update_state(self, session_id, campaign, actor_sub, command, owners):
-        command_hash = hashlib.sha256(json.dumps(command.model_dump(mode='json'), sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+    def state_operation(self, session_id, campaign, actor_sub, command, *, action=None, token_id=None):
+        request = command.model_dump(mode='json', exclude_unset=bool(action)) | ({'action': action, 'token_id': token_id} if action else {})
+        command_hash = hashlib.sha256(json.dumps(request, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+        with self.lock, Session(self.engine) as db:
+            room = db.get(RoomRecord, session_id)
+            if room is None or room.campaign_ref != campaign:
+                raise TableError(404)
+            operation = str(command.operation_id)
+            for model in (ChatEvent, RollRecord, StateEvent):
+                old = db.exec(select(model).where(model.session_id == session_id,
+                    model.actor_sub == actor_sub, model.operation_id == operation)).first()
+                if old:
+                    if not isinstance(old, StateEvent) or old.command_hash != command_hash:
+                        raise TableError(409)
+                    return state_view(old, 'gm')
+            if room.version != command.expected_version:
+                raise TableError(409)
+        return None
+
+    def update_state(self, session_id, campaign, actor_sub, command, owners, *, transform=None, action=None, token_id=None):
+        command_hash = hashlib.sha256(json.dumps(command.model_dump(mode='json', exclude_unset=bool(action)) | ({'action': action, 'token_id': token_id} if transform else {}), sort_keys=True, separators=(',', ':')).encode()).hexdigest()
         with self.lock, Session(self.engine) as db:
             self.transaction(db)
             room = db.get(RoomRecord, session_id)
@@ -172,7 +191,8 @@ class Store:
                 return state_view(old, 'gm'), False
             if room.version != command.expected_version:
                 raise TableError(409)
-            state = command.state.model_dump(mode='json')
+            current = db.get(PersistentState, session_id)
+            state = (transform(current.data if current else State().model_dump(mode='json')) if transform else command.state).model_dump(mode='json')
             for token in state['tokens']:
                 identity = db.get(TokenIdentity, token['id'])
                 if identity and (identity.session_id != session_id or identity.source_ref != token['source_ref']):

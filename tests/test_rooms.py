@@ -216,7 +216,7 @@ def test_missing_hub_fails_closed_and_chat_survives_restart(live):
     result = live.client.post(path(live, 'chat'), headers=auth(live), json={'operation_id': str(uuid4()), 'text': 'durable'})
     assert result.status_code == 200
     # New app on same persistent database; remote hub continues to be the authority.
-    app = create_app(live.settings, hub_transport=live.transport, identity_transport=live.transport)
+    app = create_app(live.settings, hub_transport=live.transport, identity_transport=live.transport, sources=live.app.state.sources)
     with TestClient(app) as second:
         result = second.get(path(live, 'events'), headers=auth(live))
         assert result.json()['total'] == 1

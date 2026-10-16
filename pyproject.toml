@@ -18,7 +18,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "httpx>=0.27", "websockets>=14,<17"]
+dev = ["pytest>=8", "httpx>=0.27", "websockets>=14,<17", "playwright>=1.58,<2"]
 integration = ["argon2-cffi>=23.1,<26", "alembic>=1.13,<2", "psycopg[binary]>=3.2,<4"]
 
 [project.scripts]
@@ -26,6 +26,9 @@ rpg-table = "rpg_table.cli:main"
 
 [tool.setuptools.packages.find]
 include = ["rpg_table*"]
+
+[tool.setuptools.package-data]
+rpg_table = ["static/*.js", "static/*.css", "static/*.html"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

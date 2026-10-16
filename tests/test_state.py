@@ -40,7 +40,7 @@ def test_persistent_state_projection_and_reconnection(live):
         assert len(snapshot['tokens']) == 1
         assert 'GM_SECRET' not in str(until(alice, 'state.updated'))
     # Simulate process restart using the same file; no state comes from a process cache.
-    app = create_app(live.settings, hub_transport=live.transport, identity_transport=live.transport)
+    app = create_app(live.settings, hub_transport=live.transport, identity_transport=live.transport, sources=live.app.state.sources)
     with TestClient(app) as restarted:
         gm = restarted.get(path(live, 'state'), headers=auth(live)).json()
         player = restarted.get(path(live, 'state'), headers=auth(live, 'alice')).json()

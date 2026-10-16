@@ -29,7 +29,7 @@ def private_text(path, maximum=16384):
 
 async def bounded_json(client, method, url, *, maximum=262144, **kwargs):
     async with client.stream(method, url, **kwargs) as response:
-        if response.status_code >= 400:
+        if response.status_code >= 300:
             raise TableError(response.status_code if response.status_code in (401,403,404,409,422,429) else 503)
         data = bytearray()
         async for chunk in response.aiter_bytes():

@@ -12,6 +12,12 @@ from rpg_table.api.app import create_app
 from rpg_table.config import Settings
 
 
+class StateReferences:
+    """Explicit source double for historical room/state tests; real integration has none."""
+    async def validate_state(self, state, context, rid):
+        return {}
+
+
 def world(tmp_path):
     hub_repo = Path(__file__).resolve().parents[3] / 'rpg-hub'
     if not hub_repo.is_dir():
@@ -56,7 +62,7 @@ def world(tmp_path):
     secret_file.write_text(secret); secret_file.chmod(0o600)
     settings = Settings(database_url='sqlite:///' + str(tmp_path / 'table.sqlite'), hub_secret_file=secret_file)
     transport = httpx.ASGITransport(app=hub)
-    app = create_app(settings, hub_transport=transport, identity_transport=transport)
+    app = create_app(settings, hub_transport=transport, identity_transport=transport, sources=StateReferences())
     cookies = {'gm': gm_cookie}
     for name in ('alice', 'bob', 'outsider'):
         _, cookies[name] = accounts.login(name, 'Correct-Horse-Alice-29!', '127.0.0.1')
