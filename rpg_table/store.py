@@ -94,6 +94,18 @@ def chat_view(row):
         'created_at': row.created_at, 'payload': {'actor_sub': row.actor_sub, 'text': row.text, 'operation_id': row.operation_id}}
 
 
+def state_command_hash(command, action=None, token_id=None):
+    request = command.model_dump(mode='json', exclude_unset=bool(action))
+    # Preserve pre-combat operation fingerprints while keeping PATCH omission meaningful.
+    if action == 'move' and request.get('override_speed') is False:
+        request.pop('override_speed')
+    if action is None and request.get('state', {}).get('combat') is None:
+        request.get('state', {}).pop('combat', None)
+    if action:
+        request.update(action=action, token_id=token_id)
+    return hashlib.sha256(json.dumps(request, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+
+
 class Store:
     def __init__(self, database_url):
         options = {}
@@ -151,8 +163,7 @@ class Store:
             return rows, total
 
     def state_operation(self, session_id, campaign, actor_sub, command, *, action=None, token_id=None):
-        request = command.model_dump(mode='json', exclude_unset=bool(action)) | ({'action': action, 'token_id': token_id} if action else {})
-        command_hash = hashlib.sha256(json.dumps(request, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+        command_hash = state_command_hash(command, action, token_id)
         with self.lock, Session(self.engine) as db:
             room = db.get(RoomRecord, session_id)
             if room is None or room.campaign_ref != campaign:
@@ -169,8 +180,8 @@ class Store:
                 raise TableError(409)
         return None
 
-    def update_state(self, session_id, campaign, actor_sub, command, owners, *, transform=None, action=None, token_id=None):
-        command_hash = hashlib.sha256(json.dumps(command.model_dump(mode='json', exclude_unset=bool(action)) | ({'action': action, 'token_id': token_id} if transform else {}), sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+    def update_state(self, session_id, campaign, actor_sub, command, owners, *, transform=None, action=None, token_id=None, prepare=None, change=None):
+        command_hash = state_command_hash(command, action, token_id)
         with self.lock, Session(self.engine) as db:
             self.transaction(db)
             room = db.get(RoomRecord, session_id)
@@ -192,7 +203,11 @@ class Store:
             if room.version != command.expected_version:
                 raise TableError(409)
             current = db.get(PersistentState, session_id)
-            state = (transform(current.data if current else State().model_dump(mode='json')) if transform else command.state).model_dump(mode='json')
+            source = current.data if current else State().model_dump(mode='json')
+            if prepare:
+                source = prepare(db, room, source)
+            state = (transform(source) if transform else command.state).model_dump(mode='json')
+            previous_tokens = {t['id']: t for t in (current.data['tokens'] if current else [])}
             for token in state['tokens']:
                 identity = db.get(TokenIdentity, token['id'])
                 if identity and (identity.session_id != session_id or identity.source_ref != token['source_ref']):
@@ -200,6 +215,9 @@ class Store:
                 if identity is None:
                     db.add(TokenIdentity(id=token['id'], session_id=session_id, source_ref=token['source_ref']))
                 token['owner_sub'] = owners.get(token['source_ref'])
+                previous_token = previous_tokens.get(token['id'])
+                if token['source_ref'].startswith('characters:') and previous_token and previous_token['source_ref'] == token['source_ref']:
+                    token['owner_sub'] = token['owner_sub'] or previous_token.get('owner_sub')
                 if token['source_ref'].startswith('characters:') and not token['owner_sub']:
                     raise TableError(422)
             if len(json.dumps(state, ensure_ascii=False, separators=(',', ':')).encode('utf-8')) > 60000:
@@ -208,13 +226,36 @@ class Store:
             room.seq += 1
             row = StateEvent(id=str(uuid4()), session_id=session_id, seq=room.seq, actor_sub=actor_sub,
                 operation_id=operation, command_hash=command_hash,
-                payload={'state': state, 'version': room.version, 'operation_id': operation},
+                payload={'state': state, 'version': room.version, 'operation_id': operation} | ({'change': change} if change else {}),
                 created_at=datetime.now(timezone.utc).isoformat().replace('+00:00', 'Z'))
             record = db.get(PersistentState, session_id) or PersistentState(session_id=session_id, data=state)
             record.data = state
             db.add_all([room, record, row])
             db.commit()
             return state_view(row, 'gm'), True
+
+    def initiative(self, db, room, actor_sub, operation, bonus, visibility):
+        """Called inside the combat state's transaction; source failures happen before RNG."""
+        for model in (ChatEvent, StateEvent, RollRecord):
+            if db.exec(select(model).where(model.session_id == room.id,
+                    model.actor_sub == actor_sub, model.operation_id == operation)).first():
+                raise TableError(409)
+        expression = parse('1d20' + (f'+{bonus}' if bonus >= 0 else str(bonus)))
+        result = evaluate(expression)
+        ident = str(uuid4())
+        room.seq += 1
+        payload = result | {'roll_id': 'roll/' + ident, 'actor_sub': actor_sub, 'operation_id': operation,
+            'visibility': visibility, 'reason': 'Initiative', 'lang': 'en'}
+        command = {'operation_id': operation, 'expression': expression.normalized,
+            'visibility': visibility, 'reason': 'Initiative', 'lang': 'en'}
+        digest = hashlib.sha256(json.dumps(command, sort_keys=True).encode()).hexdigest()
+        row = RollRecord(id=ident, session_id=room.id, seq=room.seq, actor_sub=actor_sub,
+            operation_id=operation, command_hash=digest, visibility=visibility, payload=payload,
+            created_at=datetime.now(timezone.utc).isoformat().replace('+00:00', 'Z'))
+        entry = {'event_id': ident, 'type': 'roll', 'text': 'Initiative', 'visibility': visibility,
+            'data': payload | {'source_ref': 'table:table/' + room.id}}
+        db.add_all([row, JournalDelivery(event_id=ident, session_id=room.id, entry=entry)])
+        return roll_view(row)
 
     def chat(self, session_id, campaign, actor_sub, operation_id, message):
         with self.lock, Session(self.engine) as db:

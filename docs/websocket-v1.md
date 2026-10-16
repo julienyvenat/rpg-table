@@ -89,3 +89,9 @@ et jitter ; 1008 impose passage SSO. Rafraîchir JWT uniquement côté serveur.
 Message <=64Kio,10 commandes/s burst20 par sujet, file sortie100 ; commandes
 refusées avant effet si capacité indisponible. Ne jamais journaliser trames,
 headers, cookies ni URL query. Chaque commande dispose d'un request_id corrélé.
+
+Livraison06 : combat.start (operation_id, expected_version, token_ids),
+combat.next et combat.end (operation_id, expected_version) sont des commandes
+versionnées MJ ; réponse state.updated projetée puis ack. token.move accepte
+le flag strict override_speed (MJ uniquement). Voir [combat](combat.md) pour les
+initiatives, budgets, reçus et données masquées lorsque l'actif est secret.

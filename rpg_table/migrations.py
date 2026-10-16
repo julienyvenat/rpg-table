@@ -3,7 +3,7 @@ from sqlalchemy import Column, Integer, MetaData, Table, inspect, select
 
 SCHEMA = MetaData()
 VERSION = Table('table_schema_version', SCHEMA, Column('id', Integer, primary_key=True), Column('version', Integer, nullable=False))
-LATEST = 4
+LATEST = 5
 
 
 def upgrade(engine, initial_tables, state_tables, roll_table):
@@ -44,3 +44,16 @@ def upgrade(engine, initial_tables, state_tables, roll_table):
         if version < 4:
             roll_table.create(connection)
             connection.execute(VERSION.update().where(VERSION.c.id == 1).values(version=4))
+        if version < 5:
+            # Version04 had no authoritative combat state. Preserve map/tokens and
+            # explicitly retire its advisory phase before real initiative is used.
+            from copy import deepcopy
+            state_table, room_table = state_tables[0], initial_tables[0]
+            for session_id, previous in connection.execute(select(state_table.c.session_id, state_table.c.data)).all():
+                state = deepcopy(previous)
+                state['combat'] = None
+                if state.get('phase') == 'combat':
+                    state['phase'] = 'narrative'
+                    connection.execute(room_table.update().where(room_table.c.id == session_id).values(version=room_table.c.version + 1))
+                connection.execute(state_table.update().where(state_table.c.session_id == session_id).values(data=state))
+            connection.execute(VERSION.update().where(VERSION.c.id == 1).values(version=5))

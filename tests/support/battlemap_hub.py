@@ -6,6 +6,7 @@ JSON (une par ligne) sur stdin et répond par une ligne JSON :
   {"op": "membership_files"}  -> écrit `<dir>/<service>.token` (mode 600, jeton rpg-hub/hub:membership de 5 min)
 """
 import json
+import os
 import socket
 import sys
 import threading
@@ -22,7 +23,16 @@ with socket.socket() as s:
     port = s.getsockname()[1]
 origin = f"http://127.0.0.1:{port}"
 PASSWORD = "A-private-long-password"
-app = create_app(Settings(data, "sqlite:///" + str(data / "hub.sqlite"), origin=origin, development=True))
+settings = Settings(data, "sqlite:///" + str(data / "hub.sqlite"), origin=origin, development=True)
+class LiveDependencies:
+    """Real HTTP dependency reads, configured after local service ports are known."""
+    def character(self, *args):
+        from rpg_hub.core.dependencies import Dependencies
+        return Dependencies(issuer, settings).character(*args)
+    def universe(self, *args):
+        from rpg_hub.core.dependencies import Dependencies
+        return Dependencies(issuer, settings).universe(*args)
+app = create_app(settings, dependencies=LiveDependencies())
 accounts, issuer, campaigns = app.state.accounts, app.state.issuer, app.state.campaigns
 admin = accounts.bootstrap("admin", PASSWORD)
 alice = accounts.register("alice", PASSWORD, accounts.invite(admin.id))
@@ -35,7 +45,7 @@ campaigns.accept(player, campaigns.invite(gm, campaign.id))
 grants = {"rpg-rules": ["rules:read"], "rpg-codex": ["codex:read"], "rpg-characters": ["characters:read", "characters:state"],
           "rpg-media": ["media:read", "media:generate"]}
 secret = issuer.register_service(admin.id, cookies["admin"], "gm-agents", grants, {campaign.id: "gm"}, False)
-member_grants = {"characters": {"rpg-hub": ["hub:membership"]}, "codex": {"rpg-hub": ["hub:membership"]}, "media": {"rpg-hub": ["hub:membership"]}}
+member_grants = {"characters": {"rpg-hub": ["hub:membership", "hub:read"], "rpg-codex": ["codex:read"]}, "codex": {"rpg-hub": ["hub:membership"]}, "media": {"rpg-hub": ["hub:membership"]}}
 member_secrets = {name: issuer.register_service(admin.id, cookies["admin"], name, grants, {campaign.id: "gm"}, True)
                   for name, grants in member_grants.items()}
 
@@ -43,11 +53,14 @@ member_secrets = {name: issuer.register_service(admin.id, cookies["admin"], name
 def membership_files():
     members.mkdir(mode=0o700, exist_ok=True)
     for name, sec in member_secrets.items():
-        token = issuer.service_token(name, sec, "rpg-hub", ["hub:membership"])["access_token"]
+        token = issuer.service_token(name, sec, "rpg-hub", member_grants[name]["rpg-hub"])["access_token"]
         path = members / f"{name}.token"
         path.unlink(missing_ok=True)
         path.touch(mode=0o600)
         path.write_text(token)
+    path = members / 'characters-codex.token'
+    path.unlink(missing_ok=True); path.touch(mode=0o600)
+    path.write_text(issuer.service_token('characters', member_secrets['characters'], 'rpg-codex', ['codex:read'])['access_token'])
 
 
 membership_files()
@@ -72,9 +85,17 @@ for line in sys.stdin:
         linked_grants = grants | {'rpg-table':['table:read','table:state','table:write'], 'rpg-hub':['hub:membership']}
         linked_secret = issuer.register_service(admin.id, cookies['admin'], 'gm-agents', linked_grants, {campaign.id:'gm'})
         out = {'session_id':game.id.removeprefix('session/'), 'table_secret':table_secret, 'gm_secret':linked_secret}
+    elif cmd["op"] == "configure_services":
+        for name in ('rules', 'codex', 'characters'):
+            os.environ['HUB_' + name.upper() + '_ORIGIN'] = cmd['origins'][name]
+        out = {'ok':True}
     elif cmd["op"] == "assign_character":
         from rpg_hub.core.sessions import Sessions
-        campaigns.assign(player, campaign.id, cmd['character_ref'])
+        import httpx
+        response = httpx.put(origin + '/api/v1/campaigns/' + campaign.id.removeprefix('campaign/') + '/character',
+            headers={'Authorization': 'Bearer ' + issuer.user_token(cookies['alice'], 'rpg-hub')['access_token']},
+            json={'character_ref': cmd['character_ref']}, timeout=10, trust_env=False)
+        assert response.status_code == 200, response.text
         Sessions(accounts,campaigns).presence(player, 'session/'+cmd['session_id'], cmd['character_ref'])
         out = {'ok':True}
     elif cmd["op"] == "leave_roster":

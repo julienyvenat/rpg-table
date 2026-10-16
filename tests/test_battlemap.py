@@ -114,7 +114,7 @@ def test_owner_reassigned_during_source_validation_and_before_receipt(live):
             participant.character_ref = 'characters:character/'+str(uuid4())
             db.add(participant);db.commit()
     class ReassignReferences:
-        async def validate_state(self, *args):
+        async def validate_state(self, *args, **kwargs):
             reassign()
     live.app.state.rooms.sources = ReassignReferences()
     attempted = operation(3)|{'x':4,'y':4}

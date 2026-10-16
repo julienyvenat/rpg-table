@@ -16,7 +16,7 @@ from rpg_table.errors import TableError, envelope, request_id
 
 class Command(Strict):
     v: StrictInt = Field(ge=1, le=1)
-    type: Literal['resume', 'ping', 'chat.send', 'state.replace', 'roll.request', 'map.update', 'token.create', 'token.update', 'token.delete', 'token.move']
+    type: Literal['resume', 'ping', 'chat.send', 'state.replace', 'roll.request', 'map.update', 'token.create', 'token.update', 'token.delete', 'token.move', 'combat.start', 'combat.next', 'combat.end']
     request_id: UUID
     payload: dict
 
@@ -137,12 +137,17 @@ class Rooms:
         room = self.rooms.setdefault(session_id, Room())
         async with room.lock:
             context = await self.hub.authorize(actor, session_id, rid, permission='write', gm=True)
+            current = self.store.snapshot(session_id, context['campaign_ref'], role='gm')
             old = self.store.state_operation(session_id, context['campaign_ref'], actor['sub'], command)
             if old:
                 event, created = old, False
             else:
+                if command.state.phase != 'narrative' or command.state.combat is not None:
+                    raise TableError(422)
+                if current['phase'] == 'combat':
+                    raise TableError(409)
                 if self.sources:
-                    await self.sources.validate_state(command.state, context, rid)
+                    await self.sources.validate_state(command.state, context, rid, existing_tokens=current['tokens'])
                 context = await self.hub.authorize(actor, session_id, rid, permission='write', gm=True)
                 owners = await self.hub.owners(context, session_id, rid)
                 from rpg_table.auth import scope
@@ -183,9 +188,15 @@ class Rooms:
                 event, created = old, False
             else:
                 try:
+                    if action == 'move' and current.get('combat') and not command.override_speed:
+                        token = next(t for t in current['tokens'] if t['id'] == token_id)
+                        metrics = await self.sources.combat_mechanics(token, context, rid, owners=owners)
+                        for entry in current['combat']['order']:
+                            if entry['token_id'] == token_id:
+                                entry['walk_speed_ft'] = metrics['walk_speed_ft']
                     candidate = change_state(current, action, command, token_id, actor=actor, role=context['role'], owners=owners)
                     if self.sources:
-                        await self.sources.validate_state(candidate, context, rid)
+                        await self.sources.validate_state(candidate, context, rid, existing_tokens=current['tokens'])
                     # Assignment can change while source/media validation is in flight.
                     context = await self.hub.authorize(actor, session_id, rid,
                         permission='write' if context['role'] == 'gm' else 'state', gm=action != 'move')
@@ -193,10 +204,81 @@ class Rooms:
                     scope(actor, 'write' if context['role'] == 'gm' else 'state')
                     check_owner(owners)
                     event, created = self.store.update_state(session_id, context['campaign_ref'], actor['sub'], command, owners,
-                        action=action, token_id=token_id, transform=lambda state: candidate)
+                        action=action, token_id=token_id, transform=lambda state: candidate,
+                        change={'type': 'token.move', 'placement_gm': context['role'] == 'gm' and command.override_speed} if action == 'move' else None)
                 except ValidationError:
                     raise TableError(422) from None
             if created:
+                await self.broadcast(room, event)
+            return {'operation_id': str(command.operation_id), 'event_id': event['event_id'],
+                'version': event['payload']['version'], 'seq': event['seq']}
+
+    async def combat(self, actor, session_id, command, rid, *, action):
+        from copy import deepcopy
+        from uuid import uuid5
+        from rpg_table.state import State
+        from rpg_table.combat import next_combat
+        from rpg_table.auth import scope
+        room = self.rooms.setdefault(session_id, Room())
+        async with room.lock:
+            context = await self.hub.authorize(actor, session_id, rid, permission='write', gm=True)
+            old = self.store.state_operation(session_id, context['campaign_ref'], actor['sub'], command, action=action)
+            initiative_events = []
+            if old:
+                event, created = old, False
+            else:
+                current = self.store.snapshot(session_id, context['campaign_ref'], role='gm')
+                current = {k: v for k, v in current.items() if k in ('map', 'tokens', 'phase', 'combat')}
+                owners = await self.hub.owners(context, session_id, rid)
+                metrics = {}
+                if action == 'combat.start':
+                    if current.get('combat'):
+                        raise TableError(409)
+                    selected = {t['id']: t for t in current['tokens'] if t['id'] in command.token_ids}
+                    if len(selected) != len(command.token_ids):
+                        raise TableError(404)
+                    for ident, token in selected.items():
+                        metrics[ident] = await self.sources.combat_mechanics(token, context, rid, owners=owners)
+                elif not current.get('combat'):
+                    raise TableError(409)
+                context = await self.hub.authorize(actor, session_id, rid, permission='write', gm=True)
+                owners = await self.hub.owners(context, session_id, rid)
+                scope(actor, 'write')
+                def prepare(db, record, state):
+                    state = deepcopy(state)
+                    # No client payload can replace combat state, initiative, budget or round.
+                    if action == 'combat.start':
+                        order = []
+                        for token in state['tokens']:
+                            if token['id'] not in metrics:
+                                continue
+                            metric = metrics[token['id']]
+                            operation = str(uuid5(command.operation_id, token['id']))
+                            roll = self.store.initiative(db, record, actor['sub'], operation, metric['bonus'], token['visibility'])
+                            initiative_events.append(roll)
+                            order.append({'token_id': token['id'], 'source_ref': token['source_ref'],
+                                'initiative': roll['payload']['total'], 'roll_id': roll['payload']['roll_id'], **metric})
+                        order.sort(key=lambda e: (-e['initiative'], -e['bonus'], e['token_id']))
+                        state.update(phase='combat', combat={'round': 1, 'active_token_id': order[0]['token_id'], 'order': order, 'moved_ft': 0})
+                    elif action == 'combat.next':
+                        next_combat(state)
+                    elif action == 'combat.end':
+                        state.update(phase='narrative', combat=None)
+                    return state
+                from pydantic import ValidationError
+                def validated(state):
+                    clean = deepcopy(state)
+                    for token in clean['tokens']:
+                        token.pop('owner_sub', None)
+                    return State.model_validate(clean)
+                try:
+                    event, created = self.store.update_state(session_id, context['campaign_ref'], actor['sub'], command, owners,
+                        action=action, transform=validated, prepare=prepare, change={'type': action})
+                except ValidationError:
+                    raise TableError(422) from None
+            if created:
+                for roll in initiative_events:
+                    await self.broadcast(room, roll)
                 await self.broadcast(room, event)
             return {'operation_id': str(command.operation_id), 'event_id': event['event_id'],
                 'version': event['payload']['version'], 'seq': event['seq']}
@@ -304,6 +386,12 @@ class Rooms:
                     elif command.type == 'roll.request':
                         from rpg_table.dice import RollCommand
                         result = await self.roll(actor, session_id, RollCommand.model_validate(command.payload), rid, check_rate=False)
+                        await self.queue(peer, {'v': 1, 'type': 'ack', 'request_id': rid, 'payload': result})
+                    elif command.type.startswith('combat.'):
+                        from rpg_table.combat import Start
+                        from rpg_table.battlemap import Versioned
+                        model = Start if command.type == 'combat.start' else Versioned
+                        result = await self.combat(actor, session_id, model.model_validate(command.payload), rid, action=command.type)
                         await self.queue(peer, {'v': 1, 'type': 'ack', 'request_id': rid, 'payload': result})
                     elif command.type.startswith(('map.', 'token.')):
                         from rpg_table.battlemap import MapPatch, TokenCreate, TokenPatch, Versioned, Move

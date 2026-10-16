@@ -1,0 +1,66 @@
+# Combat autoritaire — tâche 06
+
+Sous `/api/v1/sessions/{uuid}` : POST `/combat/start` reçoit operation_id UUID,
+expected_version et token_ids (1..200 identifiants canoniques token/UUID uniques).
+POST `/combat/next` et `/combat/end` reçoivent opération/version. Le MJ courant
+et table:write sont requis ; REST, WS combat.start/next/end et MCP
+start_combat/next_turn/end_combat appellent la même autorité.
+
+Chaque paramètre est lu avant le premier dé. PJ : fiche characters du contexte
+campagne/univers/édition et snapshot combat schema_version1, version de fiche,
+capabilities et catalogue épinglé. PNJ : codex:npc, stat_block.base de la même
+édition, resolved_rules provenant de rules ; initiative.mod et speed.walk.
+Valeur absente/non finie/non supportée :422 insufficient_data, aucun bonus0 ni
+vitesse30ft inventés. Le périmètre characters13 est explicite (fighter/wizard
+niveaux1–2, conditions/choix non couverts indisponibles). Le moteur table ne
+recalcule pas les passifs ni les sorts, PV ou conditions.
+
+Initiative : un d20 serveur par combattant, bonus sourcé, tri total décroissant,
+puis bonus décroissant, puis token_id stable. Natural20/1 restent des étiquettes
+du reçu de dé ; aucun succès/échec automatique ni priorité au-delà du total.
+Les dés bruts, reçus, événements séquencés et outbox du journal hub sont commités
+dans la même transaction que l'état de combat. Erreur/rollback n'émet rien.
+Le retry de start rend le même reçu sans nouveau dé, next n'avance pas deux fois.
+
+Snapshot combat : round>=1, active_token_id, order avec initiative/bonus/roll_id,
+source_ref et provenance, moved_ft (budget déjà dépensé du seul jeton actif).
+Next avance ; le rebouclage incrémente round et remet le budget à zéro. Retirer
+un combattant avant l'actif ne change pas le tour ; retirer l'actif passe au
+suivant, et le dernier retrait termine le combat. End conserve carte et positions.
+PUT /state ne peut ni forger ni remplacer le combat : utiliser ces commandes.
+
+Déplacement narratif libre dans la grille. En combat, joueur seulement son PJ
+public actuellement assigné et actif. Coût Chebyshev de chaque segment, cumulé
+par tour ; distance_per_cell en ft, ou mètres convertis par 0.3048m/ft. Vitesse
+relue depuis la vraie source avant chaque déplacement ; zéro interdit tout pas.
+Budget dépassé :409 movement_exceeded ; hors tour :409. Aucun pathfinding,
+collision, diagonale alternée, Dash ou réaction automatique. Le MJ peut envoyer
+explicitement override_speed=true : placement libre, sans budget consommé, marqué
+state.updated.payload.change={type:token.move,placement_gm:true}. Ce flag est
+interdit aux joueurs, y compris en narration.
+
+Une absence du roster enlève immédiatement les droits de mouvement, sans effacer
+le jeton et son propriétaire déjà vérifié. Le MJ peut avancer/terminer malgré une
+déconnexion. La création d'un nouveau PJ exige toujours l'assignation courante ;
+les mutations relisent la véritable fiche. Aucun propriétaire mémorisé ne sert
+à autoriser une écriture joueur.
+
+Projection : ordre et dés des jetons cachés exclus des vues joueur. Si l'actif
+est caché, active_token_id=null et moved_ft=0. Les données complètes de provenance
+restent au MJ ; le joueur reçoit l'édition et les métadonnées légales, sans choix
+privés de fiche ni référence du stat-block secret. Historique, reconnexion, MCP
+et livraison WS appliquent la même projection. Chaque jet est une seule entrée
+hub, sous le même event_id/roll_id et visibilité public/gm que le reçu table.
+
+Migration5 ajoute combat=null aux états historiques. L'ancienne phase combat
+advisoire de la v04 (sans initiative) est remise en narrative, avec incrément de
+version ; carte, jetons, événements et dés sont préservés. Les empreintes des
+anciennes opérations narratives et de déplacement sont conservées. Aucun worker
+ou client n'est connecté pendant l'upgrade au démarrage.
+
+Validation : tests/test_combat.py (transactions, données manquantes, tri/round,
+projection, budgets, revalidation de droits, migration et refus de forge),
+tests/test_combat_real.py (vrais hub/characters/codex/rules/media et journal).
+Le harness crée/rattache la fiche et l'assigne via API ; aucun SQLcampaign_ref,
+aucun bonus/vitesse seedés. Seul le fournisseur d'image est synthétique.
+Dépendances : characters13/14 et hub13 ; données et audience/scopes réels.

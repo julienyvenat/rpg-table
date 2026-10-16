@@ -47,10 +47,28 @@ class Token(Strict):
         return value
 
 
+class Combatant(Strict):
+    token_id: str = Field(pattern=r'^token/[0-9a-f-]{36}$')
+    initiative: StrictInt
+    bonus: StrictInt = Field(ge=-10000, le=10000)
+    roll_id: str = Field(pattern=r'^roll/[0-9a-f-]{36}$')
+    walk_speed_ft: float = Field(ge=0, le=100000, strict=True, allow_inf_nan=False)
+    source_ref: str
+    provenance: dict
+
+
+class CombatState(Strict):
+    round: StrictInt = Field(ge=1)
+    active_token_id: str
+    order: list[Combatant] = Field(min_length=1, max_length=200)
+    moved_ft: float = Field(default=0, ge=0, le=1000000, strict=True, allow_inf_nan=False)
+
+
 class State(Strict):
     map: Map = Field(default_factory=Map)
     tokens: list[Token] = Field(default_factory=list, max_length=200)
     phase: Literal['narrative', 'combat'] = 'narrative'
+    combat: CombatState | None = None
 
     @model_validator(mode='after')
     def token_invariants(self):
@@ -59,6 +77,13 @@ class State(Strict):
         for token in self.tokens:
             if token.x + token.size > self.map.width or token.y + token.size > self.map.height:
                 raise ValueError('Token outside map')
+        if self.combat is not None:
+            ids = [entry.token_id for entry in self.combat.order]
+            if (self.phase != 'combat' or len(set(ids)) != len(ids)
+                    or not set(ids) <= {t.id for t in self.tokens} or self.combat.active_token_id not in ids):
+                raise ValueError('Invalid combat state')
+        elif self.phase == 'combat':
+            raise ValueError('Combat authority required')
         return self
 
 
@@ -72,6 +97,19 @@ def project_state(state: dict, role: str):
     result = deepcopy(state)
     if role != 'gm':
         result['tokens'] = [token for token in result.get('tokens', []) if token['visibility'] == 'public']
+        if result.get('combat'):
+            visible = {t['id'] for t in result['tokens']}
+            result['combat']['order'] = [entry for entry in result['combat']['order'] if entry['token_id'] in visible]
+            for entry in result['combat']['order']:
+                provenance = entry['provenance']
+                sources = provenance.get('sources', {})
+                def legal(source):
+                    return {key: value for key, value in source.items() if key in ('license', 'attribution', 'modifications')}
+                metadata = [legal(source) for source in sources if isinstance(source, dict)] if isinstance(sources, list) else legal(sources)
+                entry['provenance'] = {'edition_id': provenance.get('edition_id'), 'sources': metadata}
+            if result['combat']['active_token_id'] not in visible:
+                result['combat']['active_token_id'] = None
+                result['combat']['moved_ft'] = 0
     return result
 
 

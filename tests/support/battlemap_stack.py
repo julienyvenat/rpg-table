@@ -7,6 +7,7 @@ le seed). Rien n'est écrit dans les dépôts frères. Voir docs/integration.md.
 from __future__ import annotations
 
 import json
+import importlib.util
 import os
 import socket
 import subprocess
@@ -31,6 +32,8 @@ def sibling_python(name: str) -> Path:
 
 def missing_reason() -> str | None:
     """Pourquoi la pile ne peut pas démarrer (None : tout est là)."""
+    if any(importlib.util.find_spec(package) is None for package in ('argon2', 'alembic', 'psycopg')):
+        return 'Installer rpg-table.[integration] pour les dépendances du hub'
     if os.environ.get("GM_AGENTS_SKIP_REAL_SERVICES"):
         return "GM_AGENTS_SKIP_REAL_SERVICES est défini"
     for s in SERVICES:
@@ -88,14 +91,8 @@ class Stack:
 
     # ---- hub ----
     def _start_hub(self) -> None:
-        deps = self.tmp / "hubdeps"
-        deps.mkdir()
-        r = subprocess.run([sys.executable, "-m", "pip", "install", "-q", "--target", str(deps), "argon2-cffi",
-                            "alembic", "psycopg[binary]"], capture_output=True)
-        if r.returncode != 0:
-            raise StackUnavailable("dépendances du hub indisponibles (réseau ?)")
         (self.tmp / "hub").mkdir()
-        env = dict(os.environ, PYTHONPATH=os.pathsep.join([str(ROOT / "rpg-hub"), str(deps)]))
+        env = dict(os.environ, PYTHONPATH=str(ROOT / "rpg-hub"))
         proc = subprocess.Popen([sys.executable, str(SUPPORT / "battlemap_hub.py"), str(self.tmp / "hub"),
                                  str(self.tmp / "members")], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                 stderr=subprocess.PIPE, text=True, cwd=str(self.tmp / "hub"), env=env)
@@ -110,7 +107,10 @@ class Stack:
         p = self.procs["hub"]
         p.stdin.write(json.dumps(cmd) + "\n")
         p.stdin.flush()
-        return json.loads(p.stdout.readline())
+        line = p.stdout.readline()
+        if not line:
+            raise RuntimeError('Hub harness stopped: ' + p.stderr.read()[-2500:])
+        return json.loads(line)
 
     def user_token(self, user: str, service: str) -> str:
         return self.hub_cmd(op="user_token", user=user, aud=f"rpg-{service}")["token"]
@@ -131,7 +131,7 @@ class Stack:
         elif name == "characters":
             base |= {"CHARACTERS_RULES_ORIGIN": self.urls["rules"], "CHARACTERS_CODEX_ORIGIN": self.urls["codex"],
                      "CHARACTERS_HUB_TOKEN_FILE": str(members / "characters.token"),
-                     "CHARACTERS_CODEX_TOKEN_FILE": str(self.tmp / "codex-owner.token"),
+                     "CHARACTERS_CODEX_TOKEN_FILE": str(members / "characters-codex.token"),
                      "CHARACTERS_RULES_TRANSPORT": "rest", "CHARACTERS_UI_ORIGIN": f"http://127.0.0.1:{port}"}
         elif name == "media":
             base |= {"MEDIA_DATABASE_URL": "sqlite:///" + str(self.tmp / "media.sqlite"),
@@ -185,11 +185,6 @@ class Stack:
         self._spawn("codex", ["serve", "--port", str(cp)], self._env("codex", cp))
         self._wait("rules")
         self._wait("codex")
-        # characters vérifie l'univers par GET /api/v1/universes/<id> SANS campagne : codex n'y répond qu'au propriétaire
-        # (404 pour tout service, y compris characters). On lui donne donc le jeton utilisateur du propriétaire.
-        owner = self.tmp / "codex-owner.token"
-        owner.touch(mode=0o600)
-        owner.write_text(self.user_token("admin", "codex"))
         hp = free_port()
         self._spawn("characters", ["serve", "--port", str(hp)], self._env("characters", hp))
         self._wait("characters")
@@ -214,6 +209,8 @@ class Stack:
         self.api("codex", "POST", f"/api/v1/universes/{slug}/campaigns", tok, json={"campaign_ref": cid})
         self.api("codex", "POST", f"/api/v1/universes/{slug}/service-grants", tok,
                  json={"service_sub": "service/gm-agents", "campaign_ref": cid, "operations": ["read"]})
+        self.api("codex", "POST", f"/api/v1/universes/{slug}/service-grants", tok,
+                 json={"service_sub": "service/characters", "campaign_ref": cid, "operations": ["read"]})
         ent = {"universe_id": UNIVERSE, "visibility": "players", "tags": ["tavern"],
                "field_visibility": {"name": "players", "body": "players", "tags": "players"}}
         self.api("codex", "POST", f"/api/v1/universes/{slug}/entities", tok, json={
@@ -233,25 +230,17 @@ class Stack:
 
     def _seed_characters(self) -> None:
         """Un PJ (magicien niv. 1, choix valides du catalogue réel) créé PAR son joueur, état initialisé, blessé."""
-        import sqlite3
-
         from tests.support.creation_choices import valid_choices
 
         snap = httpx.get(self.urls["rules"] + f"/api/v1/editions/{EDITION}/character-mechanics",
                          params={"lang": "en", "version": "1.2.0"}, timeout=30, trust_env=False).json()
         tok = self.user_token("alice", "characters")
         created = self.api("characters", "POST", "/api/v1/characters", tok, json={
-            "name": "Elarion", "universe_ref": "codex:" + UNIVERSE, "expected_version": 0,
+            "name": "Elarion", "universe_ref": "codex:" + UNIVERSE, "campaign_ref": self.hub["campaign_id"], "expected_version": 0,
             "operation_id": str(uuid.uuid4()), "choices": valid_choices(snap, "wizard", "human", "sage")}).json()
         ident = created["id"].split("/")[-1]
         init = self.api("characters", "POST", f"/api/v1/characters/{ident}/state", tok, json={
             "kind": "initialize", "expected_version": created["version"], "operation_id": str(uuid.uuid4())}).json()
-        # Aucune API ne rattache un PJ à une campagne (voir docs/integration.md) : comme les tests de rpg-characters,
-        # on pose la colonne directement ; sans elle le service refuse toute lecture/écriture à un service (404).
-        db = sqlite3.connect(self.tmp / "characters" / "characters.sqlite")
-        with db:
-            db.execute("UPDATE character SET campaign_ref = ? WHERE id = ?", (self.hub["campaign_id"], created["id"]))
-        db.close()
         tok = self.user_token("alice", "characters")  # jeton recalculé : porte maintenant la campagne
         hurt = self.api("characters", "POST", f"/api/v1/characters/{ident}/state", tok, json={
             "kind": "damage", "amount": 3, "expected_version": init["version"], "operation_id": str(uuid.uuid4())}).json()
@@ -267,12 +256,13 @@ class StackUnavailable(Exception):
 
 
 def battlemap_seed(stack):
-    """Real APIs, except the historical character campaign association above.
+    """Real creation, campaign binding, assignment, presence and media APIs.
 
     Both image generation and revelation use the actual media HTTP API.
     No asset metadata, identity, membership or receipt is fabricated.
     """
 
+    assert stack.hub_cmd(op='configure_services', origins=stack.urls) == {'ok':True}
     setup = stack.hub_cmd(op='table_setup')
     stack.seed.update(setup)
     ref = 'characters:character/' + stack.seed['character_id']

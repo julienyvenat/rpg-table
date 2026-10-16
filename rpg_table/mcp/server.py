@@ -22,11 +22,15 @@ def result(payload, failed=False):
 
 
 async def normalize_errors(ctx, call_next):
-    if ctx.method == 'tools/call' and (ctx.params or {}).get('name') in ('roll', 'get_table_state', 'move_token'):
+    if ctx.method == 'tools/call' and (ctx.params or {}).get('name') in ('roll', 'get_table_state', 'move_token', 'start_combat', 'next_turn', 'end_combat'):
         arguments = (ctx.params or {}).get('arguments', {})
         allowed = {'session_id', 'operation_id', 'expression', 'visibility', 'reason', 'lang'}
         if (ctx.params or {}).get('name') == 'move_token':
-            allowed = {'session_id', 'token_id', 'x', 'y', 'operation_id', 'expected_version'}
+            allowed = {'session_id', 'token_id', 'x', 'y', 'operation_id', 'expected_version', 'override_speed'}
+        if (ctx.params or {}).get('name') in ('start_combat', 'next_turn', 'end_combat'):
+            allowed = {'session_id', 'operation_id', 'expected_version'}
+            if (ctx.params or {}).get('name') == 'start_combat':
+                allowed.add('token_ids')
         if (ctx.params or {}).get('name') == 'get_table_state':
             allowed = {'session_id', 'lang'}
         if not isinstance(arguments, dict) or set(arguments) - allowed:
@@ -34,7 +38,7 @@ async def normalize_errors(ctx, call_next):
     value = await call_next(ctx)
     parsed = CallToolResult.model_validate(value) if ctx.method == 'tools/call' and isinstance(value, dict) else value
     if ctx.method == 'tools/call' and isinstance(parsed, CallToolResult) and parsed.is_error and parsed.structured_content is None:
-        code = 422 if (ctx.params or {}).get('name') in ('service_info', 'roll', 'get_table_state', 'move_token') else 404
+        code = 422 if (ctx.params or {}).get('name') in ('service_info', 'roll', 'get_table_state', 'move_token', 'start_combat', 'next_turn', 'end_combat') else 404
         return result(envelope(TableError(code), request_id()), True)
     return value
 
@@ -78,9 +82,28 @@ def create_mcp(app_getter=None, *, transport='http') -> MCPServer:
     async def move_token(session_id: UUID, token_id: UUID, operation_id: UUID,
                          expected_version: Annotated[int, Field(ge=1, strict=True)],
                          x: Annotated[int, Field(ge=0, strict=True)], y: Annotated[int, Field(ge=0, strict=True)],
-                         ctx: Context) -> CallToolResult:
+                         ctx: Context, override_speed: Annotated[bool, Field(strict=True)] = False) -> CallToolResult:
         return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/tokens/{token_id}/move', body={
-            'operation_id': str(operation_id), 'expected_version': expected_version, 'x': x, 'y': y})
+            'operation_id': str(operation_id), 'expected_version': expected_version, 'x': x, 'y': y, 'override_speed': override_speed})
+
+    @server.tool(description='Démarrer le combat et tirer les initiatives autoritaires depuis les paramètres characters/codex/rules épinglés. MJ courant + table:write. Donnée absente refusée avant tout jet ; opération/version obligatoires pour éviter les relances.')
+    async def start_combat(session_id: UUID, operation_id: UUID,
+                           expected_version: Annotated[int, Field(ge=1, strict=True)],
+                           token_ids: Annotated[list[str], Field(min_length=1, max_length=200)], ctx: Context) -> CallToolResult:
+        return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/combat/start', body={
+            'operation_id': str(operation_id), 'expected_version': expected_version, 'token_ids': token_ids})
+
+    @server.tool(description='Avancer le jeton actif, incrémenter le round au rebouclage et remettre le budget de déplacement à zéro. MJ courant + table:write ; opération/version obligatoires et retry sans second tour.')
+    async def next_turn(session_id: UUID, operation_id: UUID,
+                        expected_version: Annotated[int, Field(ge=1, strict=True)], ctx: Context) -> CallToolResult:
+        return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/combat/next', body={
+            'operation_id': str(operation_id), 'expected_version': expected_version})
+
+    @server.tool(description='Terminer explicitement le combat sans déplacer ni supprimer les jetons. MJ courant + table:write ; opération/version obligatoires.')
+    async def end_combat(session_id: UUID, operation_id: UUID,
+                         expected_version: Annotated[int, Field(ge=1, strict=True)], ctx: Context) -> CallToolResult:
+        return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/combat/end', body={
+            'operation_id': str(operation_id), 'expected_version': expected_version})
 
     async def call(ctx, method, path, *, body=None, params=None):
         rid = request_id()

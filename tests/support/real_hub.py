@@ -14,7 +14,7 @@ from rpg_table.config import Settings
 
 class StateReferences:
     """Explicit source double for historical room/state tests; real integration has none."""
-    async def validate_state(self, state, context, rid):
+    async def validate_state(self, state, context, rid, **kwargs):
         return {}
 
 

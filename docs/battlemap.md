@@ -64,3 +64,9 @@ HTML injecté), tests/test_battlemap_real.py (vrais hub, rules, characters, code
 media). Installer .[dev,integration] et `playwright install chromium` pour les
 preuves navigateur ; dépôts frères et leurs environnements sont nécessaires
 pour la pile réelle. Le fournisseur d'image de test seul est synthétique.
+
+Depuis06 : les commandes combat contrôlent phase, initiative et budgets
+([contrat](combat.md)). Les preuves cinq services utilisent aussi le vrai
+rattachement characters14 et l'assignation hub corrigée13 ; aucun seed de campagne
+PJ n'est nécessaire. Les jetons existants persistent en cas d'absence du roster,
+sans conférer de droit de déplacement à un sujet non assigné actuellement.

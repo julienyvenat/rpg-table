@@ -29,6 +29,7 @@ from rpg_table.store import Store
 from rpg_table.state import Update
 from rpg_table.dice import RollCommand
 from rpg_table.battlemap import MapPatch, TokenCreate, TokenPatch, Versioned, Move
+from rpg_table.combat import Start
 
 logger = logging.getLogger('rpg-table.requests')
 
@@ -166,6 +167,24 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
     @app.post('/api/v1/sessions/{ident}/tokens/{token}/move')
     async def token_move(ident: UUID, token: UUID, body: Move, request: Request):
         return await map_command(ident, body, request, 'move', token)
+
+    async def combat_command(ident, body, request, action):
+        query(request, set())
+        principal = await actor(request)
+        rooms.rate(principal['sub'])
+        return await rooms.combat(principal, str(ident), body, request.state.request_id, action=action)
+
+    @app.post('/api/v1/sessions/{ident}/combat/start')
+    async def combat_start(ident: UUID, body: Start, request: Request):
+        return await combat_command(ident, body, request, 'combat.start')
+
+    @app.post('/api/v1/sessions/{ident}/combat/next')
+    async def combat_next(ident: UUID, body: Versioned, request: Request):
+        return await combat_command(ident, body, request, 'combat.next')
+
+    @app.post('/api/v1/sessions/{ident}/combat/end')
+    async def combat_end(ident: UUID, body: Versioned, request: Request):
+        return await combat_command(ident, body, request, 'combat.end')
 
     @app.get('/api/v1/sessions/{ident}/assets/{asset}/file')
     async def asset_file(ident: UUID, asset: UUID, request: Request):

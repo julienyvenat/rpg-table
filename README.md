@@ -21,3 +21,5 @@ au serveur HTTP configuré par `TABLE_SERVICE_ORIGIN` ; lancer ce serveur pour j
 
 Battlemap, sources et déplacements : [docs/battlemap.md](docs/battlemap.md).
 Composant de carte testé à390px avec Chromium (`playwright install chromium`).
+
+Combat, initiative et budgets de déplacement : [docs/combat.md](docs/combat.md).

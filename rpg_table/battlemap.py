@@ -2,7 +2,7 @@
 from typing import Literal
 from uuid import UUID, uuid4
 
-from pydantic import Field, StrictInt, model_validator
+from pydantic import Field, StrictInt, StrictBool, model_validator
 
 from rpg_table.schemas import Strict
 from rpg_table.state import Map, Token, Name, State
@@ -44,6 +44,7 @@ class TokenPatch(Versioned):
 
 
 class Move(Versioned):
+    override_speed: StrictBool = False
     x: StrictInt = Field(ge=0)
     y: StrictInt = Field(ge=0)
 
@@ -51,7 +52,7 @@ class Move(Versioned):
 def change_state(state, action, command, token_id, *, actor, role, owners):
     """Apply only after operation lookup/version check in the write transaction."""
     # owner_sub is derived afresh; never accepted as an input field.
-    state = {k: v for k, v in state.items() if k in ('map', 'tokens', 'phase')}
+    state = {k: v for k, v in state.items() if k in ('map', 'tokens', 'phase', 'combat')}
     state = dict(state, tokens=[{k: v for k, v in t.items() if k != 'owner_sub'} for t in state['tokens']])
     payload = command.model_dump(mode='json', exclude={'operation_id', 'expected_version'}, exclude_unset=True)
     if action == 'map':
@@ -64,16 +65,22 @@ def change_state(state, action, command, token_id, *, actor, role, owners):
             raise TableError(404)
         if action == 'move':
             if role != 'gm':
+                if command.override_speed:
+                    raise TableError(403)
                 if not token['source_ref'].startswith('characters:') or owners.get(token['source_ref']) != actor['sub']:
                     raise TableError(403)
-                # Budget/initiative authority added by task06; never allow an unruled combat move.
-                if state['phase'] == 'combat':
-                    raise TableError(409)
+            payload.pop('override_speed', None)
+            if state['phase'] == 'combat':
+                from rpg_table.combat import move_in_combat
+                move_in_combat(state, token, command, role)
             token.update(payload)
         elif action == 'patch':
             token.update(payload)
         elif action == 'delete':
             state['tokens'].remove(token)
+            if state.get('combat'):
+                from rpg_table.combat import remove_combatant
+                remove_combatant(state, token_id)
         else:
             raise TableError(422)
     return State.model_validate(state)

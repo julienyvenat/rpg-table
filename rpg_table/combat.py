@@ -1,0 +1,123 @@
+"""Combat sequencing and movement; mechanics come only from authoritative sources."""
+from copy import deepcopy
+from decimal import Decimal
+import math
+import json
+import re
+from typing import Annotated
+
+from pydantic import Field, field_validator
+
+from rpg_table.battlemap import Versioned
+from rpg_table.errors import TableError
+
+
+class Start(Versioned):
+    token_ids: list[Annotated[str, Field(pattern=r'^token/[0-9a-f-]{36}$')]] = Field(min_length=1, max_length=200)
+
+    @field_validator('token_ids')
+    @classmethod
+    def unique_ids(cls, value):
+        from uuid import UUID
+        if len(set(value)) != len(value) or any(str(UUID(v[6:])) != v[6:] for v in value):
+            raise ValueError('Canonical unique identifiers required')
+        return value
+
+
+def insufficient():
+    raise TableError(422, code='insufficient_data')
+
+
+def mechanics(body, edition, *, npc=False):
+    """Accept a supported, versioned server receipt; never compute an absent bonus."""
+    if npc:
+        resolved = body.get('resolved_rules')
+        block = (body.get('data') or {}).get('stat_block')
+        base = block.get('base') if isinstance(block, dict) else None
+        if (not isinstance(resolved, dict) or not isinstance(base, dict)
+                or resolved.get('edition_id') != edition or base.get('edition_id') != edition
+                or resolved.get('ref') != base.get('ref')):
+            insufficient()
+        data = resolved.get('data')
+        if not isinstance(data, dict) or not isinstance(data.get('initiative'), dict) or not isinstance(data.get('speed'), dict):
+            insufficient()
+        bonus = data['initiative'].get('mod')
+        speed = data['speed'].get('walk')
+        provenance = {'edition_id': edition, 'rules_ref': resolved['ref'], 'sources': resolved.get('sources')}
+    else:
+        combat = body.get('combat')
+        if (not isinstance(combat, dict) or combat.get('schema_version') != '1'
+                or combat.get('edition_id') != edition or type(combat.get('character_version')) is not int
+                or type(body.get('version')) is not int or combat['character_version'] != body['version']
+                or not isinstance(combat.get('catalog'), dict)
+                or not isinstance(combat['catalog'].get('sha256'), str)
+                or not re.fullmatch(r'[0-9a-f]{64}', combat['catalog']['sha256'])
+                or not isinstance(combat.get('capabilities'), dict)
+                or combat['capabilities'].get('scope') != 'effective_passive_parameters_within_reviewed_coverage'
+                or not isinstance(combat.get('sources'), dict)):
+            insufficient()
+        if not all(isinstance(combat['sources'].get(k), str) and combat['sources'][k] for k in ('license', 'attribution')):
+            insufficient()
+        bonus, speed = combat.get('initiative_bonus'), combat.get('walk_speed_ft')
+        provenance = {key: deepcopy(combat[key]) for key in ('edition_id', 'character_version', 'catalog', 'capabilities', 'sources')}
+    if (type(bonus) is not int or not -10000 <= bonus <= 10000
+            or type(speed) not in (int, float) or not math.isfinite(speed) or not 0 <= speed <= 100000):
+        insufficient()
+    if not provenance.get('sources'):
+        insufficient()
+    try:
+        json.dumps(provenance, allow_nan=False)
+    except (ValueError, TypeError):
+        insufficient()
+    return {'bonus': bonus, 'walk_speed_ft': float(speed), 'provenance': provenance}
+
+
+def next_combat(state):
+    combat = state.get('combat')
+    if not combat:
+        raise TableError(409)
+    ids = [entry['token_id'] for entry in combat['order']]
+    index = (ids.index(combat['active_token_id']) + 1) % len(ids)
+    combat['active_token_id'] = ids[index]
+    if index == 0:
+        combat['round'] += 1
+    combat['moved_ft'] = 0
+
+
+def remove_combatant(state, token_id):
+    combat = state['combat']
+    ids = [e['token_id'] for e in combat['order']]
+    if token_id not in ids:
+        return
+    index = ids.index(token_id)
+    active = combat['active_token_id'] == token_id
+    combat['order'] = [e for e in combat['order'] if e['token_id'] != token_id]
+    if not combat['order']:
+        state.update(phase='narrative', combat=None)
+    elif active:
+        if index == len(combat['order']):
+            combat['round'] += 1
+            index = 0
+        combat['active_token_id'] = combat['order'][index]['token_id']
+        combat['moved_ft'] = 0
+
+
+def move_in_combat(state, token, command, role):
+    combat = state.get('combat')
+    if not combat:
+        raise TableError(409)
+    if role == 'gm' and command.override_speed:
+        return
+    if token['id'] != combat['active_token_id']:
+        raise TableError(409)
+    entry = next(e for e in combat['order'] if e['token_id'] == token['id'])
+    cells = max(abs(command.x - token['x']), abs(command.y - token['y']))
+    cost = Decimal(cells) * Decimal(str(state['map']['distance_per_cell']))
+    if state['map']['unit'] == 'm':
+        cost /= Decimal('0.3048')
+    moved = Decimal(str(combat['moved_ft'])) + cost
+    if cost > 0 and entry['walk_speed_ft'] == 0:
+        raise TableError(409, code='movement_exceeded')
+    if moved > Decimal(str(entry['walk_speed_ft'])) + Decimal('0.000000001'):
+        raise TableError(409, code='movement_exceeded')
+    combat['moved_ft'] = float(moved)

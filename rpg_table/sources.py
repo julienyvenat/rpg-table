@@ -127,14 +127,14 @@ class Sources:
             raise TableError(422)
         return body
 
-    async def npc(self, ref, context, rid):
+    async def npc(self, ref, context, rid, *, resolve_rules=False):
         if not re.fullmatch('codex:npc/' + SLUG, ref):
             raise TableError(422)
         universe = context['universe_ref']
         if not re.fullmatch('codex:universe/' + SLUG, universe):
             raise TableError(503)
         path = '/api/v1/universes/' + universe.split('/')[-1] + '/entities/npc/' + ref.split('/')[-1]
-        body = await self.read('codex', path, rid, params={'campaign_ref': context['campaign_ref'], 'lang': 'en'})
+        body = await self.read('codex', path, rid, params={'campaign_ref': context['campaign_ref'], 'lang': 'en', 'resolve_rules': str(resolve_rules).lower()})
         if (body.get('id') != ref.removeprefix('codex:') or body.get('type') != 'npc'
                 or body.get('universe_id') != universe.removeprefix('codex:')):
             raise TableError(422)
@@ -145,7 +145,15 @@ class Sources:
             raise TableError(422)
         return body
 
-    async def validate_state(self, state, context, rid):
+    async def combat_mechanics(self, token, context, rid, *, owners=None):
+        from rpg_table.combat import mechanics
+        if token['source_ref'].startswith('characters:'):
+            body = await self.character(token['source_ref'], context, rid, owners=owners)
+            return mechanics(body, context['edition_id'])
+        body = await self.npc(token['source_ref'], context, rid, resolve_rules=True)
+        return mechanics(body, context['edition_id'], npc=True)
+
+    async def validate_state(self, state, context, rid, *, existing_tokens=()):
         """Validate before persistence; return metadata only to the server caller."""
         try:
             result = {}
@@ -155,6 +163,12 @@ class Sources:
             if any(token.source_ref.startswith('characters:') for token in state.tokens):
                 session_id = context['session']['id'].removeprefix('session/')
                 owners = await self.hub.owners(context, session_id, rid)
+                # Absence from the live roster removes movement rights, not the
+                # persisted identity of an existing token. Its real sheet is read below.
+                for previous in existing_tokens:
+                    ref = previous['source_ref']
+                    if previous.get('owner_sub') and any(t.id == previous['id'] and t.source_ref == ref for t in state.tokens):
+                        owners.setdefault(ref, previous['owner_sub'])
             for token in state.tokens:
                 if token.source_ref not in result:
                     if token.source_ref.startswith('characters:'):
