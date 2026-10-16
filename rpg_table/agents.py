@@ -190,8 +190,9 @@ class Agents:
             return action_view(action)
         # The current caller must still be authorized after the remote lookup.
         link = self.store.agent_link(session)
-        status, _, frames = await self.client.lookup_turn(link.gm_session_id, self.upstream_operation(action), actor['sub'], rid)
+        status, turn, frames = await self.client.lookup_turn(link.gm_session_id, self.upstream_operation(action), actor['sub'], rid)
         await self.authorized_action(actor, session, ident, rid)
+        self.store.update_action(action.id, gm_turn_id=turn)
         for frame in frames:
             await self.emit(action, frame=frame)
         if status != 'running':
@@ -210,7 +211,8 @@ class Agents:
 
     async def recover(self, action, rid):
         link = self.store.agent_link(action.session_id)
-        status, _, frames = await self.client.lookup_turn(link.gm_session_id, self.upstream_operation(action), action.actor_sub, rid)
+        status, turn, frames = await self.client.lookup_turn(link.gm_session_id, self.upstream_operation(action), action.actor_sub, rid)
+        self.store.update_action(action.id, gm_turn_id=turn)
         for frame in frames:
             await self.emit(action, frame=frame)
         return status
@@ -289,6 +291,13 @@ class Agents:
                 if status != 'running':
                     await self.emit(action, status=status)
                     return
+                current = self.store.get_action(action.session_id, action.id)
+                if monotonic() >= deadline or current.cancel_requested:
+                    await self.remote_cancel(action, rid)
+                    status = await self.recover(action, rid)
+                    if status != 'running':
+                        await self.emit(action, status=status)
+                        return
             except TableError:
                 pass
             await self.emit(action, status='uncertain', error_code='reconciliation_required')

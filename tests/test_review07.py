@@ -67,3 +67,32 @@ def test_setup_operations_are_namespaced_across_table_sessions(bridge):
         assert b.store.agent_link(second_session).status == 'ready'
 
     asyncio.run(run())
+
+
+def test_cancel_uses_lookup_turn_id_even_before_first_upstream_event(bridge):
+    from rpg_table.actions import Operation
+    b = bridge
+    b.remote.missing = True  # SSE failed before turn.started reached this client.
+    b.remote.status = 'running'
+    b.agents.turn_timeout = .5
+    turn_id = str(uuid4())
+
+    async def run():
+        looked_up = asyncio.Event()
+
+        async def lookup(session, op, subject, rid):
+            looked_up.set()
+            return b.remote.status, turn_id, []
+
+        b.remote.lookup_turn = lookup
+        action = await b.agents.enqueue(b.alice, b.session, ActionCommand(
+            operation_id=uuid4(), character_ref=b.ref, text='Action without first frame'), 'rid')
+        ident = action['action_id'][7:]
+        worker = asyncio.create_task(b.agents.drain(b.session))
+        await looked_up.wait()
+        await b.agents.cancel(b.alice, b.session, ident, Operation(operation_id=uuid4()), 'rid')
+        await asyncio.wait_for(worker, 2)
+        assert b.remote.cancelled, 'Known turn UUID from lookup must be used for remote cancellation'
+        assert b.store.get_action(b.session, ident).status == 'cancelled'
+
+    asyncio.run(run())
