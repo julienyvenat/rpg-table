@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from contextlib import asynccontextmanager
 import json
 import os
 from pathlib import Path
@@ -12,7 +11,8 @@ from mcp.server.mcpserver import Context, MCPServer
 from mcp.types import CallToolResult, TextContent
 from pydantic import Field
 
-from rpg_table.auth import private_text
+from rpg_table.auth import private_text, bounded_json
+from rpg_table.config import trusted_url
 from rpg_table.errors import TableError, envelope, request_id
 
 
@@ -50,17 +50,8 @@ def create_mcp(app_getter=None, *, transport='http') -> MCPServer:
             holder['app'] = create_app()
         return holder['app']
 
-    @asynccontextmanager
-    async def lifespan(server):
-        if transport == 'stdio':
-            app = get_app()
-            async with app.router.lifespan_context(app):
-                yield {}
-        else:
-            yield {}
-
     server = MCPServer('rpg-table', instructions='Dés autoritaires de la table. Utiliser un operation_id stable pour chaque jet ; ne jamais relancer pour choisir un résultat.',
-        middleware=[normalize_errors], lifespan=lifespan)
+        middleware=[normalize_errors])
 
     @server.tool(description='Vérifier que le service rpg-table répond et connaître sa version (public, aucun effet).')
     def service_info() -> dict:
@@ -103,6 +94,13 @@ def create_mcp(app_getter=None, *, transport='http') -> MCPServer:
                 if scheme.lower() != 'bearer' or not token:
                     raise TableError(401)
                 rid = request_id(req.headers.get('x-request-id'))
+            if transport == 'stdio':
+                origin = os.environ.get('TABLE_SERVICE_ORIGIN', 'https://table.jdr.yvenat.eu')
+                trusted_url(origin, os.environ.get('TABLE_DEVELOPMENT') == 'true', origin=True)
+                async with httpx.AsyncClient(base_url=origin, timeout=10, trust_env=False, follow_redirects=False) as client:
+                    payload = await bounded_json(client, method, path, maximum=131072,
+                        headers={'Authorization': 'Bearer ' + token, 'X-Request-ID': rid}, json=body, params=params)
+                return result(payload)
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=get_app()), base_url='http://localhost', trust_env=False) as client:
                 response = await client.request(method, path,
                     headers={'Authorization': 'Bearer ' + token, 'X-Request-ID': rid},

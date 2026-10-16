@@ -15,3 +15,6 @@ python3.10 -m venv .venv
 Salles, JWT du hub et chat persistant : [guide backend](docs/rooms.md).
 Tests avec le vrai hub local : installer `.[dev,integration]` et disposer de
 `../rpg-hub`, puis exécuter `.venv/bin/pytest -q`.
+
+Dés REST/WS/MCP : [docs/dice.md](docs/dice.md). Le MCP stdio transmet les appels
+au serveur HTTP configuré par `TABLE_SERVICE_ORIGIN` ; lancer ce serveur pour jouer.

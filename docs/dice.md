@@ -31,7 +31,9 @@ fois. La relecture d'un reçu exige à nouveau les droits courants.
 
 MCP HTTP `/mcp` transmet le Bearer au même chemin REST, sans cookie ambigu.
 Stdio `rpg-table mcp` recharge RPG_TOKEN_FILE privé600 avant chaque outil,
-valide JWT/expiration et démarre les mêmes services/outbox pendant son lifespan.
+transmet le JWT au serveur HTTP autoritaire configuré par TABLE_SERVICE_ORIGIN
+(HTTPS par défaut, loopback en dev). Stdio ne crée ni DB ni salles concurrentes :
+la validation JWT, les tirages, broadcasts et outbox restent dans le serveur.
 Résultats d'erreur isError=true avec code commun, sans arguments bruts ; les
 arguments inconnus sont refusés avant appel. get_table_state est également
 exposé pour vérifier la liaison gm-agents avec session/campagne/univers/édition.
