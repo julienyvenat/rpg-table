@@ -1,0 +1,322 @@
+"""Durable, single-session FIFO bridge. Network turns never hold the room lock."""
+import asyncio
+from contextlib import suppress
+from time import monotonic, time
+from uuid import UUID, uuid5, NAMESPACE_URL
+
+from rpg_table.actions import action_view
+from rpg_table.auth import scope
+from rpg_table.errors import TableError, request_id
+from rpg_table.realtime import Room
+
+
+class Agents:
+    queue_timeout = 60
+    turn_timeout = 120
+
+    def __init__(self, rooms, client):
+        self.rooms, self.client = rooms, client
+        self.hub, self.store, self.sources = rooms.hub, rooms.store, rooms.sources
+        self.workers = {}
+        self.dispatcher = None
+
+    def room(self, session):
+        return self.rooms.rooms.setdefault(session, Room())
+
+    async def human(self, actor, session, rid, *, gm=False, running=True):
+        if actor['token_use'] != 'user':
+            raise TableError(403)
+        return await self.hub.authorize(actor, session, rid,
+            permission='write' if gm else 'state', gm=gm, running=running)
+
+    @staticmethod
+    def link_view(link):
+        return {'table_session_id': link.session_id, 'gm_session_id': link.gm_session_id, 'status': link.status}
+
+    async def setup(self, actor, session, command, rid):
+        async with self.room(session).lock:
+            context = await self.human(actor, session, rid, gm=True)
+            self.store.snapshot(session, context['campaign_ref'])
+            owners = await self.hub.owners(context, session, rid)
+            if not 1 <= len(owners) <= 12:
+                raise TableError(422)
+            body = {'table_session_id': session, 'operation_id': str(command.operation_id),
+                'subject_sub': actor['sub'], 'campaign_ref': context['campaign_ref'],
+                'universe_ref': context['universe_ref'], 'edition_id': context['edition_id'],
+                'character_refs': sorted(owners), 'lang': command.lang}
+            scope(actor, 'write')
+            link = self.store.reserve_link(session, actor['sub'], str(command.operation_id), body)
+            if link.status != 'ready':
+                # The create receipt is durable upstream. Recover a lost response without a new identity.
+                value = await self.client.request('POST', '/sessions', rid, body=link.request)
+                try:
+                    ident = str(UUID(value['id']))
+                    if (value['table_session_id'] != session or any(value[k] != body[k]
+                            for k in ('campaign_ref', 'universe_ref', 'edition_id'))
+                            or set(value['character_refs']) != set(owners)):
+                        raise ValueError()
+                except (KeyError, TypeError, ValueError):
+                    raise TableError(503) from None
+                await self.human(actor, session, rid, gm=True)
+                self.store.complete_link(session, ident)
+            return self.link_view(self.store.agent_link(session))
+
+    async def binding(self, actor, session, rid):
+        context = await self.hub.authorize(actor, session, rid, permission='read', running=False)
+        self.store.snapshot(session, context['campaign_ref'])
+        link = self.store.agent_link(session)
+        if not link:
+            raise TableError(404)
+        return self.link_view(link)
+
+    async def roster(self, actor, session, rid, command=None):
+        async with self.room(session).lock:
+            context = await self.human(actor, session, rid, gm=True)
+            self.store.snapshot(session, context['campaign_ref'])
+            link = self.store.agent_link(session)
+            if not link or link.status != 'ready':
+                raise TableError(409, code='agent_session_required')
+            if command:
+                old = self.store.reserve_control(session, actor['sub'], command)
+                if old is not None:
+                    return old
+                value = await self.client.request('POST', f'/sessions/{link.gm_session_id}/roster/sync', rid,
+                    body=command.model_dump(mode='json') | {'subject_sub': actor['sub']})
+            else:
+                value = await self.client.request('GET', f'/sessions/{link.gm_session_id}/roster', rid, subject=actor['sub'])
+            try:
+                if (value['session_id'] != link.gm_session_id or value['table_session_id'] != session
+                        or type(value['roster_revision']) is not int or value['roster_revision'] < 1
+                        or not isinstance(value['character_refs'], list) or not 1 <= len(value['character_refs']) <= 12):
+                    raise ValueError()
+                for ref in value['character_refs']:
+                    if ref != 'characters:character/' + str(UUID(ref.removeprefix('characters:character/'))):
+                        raise ValueError()
+                if command and (value['operation_id'] != str(command.operation_id)
+                        or value['roster_revision'] != command.expected_roster_revision + 1):
+                    raise ValueError()
+            except (KeyError, TypeError, ValueError, AttributeError):
+                raise TableError(503) from None
+            await self.human(actor, session, rid, gm=True)
+            if command:
+                self.store.complete_control(session, actor['sub'], str(command.operation_id), value)
+            return value
+
+    async def action_context(self, actor, session, payload, rid):
+        context = await self.human(actor, session, rid)
+        if context['gm_type'] != 'ai':
+            raise TableError(409, code='human_gm_session')
+        owners = await self.hub.owners(context, session, rid)
+        ref = payload['character_ref']
+        if owners.get(ref) != actor['sub']:
+            raise TableError(403)
+        sheet = await self.sources.character(ref, context, rid, owners=owners)
+        # Refresh after the character read: the original roster can already be stale.
+        current = await self.human(actor, session, rid)
+        fresh = await self.hub.owners(current, session, rid)
+        scope(actor, 'state')
+        if (fresh.get(ref) != actor['sub'] or current['gm_type'] != 'ai'
+                or any(context[k] != current[k] for k in ('campaign_ref', 'universe_ref', 'edition_id'))):
+            raise TableError(403)
+        name = sheet.get('name')
+        if not isinstance(name, str) or not name.strip():
+            raise TableError(422)
+        return current, name[:60]
+
+    async def enqueue(self, actor, session, command, rid):
+        if not command.text.strip():
+            raise TableError(422)
+        async with self.room(session).lock:
+            context, _ = await self.action_context(actor, session, command.model_dump(mode='json'), rid)
+            link = self.store.agent_link(session)
+            if not link or link.status != 'ready':
+                raise TableError(409, code='agent_session_required')
+            action, event = self.store.enqueue_action(session, context['campaign_ref'], actor, command)
+            if event:
+                await self.rooms.broadcast(self.room(session), event)
+        return action_view(action)
+
+    async def read(self, actor, session, ident, rid):
+        context = await self.hub.authorize(actor, session, rid, permission='read', running=False)
+        self.store.snapshot(session, context['campaign_ref'])
+        return action_view(self.store.get_action(session, ident, context['role']))
+
+    async def authorized_action(self, actor, session, ident, rid):
+        context = await self.human(actor, session, rid, gm='table:state' not in actor['scope'])
+        if context['role'] == 'gm':
+            scope(actor, 'write')
+        action = self.store.get_action(session, ident, context['role'])
+        if actor['sub'] != action.actor_sub:
+            context = await self.human(actor, session, rid, gm=True)
+        return action
+
+    async def cancel(self, actor, session, ident, command, rid):
+        async with self.room(session).lock:
+            await self.authorized_action(actor, session, ident, rid)
+            receipt, event = self.store.request_cancel(session, ident, actor['sub'], str(command.operation_id))
+            if event:
+                await self.rooms.broadcast(self.room(session), event)
+        current = self.store.get_action(session, ident)
+        if current.status == 'uncertain' and current.gm_turn_id:
+            with suppress(TableError):
+                await self.remote_cancel(current, rid)
+                await self.reconcile(actor, session, ident, rid)
+        return receipt
+
+    async def emit(self, action, *, frame=None, status=None, error_code=None):
+        async with self.room(action.session_id).lock:
+            event = (self.store.append_agent_event(action.id, frame) if frame else
+                self.store.update_action(action.id, status=status, error_code=error_code))
+            if event:
+                await self.rooms.broadcast(self.room(action.session_id), event)
+
+    async def reconcile(self, actor, session, ident, rid):
+        action = await self.authorized_action(actor, session, ident, rid)
+        if action.status == 'running':
+            raise TableError(409)
+        if action.status != 'uncertain':
+            return action_view(action)
+        # The current caller must still be authorized after the remote lookup.
+        link = self.store.agent_link(session)
+        status, _, frames = await self.client.lookup_turn(link.gm_session_id, action.operation_id, actor['sub'], rid)
+        await self.authorized_action(actor, session, ident, rid)
+        for frame in frames:
+            await self.emit(action, frame=frame)
+        if status != 'running':
+            await self.emit(action, status=status)
+        return action_view(self.store.get_action(session, ident))
+
+    async def remote_cancel(self, action, rid):
+        current = self.store.get_action(action.session_id, action.id)
+        if not current.gm_turn_id:
+            return False
+        link = self.store.agent_link(action.session_id)
+        await self.client.request('POST', f'/sessions/{link.gm_session_id}/turns/{current.gm_turn_id}/cancel', rid,
+            body={'subject_sub': current.cancel_actor_sub or action.actor_sub,
+                'operation_id': str(uuid5(NAMESPACE_URL, 'table-cancel:' + action.id))})
+        return True
+
+    async def recover(self, action, rid):
+        link = self.store.agent_link(action.session_id)
+        status, _, frames = await self.client.lookup_turn(link.gm_session_id, action.operation_id, action.actor_sub, rid)
+        for frame in frames:
+            await self.emit(action, frame=frame)
+        return status
+
+    async def execute(self, action):
+        rid = request_id()
+        # Every preflight failure occurs before a POST; the next queued action may safely proceed.
+        try:
+            if time() - action.created_at > self.queue_timeout:
+                raise TableError(409, code='queue_timeout')
+            _, name = await self.action_context(action.actor, action.session_id, action.payload, rid)
+        except TableError as error:
+            await self.emit(action, status='failed', error_code=error.code)
+            return
+        current = self.store.get_action(action.session_id, action.id)
+        if current.cancel_requested:
+            await self.emit(action, status='cancelled')
+            return
+        await self.emit(action, status='running')
+        link = self.store.agent_link(action.session_id)
+        body = {'subject_sub': action.actor_sub, 'operation_id': action.operation_id,
+            'actor': {'character_ref': action.payload['character_ref'], 'name': name},
+            'text': action.payload['text'], 'lang': action.payload['lang'], 'mode': 'ai_gm'}
+        terminal = None
+        async def consume():
+            nonlocal terminal
+            async for frame in self.client.stream(link.gm_session_id, body, rid):
+                await self.emit(action, frame=frame)
+                if frame['event'] in ('turn.completed', 'turn.cancelled'):
+                    terminal = 'completed' if frame['event'] == 'turn.completed' else 'cancelled'
+        stream = asyncio.create_task(consume())
+        deadline = monotonic() + min(self.turn_timeout, max(0, action.actor['exp'] - time()))
+        cancel_sent = False
+        try:
+            while not stream.done() and monotonic() < deadline:
+                await asyncio.wait({stream}, timeout=.1)
+                current = self.store.get_action(action.session_id, action.id)
+                if current.cancel_requested and not cancel_sent:
+                    try:
+                        cancel_sent = await self.remote_cancel(action, rid)
+                    except TableError:
+                        pass  # Intent persists; retry with the same upstream receipt identity.
+            if stream.done():
+                with suppress(TableError):
+                    await stream
+            else:
+                # A deadline requests cancellation. It never claims to undo committed effects.
+                with suppress(TableError):
+                    await self.remote_cancel(action, rid)
+                stream.cancel()
+                with suppress(asyncio.CancelledError):
+                    await stream
+            if terminal:
+                await self.emit(action, status=terminal)
+                return
+            # Broken SSE is reconciled through the durable upstream operation, never a second POST.
+            while monotonic() < deadline:
+                try:
+                    status = await self.recover(action, rid)
+                    if status != 'running':
+                        await self.emit(action, status=status)
+                        return
+                    current = self.store.get_action(action.session_id, action.id)
+                    if current.cancel_requested:
+                        with suppress(TableError):
+                            await self.remote_cancel(action, rid)
+                except TableError:
+                    break
+                await asyncio.sleep(.2)
+            if monotonic() >= deadline:
+                with suppress(TableError):
+                    await self.remote_cancel(action, rid)
+            # One final lookup after the timeout cancellation may already hold its terminal receipt.
+            try:
+                status = await self.recover(action, rid)
+                if status != 'running':
+                    await self.emit(action, status=status)
+                    return
+            except TableError:
+                pass
+            await self.emit(action, status='uncertain', error_code='reconciliation_required')
+        finally:
+            if not stream.done():
+                stream.cancel()
+            with suppress(asyncio.CancelledError, TableError):
+                await stream
+
+    async def drain(self, session):
+        while True:
+            action = self.store.claim_action(session)
+            if not action:
+                return
+            try:
+                await self.execute(action)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                # Unexpected failures after claim also forbid automatically replaying side effects.
+                await self.emit(action, status='uncertain', error_code='reconciliation_required')
+                return
+
+    async def dispatch(self):
+        while True:
+            for session in self.store.pending_action_sessions():
+                if (len([t for t in self.workers.values() if not t.done()]) < 16
+                        and (session not in self.workers or self.workers[session].done())):
+                    self.workers[session] = asyncio.create_task(self.drain(session))
+            self.workers = {k: v for k, v in self.workers.items() if not v.done()}
+            await asyncio.sleep(.1)
+
+    def start(self):
+        self.store.recover_actions()
+        self.dispatcher = asyncio.create_task(self.dispatch())
+
+    async def close(self):
+        tasks = [t for t in [self.dispatcher, *self.workers.values()] if t is not None]
+        for task in tasks:
+            task.cancel()
+        for task in tasks:
+            with suppress(asyncio.CancelledError):
+                await task

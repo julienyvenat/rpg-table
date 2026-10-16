@@ -16,7 +16,7 @@ from rpg_table.errors import TableError, envelope, request_id
 
 class Command(Strict):
     v: StrictInt = Field(ge=1, le=1)
-    type: Literal['resume', 'ping', 'chat.send', 'state.replace', 'roll.request', 'map.update', 'token.create', 'token.update', 'token.delete', 'token.move', 'combat.start', 'combat.next', 'combat.end']
+    type: Literal['resume', 'ping', 'chat.send', 'state.replace', 'roll.request', 'map.update', 'token.create', 'token.update', 'token.delete', 'token.move', 'combat.start', 'combat.next', 'combat.end', 'action.submit', 'action.cancel']
     request_id: UUID
     payload: dict
 
@@ -386,6 +386,15 @@ class Rooms:
                     elif command.type == 'roll.request':
                         from rpg_table.dice import RollCommand
                         result = await self.roll(actor, session_id, RollCommand.model_validate(command.payload), rid, check_rate=False)
+                        await self.queue(peer, {'v': 1, 'type': 'ack', 'request_id': rid, 'payload': result})
+                    elif command.type in ('action.submit', 'action.cancel'):
+                        from rpg_table.actions import ActionCommand, Operation
+                        payload = dict(command.payload)
+                        if command.type == 'action.submit':
+                            result = await self.agents.enqueue(actor, session_id, ActionCommand.model_validate(payload), rid)
+                        else:
+                            ident = str(UUID(payload.pop('action_id').removeprefix('action/')))
+                            result = await self.agents.cancel(actor, session_id, ident, Operation.model_validate(payload), rid)
                         await self.queue(peer, {'v': 1, 'type': 'ack', 'request_id': rid, 'payload': result})
                     elif command.type.startswith('combat.'):
                         from rpg_table.combat import Start

@@ -28,9 +28,11 @@ class Sources:
         self.tokens = {}
         self.lock = asyncio.Lock()
 
-    async def _token(self, service, rid):
+    async def _token(self, service, rid, *, scopes=None):
+        scopes = scopes or [service + ':read']
+        cache_key = (service, tuple(sorted(scopes)))
         async with self.lock:
-            cached = self.tokens.get(service)
+            cached = self.tokens.get(cache_key)
             if cached and cached[1] > monotonic():
                 return cached[0]
             async with httpx.AsyncClient(timeout=5, trust_env=False, follow_redirects=False,
@@ -38,11 +40,11 @@ class Sources:
                 body = await bounded_json(client, 'POST', self.settings.hub_origin.rstrip('/') + '/api/v1/auth/service-token',
                     headers={'X-Request-ID': rid}, json={'service': 'table',
                         'secret': private_text(self.settings.hub_secret_file, 128),
-                        'audience': 'rpg-' + service, 'scopes': [service + ':read']})
+                        'audience': 'rpg-' + service, 'scopes': scopes})
             token, ttl = body.get('access_token'), body.get('expires_in')
             if not isinstance(token, str) or not token or len(token) > 16384 or type(ttl) is not int or not 1 <= ttl <= 300:
                 raise TableError(503)
-            self.tokens[service] = token, monotonic() + max(0, ttl - 15)
+            self.tokens[cache_key] = token, monotonic() + max(0, ttl - 15)
             return token
 
     async def read(self, service, path, rid, *, params=None):

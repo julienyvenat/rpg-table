@@ -1,0 +1,256 @@
+"""Action/link receipts, FIFO claims and deduplicated upstream events."""
+from datetime import datetime, timezone
+import hashlib
+import json
+from time import time
+from uuid import uuid4, uuid5, UUID, NAMESPACE_URL
+
+from sqlmodel import Session, select
+from sqlalchemy import func
+
+from rpg_table.actions import AgentLink, AgentAction, Activity, AgentCancellation, AgentControl, action_view, activity_view
+from rpg_table.errors import TableError
+
+
+def digest(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()).hexdigest()
+
+
+class ActionStore:
+    def new_operation_used(self, db, session_id, actor_sub, operation):
+        for model in (AgentLink, AgentAction, Activity, AgentCancellation, AgentControl):
+            if db.exec(select(model).where(model.session_id == session_id,
+                    model.actor_sub == actor_sub, model.operation_id == operation)).first():
+                return True
+        return False
+
+    def any_operation_used(self, db, session_id, actor_sub, operation):
+        from rpg_table.store import ChatEvent, StateEvent, RollRecord
+        if self.new_operation_used(db, session_id, actor_sub, operation):
+            return True
+        return any(db.exec(select(model).where(model.session_id == session_id,
+            model.actor_sub == actor_sub, model.operation_id == operation)).first()
+            for model in (ChatEvent, StateEvent, RollRecord))
+
+    def agent_link(self, session_id):
+        with self.lock, Session(self.engine) as db:
+            return db.get(AgentLink, session_id)
+
+    def reserve_link(self, session_id, actor_sub, operation, request):
+        hashed = digest(request)
+        with self.lock, Session(self.engine) as db:
+            self.transaction(db)
+            old = db.get(AgentLink, session_id)
+            if old:
+                if old.actor_sub != actor_sub or old.operation_id != operation or old.command_hash != hashed:
+                    raise TableError(409)
+                return old
+            if self.any_operation_used(db, session_id, actor_sub, operation):
+                raise TableError(409)
+            row = AgentLink(session_id=session_id, actor_sub=actor_sub, operation_id=operation,
+                command_hash=hashed, request=request)
+            db.add(row); db.commit(); db.refresh(row)
+            return row
+
+    def reserve_control(self, session_id, actor_sub, command):
+        operation = str(command.operation_id)
+        hashed = digest({'kind': 'roster.sync', 'body': command.model_dump(mode='json')})
+        with self.lock, Session(self.engine) as db:
+            self.transaction(db)
+            old = db.get(AgentControl, (session_id, actor_sub, operation))
+            if old:
+                if old.command_hash != hashed:
+                    raise TableError(409)
+                return old.response
+            if self.any_operation_used(db, session_id, actor_sub, operation):
+                raise TableError(409)
+            db.add(AgentControl(session_id=session_id, actor_sub=actor_sub, operation_id=operation, command_hash=hashed))
+            db.commit()
+            return None
+
+    def complete_control(self, session_id, actor_sub, operation, response):
+        with self.lock, Session(self.engine) as db:
+            self.transaction(db)
+            row = db.get(AgentControl, (session_id, actor_sub, operation))
+            if row.response is not None and row.response != response:
+                raise TableError(409)
+            row.response = response
+            db.add(row); db.commit()
+
+    def complete_link(self, session_id, gm_session_id):
+        with self.lock, Session(self.engine) as db:
+            self.transaction(db)
+            row = db.get(AgentLink, session_id)
+            if row.gm_session_id and row.gm_session_id != gm_session_id:
+                raise TableError(409)
+            row.gm_session_id, row.status = gm_session_id, 'ready'
+            db.add(row); db.commit()
+
+    def _activity(self, db, room, actor_sub, kind, payload, visibility='public', *, ident=None, action_id=None, upstream_seq=None):
+        ident = ident or str(uuid4())
+        room.seq += 1
+        row = Activity(id=ident, session_id=room.id, seq=room.seq, actor_sub=actor_sub,
+            operation_id=ident, type=kind, payload=payload, visibility=visibility,
+            action_id=action_id, upstream_seq=upstream_seq,
+            created_at=datetime.now(timezone.utc).isoformat().replace('+00:00', 'Z'))
+        if len(json.dumps(activity_view(row), ensure_ascii=False).encode()) > 60000:
+            raise TableError(503)
+        db.add_all([row, room])
+        return row
+
+    def enqueue_action(self, session_id, campaign, actor, command, *, kind='action', visibility='public'):
+        from rpg_table.store import RoomRecord
+        body = command.model_dump(mode='json')
+        hashed = digest({'kind': kind, 'body': body})
+        with self.lock, Session(self.engine) as db:
+            self.transaction(db)
+            room = db.get(RoomRecord, session_id)
+            if room is None or room.campaign_ref != campaign:
+                raise TableError(404)
+            old = db.exec(select(AgentAction).where(AgentAction.session_id == session_id,
+                AgentAction.actor_sub == actor['sub'], AgentAction.operation_id == str(command.operation_id))).first()
+            if old:
+                if old.command_hash != hashed:
+                    raise TableError(409)
+                return old, None
+            if self.any_operation_used(db, session_id, actor['sub'], str(command.operation_id)):
+                raise TableError(409)
+            queued = db.exec(select(AgentAction).where(AgentAction.session_id == session_id,
+                AgentAction.status == 'queued')).all()
+            if len(queued) >= 20 or sum(a.actor_sub == actor['sub'] for a in queued) >= 2:
+                raise TableError(429)
+            if db.exec(select(AgentAction).where(AgentAction.session_id == session_id, AgentAction.status == 'uncertain')).first():
+                raise TableError(409)
+            row = AgentAction(id=str(uuid4()), session_id=session_id, actor_sub=actor['sub'],
+                operation_id=str(command.operation_id), command_hash=hashed, actor=actor, payload=body,
+                kind=kind, visibility=visibility, seq=room.seq + 1, created_at=time())
+            event = self._activity(db, room, actor['sub'], 'action.queued', action_view(row), visibility)
+            db.add(row); db.commit(); db.refresh(row)
+            return row, activity_view(event)
+
+    def get_action(self, session_id, ident, role='gm'):
+        with self.lock, Session(self.engine) as db:
+            row = db.get(AgentAction, ident)
+            if row is None or row.session_id != session_id or role != 'gm' and row.visibility != 'public':
+                raise TableError(404)
+            return row
+
+    def list_actions(self, session_id, role='gm', limit=50, offset=0):
+        with self.lock, Session(self.engine) as db:
+            query = select(AgentAction).where(AgentAction.session_id == session_id)
+            if role != 'gm':
+                query = query.where(AgentAction.visibility == 'public')
+            total = db.exec(select(func.count()).select_from(query.subquery())).one()
+            rows = db.exec(query.order_by(AgentAction.seq).offset(offset).limit(limit)).all()
+            return [action_view(row) for row in rows], total
+
+    def claim_action(self, session_id):
+        with self.lock, Session(self.engine) as db:
+            self.transaction(db)
+            active = db.exec(select(AgentAction).where(AgentAction.session_id == session_id,
+                AgentAction.status.in_(['running', 'uncertain']))).first()
+            if active:
+                return None
+            row = db.exec(select(AgentAction).where(AgentAction.session_id == session_id,
+                AgentAction.status == 'queued').order_by(AgentAction.seq).limit(1)).first()
+            if row:
+                row.status, row.started_at = 'running', time()
+                db.add(row); db.commit(); db.refresh(row)
+            return row
+
+    def pending_action_sessions(self):
+        with self.lock, Session(self.engine) as db:
+            return list(db.exec(select(AgentAction.session_id).where(AgentAction.status == 'queued').distinct()).all())
+
+    def recover_actions(self):
+        with self.lock, Session(self.engine) as db:
+            self.transaction(db)
+            rows = db.exec(select(AgentAction).where(AgentAction.status == 'running')).all()
+            for row in rows:
+                row.status, row.error_code = 'uncertain', 'reconciliation_required'
+                db.add(row)
+            db.commit()
+
+    def update_action(self, ident, *, status=None, gm_turn_id=None, error_code=None, emit=True):
+        from rpg_table.store import RoomRecord
+        with self.lock, Session(self.engine) as db:
+            self.transaction(db)
+            row = db.get(AgentAction, ident)
+            if gm_turn_id:
+                if row.gm_turn_id and row.gm_turn_id != gm_turn_id:
+                    raise TableError(503)
+                row.gm_turn_id = gm_turn_id
+            event = None
+            if status and (row.status != status or status == 'running'):
+                row.status, row.error_code = status, error_code
+                if emit:
+                    event = self._activity(db, db.get(RoomRecord, row.session_id), row.actor_sub,
+                        'action.' + status, action_view(row), row.visibility)
+            db.add(row); db.commit()
+            return activity_view(event) if event else None
+
+    def request_cancel(self, session_id, ident, actor_sub, operation):
+        from rpg_table.store import RoomRecord
+        hashed = digest({'action_id': ident})
+        with self.lock, Session(self.engine) as db:
+            self.transaction(db)
+            old = db.exec(select(AgentCancellation).where(AgentCancellation.session_id == session_id,
+                AgentCancellation.actor_sub == actor_sub, AgentCancellation.operation_id == operation)).first()
+            if old:
+                if old.command_hash != hashed:
+                    raise TableError(409)
+                return old.receipt, None
+            if self.any_operation_used(db, session_id, actor_sub, operation):
+                raise TableError(409)
+            row = db.get(AgentAction, ident)
+            if row is None or row.session_id != session_id:
+                raise TableError(404)
+            row.cancel_requested = True
+            row.cancel_actor_sub = actor_sub
+            event = None
+            if row.status == 'queued':
+                row.status = 'cancelled'
+                event = self._activity(db, db.get(RoomRecord, session_id), actor_sub,
+                    'action.cancelled', action_view(row), row.visibility)
+            elif row.status in ('running', 'uncertain'):
+                event = self._activity(db, db.get(RoomRecord, session_id), actor_sub,
+                    'action.cancel_requested', action_view(row), row.visibility)
+            receipt = {'action_id': 'action/' + ident, 'operation_id': operation,
+                'status': row.status, 'cancel_requested': True, 'rollback': False}
+            db.add_all([row, AgentCancellation(id=str(uuid4()), session_id=session_id, actor_sub=actor_sub,
+                operation_id=operation, command_hash=hashed, receipt=receipt)])
+            db.commit()
+            return receipt, activity_view(event) if event else None
+
+    def append_agent_event(self, ident, frame):
+        from rpg_table.store import RoomRecord, JournalDelivery
+        with self.lock, Session(self.engine) as db:
+            self.transaction(db)
+            action = db.get(AgentAction, ident)
+            if frame['seq'] <= action.last_upstream_seq:
+                return None
+            if action.gm_turn_id and action.gm_turn_id != frame['turn_id']:
+                raise TableError(503)
+            action.gm_turn_id, action.last_upstream_seq = frame['turn_id'], frame['seq']
+            room = db.get(RoomRecord, action.session_id)
+            kind, payload, visibility = frame['event'], frame['data'], frame['visibility']
+            # Authoritative dice already have their event and hub outbox in this service.
+            event = None
+            if kind != 'roll':
+                stable = str(uuid5(NAMESPACE_URL, 'gm-agents:' + frame['turn_id'] + ':' + str(frame['seq'])))
+                event = self._activity(db, room, action.actor_sub, 'agent.' + kind,
+                    {'action_id': 'action/' + ident, 'turn_id': frame['turn_id'], 'upstream_seq': frame['seq'], 'data': payload},
+                    visibility, ident=stable, action_id=ident, upstream_seq=frame['seq'])
+                if kind in ('narration', 'effect.applied'):
+                    public = activity_view(event, 'player') if visibility == 'public' else activity_view(event)
+                    data = public['payload']
+                    text_value = payload.get('text', '') if kind == 'narration' else 'Effect applied'
+                    if not isinstance(text_value, str) or len(text_value) > 16000:
+                        raise TableError(503)
+                    entry = {'event_id': stable, 'type': 'narration' if kind == 'narration' else 'effect',
+                        'visibility': visibility, 'text': text_value, 'data': data}
+                    if len(json.dumps(data, ensure_ascii=False).encode()) > 32768:
+                        raise TableError(503)
+                    db.add(JournalDelivery(event_id=stable, session_id=action.session_id, entry=entry))
+            db.add(action); db.commit()
+            return activity_view(event) if event else None

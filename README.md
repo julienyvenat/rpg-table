@@ -23,3 +23,5 @@ Battlemap, sources et déplacements : [docs/battlemap.md](docs/battlemap.md).
 Composant de carte testé à390px avec Chromium (`playwright install chromium`).
 
 Combat, initiative et budgets de déplacement : [docs/combat.md](docs/combat.md).
+
+Pont MJ IA, file persistante, annulation et reprise : [docs/agents.md](docs/agents.md).

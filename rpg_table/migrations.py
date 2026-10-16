@@ -3,10 +3,10 @@ from sqlalchemy import Column, Integer, MetaData, Table, inspect, select
 
 SCHEMA = MetaData()
 VERSION = Table('table_schema_version', SCHEMA, Column('id', Integer, primary_key=True), Column('version', Integer, nullable=False))
-LATEST = 5
+LATEST = 6
 
 
-def upgrade(engine, initial_tables, state_tables, roll_table):
+def upgrade(engine, initial_tables, state_tables, roll_table, activity_tables=()):
     with engine.begin() as connection:
         if engine.dialect.name == 'sqlite':
             connection.exec_driver_sql('BEGIN IMMEDIATE')
@@ -57,3 +57,7 @@ def upgrade(engine, initial_tables, state_tables, roll_table):
                     connection.execute(room_table.update().where(room_table.c.id == session_id).values(version=room_table.c.version + 1))
                 connection.execute(state_table.update().where(state_table.c.session_id == session_id).values(data=state))
             connection.execute(VERSION.update().where(VERSION.c.id == 1).values(version=5))
+        if version < 6:
+            for table in activity_tables:
+                table.create(connection, checkfirst=True)
+            connection.execute(VERSION.update().where(VERSION.c.id == 1).values(version=6))

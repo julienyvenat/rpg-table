@@ -114,11 +114,21 @@ def project_state(state: dict, role: str):
 
 
 def project_event(event: dict, role: str):
+    if event.get('visibility') == 'gm' and role != 'gm':
+        return None
     if event.get('type') == 'roll.result' and event['payload']['visibility'] == 'gm' and role != 'gm':
         return None
     result = deepcopy(event)
     if event.get('type') == 'state.updated':
         result['payload']['state'] = project_state(event['payload']['state'], role)
+    elif role != 'gm' and event.get('type') == 'agent.effect.applied':
+        data = result['payload']['data']
+        result['payload']['data'] = {key: value for key, value in data.items() if key in ('effect_id', 'kind', 'target')}
+    elif role != 'gm' and event.get('type') == 'agent.rule.cited':
+        data = result['payload']['data']
+        result['payload']['data'] = {key: value for key, value in data.items() if key in ('ref', 'edition_id', 'license', 'attribution', 'modifications', 'content_lang')}
+    elif role != 'gm' and event.get('type') == 'agent.error':
+        result['payload']['data'] = {'code': 'service_unavailable', 'message': 'Agent turn failed'}
     elif event.get('type') == 'state.snapshot':
         result['payload'] = project_state(event['payload'], role)
     return result

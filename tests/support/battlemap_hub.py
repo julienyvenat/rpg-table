@@ -85,6 +85,15 @@ for line in sys.stdin:
         linked_grants = grants | {'rpg-table':['table:read','table:state','table:write'], 'rpg-hub':['hub:membership']}
         linked_secret = issuer.register_service(admin.id, cookies['admin'], 'gm-agents', linked_grants, {campaign.id:'gm'})
         out = {'session_id':game.id.removeprefix('session/'), 'table_secret':table_secret, 'gm_secret':linked_secret}
+    elif cmd["op"] == "agents_setup":
+        table_grants = {'rpg-hub': ['hub:read', 'hub:membership', 'hub:append'],
+            'rpg-media': ['media:read'], 'rpg-characters': ['characters:read'],
+            'rpg-codex': ['codex:read'], 'rpg-gm-agents': ['gm-agents:run']}
+        table_secret = issuer.register_service(admin.id, cookies['admin'], 'table', table_grants, {campaign.id: 'gm'})
+        gm_grants = grants | {'rpg-table': ['table:read', 'table:state', 'table:write'],
+            'rpg-hub': ['hub:read', 'hub:membership']}
+        gm_secret = issuer.register_service(admin.id, cookies['admin'], 'gm-agents', gm_grants, {campaign.id: 'gm'})
+        out = {'table_secret': table_secret, 'gm_secret': gm_secret}
     elif cmd["op"] == "configure_services":
         for name in ('rules', 'codex', 'characters'):
             os.environ['HUB_' + name.upper() + '_ORIGIN'] = cmd['origins'][name]

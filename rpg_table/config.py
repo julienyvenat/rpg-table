@@ -20,6 +20,7 @@ class Settings:
     issuer: str = 'https://hub.jdr.yvenat.eu'
     jwks_url: str = 'https://hub.jdr.yvenat.eu/.well-known/jwks.json'
     hub_origin: str = 'https://hub.jdr.yvenat.eu'
+    gm_agents_origin: str = 'https://gm-agents.jdr.yvenat.eu'
     media_origin: str = 'https://media.jdr.yvenat.eu'
     characters_origin: str = 'https://characters.jdr.yvenat.eu'
     codex_origin: str = 'https://codex.jdr.yvenat.eu'
@@ -28,7 +29,7 @@ class Settings:
     allowed_origins: tuple[str, ...] = ('https://table.jdr.yvenat.eu',)
 
     def __post_init__(self):
-        for origin in (self.hub_origin, self.media_origin, self.characters_origin, self.codex_origin, self.rules_origin):
+        for origin in (self.hub_origin, self.gm_agents_origin, self.media_origin, self.characters_origin, self.codex_origin, self.rules_origin):
             trusted_url(origin, self.development, origin=True)
         trusted_url(self.jwks_url, self.development)
         if self.issuer == 'urn:rpg:dev:local':
@@ -50,6 +51,7 @@ class Settings:
             development=mode == 'true', issuer=os.environ.get('TABLE_ISSUER', cls.issuer),
             jwks_url=os.environ.get('TABLE_JWKS_URL', cls.jwks_url),
             hub_origin=os.environ.get('TABLE_HUB_ORIGIN', cls.hub_origin),
+            gm_agents_origin=os.environ.get('TABLE_GM_AGENTS_ORIGIN', cls.gm_agents_origin),
             media_origin=os.environ.get('TABLE_MEDIA_ORIGIN', cls.media_origin),
             characters_origin=os.environ.get('TABLE_CHARACTERS_ORIGIN', cls.characters_origin),
             codex_origin=os.environ.get('TABLE_CODEX_ORIGIN', cls.codex_origin),

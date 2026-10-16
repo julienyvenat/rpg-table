@@ -13,6 +13,8 @@ from rpg_table.errors import TableError
 from rpg_table.state import State, project_state, project_event
 from rpg_table.migrations import upgrade
 from rpg_table.dice import parse, evaluate
+from rpg_table.actions import AgentLink, AgentAction, Activity, AgentCancellation, AgentControl, activity_view
+from rpg_table.action_store import ActionStore
 
 
 class RoomRecord(SQLModel, table=True):
@@ -106,7 +108,7 @@ def state_command_hash(command, action=None, token_id=None):
     return hashlib.sha256(json.dumps(request, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
 
 
-class Store:
+class Store(ActionStore):
     def __init__(self, database_url):
         options = {}
         if database_url.startswith('sqlite:'):
@@ -116,11 +118,14 @@ class Store:
         self.engine = create_engine(database_url, **options)
         self.lock = RLock()
         upgrade(self.engine, [RoomRecord.__table__, ChatEvent.__table__, JournalDelivery.__table__],
-            [PersistentState.__table__, StateEvent.__table__, TokenIdentity.__table__], RollRecord.__table__)
+            [PersistentState.__table__, StateEvent.__table__, TokenIdentity.__table__], RollRecord.__table__,
+            [AgentLink.__table__, AgentAction.__table__, Activity.__table__, AgentCancellation.__table__, AgentControl.__table__])
 
     def transaction(self, db):
         if self.engine.dialect.name == 'sqlite':
             db.connection().exec_driver_sql('BEGIN IMMEDIATE')
+        elif self.engine.dialect.name == 'postgresql':
+            db.connection().exec_driver_sql('SELECT pg_advisory_xact_lock(718242)')
 
     def create(self, session_id, campaign):
         with self.lock, Session(self.engine) as db:
@@ -150,15 +155,20 @@ class Store:
                 RollRecord.session_id == session_id, RollRecord.seq > after)
             if role != 'gm':
                 visible_rolls = visible_rolls.where(RollRecord.visibility == 'public')
+            visible_activities = select(Activity.id.label('event_id'), Activity.seq.label('seq'), literal('activity').label('kind')).where(
+                Activity.session_id == session_id, Activity.seq > after)
+            if role != 'gm':
+                visible_activities = visible_activities.where(Activity.visibility == 'public')
             index = union_all(
                 select(ChatEvent.id.label('event_id'), ChatEvent.seq.label('seq'), literal('chat').label('kind'))
                     .where(ChatEvent.session_id == session_id, ChatEvent.seq > after),
                 select(StateEvent.id.label('event_id'), StateEvent.seq.label('seq'), literal('state').label('kind'))
-                    .where(StateEvent.session_id == session_id, StateEvent.seq > after), visible_rolls).subquery()
+                    .where(StateEvent.session_id == session_id, StateEvent.seq > after), visible_rolls, visible_activities).subquery()
             total = db.exec(select(func.count()).select_from(index)).one()
             page = db.execute(select(index).order_by(index.c.seq, index.c.event_id).offset(offset).limit(limit)).all()
             rows = [chat_view(db.get(ChatEvent, row.event_id)) if row.kind == 'chat'
                 else state_view(db.get(StateEvent, row.event_id), role) if row.kind == 'state'
+                else activity_view(db.get(Activity, row.event_id), role) if row.kind == 'activity'
                 else roll_view(db.get(RollRecord, row.event_id)) for row in page]
             return rows, total
 
@@ -169,6 +179,8 @@ class Store:
             if room is None or room.campaign_ref != campaign:
                 raise TableError(404)
             operation = str(command.operation_id)
+            if self.new_operation_used(db, session_id, actor_sub, operation):
+                raise TableError(409)
             for model in (ChatEvent, RollRecord, StateEvent):
                 old = db.exec(select(model).where(model.session_id == session_id,
                     model.actor_sub == actor_sub, model.operation_id == operation)).first()
@@ -188,6 +200,8 @@ class Store:
             if room is None or room.campaign_ref != campaign:
                 raise TableError(404)
             operation = str(command.operation_id)
+            if self.new_operation_used(db, session_id, actor_sub, operation):
+                raise TableError(409)
             if db.exec(select(RollRecord).where(RollRecord.session_id == session_id,
                     RollRecord.actor_sub == actor_sub, RollRecord.operation_id == operation)).first():
                 raise TableError(409)
@@ -240,6 +254,8 @@ class Store:
             if db.exec(select(model).where(model.session_id == room.id,
                     model.actor_sub == actor_sub, model.operation_id == operation)).first():
                 raise TableError(409)
+        if self.new_operation_used(db, room.id, actor_sub, operation):
+            raise TableError(409)
         expression = parse('1d20' + (f'+{bonus}' if bonus >= 0 else str(bonus)))
         result = evaluate(expression)
         ident = str(uuid4())
@@ -263,6 +279,8 @@ class Store:
             room = db.get(RoomRecord, session_id)
             if room is None or room.campaign_ref != campaign:
                 raise TableError(404)
+            if self.new_operation_used(db, session_id, actor_sub, operation_id):
+                raise TableError(409)
             if db.exec(select(RollRecord).where(RollRecord.session_id == session_id,
                     RollRecord.actor_sub == actor_sub, RollRecord.operation_id == operation_id)).first():
                 raise TableError(409)
@@ -316,6 +334,8 @@ class Store:
             room = db.get(RoomRecord, session_id)
             if room is None or room.campaign_ref != campaign:
                 raise TableError(404)
+            if self.new_operation_used(db, session_id, actor_sub, operation):
+                raise TableError(409)
             for model in (ChatEvent, StateEvent):
                 if db.exec(select(model).where(model.session_id == session_id, model.actor_sub == actor_sub, model.operation_id == operation)).first():
                     raise TableError(409)

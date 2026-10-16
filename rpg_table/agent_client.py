@@ -1,0 +1,113 @@
+"""Bounded HTTP facade: fixed GM origin and dedicated hub-issued machine token."""
+import asyncio
+import json
+from uuid import UUID
+
+import httpx
+
+from rpg_table.auth import bounded_json
+from rpg_table.errors import TableError
+
+EVENTS = {'turn.started', 'intent', 'roll', 'rule.cited', 'effect.proposed', 'effect.applied',
+    'effect.rejected', 'resolution.refused', 'resolution.warning', 'narration',
+    'turn.completed', 'turn.cancelled', 'error'}
+PUBLIC = {'turn.started', 'turn.completed', 'turn.cancelled', 'narration', 'effect.applied', 'rule.cited', 'error', 'roll'}
+
+
+class AgentClient:
+    def __init__(self, settings, sources, *, transport=None):
+        self.origin, self.sources, self.transport = settings.gm_agents_origin.rstrip('/'), sources, transport
+
+    async def headers(self, rid):
+        token = await self.sources._token('gm-agents', rid, scopes=['gm-agents:run'])
+        return {'Authorization': 'Bearer ' + token, 'X-Request-ID': rid}
+
+    async def request(self, method, path, rid, *, body=None, subject=None):
+        try:
+            headers = await self.headers(rid)
+            async with httpx.AsyncClient(timeout=5, trust_env=False, follow_redirects=False, transport=self.transport) as client:
+                return await bounded_json(client, method, self.origin + '/api/v1' + path, headers=headers,
+                    json=body, params={'subject_sub': subject} if subject else None)
+        except TableError:
+            raise
+        except (httpx.HTTPError, ValueError, TypeError, OSError):
+            raise TableError(503) from None
+
+    @staticmethod
+    def frame(event, value, seq=None):
+        if event not in EVENTS or not isinstance(value, dict):
+            raise TableError(503)
+        try:
+            turn = str(UUID(value['turn_id']))
+            number = value['seq']
+            visibility = value['event_visibility']
+            if (type(number) is not int or number < 1 or seq is not None and str(number) != seq
+                    or visibility not in ('all', 'gm')):
+                raise ValueError()
+        except (ValueError, KeyError, TypeError):
+            raise TableError(503) from None
+        data = {k: v for k, v in value.items() if k not in ('turn_id', 'seq', 'event_visibility')}
+        if len(json.dumps(data, ensure_ascii=False).encode()) > 48000:
+            raise TableError(503)
+        return {'turn_id': turn, 'seq': number, 'event': event, 'data': data,
+            'visibility': 'public' if visibility == 'all' and event in PUBLIC else 'gm'}
+
+    async def stream(self, gm_session, body, rid):
+        headers = await self.headers(rid)
+        headers['Accept'] = 'text/event-stream'
+        try:
+            async with httpx.AsyncClient(timeout=httpx.Timeout(5, read=15), trust_env=False,
+                    follow_redirects=False, transport=self.transport) as client:
+                async with client.stream('POST', self.origin + f'/api/v1/sessions/{gm_session}/turns',
+                        json=body, headers=headers) as response:
+                    if response.status_code != 200:
+                        raise TableError(response.status_code if response.status_code in (401,403,404,409,422,429) else 503)
+                    if response.headers.get('content-type', '').split(';')[0] != 'text/event-stream':
+                        raise TableError(503)
+                    event, seq, data, size = None, None, [], 0
+                    buffer = b''
+                    async for chunk in response.aiter_bytes():
+                        buffer += chunk
+                        if len(buffer) > 65536:
+                            raise TableError(503)
+                        while b'\n' in buffer:
+                            line, buffer = buffer.split(b'\n', 1)
+                            size += len(line) + 1
+                            if size > 65536:
+                                raise TableError(503)
+                            text = line.rstrip(b'\r').decode('utf-8')
+                            if not text:
+                                if data:
+                                    yield self.frame(event, json.loads('\n'.join(data)), seq)
+                                event, seq, data, size = None, None, [], 0
+                            elif text.startswith('event:'):
+                                event = text[6:].strip()
+                            elif text.startswith('id:'):
+                                seq = text[3:].strip()
+                            elif text.startswith('data:'):
+                                data.append(text[5:].lstrip())
+                    if buffer or data:
+                        raise TableError(503)
+        except TableError:
+            raise
+        except (httpx.HTTPError, ValueError, UnicodeError):
+            raise TableError(503) from None
+
+    async def lookup_turn(self, gm_session, operation, subject, rid):
+        value = await self.request('GET', f'/sessions/{gm_session}/turn-operations/{operation}', rid, subject=subject)
+        try:
+            turn = str(UUID(value['turn_id']))
+            if value['status'] not in ('running','completed','failed','cancelled') or not isinstance(value['events'], list) or len(value['events']) > 2000:
+                raise ValueError()
+            frames = []
+            previous = 0
+            for item in value['events']:
+                number = item['seq']
+                if type(number) is not int or number <= previous:
+                    raise ValueError()
+                previous = number
+                frames.append(self.frame(item['event'], item['data'] | {
+                    'turn_id': turn, 'seq': number, 'event_visibility': item['visibility']}))
+            return value['status'], turn, frames
+        except (KeyError, TypeError, ValueError):
+            raise TableError(503) from None

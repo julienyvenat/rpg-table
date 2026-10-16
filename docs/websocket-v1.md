@@ -52,7 +52,7 @@ aussi à l'auteur et dédupliqué. Un ack perdu ne justifie pas un nouvel effet.
 | token.create/update/delete | mêmes données REST ; token.created/updated/deleted |
 | roll.request | operation_id,expression,visibility,reason ; roll.result |
 | combat.start/next/end | opération/version,token_ids pour start ; combat.updated |
-| action.submit/cancel | opération,text,character_ref / action_id ; action.queued/started/completed/failed/cancelled |
+| action.submit/cancel | opération,text,character_ref / action_id ; action.queued/running/completed/failed/cancelled/uncertain |
 | narration.publish | opération,text ; narration.published |
 | consult.request | opération,kind,text ; consult.result privé MJ |
 | media.publish | opération,asset_ref/job_ref,kind,visibility ; scene.ready/audio.ready/map.updated |
@@ -95,3 +95,5 @@ combat.next et combat.end (operation_id, expected_version) sont des commandes
 versionnées MJ ; réponse state.updated projetée puis ack. token.move accepte
 le flag strict override_speed (MJ uniquement). Voir [combat](combat.md) pour les
 initiatives, budgets, reçus et données masquées lorsque l'actif est secret.
+
+Pont MJ IA implémenté, statuts et réconciliation : [agents.md](agents.md).

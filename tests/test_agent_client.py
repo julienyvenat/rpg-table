@@ -1,0 +1,162 @@
+"""Boundary tests for untrusted gm SSE/replay, complementary to the real stack."""
+import asyncio
+import json
+from types import SimpleNamespace
+from uuid import uuid4
+
+import httpx
+import pytest
+
+from rpg_table.agent_client import AgentClient
+from rpg_table.errors import TableError
+
+
+TURN = str(uuid4())
+
+
+class Tokens:
+    def __init__(self):
+        self.calls = []
+
+    async def _token(self, audience, rid, *, scopes):
+        self.calls.append((audience, scopes, rid))
+        return 'PRIVATE_MACHINE_TOKEN'
+
+
+class Chunks(httpx.AsyncByteStream):
+    def __init__(self, chunks):
+        self.chunks = chunks
+
+    async def __aiter__(self):
+        for chunk in self.chunks:
+            yield chunk
+
+
+def frame(**changes):
+    return {'turn_id': TURN, 'seq': 1, 'event_visibility': 'all', 'text': 'Narration sûre', **changes}
+
+
+def test_frame_visibility_never_promotes_internal_or_gm_data():
+    assert AgentClient.frame('narration', frame())['visibility'] == 'public'
+    assert AgentClient.frame('narration', frame(event_visibility='gm'))['visibility'] == 'gm'
+    for kind in ('intent', 'effect.proposed', 'effect.rejected', 'resolution.warning', 'resolution.refused'):
+        value = AgentClient.frame(kind, frame(text='GM_SECRET'))
+        assert value['visibility'] == 'gm'
+        assert value['data']['text'] == 'GM_SECRET'
+    assert AgentClient.frame('roll', frame(visibility='gm'))['data']['visibility'] == 'gm'
+    assert 'turn_id' not in AgentClient.frame('narration', frame())['data']
+
+
+@pytest.mark.parametrize('kind,value,seq', [
+    ('unexpected.secret', frame(), None), ('narration', [], None),
+    ('narration', frame(seq=True), None), ('narration', frame(seq=0), None),
+    ('narration', frame(turn_id='not-a-uuid'), None),
+    ('narration', frame(event_visibility='public'), None),
+    ('narration', frame(), '2'),
+    ('narration', frame(text='é' * 25000), None),
+])
+def test_invalid_or_oversized_frames_fail_closed(kind, value, seq):
+    with pytest.raises(TableError) as error:
+        AgentClient.frame(kind, value, seq)
+    assert error.value.status == 503
+
+
+def client_for_response(response):
+    tokens = Tokens()
+    requests = []
+
+    def handle(request):
+        requests.append(request)
+        return response
+
+    client = AgentClient(SimpleNamespace(gm_agents_origin='https://gm.example'), tokens,
+                         transport=httpx.MockTransport(handle))
+    return client, tokens, requests
+
+
+def test_sse_fragmented_utf8_multiline_crlf_and_comments_use_fixed_origin():
+    data = json.dumps(frame(), ensure_ascii=False).encode()
+    # JSON whitespace permits multiline data; the UTF-8 sequence itself is split
+    # across network chunks to exercise buffering before decoding.
+    data = data.replace(b', "text"', b',\r\ndata: "text"')
+    wire = b': keepalive\r\nid: 1\r\nevent: narration\r\ndata: ' + data + b'\r\n\r\n'
+    split = wire.index('û'.encode()) + 1
+    client, tokens, requests = client_for_response(httpx.Response(200,
+        headers={'content-type': 'text/event-stream; charset=utf-8'},
+        stream=Chunks([wire[:17], wire[17:split], wire[split:]])))
+
+    async def run():
+        return [event async for event in client.stream(TURN, {'text': 'Action'}, 'request-1')]
+
+    events = asyncio.run(run())
+    assert len(events) == 1 and events[0]['data']['text'] == 'Narration sûre'
+    assert events[0]['seq'] == 1 and events[0]['turn_id'] == TURN
+    assert str(requests[0].url) == f'https://gm.example/api/v1/sessions/{TURN}/turns'
+    assert requests[0].headers['authorization'] == 'Bearer PRIVATE_MACHINE_TOKEN'
+    assert requests[0].headers['accept'] == 'text/event-stream'
+    assert tokens.calls == [('gm-agents', ['gm-agents:run'], 'request-1')]
+
+
+@pytest.mark.parametrize('wire', [
+    b'event: narration\nid: 1\ndata: {"unfinished":',
+    b'event: narration\nid: 1\ndata: not-json\n\n',
+    b'event: narration\nid: 1\ndata: \xff\n\n',
+    b'x' * 65537,
+    b'event: narration\nid: 2\ndata: ' + json.dumps(frame()).encode() + b'\n\n',
+])
+def test_sse_corruption_limits_and_truncated_disconnect_are_errors(wire):
+    client, _, _ = client_for_response(httpx.Response(200, headers={'content-type': 'text/event-stream'},
+        stream=Chunks([wire])))
+
+    async def run():
+        return [event async for event in client.stream(TURN, {}, 'rid')]
+
+    with pytest.raises(TableError) as error:
+        asyncio.run(run())
+    assert error.value.status == 503
+
+
+@pytest.mark.parametrize('status,content_type,expected', [(200, 'application/json', 503),
+    (302, 'text/event-stream', 503), (503, 'text/event-stream', 503), (409, 'text/event-stream', 409)])
+def test_stream_rejects_wrong_content_redirects_and_http_errors(status, content_type, expected):
+    client, _, _ = client_for_response(httpx.Response(status,
+        headers={'content-type': content_type, 'location': 'https://untrusted.example'}, content=b'PRIVATE_UPSTREAM_ERROR'))
+
+    async def run():
+        return [event async for event in client.stream(TURN, {}, 'rid')]
+
+    with pytest.raises(TableError) as error:
+        asyncio.run(run())
+    assert error.value.status == expected
+    assert 'PRIVATE_UPSTREAM_ERROR' not in str(error.value)
+
+
+def test_turn_reconciliation_preserves_gaps_and_secret_visibility():
+    value = {'turn_id': TURN, 'status': 'completed', 'events': [
+        {'seq': 1, 'event': 'turn.started', 'visibility': 'all', 'data': {}},
+        {'seq': 4, 'event': 'narration', 'visibility': 'gm', 'data': {'text': 'GM_SECRET'}},
+        {'seq': 5, 'event': 'turn.completed', 'visibility': 'all', 'data': {}}]}
+    client, _, requests = client_for_response(httpx.Response(200, json=value))
+    status, turn, events = asyncio.run(client.lookup_turn(TURN, 'operation', 'user/alice', 'rid'))
+    assert status == 'completed' and turn == TURN
+    assert [event['seq'] for event in events] == [1, 4, 5]
+    assert events[1]['visibility'] == 'gm'
+    assert requests[0].url.params['subject_sub'] == 'user/alice'
+
+
+@pytest.mark.parametrize('mutate', [
+    lambda value: value.update(status='unknown'),
+    lambda value: value.update(turn_id='invalid'),
+    lambda value: value['events'].append(value['events'][0]),
+    lambda value: value['events'][0].update(seq=True),
+    lambda value: value['events'][0].update(data=[]),
+    lambda value: value.update(events=[{}] * 2001),
+])
+def test_malformed_reconciliation_is_never_accepted(mutate):
+    value = {'turn_id': TURN, 'status': 'running', 'events': [
+        {'seq': 1, 'event': 'turn.started', 'visibility': 'all', 'data': {}}]}
+    mutate(value)
+    client, _, _ = client_for_response(httpx.Response(200, json=value))
+    with pytest.raises(TableError) as error:
+        asyncio.run(client.lookup_turn(TURN, 'op', 'user/alice', 'rid'))
+    assert error.value.status == 503

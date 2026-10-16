@@ -30,11 +30,12 @@ from rpg_table.state import Update
 from rpg_table.dice import RollCommand
 from rpg_table.battlemap import MapPatch, TokenCreate, TokenPatch, Versioned, Move
 from rpg_table.combat import Start
+from rpg_table.actions import AgentSetup, ActionCommand, Operation, RosterSync
 
 logger = logging.getLogger('rpg-table.requests')
 
 
-def create_app(settings: Settings | None = None, *, hub_transport=None, identity_transport=None, sources=None) -> FastAPI:
+def create_app(settings: Settings | None = None, *, hub_transport=None, identity_transport=None, sources=None, bridge_transport=None) -> FastAPI:
     settings = settings or Settings.from_env()
     database = make_url(settings.database_url)
     if database.drivername.startswith('sqlite') and database.database not in (None, '', ':memory:'):
@@ -45,6 +46,10 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
     from rpg_table.sources import Sources
     sources = sources or Sources(settings, hub=hub)
     rooms = Rooms(identity, hub, store, sources)
+    from rpg_table.agent_client import AgentClient
+    from rpg_table.agents import Agents
+    agents = Agents(rooms, AgentClient(settings, sources, transport=bridge_transport))
+    rooms.agents = agents
     mcp = create_mcp(lambda: app)
     allowed_hosts = ['localhost', 'localhost:*', '127.0.0.1', '127.0.0.1:*', '[::1]', '[::1]:*']
     allowed_hosts.extend(h.strip() for h in os.environ.get('TABLE_ALLOWED_HOSTS', '').split(',') if h.strip())
@@ -55,6 +60,7 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
     @asynccontextmanager
     async def lifespan(app):
         worker = asyncio.create_task(deliver_outbox(hub, store))
+        agents.start()
         try:
             async with mcp_app.router.lifespan_context(mcp_app):
                 yield
@@ -62,6 +68,7 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
             worker.cancel()
             with suppress(asyncio.CancelledError):
                 await worker
+            await agents.close()
             await rooms.close()
             store.engine.dispose()
 
@@ -69,7 +76,7 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
                   openapi_url='/api/openapi.json', lifespan=lifespan)
     app.state.mcp, app.state.store, app.state.hub = mcp, store, hub
     app.state.identity, app.state.rooms, app.state.settings = identity, rooms, settings
-    app.state.sources = sources
+    app.state.sources, app.state.agents = sources, agents
 
     def response(error, rid, headers=None):
         return JSONResponse(envelope(error, rid), status_code=error.status, headers=headers)
@@ -185,6 +192,65 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
     @app.post('/api/v1/sessions/{ident}/combat/end')
     async def combat_end(ident: UUID, body: Versioned, request: Request):
         return await combat_command(ident, body, request, 'combat.end')
+
+    @app.post('/api/v1/sessions/{ident}/agent-session')
+    async def agent_setup(ident: UUID, body: AgentSetup, request: Request):
+        query(request, set())
+        principal = await actor(request)
+        rooms.rate(principal['sub'])
+        return await agents.setup(principal, str(ident), body, request.state.request_id)
+
+    @app.get('/api/v1/sessions/{ident}/agent-session')
+    async def agent_binding(ident: UUID, request: Request):
+        query(request, set())
+        return await agents.binding(await actor(request), str(ident), request.state.request_id)
+
+    @app.get('/api/v1/sessions/{ident}/agent-session/roster')
+    async def agent_roster(ident: UUID, request: Request):
+        query(request, set())
+        return await agents.roster(await actor(request), str(ident), request.state.request_id)
+
+    @app.post('/api/v1/sessions/{ident}/agent-session/roster')
+    async def agent_roster_sync(ident: UUID, body: RosterSync, request: Request):
+        query(request, set())
+        principal = await actor(request)
+        rooms.rate(principal['sub'])
+        return await agents.roster(principal, str(ident), request.state.request_id, body)
+
+    @app.post('/api/v1/sessions/{ident}/actions', status_code=202)
+    async def action_enqueue(ident: UUID, body: ActionCommand, request: Request):
+        query(request, set())
+        principal = await actor(request)
+        rooms.rate(principal['sub'])
+        return await agents.enqueue(principal, str(ident), body, request.state.request_id)
+
+    @app.get('/api/v1/sessions/{ident}/actions')
+    async def action_list(ident: UUID, request: Request,
+            limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0)):
+        query(request, {'limit', 'offset'})
+        context = await hub.authorize(await actor(request), str(ident), request.state.request_id, permission='read', running=False)
+        store.snapshot(str(ident), context['campaign_ref'])
+        items, total = store.list_actions(str(ident), context['role'], limit, offset)
+        return {'items': items, 'total': total, 'limit': limit, 'offset': offset}
+
+    @app.get('/api/v1/sessions/{ident}/actions/{action}')
+    async def action_read(ident: UUID, action: UUID, request: Request):
+        query(request, set())
+        return await agents.read(await actor(request), str(ident), str(action), request.state.request_id)
+
+    @app.delete('/api/v1/sessions/{ident}/actions/{action}')
+    async def action_cancel(ident: UUID, action: UUID, body: Operation, request: Request):
+        query(request, set())
+        principal = await actor(request)
+        rooms.rate(principal['sub'])
+        return await agents.cancel(principal, str(ident), str(action), body, request.state.request_id)
+
+    @app.post('/api/v1/sessions/{ident}/actions/{action}/reconcile')
+    async def action_reconcile(ident: UUID, action: UUID, request: Request):
+        query(request, set())
+        principal = await actor(request)
+        rooms.rate(principal['sub'])
+        return await agents.reconcile(principal, str(ident), str(action), request.state.request_id)
 
     @app.get('/api/v1/sessions/{ident}/assets/{asset}/file')
     async def asset_file(ident: UUID, asset: UUID, request: Request):
