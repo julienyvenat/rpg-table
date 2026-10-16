@@ -143,8 +143,10 @@ class Rooms:
             else:
                 if self.sources:
                     await self.sources.validate_state(command.state, context, rid)
-                owners = await self.hub.owners(context, session_id, rid)
                 context = await self.hub.authorize(actor, session_id, rid, permission='write', gm=True)
+                owners = await self.hub.owners(context, session_id, rid)
+                from rpg_table.auth import scope
+                scope(actor, 'write')
                 event, created = self.store.update_state(session_id, context['campaign_ref'], actor['sub'], command, owners)
             if created:
                 await self.broadcast(room, event)
@@ -163,21 +165,33 @@ class Rooms:
                 permission='write' if action != 'move' or gm else 'state', gm=action != 'move')
             if action == 'move' and context['role'] == 'gm':
                 scope(actor, 'write')
+            scope(actor, 'write' if context['role'] == 'gm' else 'state')
             owners = await self.hub.owners(context, session_id, rid)
-            context = await self.hub.authorize(actor, session_id, rid,
-                permission='write' if context['role'] == 'gm' else 'state', gm=action != 'move')
+            scope(actor, 'write' if context['role'] == 'gm' else 'state')
+            current = self.store.snapshot(session_id, context['campaign_ref'], role='gm')
+            def check_owner(current_owners):
+                if action == 'move' and context['role'] != 'gm':
+                    token = next((t for t in current['tokens'] if t['id'] == token_id), None)
+                    if token is None or token['visibility'] != 'public':
+                        raise TableError(404)
+                    if not token['source_ref'].startswith('characters:') or current_owners.get(token['source_ref']) != actor['sub']:
+                        raise TableError(403)
+            check_owner(owners)
             old = self.store.state_operation(session_id, context['campaign_ref'], actor['sub'], command,
                 action=action, token_id=token_id)
             if old:
                 event, created = old, False
             else:
                 try:
-                    current = self.store.snapshot(session_id, context['campaign_ref'], role='gm')
                     candidate = change_state(current, action, command, token_id, actor=actor, role=context['role'], owners=owners)
                     if self.sources:
                         await self.sources.validate_state(candidate, context, rid)
+                    # Assignment can change while source/media validation is in flight.
                     context = await self.hub.authorize(actor, session_id, rid,
                         permission='write' if context['role'] == 'gm' else 'state', gm=action != 'move')
+                    owners = await self.hub.owners(context, session_id, rid)
+                    scope(actor, 'write' if context['role'] == 'gm' else 'state')
+                    check_owner(owners)
                     event, created = self.store.update_state(session_id, context['campaign_ref'], actor['sub'], command, owners,
                         action=action, token_id=token_id, transform=lambda state: candidate)
                 except ValidationError:

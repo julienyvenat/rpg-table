@@ -100,3 +100,25 @@ def test_patch_omitted_asset_and_explicit_null_are_distinct_operations(live):
     assert live.client.patch(route, headers=auth(live), json=command).status_code == 200
     # Clearing a reference is not the same command as leaving it untouched.
     assert live.client.patch(route, headers=auth(live), json=command|{'asset_ref':None}).status_code == 409
+
+
+def test_owner_reassigned_during_source_validation_and_before_receipt(live):
+    from rpg_hub.core.sessions import SessionParticipant
+    token, _ = setup(live)
+    route = path(live, 'tokens/'+token+'/move')
+    previous = operation(2)|{'x':3,'y':3}
+    assert live.client.post(route,headers=auth(live,'alice'),json=previous).status_code == 200
+    def reassign():
+        with Session(live.accounts.engine) as db:
+            participant = db.get(SessionParticipant, ('session/'+live.session_id,live.alice.id))
+            participant.character_ref = 'characters:character/'+str(uuid4())
+            db.add(participant);db.commit()
+    class ReassignReferences:
+        async def validate_state(self, *args):
+            reassign()
+    live.app.state.rooms.sources = ReassignReferences()
+    attempted = operation(3)|{'x':4,'y':4}
+    assert live.client.post(route,headers=auth(live,'alice'),json=attempted).status_code == 403
+    assert live.client.get(path(live,'state'),headers=auth(live)).json()['version'] == 3
+    # Still a member/participant, but no longer entitled to this token's receipt.
+    assert live.client.post(route,headers=auth(live,'alice'),json=previous).status_code == 403
