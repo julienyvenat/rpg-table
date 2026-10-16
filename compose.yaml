@@ -1,0 +1,42 @@
+name: rpg-table-local
+services:
+  table:
+    build:
+      context: .
+      target: runtime
+      args:
+        TABLE_UID: ${TABLE_UID:-10001}
+        TABLE_GID: ${TABLE_GID:-10001}
+    image: ${TABLE_IMAGE:-rpg-table:local}
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777,size=64m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    ports:
+      - 127.0.0.1:${TABLE_LOCAL_PORT:-8003}:8000
+    environment:
+      TABLE_DATABASE_URL: sqlite:////var/lib/table/table.sqlite
+      TABLE_DEVELOPMENT: ${TABLE_DEVELOPMENT:-false}
+      TABLE_ISSUER: ${TABLE_ISSUER:-https://hub.jdr.yvenat.eu}
+      TABLE_JWKS_URL: ${TABLE_JWKS_URL:-https://hub.jdr.yvenat.eu/.well-known/jwks.json}
+      TABLE_HUB_ORIGIN: ${TABLE_HUB_ORIGIN:-https://hub.jdr.yvenat.eu}
+      TABLE_GM_AGENTS_ORIGIN: ${TABLE_GM_AGENTS_ORIGIN:-https://gm-agents.jdr.yvenat.eu}
+      TABLE_MEDIA_ORIGIN: ${TABLE_MEDIA_ORIGIN:-https://media.jdr.yvenat.eu}
+      TABLE_CHARACTERS_ORIGIN: ${TABLE_CHARACTERS_ORIGIN:-https://characters.jdr.yvenat.eu}
+      TABLE_CODEX_ORIGIN: ${TABLE_CODEX_ORIGIN:-https://codex.jdr.yvenat.eu}
+      TABLE_RULES_ORIGIN: ${TABLE_RULES_ORIGIN:-https://rules.jdr.yvenat.eu}
+      TABLE_ALLOWED_HOSTS: ${TABLE_ALLOWED_HOSTS:-}
+      TABLE_ALLOWED_ORIGINS: ${TABLE_ALLOWED_ORIGINS:-https://table.jdr.yvenat.eu}
+      TABLE_SERVICE_ORIGIN: ${TABLE_SERVICE_ORIGIN:-https://table.jdr.yvenat.eu}
+      TABLE_HUB_SECRET_FILE: ${TABLE_HUB_SECRET_FILE:-}
+      WEB_CONCURRENCY: "1"
+    volumes:
+      - table_data:/var/lib/table
+    labels:
+      traefik.enable: "false"
+volumes:
+  table_data:

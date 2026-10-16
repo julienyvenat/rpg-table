@@ -1,0 +1,22 @@
+# Explicit opt-in only: never loaded by the base Compose startup.
+services:
+  table:
+    environment:
+      TABLE_ALLOWED_HOSTS: ${TABLE_HOST:-table.example.test},${TABLE_HOST:-table.example.test}:*
+      TABLE_ALLOWED_ORIGINS: https://${TABLE_HOST:-table.example.test}
+    networks:
+      - default
+      - proxy
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: ${TRAEFIK_NETWORK:-net-multimedia}
+      traefik.http.routers.rpg-table.rule: Host(`${TABLE_HOST:-table.example.test}`)
+      traefik.http.routers.rpg-table.entrypoints: ${TRAEFIK_HTTPS_ENTRYPOINT:-websecure}
+      traefik.http.routers.rpg-table.tls: "true"
+      traefik.http.routers.rpg-table.tls.certresolver: ${TRAEFIK_CERTRESOLVER:-default}
+      traefik.http.routers.rpg-table.service: rpg-table
+      traefik.http.services.rpg-table.loadbalancer.server.port: "8000"
+networks:
+  proxy:
+    external: true
+    name: ${TRAEFIK_NETWORK:-net-multimedia}

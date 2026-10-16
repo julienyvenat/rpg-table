@@ -1,0 +1,17 @@
+# Only the package/build metadata enter the image context.
+**
+!Dockerfile
+!pyproject.toml
+!README.md
+!rpg_table/
+!rpg_table/**
+**/__pycache__/
+**/*.pyc
+**/*.pyo
+**/.env*
+**/*.pem
+**/*.key
+**/*.secret
+**/*.token
+**/*.sqlite*
+**/*.db
