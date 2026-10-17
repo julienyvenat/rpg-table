@@ -151,7 +151,12 @@ class Agents:
     async def read(self, actor, session, ident, rid):
         context = await self.hub.authorize(actor, session, rid, permission='read', running=False)
         self.store.snapshot(session, context['campaign_ref'])
-        return action_view(self.store.get_action(session, ident, context['role']))
+        action = self.store.get_action(session, ident, context['role'])
+        view = action_view(action)
+        if action.kind.startswith('consult.'):
+            from rpg_table.human import result
+            view['result'] = result(self.store, action.id)
+        return view
 
     async def authorized_action(self, actor, session, ident, rid):
         context = await self.human(actor, session, rid, gm='table:state' not in actor['scope'])
@@ -169,6 +174,10 @@ class Agents:
             if event:
                 await self.rooms.broadcast(self.room(session), event)
         current = self.store.get_action(session, ident)
+        if current.kind.startswith('consult.'):
+            if current.status == 'uncertain':
+                await self.emit(current, status='cancelled')
+            return receipt
         if current.status == 'uncertain' and current.gm_turn_id:
             with suppress(TableError):
                 await self.remote_cancel(current, rid)
@@ -188,6 +197,8 @@ class Agents:
             raise TableError(409)
         if action.status != 'uncertain':
             return action_view(action)
+        if action.kind.startswith('consult.'):
+            return await self.human_controller.reconcile(actor, session, action, rid)
         # The current caller must still be authorized after the remote lookup.
         link = self.store.agent_link(session)
         status, turn, frames = await self.client.lookup_turn(link.gm_session_id, self.upstream_operation(action), actor['sub'], rid)
@@ -218,6 +229,8 @@ class Agents:
         return status
 
     async def execute(self, action):
+        if action.kind.startswith('consult.'):
+            return await self.human_controller.execute(action)
         rid = request_id()
         # Every preflight failure occurs before a POST; the next queued action may safely proceed.
         try:

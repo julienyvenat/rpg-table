@@ -50,6 +50,9 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
     from rpg_table.agents import Agents
     agents = Agents(rooms, AgentClient(settings, sources, transport=bridge_transport))
     rooms.agents = agents
+    from rpg_table.human import Human
+    human = Human(agents)
+    agents.human_controller = rooms.human = human
     mcp = create_mcp(lambda: app)
     allowed_hosts = ['localhost', 'localhost:*', '127.0.0.1', '127.0.0.1:*', '[::1]', '[::1]:*']
     allowed_hosts.extend(h.strip() for h in os.environ.get('TABLE_ALLOWED_HOSTS', '').split(',') if h.strip())
@@ -76,7 +79,7 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
                   openapi_url='/api/openapi.json', lifespan=lifespan)
     app.state.mcp, app.state.store, app.state.hub = mcp, store, hub
     app.state.identity, app.state.rooms, app.state.settings = identity, rooms, settings
-    app.state.sources, app.state.agents = sources, agents
+    app.state.sources, app.state.agents, app.state.human = sources, agents, human
 
     def response(error, rid, headers=None):
         return JSONResponse(envelope(error, rid), status_code=error.status, headers=headers)
@@ -121,6 +124,9 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
     def query(request, allowed):
         if any(key not in allowed or len(request.query_params.getlist(key)) != 1 for key in request.query_params):
             raise TableError(422)
+
+    from rpg_table.api.human import attach_human
+    attach_human(app, rooms, actor, query, human)
 
     @app.get('/healthz', include_in_schema=False)
     def healthz():

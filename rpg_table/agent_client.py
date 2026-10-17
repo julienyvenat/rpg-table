@@ -22,10 +22,10 @@ class AgentClient:
         token = await self.sources._token('gm-agents', rid, scopes=['gm-agents:run'])
         return {'Authorization': 'Bearer ' + token, 'X-Request-ID': rid}
 
-    async def request(self, method, path, rid, *, body=None, subject=None):
+    async def request(self, method, path, rid, *, body=None, subject=None, timeout=5):
         try:
             headers = await self.headers(rid)
-            async with httpx.AsyncClient(timeout=5, trust_env=False, follow_redirects=False, transport=self.transport) as client:
+            async with httpx.AsyncClient(timeout=httpx.Timeout(5, read=timeout), trust_env=False, follow_redirects=False, transport=self.transport) as client:
                 return await bounded_json(client, method, self.origin + '/api/v1' + path, headers=headers,
                     json=body, params={'subject_sub': subject} if subject else None)
         except TableError:

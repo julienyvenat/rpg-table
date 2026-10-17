@@ -103,6 +103,23 @@ for line in sys.stdin:
             {'tool_calls': [{'tool': 'get_location', 'arguments': {'location_id': 'location/hidden-vault'}}]},
             'PUBLIC_NARRATION: Elarion completes the action.' if not heal else 'NEVER_NARRATE_CANCELLED')
         result = {'ok': True}
+    elif command['op'] == 'consult_script':
+        provider.script.clear()
+        provider.delay = 0
+        app.cut_next = False
+        if command['kind'] == 'narrator':
+            provider.push('GM_SECRET_ADVICE: Consider the concealed cellar.')
+        elif command['kind'] == 'scene':
+            provider.push({'ambiance': 'GM_SECRET_SCENE', 'gm_tip': 'Private advice',
+                           'image_worthy': False, 'image_prompt': None})
+        elif command['kind'] == 'arbiter':
+            provider.push({'tool_calls': [
+                {'tool': 'get_entity', 'arguments': {'type': 'spell', 'slug_or_name': 'burning-hands'}},
+                {'tool': 'roll_dice', 'arguments': {'expression': '1d20+3 adv', 'reason': 'GM_SECRET_ARBITER'}}]},
+                'done', remote_resolution)
+        else:
+            raise ValueError('Unknown consult kind')
+        result = {'ok': True}
     elif command['op'] == 'calls':
         result = {'calls': len(provider.requests), 'remaining': len(provider.script),
                   'sse_cuts': app.cut_count, 'turn_posts': app.turn_posts}

@@ -16,7 +16,7 @@ from rpg_table.errors import TableError, envelope, request_id
 
 class Command(Strict):
     v: StrictInt = Field(ge=1, le=1)
-    type: Literal['resume', 'ping', 'chat.send', 'state.replace', 'roll.request', 'map.update', 'token.create', 'token.update', 'token.delete', 'token.move', 'combat.start', 'combat.next', 'combat.end', 'action.submit', 'action.cancel']
+    type: Literal['resume', 'ping', 'chat.send', 'state.replace', 'roll.request', 'map.update', 'token.create', 'token.update', 'token.delete', 'token.move', 'combat.start', 'combat.next', 'combat.end', 'action.submit', 'action.cancel', 'narration.publish', 'consult.request']
     request_id: UUID
     payload: dict
 
@@ -336,7 +336,7 @@ class Rooms:
                 await socket.close(code=1008)
                 return
             actor = await self.identity.verify(bearer(socket.headers))
-            context = await self.hub.authorize(actor, session_id, request_id())
+            context = await self.hub.authorize(actor, session_id, request_id(), permission='read')
             from rpg_table.auth import scope
             scope(actor, 'read')
             self.store.snapshot(session_id, context['campaign_ref'])
@@ -375,7 +375,7 @@ class Rooms:
                 try:
                     command = await self.read_command(socket, min(30, remaining), actor)
                     rid = str(command.request_id)
-                    await self.hub.authorize(actor, session_id, rid)
+                    await self.hub.authorize(actor, session_id, rid, permission='read')
                     if command.type == 'ping':
                         if command.payload:
                             raise TableError(400)
@@ -386,6 +386,15 @@ class Rooms:
                     elif command.type == 'roll.request':
                         from rpg_table.dice import RollCommand
                         result = await self.roll(actor, session_id, RollCommand.model_validate(command.payload), rid, check_rate=False)
+                        await self.queue(peer, {'v': 1, 'type': 'ack', 'request_id': rid, 'payload': result})
+                    elif command.type in ('narration.publish', 'consult.request'):
+                        from rpg_table.human import Narration, Consultation
+                        payload = dict(command.payload)
+                        if command.type == 'narration.publish':
+                            result = await self.human.narrate(actor, session_id, Narration.model_validate(payload), rid)
+                        else:
+                            kind = payload.pop('kind')
+                            result = await self.human.consult(actor, session_id, kind, Consultation.model_validate(payload), rid)
                         await self.queue(peer, {'v': 1, 'type': 'ack', 'request_id': rid, 'payload': result})
                     elif command.type in ('action.submit', 'action.cancel'):
                         from rpg_table.actions import ActionCommand, Operation
@@ -421,7 +430,7 @@ class Rooms:
                     else:
                         raise TableError(400)
                 except asyncio.TimeoutError:
-                    await self.hub.authorize(actor, session_id, rid)
+                    await self.hub.authorize(actor, session_id, rid, permission='read')
                 except (ValidationError, ValueError, KeyError, TypeError):
                     await self.queue(peer, {'v': 1, 'type': 'error', 'request_id': rid, 'payload': envelope(TableError(422), rid)})
                 except TableError as error:
