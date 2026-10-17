@@ -125,6 +125,9 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
         if any(key not in allowed or len(request.query_params.getlist(key)) != 1 for key in request.query_params):
             raise TableError(422)
 
+    from rpg_table.media_events import attach_media
+    attach_media(app, rooms, actor, query)
+
     from rpg_table.api.human import attach_human
     attach_human(app, rooms, actor, query, human)
 

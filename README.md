@@ -27,3 +27,5 @@ Combat, initiative et budgets de déplacement : [docs/combat.md](docs/combat.md)
 Pont MJ IA, file persistante, annulation et reprise : [docs/agents.md](docs/agents.md).
 
 Mode MJ humain, narration officielle et conseils privés : [docs/human-gm.md](docs/human-gm.md).
+
+Images et voix en jeu, publication MJ et consentement : [docs/media.md](docs/media.md).

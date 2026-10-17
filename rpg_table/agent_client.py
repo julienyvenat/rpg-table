@@ -10,7 +10,7 @@ from rpg_table.errors import TableError
 
 EVENTS = {'turn.started', 'intent', 'roll', 'rule.cited', 'effect.proposed', 'effect.applied',
     'effect.rejected', 'resolution.refused', 'resolution.warning', 'narration',
-    'turn.completed', 'turn.cancelled', 'error'}
+    'turn.completed', 'turn.cancelled', 'error', 'media.requested', 'media.failed'}
 PUBLIC = {'turn.started', 'turn.completed', 'turn.cancelled', 'narration', 'effect.applied', 'rule.cited', 'error', 'roll'}
 
 
