@@ -107,3 +107,20 @@ def test_rest_recovery_is_a_gm_command_and_reuses_the_durable_receipt(live):
     assert result.status_code==200 and result.json()['gm_session_id']==remote_id
     assert live.client.post(endpoint,headers=auth(live),json={}).json()==result.json()
     assert calls==[('GET','/table-sessions/'+session)]
+
+
+@pytest.mark.parametrize('change',['logout','context'])
+def test_not_found_lookup_revalidates_authority_before_retry_post(bridge,change):
+    b=bridge;pending(b);calls=[]
+    async def request(method,path,rid,*,body=None,subject=None):
+        calls.append(method)
+        if method=='GET':
+            if change=='logout':b.hub.revoked.add(b.gm['sub'])
+            else:b.hub.context['edition_id']='changed'
+            raise TableError(404)
+        pytest.fail('Creation must not run after authority changed during lookup')
+    b.remote.request=request
+    async def run():
+        with pytest.raises(TableError):await b.agents.reconcile_setup(b.gm,b.session,'rid')
+        assert calls==['GET'] and b.store.agent_link(b.session).status=='pending'
+    asyncio.run(run())

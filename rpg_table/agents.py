@@ -96,6 +96,9 @@ class Agents:
                 # Only the original, currently authorized creator can retry its exact POST.
                 if link.actor_sub != actor['sub']:
                     raise TableError(409) from None
+                current = await self.human(actor, session, rid, gm=True)
+                if any(current[k] != context[k] for k in ('campaign_ref', 'universe_ref', 'edition_id')):
+                    raise TableError(409)
                 value = await self.client.request('POST', '/sessions', rid, body=link.request)
             try:
                 ident = str(UUID(value['id']))
