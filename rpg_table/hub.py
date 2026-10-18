@@ -8,11 +8,20 @@ from rpg_table.auth import bounded_json, private_text, scope
 from rpg_table.errors import TableError
 
 
+class AuthorizedContext(dict):
+    """Request-local authority attached outside the serializable Hub DTO."""
+
+    def __init__(self, value, actor):
+        super().__init__(value)
+        self.actor = actor
+
+
 class Hub:
     def __init__(self, settings, *, transport=None):
         self.settings, self.transport = settings, transport
         self.token, self.expires = None, 0
         self.lock = asyncio.Lock()
+        self.browser = None
 
     async def request(self, method, path, rid, *, params=None, json=None):
         try:
@@ -35,6 +44,10 @@ class Hub:
         except (httpx.HTTPError, OSError, ValueError, KeyError, TypeError):
             # Upstream credentials, errors and payloads never become caller-visible details.
             raise TableError(503) from None
+
+    async def validate_local(self, actor):
+        if self.browser is not None:
+            await self.browser.validate_actor(actor)
 
     async def authorize(self, actor, session_id, rid, *, permission='state', gm=False, running=True):
         scope(actor, permission)
@@ -74,7 +87,8 @@ class Hub:
                     if page.get('campaign_ref') != campaign or page.get('session', {}).get('id') != 'session/' + session_id:
                         raise TableError(503)
             scope(actor, permission)
-            return context | {'role': claimed}
+            await self.validate_local(actor)
+            return AuthorizedContext(context | {'role': claimed}, actor)
         except (ValueError, TypeError, KeyError, AttributeError):
             raise TableError(503) from None
 
@@ -95,6 +109,8 @@ class Hub:
                         result[ref] = subject
                 offset += len(page['participants'])
                 if offset >= page['total']:
+                    # Roster pagination is another network boundary after authorize.
+                    await self.validate_local(getattr(context, 'actor', {}))
                     return result
                 if not page['participants'] or offset > 10000:
                     raise TableError(503)

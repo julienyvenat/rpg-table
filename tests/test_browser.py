@@ -188,3 +188,21 @@ def test_logout_wins_during_verification_and_websocket_rejects_foreign_origin(br
             with pytest.raises(WebSocketDisconnect):
                 with client.websocket_connect('/api/v1/sessions/'+str(uuid4())+'/ws',headers=headers,subprotocols=['rpg-table.v1']):
                     pass
+
+
+def test_heartbeat_does_not_report_success_after_inflight_logout(browser_app):
+    app,origin,tokens=browser_app
+    b=app.state.browser
+    cookie='inflight-heartbeat'
+    session=str(uuid4())
+    with b.db() as db:
+        db.execute('INSERT INTO browser_session VALUES (?,?,?,?)',(digest(cookie),'secret-server-token','user/alice',time()+900))
+        db.execute('INSERT INTO browser_presence VALUES (?,?,?,?,?,?,0)',
+            (digest(cookie),'session/'+session,'server-presence-token','user/alice',None,time()+900))
+    async def request(*args,**kwargs):
+        b.logout(cookie)
+        return {'expires_in':90}
+    b.request=request
+    with pytest.raises(TableError) as error:
+        asyncio.run(b.heartbeat(cookie,session,'rid'))
+    assert error.value.status==401 and not b.presence_ready(cookie,session)

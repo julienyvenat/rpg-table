@@ -238,6 +238,7 @@ class Browser:
                 with self.db() as db:
                     db.execute('DELETE FROM browser_presence WHERE main_key=? AND session_ref=?', (key[0], row['session_ref']))
                 raise
+            await self.validate_actor(actor)
             with self.db() as db:
                 db.execute('UPDATE browser_presence SET last_heartbeat=? WHERE main_key=? AND session_ref=?',
                            (time(), key[0], row['session_ref']))

@@ -48,7 +48,7 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
     rooms = Rooms(identity, hub, store, sources)
     from rpg_table.browser import Browser
     browser = Browser(settings, identity, transport=hub_transport)
-    rooms.browser = browser
+    rooms.browser = hub.browser = browser
     from rpg_table.agent_client import AgentClient
     from rpg_table.agents import Agents
     agents = Agents(rooms, AgentClient(settings, sources, transport=bridge_transport))

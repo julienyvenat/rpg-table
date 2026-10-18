@@ -117,3 +117,18 @@ et claims présence, CSRF/Origin, cookies et révocation locale.
 Validation du 18 octobre 2026 : 67 tests ciblés PASS (149,61 s), preuve
 Playwright humaine PASS (163,25 s), roue avec bundles et licences vérifiée.
 La preuve IA de revue finale est suivie séparément par le ticket 13.
+
+## Révocation locale pendant les appels hub
+
+La garde commune de `Hub.authorize` revalide la session navigateur après
+l’ultime appel asynchrone. La pagination de `Hub.owners` applique la même garde
+avant de restituer le roster. Le contexte conserve cet acteur dans un attribut
+Python interne, hors du DTO JSON. Les mutations, lectures protégées, médias,
+actions et livraisons WS qui utilisent ces autorisations refusent ainsi une
+session supprimée pendant la vérification distante. Les bearers backend sans
+marqueur navigateur conservent leur contrôle habituel. Un heartbeat en vol ne
+signale pas une présence réussie après un logout local.
+
+Correction P2 de revue indépendante : probe `tests/test_review10.py` conservée
+sans modification ; 28 tests probe/browser/rooms PASS (83,65 s), 5 tests de
+révocation supplémentaires PASS (21,52 s), 12 tests browser PASS (6,28 s).
