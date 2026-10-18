@@ -37,7 +37,7 @@ avaient réussi dans cette suite ; les revues05–09 conservent leurs preuves.
 `51674d0` : **2 PASS, aucun skip, 157,00 s**, via vrais Hub/SSO doublePKCE,
 présence, HTTP/WS et services métier. [JUnit conservé](proofs/13/browsers.xml).
 
-- MJ humain et deux joueurs, Chromium390px : carte/initiative/chat/dés,
+- MJ humain et deux joueurs, Chromium390px : carte/déplacements/chat/dés,
   narration officielle, secrets, conseil privé, image, consentement audio sans
   autoplay, replay, logout/expiration et console propre.
   [Capture joueur](proofs/13/human-player-390.png).
