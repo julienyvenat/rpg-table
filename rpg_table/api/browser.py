@@ -1,0 +1,175 @@
+"""Browser pages and narrow SSO/heartbeat facade over the existing room authority."""
+from contextlib import suppress
+from html import escape
+import secrets
+from urllib.parse import parse_qs, urlencode
+from uuid import UUID
+
+from fastapi import Request
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
+
+from rpg_table.browser import canonical, digest
+from rpg_table.errors import TableError, request_id
+
+HEADERS = {'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff'}
+
+
+def attach_browser(app, browser):
+    def cookie(response, name, value, age):
+        response.set_cookie(name, value, max_age=max(0, int(age)), secure=not browser.settings.development,
+                            httponly=True, samesite='lax', path='/')
+
+    def clear(response, name):
+        response.delete_cookie(name, secure=not browser.settings.development, httponly=True, samesite='lax', path='/')
+
+    def page(body):
+        return HTMLResponse('<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Table de jeu RPG</title><link rel="stylesheet" href="/static/play/app.css"></head><body>' + body + '</body></html>', headers=HEADERS | {
+            'Referrer-Policy': 'same-origin', 'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob:; media-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self' " + browser.settings.hub_origin})
+
+    async def fields(request, allowed):
+        raw = bytearray()
+        async for part in request.stream():
+            raw.extend(part)
+            if len(raw) > 4096:
+                raise TableError(422)
+        if request.headers.get('content-type', '').split(';')[0] != 'application/x-www-form-urlencoded':
+            raise TableError(422)
+        try:
+            data = parse_qs(raw.decode(), strict_parsing=True, keep_blank_values=True, max_num_fields=5)
+            if set(data) - allowed or any(len(values) != 1 for values in data.values()):
+                raise ValueError()
+            return {key: values[0] for key, values in data.items()}
+        except (ValueError, UnicodeError):
+            raise TableError(422) from None
+
+    @app.get('/favicon.ico', include_in_schema=False)
+    async def favicon():
+        return Response(status_code=204)
+
+    @app.get('/', include_in_schema=False)
+    async def home():
+        return page('<main class="welcome"><h1>Votre table, votre aventure</h1><p>Ouvrez une session depuis RPG Hub pour retrouver votre groupe.</p><a class="button" href="' + escape(browser.settings.hub_origin, quote=True) + '">Ouvrir RPG Hub</a></main>')
+
+    @app.get('/auth/login', include_in_schema=False)
+    async def login(return_to: str = '/'):
+        destination = canonical(return_to)
+        nonce = secrets.token_urlsafe(32)
+        response = page('<main class="welcome"><h1>Rejoindre votre table</h1><p>Connectez-vous avec votre compte RPG Hub. Vos identifiants restent sur le hub.</p><form method="post" action="/auth/start"><input type="hidden" name="csrf_token" value="' + browser.csrf(nonce) + '"><input type="hidden" name="return_to" value="' + escape(destination, quote=True) + '"><button>Se connecter avec RPG Hub</button></form></main>')
+        cookie(response, browser.login_cookie, nonce, 300)
+        return response
+
+    @app.post('/auth/start', include_in_schema=False)
+    async def start(request: Request):
+        data = await fields(request, {'csrf_token', 'return_to'})
+        browser.check_csrf(request, request.cookies.get(browser.login_cookie), data.get('csrf_token', ''))
+        pending, url = browser.begin(data.get('return_to', '/'))
+        response = RedirectResponse(url, 303, headers=HEADERS)
+        cookie(response, browser.login_cookie, pending, 300)
+        return response
+
+    @app.get('/auth/callback', include_in_schema=False)
+    async def callback(request: Request, state: str, code: str):
+        if set(request.query_params) != {'state', 'code'} or any(len(request.query_params.getlist(k)) != 1 for k in request.query_params):
+            raise TableError(422)
+        value, destination = await browser.callback(request.cookies.get(browser.login_cookie), state, code,
+                                                     request_id(request.headers.get('x-request-id')))
+        actor = await browser.principal(value)
+        from time import time
+        response = RedirectResponse(destination, 303, headers=HEADERS)
+        cookie(response, browser.cookie, value, actor['exp'] - time())
+        clear(response, browser.login_cookie)
+        return response
+
+    @app.get('/auth/me')
+    async def me(request: Request):
+        actor = await browser.principal(request.cookies.get(browser.cookie))
+        return {'subject': actor['sub'], 'expires_at': actor['exp'],
+                'csrf_token': browser.csrf(request.cookies[browser.cookie]), 'hub_origin': browser.settings.hub_origin}
+
+    @app.post('/auth/presence/start', include_in_schema=False)
+    async def presence_start(request: Request):
+        data = await fields(request, {'csrf_token', 'return_to'})
+        main = request.cookies.get(browser.cookie)
+        await browser.principal(main)
+        browser.check_csrf(request, main, data.get('csrf_token', ''))
+        pending, url = browser.begin(data.get('return_to', '/'), main_cookie=main, presence=True)
+        response = RedirectResponse(url, 303, headers=HEADERS)
+        cookie(response, browser.login_cookie, pending, 300)
+        return response
+
+    @app.get('/auth/presence/callback', include_in_schema=False)
+    async def presence_callback(request: Request, state: str, code: str):
+        if set(request.query_params) != {'state', 'code'} or any(len(request.query_params.getlist(k)) != 1 for k in request.query_params):
+            raise TableError(422)
+        _, destination = await browser.callback(request.cookies.get(browser.login_cookie), state, code,
+            request_id(request.headers.get('x-request-id')), main_cookie=request.cookies.get(browser.cookie), presence=True)
+        session = destination.split('/')[-1]
+        await browser.heartbeat(request.cookies[browser.cookie], session, request_id())
+        response = RedirectResponse(destination, 303, headers=HEADERS)
+        clear(response, browser.login_cookie)
+        return response
+
+    @app.post('/auth/logout', include_in_schema=False)
+    async def logout(request: Request):
+        cookie_value = request.cookies.get(browser.cookie)
+        if request.headers.get('content-type', '').split(';')[0] == 'application/x-www-form-urlencoded':
+            data = await fields(request, {'csrf_token'})
+            supplied = data.get('csrf_token', '')
+        else:
+            supplied = request.headers.get('x-csrf-token', '')
+        await browser.principal(cookie_value)
+        browser.check_csrf(request, cookie_value, supplied)
+        browser.logout(cookie_value)
+        for room in tuple(app.state.rooms.rooms.values()):
+            for peer in tuple(room.peers):
+                if peer.actor.get('_browser_key') == digest(cookie_value):
+                    with suppress(RuntimeError):
+                        await peer.socket.close(code=1008)
+        response = RedirectResponse('/', 303, headers=HEADERS)
+        clear(response, browser.cookie)
+        clear(response, browser.login_cookie)
+        return response
+
+    @app.get('/sessions/{ident}', include_in_schema=False)
+    async def play(ident: UUID, request: Request):
+        try:
+            await browser.principal(request.cookies.get(browser.cookie))
+        except TableError as error:
+            if error.status != 401:
+                raise
+            return RedirectResponse('/auth/login?' + urlencode({'return_to': '/sessions/' + str(ident)}), 303, headers=HEADERS)
+        return page('<div id="root"></div><script type="module" src="/static/play/app.js"></script>')
+
+    @app.get('/api/v1/sessions/{ident}/browser-context')
+    async def context(ident: UUID, request: Request):
+        if not request.cookies.get(browser.cookie):
+            raise TableError(401)
+        actor = await browser.actor(request)
+        value = await app.state.hub.authorize(actor, str(ident), request_id(), permission='read', running=False)
+        owners = await app.state.hub.owners(value, str(ident), request_id())
+        own = next((ref for ref, subject in owners.items() if subject == actor['sub']), None)
+        try:
+            app.state.store.snapshot(str(ident), value['campaign_ref'], role=value['role'])
+            table_ready = True
+        except TableError as error:
+            if error.status != 404:
+                raise
+            table_ready = False
+        from sqlmodel import Session
+        from rpg_table.actions import AgentLink
+        with Session(app.state.store.engine) as db:
+            link = db.get(AgentLink, str(ident))
+            agents_ready = link is not None and link.status == 'ready'
+        return {'table_ready': table_ready, 'agents_ready': agents_ready, 'session_id': str(ident), 'role': value['role'], 'subject': actor['sub'],
+                'session_state': value['session']['state'], 'gm_type': value['gm_type'],
+                'voice_enabled': value['session'].get('voice_enabled') is True,
+                'name': value['session'].get('name') or 'Table de jeu', 'character_ref': own,
+                'presence_ready': browser.presence_ready(request.cookies[browser.cookie], str(ident)),
+                'participants': [{'subject': row['user_id'], 'role': row['role'], 'character_ref': row.get('character_ref')} for row in value['participants']]}
+
+    @app.post('/api/v1/sessions/{ident}/heartbeat')
+    async def heartbeat(ident: UUID, request: Request):
+        if not request.cookies.get(browser.cookie):
+            raise TableError(401)
+        await browser.actor(request)
+        return await browser.heartbeat(request.cookies[browser.cookie], str(ident), request_id())

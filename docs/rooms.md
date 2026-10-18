@@ -65,11 +65,12 @@ Sans dépôt frère ou extra integration, ces tests sont explicitement skipped.
 Ils ne prouvent pas TLS/proxy ni navigation navigateur.
 
 La présence hub expire90s. Le test prouve qu'un joueur expiré ne rejoint plus
-la salle et que l'API hub refuse le heartbeat machine. Il faut actuellement
-renouveler la présence par une identité humaine audience hub depuis le lobby.
-Le JWT SSO audience table ne remplace pas ce jeton. Le parcours navigateur
-complet et son renouvellement restent à réaliser et vérifier au ticket10 ;
-aucune permission machine fictive ni tolérance de présence périmée ici.
+la salle et que l'API hub refuse le heartbeat machine. Le parcours navigateur utilise
+maintenant le second consentement hub `table-presence` : son jeton humain reste
+au serveur et l'onglet visible renouvelle sa présence toutes les 30 s. Le JWT
+SSO audience table ne remplace pas ce jeton. Voir [browser.md](browser.md) et
+la preuve Playwright à deux joueurs du ticket10. Aucun renouvellement machine
+ni tolérance de présence périmée.
 
 Le stockage chat est le schéma initial SQLModel/SQLite. L'état complet et les
 migrations d'évolution, puis la preuve PostgreSQL, restent aux étapes suivantes.

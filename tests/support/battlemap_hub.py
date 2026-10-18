@@ -73,6 +73,20 @@ for line in sys.stdin:
     cmd = json.loads(line)
     if cmd["op"] == "user_token":
         out = {"token": issuer.user_token(cookies[cmd["user"]], cmd["aud"])["access_token"]}
+    elif cmd["op"] == "browser_setup":
+        for name, path in [('table', '/auth/callback'), ('table-presence', '/auth/presence/callback')]:
+            issuer.register_ui(admin.id, cookies['admin'], name, cmd['table_origin'] + path)
+        bob = accounts.register('bob', PASSWORD, accounts.invite(admin.id))
+        cookies['bob'] = accounts.login('bob', PASSWORD, 'harness')[1]
+        campaigns.accept({**player, 'sub': bob.id}, campaigns.invite(gm, campaign.id))
+        out = {'bob': bob.id}
+    elif cmd["op"] == "assign_bob":
+        import httpx
+        response = httpx.put(origin + '/api/v1/campaigns/' + campaign.id.removeprefix('campaign/') + '/character',
+            headers={'Authorization': 'Bearer ' + issuer.user_token(cookies['bob'], 'rpg-hub')['access_token']},
+            json={'character_ref': cmd['character_ref']}, timeout=10, trust_env=False)
+        assert response.status_code == 200, response.text
+        out = {'ok': True}
     elif cmd["op"] == "table_setup":
         from rpg_hub.core.sessions import Sessions
         from rpg_hub.core.accounts import now

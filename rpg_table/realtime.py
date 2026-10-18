@@ -53,6 +53,7 @@ class Rooms:
         self.sources = sources
         self.rooms = {}
         self.rates = {}
+        self.browser = None
 
     def rate(self, sub):
         now = monotonic()
@@ -81,6 +82,8 @@ class Rooms:
             while True:
                 message = await peer.queue.get()
                 # Membership/session/expiration checked at delivery as well as command time.
+                if self.browser is not None:
+                    await self.browser.validate_actor(peer.actor)
                 context = await self.hub.authorize(peer.actor, peer.session_id, request_id(), permission='read')
                 from rpg_table.state import project_event
                 projected = project_event(message, context['role'])
@@ -302,6 +305,8 @@ class Rooms:
         frame = await asyncio.wait_for(socket.receive(), timeout=timeout)
         if frame['type'] == 'websocket.disconnect':
             raise WebSocketDisconnect()
+        if self.browser is not None:
+            await self.browser.validate_actor(actor)
         if frame.get('bytes') is not None:
             await socket.close(code=1003)
             raise WebSocketDisconnect()
@@ -332,10 +337,12 @@ class Rooms:
                 return
             origin = socket.headers.get('origin')
             if origin is not None:
-                # Browser cookies arrive with SSO in ticket10; Bearer is backend-only.
-                await socket.close(code=1008)
-                return
-            actor = await self.identity.verify(bearer(socket.headers))
+                if self.browser is None:
+                    await socket.close(code=1008)
+                    return
+                actor = await self.browser.websocket_actor(socket, session_id)
+            else:
+                actor = await self.identity.verify(bearer(socket.headers))
             context = await self.hub.authorize(actor, session_id, request_id(), permission='read')
             from rpg_table.auth import scope
             scope(actor, 'read')

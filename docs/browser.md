@@ -1,0 +1,119 @@
+# Front de jeu et sessions navigateur
+
+Ouvrir `/sessions/<UUID canonique hub>` depuis le lobby. Le joueur ne crée
+jamais la table par une lecture : le MJ choisit **Ouvrir la table**, puis
+**Relier les agents à la table** s'il souhaite utiliser les consultations ou
+le MJ IA. Le rôle, la fiche propre et les participants proviennent du contexte
+hub vérifié, avec vérification de l'appartenance actuelle.
+
+Le sélecteur **Langue du récit** transmet `fr` ou `en` aux commandes qui
+l’acceptent (resume, jets, actions, narration, consultations et liaison agents).
+L’interface reste française ; les mentions légales ne sont pas traduites.
+
+Le front React reprend le modèle d'interaction de l'ancien AIGM
+`Play.tsx`, `BattleMap.tsx`, `useGameWebSocket.ts` et utilise le composant local
+`rpg-battlemap`. Pions sélectionnés dans les fiches actives, déplacements,
+chat, dés, tours, récits officiels et consultations privées utilisent les
+commandes existantes. La table confirme chaque état ; le navigateur ne calcule
+ni initiative, ni déplacement autorisé, ni résultat de dé. Les conseils ne
+s'appliquent jamais automatiquement. Les illustrations publiées passent par le
+proxy protégé et affichent les mentions de provenance. La voix exige l'opt-in
+hub et une case locale, puis un clic de chargement ; la requête porte
+`X-Voice-Consent: true`, crée un Blob local et n'utilise aucun autoplay.
+
+## Enregistrement et configuration SSO
+
+L'administrateur hub enregistre deux clients UI avec
+`POST /api/v1/admin/ui-clients` (cookie hub, CSRF et Origin hub) :
+
+| client_id | redirect_uri | audience / scopes |
+| --- | --- | --- |
+| table | `https://table.jdr.yvenat.eu/auth/callback` | rpg-table / table:read, table:state, table:write |
+| table-presence | `https://table.jdr.yvenat.eu/auth/presence/callback` | rpg-hub / hub:state, purpose table_presence |
+
+En développement, remplacer l'origine par l'origine HTTP loopback de la table.
+Le client principal doit être enregistré avant celui de présence, sur la même
+origine. L'origine canonique est la première `TABLE_ALLOWED_ORIGINS`, ou
+`TABLE_UI_ORIGIN` explicitement configurée. Aucun hôte ou redirect de la requête
+ne détermine la destination OAuth. Les JWT durent au plus 900 s, sans refresh.
+
+`GET /auth/login?return_to=/sessions/<UUID>` affiche un bouton de connexion.
+`POST /auth/start` exige nonce et Origin exact, crée state et PKCE S256 côté
+serveur, puis redirige vers `/oauth/authorize`. Le consentement hub porte son
+CSRF/Origin. `/auth/callback` consomme une fois l'état lié au navigateur ; seul
+le backend appelle `/oauth/token` avec client_id, redirect_uri, code et
+code_verifier. Le JWT n'apparaît ni dans une page, ni dans une URL, ni dans
+localStorage/sessionStorage. Le code OAuth transitoire est consommé et le
+callback redirige vers un chemin canonique sans query. Les réponses privées
+sont `no-store` et les callbacks `no-referrer`.
+
+Le second consentement, déclenché par **Rejoindre la session**, utilise
+`/auth/presence/start` et `/auth/presence/callback`. Authorize et token portent
+`session_ref=session/<UUID>`. La table vérifie signature, audience hub,
+purpose, scope exact, expiration, même sujet que le SSO principal et liaison
+session/browser/character. Le jeton reste au serveur et sert exclusivement au
+`PUT /api/v1/sessions/<UUID>/presence` hub. Celui-ci revalide compte,
+appartenance, client, session navigateur et fiche assignée. Aucun heartbeat
+machine ni mutation du roster par SQL.
+
+## Cookies, stockage, autorité
+
+Cookies opaques host-only HttpOnly, SameSite=Lax, Path=/ :
+`__Host-rpg-session` et `__Host-rpg-login`, Secure en production. En dev :
+`rpg-table-dev-session` et `rpg-table-dev-login`, distincts des cookies hub
+(les ports ne séparent pas les cookies). Aucun JWT dans les cookies table.
+
+Le stockage privé `browser.sqlite` à côté de la base table contient les JWT
+serveur, les hashes des cookies, les pending PKCE et autorisations de présence.
+Fichier 0600, propriétaire courant, refus des liens symboliques. Avec une base
+non SQLite ou mémoire, stockage temporaire ; `TABLE_BROWSER_DATA_DIR` permet
+un répertoire persistant dédié. Conserver ce répertoire dans le volume privé
+unique de la table, sans le publier comme fichier statique. Les enregistrements
+expirés sont supprimés lors d'une nouvelle connexion. Les demandes OAuth et
+verrous heartbeat sont bornés. Une perte du stockage impose une reconnexion.
+
+`GET /auth/me` expose uniquement sujet, expiration, CSRF et origine hub.
+`GET /api/v1/sessions/<UUID>/browser-context` expose rôle, fiche, participants,
+état de session et disponibilité table/agents/présence. `POST .../heartbeat`
+renouvelle la présence de cet utilisateur, avec CSRF et Origin exact.
+Les mutations REST par cookie demandent toujours ces deux contrôles. Un bearer
+reste réservé au backend, sans Cookie et sans Origin. Le WS navigateur exige
+cookie et Origin exact, sous-protocole `rpg-table.v1`, aucune query ni bearer.
+Les droits hub sont relus à l'entrée et avant chaque commande/livraison.
+
+Un onglet visible émet un heartbeat HTTP toutes les 30 s et un ping WS toutes
+les 25 s. L'onglet masqué ferme son WS, suspend les renouvellements et attend le
+retour visible pour reconnecter. Aucun timer serveur ne simule sa présence.
+`POST /auth/logout` vérifie CSRF/Origin, supprime les sessions et grants locaux,
+ferme les WS correspondants et empêche le démarrage de tâches en attente avec
+cet acteur. Une expiration entraîne la réauthentification, sans refresh caché.
+Le logout table ne déconnecte pas le compte hub.
+
+## Construction et preuve
+
+```
+npm ci --prefix frontend
+npm run --prefix frontend build
+.venv/bin/pytest -q tests/test_browser.py tests/test_play_browser_real.py
+```
+
+Node est requis à la construction du front seulement. React et ReactDOM sont
+verrouillés par `frontend/package-lock.json`, bundlés dans
+`rpg_table/static/play/`, inclus dans la roue et dans Docker. Aucun CDN ni
+réseau de compilation en production. Mentions MIT livrées avec les assets.
+
+`tests/test_play_browser_real.py` lance les vrais services hub/rules/codex/
+characters/media/gm-agents et trois contextes Chromium 390 px : MJ, Alice, Bob.
+Login réel par mot de passe via l'API hub, puis les deux formulaires de
+consentement dans chaque page ; aucune injection JWT. La seconde fiche est
+créée par son propriétaire via l'API et assignée par le hub. La preuve couvre
+création explicite MJ, pions propriétaires, déplacement, chat, dés, narration
+publique/privée, replay unique, conseils privés, image protégée, voix consentie
+sans autoplay, expiration et logout. Seuls les fournisseurs image/LLM/voix
+sont scriptés. Les captures sont conservées dans le répertoire temporaire du
+test. Les tests locaux couvrent état/PKCE/replay, autre navigateur, signatures
+et claims présence, CSRF/Origin, cookies et révocation locale.
+
+Validation du 18 octobre 2026 : 67 tests ciblés PASS (149,61 s), preuve
+Playwright humaine PASS (163,25 s), roue avec bundles et licences vérifiée.
+La preuve IA de revue finale est suivie séparément par le ticket 13.

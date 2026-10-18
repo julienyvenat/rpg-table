@@ -1,0 +1,285 @@
+"""Opaque browser sessions and two backend-only PKCE grants; never expose a JWT."""
+import asyncio
+import base64
+from contextlib import contextmanager
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import sqlite3
+import stat
+import tempfile
+from time import time
+from urllib.parse import urlencode
+from uuid import UUID
+
+import httpx
+from sqlalchemy.engine import make_url
+
+from rpg_table.config import trusted_url
+from rpg_table.errors import TableError, request_id
+from rpg_table.security import verify_token, InvalidIdentity
+
+
+def digest(value):
+    return hashlib.sha256(value.encode()).hexdigest()
+
+
+def canonical(value):
+    if value == '/':
+        return value
+    match = re.fullmatch(r'/sessions/([0-9a-f-]{36})', value or '')
+    try:
+        if not match or str(UUID(match[1])) != match[1]:
+            raise ValueError()
+    except ValueError:
+        raise TableError(422) from None
+    return value
+
+
+class Browser:
+    def __init__(self, settings, identity, *, transport=None):
+        self.settings, self.identity, self.transport = settings, identity, transport
+        self.origin = os.environ.get('TABLE_UI_ORIGIN', settings.allowed_origins[0]).rstrip('/')
+        trusted_url(self.origin, settings.development, origin=True)
+        self.cookie = 'rpg-table-dev-session' if settings.development else '__Host-rpg-session'
+        self.login_cookie = 'rpg-table-dev-login' if settings.development else '__Host-rpg-login'
+        database = make_url(settings.database_url)
+        self.temporary = None
+        if os.environ.get('TABLE_BROWSER_DATA_DIR'):
+            directory = Path(os.environ['TABLE_BROWSER_DATA_DIR'])
+        elif database.drivername.startswith('sqlite') and database.database not in (None, '', ':memory:'):
+            directory = Path(database.database).parent
+        else:
+            self.temporary = tempfile.TemporaryDirectory(prefix='table-browser-')
+            directory = Path(self.temporary.name)
+        directory.mkdir(parents=True, exist_ok=True)
+        self.database = directory / 'browser.sqlite'
+        fd = os.open(self.database, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+        try:
+            metadata = os.fstat(fd)
+            if not stat.S_ISREG(metadata.st_mode) or metadata.st_mode & 0o077 or metadata.st_uid != os.getuid():
+                raise ValueError('Invalid private browser database')
+        finally:
+            os.close(fd)
+        with self.db() as db:
+            db.execute('CREATE TABLE IF NOT EXISTS browser_session (key TEXT PRIMARY KEY, token TEXT NOT NULL, subject TEXT NOT NULL, expires REAL NOT NULL)')
+            db.execute('CREATE TABLE IF NOT EXISTS browser_pending (state TEXT PRIMARY KEY, browser TEXT NOT NULL, verifier TEXT NOT NULL, kind TEXT NOT NULL, main_key TEXT, destination TEXT NOT NULL, session_ref TEXT, expires REAL NOT NULL)')
+            db.execute('CREATE TABLE IF NOT EXISTS browser_presence (main_key TEXT NOT NULL, session_ref TEXT NOT NULL, token TEXT NOT NULL, subject TEXT NOT NULL, character_ref TEXT, expires REAL NOT NULL, last_heartbeat REAL NOT NULL DEFAULT 0, PRIMARY KEY(main_key,session_ref))')
+        self.locks = {}
+
+    @contextmanager
+    def db(self):
+        db = sqlite3.connect(self.database, timeout=5)
+        db.row_factory = sqlite3.Row
+        try:
+            db.execute('BEGIN IMMEDIATE')
+            yield db
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
+        finally:
+            db.close()
+
+    @staticmethod
+    def csrf(cookie):
+        return digest('rpg-table-csrf:' + cookie)
+
+    def check_csrf(self, request, cookie, supplied=None):
+        if request.headers.get('origin') != self.origin or not cookie:
+            raise TableError(403)
+        actual = supplied if supplied is not None else request.headers.get('x-csrf-token', '')
+        if not secrets.compare_digest(self.csrf(cookie), actual):
+            raise TableError(403)
+
+    def begin(self, destination, *, main_cookie=None, presence=False):
+        destination = canonical(destination)
+        if presence and destination == '/':
+            raise TableError(422)
+        browser, state, verifier = [secrets.token_urlsafe(32) for _ in range(3)]
+        session_ref = 'session/' + destination.split('/')[-1] if presence else None
+        with self.db() as db:
+            db.execute('DELETE FROM browser_pending WHERE expires<=?', (time(),))
+            db.execute('DELETE FROM browser_session WHERE expires<=?', (time(),))
+            db.execute('DELETE FROM browser_presence WHERE expires<=? OR main_key NOT IN (SELECT key FROM browser_session)', (time(),))
+            if db.execute('SELECT COUNT(*) FROM browser_pending').fetchone()[0] >= 1000:
+                raise TableError(503)
+            db.execute('INSERT INTO browser_pending VALUES (?,?,?,?,?,?,?,?)',
+                (digest(state), digest(browser), verifier, 'presence' if presence else 'main',
+                 digest(main_cookie) if main_cookie else None, destination, session_ref, time() + 300))
+        client = 'table-presence' if presence else 'table'
+        callback = self.origin + ('/auth/presence/callback' if presence else '/auth/callback')
+        challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip('=')
+        args = {'client_id': client, 'redirect_uri': callback, 'state': state,
+                'code_challenge': challenge, 'code_challenge_method': 'S256'}
+        if presence:
+            args['session_ref'] = session_ref
+        return browser, self.settings.hub_origin + '/oauth/authorize?' + urlencode(args)
+
+    async def request(self, method, path, rid, *, token=None, body=None):
+        headers = {'X-Request-ID': rid}
+        if token:
+            headers['Authorization'] = 'Bearer ' + token
+        try:
+            async with httpx.AsyncClient(timeout=5, trust_env=False, follow_redirects=False, transport=self.transport) as client:
+                async with client.stream(method, self.settings.hub_origin + path, json=body, headers=headers) as response:
+                    if response.status_code >= 300:
+                        raise TableError(response.status_code if response.status_code in (401,403,404,409,422,429) else 503)
+                    data = bytearray()
+                    async for part in response.aiter_bytes():
+                        data.extend(part)
+                        if len(data) > 32768:
+                            raise TableError(503)
+            result = json.loads(data)
+            if not isinstance(result, dict):
+                raise ValueError()
+            return result
+        except TableError:
+            raise
+        except (httpx.HTTPError, ValueError, TypeError):
+            raise TableError(503) from None
+
+    async def principal(self, cookie):
+        if not cookie or len(cookie) > 128:
+            raise TableError(401)
+        return await self.principal_key(digest(cookie))
+
+    async def principal_key(self, key):
+        with self.db() as db:
+            row = db.execute('SELECT * FROM browser_session WHERE key=?', (key,)).fetchone()
+        if row is None or row['expires'] <= time():
+            raise TableError(401)
+        actor = await self.identity.verify(row['token'])
+        if actor['token_use'] != 'user' or actor['sub'] != row['subject']:
+            raise TableError(401)
+        # Recheck after a possible JWKS fetch: logout must win over in-flight verification.
+        with self.db() as db:
+            current = db.execute('SELECT expires FROM browser_session WHERE key=?', (key,)).fetchone()
+        if current is None or current['expires'] <= time():
+            raise TableError(401)
+        return actor | {'_browser_key': key}
+
+    async def callback(self, pending_cookie, state, code, rid, *, main_cookie=None, presence=False):
+        if (not pending_cookie or not re.fullmatch(r'[A-Za-z0-9_-]{32,128}', state or '')
+                or not re.fullmatch(r'[A-Za-z0-9_-]{32,128}', code or '')):
+            raise TableError(403)
+        with self.db() as db:
+            row = db.execute('SELECT * FROM browser_pending WHERE state=?', (digest(state),)).fetchone()
+            if (row is None or row['expires'] <= time() or row['kind'] != ('presence' if presence else 'main')
+                    or not secrets.compare_digest(row['browser'], digest(pending_cookie))
+                    or presence and (not main_cookie or row['main_key'] != digest(main_cookie))):
+                raise TableError(403)
+            db.execute('DELETE FROM browser_pending WHERE state=?', (digest(state),))
+        callback = self.origin + ('/auth/presence/callback' if presence else '/auth/callback')
+        body = {'client_id': 'table-presence' if presence else 'table', 'redirect_uri': callback,
+                'code': code, 'code_verifier': row['verifier']}
+        if presence:
+            body['session_ref'] = row['session_ref']
+        result = await self.request('POST', '/oauth/token', rid, body=body)
+        token = result.get('access_token')
+        if result.get('token_type') != 'Bearer':
+            raise TableError(503)
+        if not presence:
+            actor = await self.identity.verify(token)
+            if actor['token_use'] != 'user':
+                raise TableError(403)
+            cookie = secrets.token_urlsafe(32)
+            with self.db() as db:
+                db.execute('INSERT INTO browser_session VALUES (?,?,?,?)', (digest(cookie), token, actor['sub'], actor['exp']))
+            return cookie, row['destination']
+        actor = await self.principal(main_cookie)
+        try:
+            # The table verifier's trusted JWKS has just been populated above.
+            granted = verify_token(token, self.identity.keys, issuer=self.settings.issuer,
+                audience='rpg-hub', development=self.settings.development)
+            if (granted['token_use'] != 'user' or granted['sub'] != actor['sub']
+                    or granted.get('purpose') != 'table_presence' or granted.get('scope') != ['hub:state']
+                    or granted.get('session_ref') != row['session_ref']
+                    or not re.fullmatch(r'[0-9a-f]{64}', granted.get('browser_ref', ''))
+                    or granted.get('character_ref') is not None and not re.fullmatch(
+                        r'characters:character/[0-9a-f-]{36}', granted['character_ref'])):
+                raise ValueError()
+        except (InvalidIdentity, ValueError, TypeError):
+            raise TableError(403) from None
+        with self.db() as db:
+            db.execute('INSERT OR REPLACE INTO browser_presence VALUES (?,?,?,?,?,?,0)',
+                (digest(main_cookie), row['session_ref'], token, actor['sub'], granted.get('character_ref'), granted['exp']))
+        return None, row['destination']
+
+    def presence_ready(self, cookie, session_id):
+        with self.db() as db:
+            row = db.execute('SELECT expires FROM browser_presence WHERE main_key=? AND session_ref=?',
+                             (digest(cookie), 'session/' + session_id)).fetchone()
+        return row is not None and row['expires'] > time()
+
+    async def heartbeat(self, cookie, session_id, rid):
+        actor = await self.principal(cookie)
+        key = (actor['_browser_key'], session_id)
+        if key not in self.locks and len(self.locks) >= 1000:
+            self.locks = {k: value for k, value in self.locks.items() if value.locked()}
+            if len(self.locks) >= 1000:
+                raise TableError(429)
+        lock = self.locks.setdefault(key, asyncio.Lock())
+        async with lock:
+            with self.db() as db:
+                row = db.execute('SELECT * FROM browser_presence WHERE main_key=? AND session_ref=?',
+                    (key[0], 'session/' + session_id)).fetchone()
+            if row is None or row['expires'] <= time() or row['subject'] != actor['sub']:
+                raise TableError(401, code='presence_authorization_required')
+            if row['last_heartbeat'] > time() - 20:
+                return {'status': 'present', 'expires_in': 90}
+            try:
+                value = await self.request('PUT', '/api/v1/sessions/' + session_id + '/presence', rid,
+                    token=row['token'], body={'character_ref': row['character_ref']})
+            except TableError:
+                with self.db() as db:
+                    db.execute('DELETE FROM browser_presence WHERE main_key=? AND session_ref=?', (key[0], row['session_ref']))
+                raise
+            with self.db() as db:
+                db.execute('UPDATE browser_presence SET last_heartbeat=? WHERE main_key=? AND session_ref=?',
+                           (time(), key[0], row['session_ref']))
+            return {'status': 'present', 'expires_in': value.get('expires_in', 90)}
+
+    async def actor(self, request):
+        if request.headers.get('authorization') is not None:
+            if request.headers.get('origin') is not None or request.headers.get('cookie'):
+                raise TableError(401)
+            from rpg_table.auth import bearer
+            return await self.identity.verify(bearer(request.headers))
+        cookie = request.cookies.get(self.cookie)
+        actor = await self.principal(cookie)
+        if request.method not in ('GET', 'HEAD', 'OPTIONS'):
+            self.check_csrf(request, cookie)
+        return actor
+
+    async def websocket_actor(self, socket, session_id):
+        if (socket.headers.get('origin') != self.origin or socket.headers.get('authorization') is not None
+                or not socket.cookies.get(self.cookie)):
+            raise TableError(401)
+        cookie = socket.cookies[self.cookie]
+        actor = await self.principal(cookie)
+        await self.heartbeat(cookie, session_id, request_id())
+        return actor | {'_browser_session_id': session_id}
+
+    async def validate_actor(self, actor):
+        if actor.get('_browser_key'):
+            current = await self.principal_key(actor['_browser_key'])
+            if current['sub'] != actor['sub']:
+                raise TableError(401)
+            if actor.get('_browser_session_id'):
+                with self.db() as db:
+                    presence = db.execute('SELECT expires FROM browser_presence WHERE main_key=? AND session_ref=?',
+                        (actor['_browser_key'], 'session/' + actor['_browser_session_id'])).fetchone()
+                if presence is None or presence['expires'] <= time():
+                    raise TableError(401)
+
+    def logout(self, cookie):
+        with self.db() as db:
+            key = digest(cookie or '')
+            db.execute('DELETE FROM browser_session WHERE key=?', (key,))
+            db.execute('DELETE FROM browser_presence WHERE main_key=?', (key,))
+            db.execute('DELETE FROM browser_pending WHERE main_key=?', (key,))
+

@@ -46,6 +46,9 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
     from rpg_table.sources import Sources
     sources = sources or Sources(settings, hub=hub)
     rooms = Rooms(identity, hub, store, sources)
+    from rpg_table.browser import Browser
+    browser = Browser(settings, identity, transport=hub_transport)
+    rooms.browser = browser
     from rpg_table.agent_client import AgentClient
     from rpg_table.agents import Agents
     agents = Agents(rooms, AgentClient(settings, sources, transport=bridge_transport))
@@ -80,6 +83,7 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
     app.state.mcp, app.state.store, app.state.hub = mcp, store, hub
     app.state.identity, app.state.rooms, app.state.settings = identity, rooms, settings
     app.state.sources, app.state.agents, app.state.human = sources, agents, human
+    app.state.browser = browser
 
     def response(error, rid, headers=None):
         return JSONResponse(envelope(error, rid), status_code=error.status, headers=headers)
@@ -94,7 +98,7 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
         except Exception:
             result = response(TableError(500), rid)
         result.headers['X-Request-ID'] = rid
-        if request.url.path.startswith('/api/v1/') or request.url.path == '/mcp':
+        if request.url.path.startswith(('/api/v1/', '/auth/', '/sessions/')) or request.url.path == '/mcp':
             result.headers['Cache-Control'] = 'no-store'
         # Fixed field allowlist: never serialize URLs, exceptions, bodies or headers.
         from datetime import datetime, timezone
@@ -119,11 +123,14 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
         return response(TableError(error.status_code), request.state.request_id, error.headers)
 
     async def actor(request):
-        return await identity.verify(bearer(request.headers))
+        return await browser.actor(request)
 
     def query(request, allowed):
         if any(key not in allowed or len(request.query_params.getlist(key)) != 1 for key in request.query_params):
             raise TableError(422)
+
+    from rpg_table.api.browser import attach_browser
+    attach_browser(app, browser)
 
     from rpg_table.media_events import attach_media
     attach_media(app, rooms, actor, query)

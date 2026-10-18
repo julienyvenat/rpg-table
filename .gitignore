@@ -14,3 +14,7 @@ AGENTS.md
 setup_unified_factory.sh
 .aideignore
 .claudeignore
+
+# Reproducible browser build dependencies; built package assets are committed.
+frontend/node_modules/
+frontend/.cache/

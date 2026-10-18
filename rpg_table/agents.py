@@ -33,10 +33,15 @@ class Agents:
         return str(uuid5(NAMESPACE_URL, f'rpg-table:{kind}:{session}:{subject}:{operation}'))
 
     async def human(self, actor, session, rid, *, gm=False, running=True):
+        if self.rooms.browser is not None:
+            await self.rooms.browser.validate_actor(actor)
         if actor['token_use'] != 'user':
             raise TableError(403)
-        return await self.hub.authorize(actor, session, rid,
+        context = await self.hub.authorize(actor, session, rid,
             permission='write' if gm else 'state', gm=gm, running=running)
+        if self.rooms.browser is not None:
+            await self.rooms.browser.validate_actor(actor)
+        return context
 
     @staticmethod
     def link_view(link):
