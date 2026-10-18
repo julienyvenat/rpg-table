@@ -22,8 +22,8 @@ def world(tmp_path):
     hub_repo = Path(__file__).resolve().parents[3] / 'rpg-hub'
     if not hub_repo.is_dir():
         pytest.skip('Real sibling rpg-hub repository required')
-    for package in ('argon2', 'alembic', 'psycopg'):
-        pytest.importorskip(package, reason='Install .[integration] for real hub tests')
+    for package in ('argon2', 'alembic', 'psycopg', 'rpg_kit'):
+        pytest.importorskip(package, reason='Install .[integration] and editable sibling rpg-kit for real hub tests')
     sys.path.insert(0, str(hub_repo))
     from rpg_hub.api.app import create_app as create_hub
     from rpg_hub.config import Settings as HubSettings

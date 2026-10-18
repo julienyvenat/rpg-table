@@ -32,8 +32,8 @@ def sibling_python(name: str) -> Path:
 
 def missing_reason() -> str | None:
     """Pourquoi la pile ne peut pas démarrer (None : tout est là)."""
-    if any(importlib.util.find_spec(package) is None for package in ('argon2', 'alembic', 'psycopg')):
-        return 'Installer rpg-table.[integration] pour les dépendances du hub'
+    if any(importlib.util.find_spec(package) is None for package in ('argon2', 'alembic', 'psycopg', 'rpg_kit')):
+        return 'Installer rpg-table.[integration] et ../rpg-kit pour les dépendances du hub'
     if os.environ.get("GM_AGENTS_SKIP_REAL_SERVICES"):
         return "GM_AGENTS_SKIP_REAL_SERVICES est défini"
     for s in SERVICES:

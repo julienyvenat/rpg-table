@@ -1,0 +1,95 @@
+# API et MCP de la table
+
+Le serveur HTTP est l'unique autorité active : REST, WebSocket et MCP HTTP
+utilisent les mêmes contrôleurs, verrous de salle et transactions. Une seule
+instance active est supportée. Les migrations sont exécutées au démarrage.
+Un MCP stdio utilise ce serveur HTTP ; il ne crée pas une seconde salle en mémoire.
+
+## Accès
+
+Les clients serveur transmettent `Authorization: Bearer <JWT>` en HTTPS. Le jeton
+vient du hub, audience `rpg-table`, typ `at+jwt` et signature RS256 vérifiés sur
+le JWKS configuré. Aucun JWT n'est accepté dans une URL. Les appels MCP métier
+refusent les cookies et tout en-tête Origin de navigateur. L'interface utilise le BFF SSO et les cookies
+opaques locaux, avec contrôles Origin/CSRF des commandes de navigateur.
+
+| Scope | Usage |
+|---|---|
+| `table:read` | État, événements, listes, observation WebSocket |
+| `table:state` | Chat, actions de son PJ, déplacement autorisé, jets publics |
+| `table:write` | MJ courant : carte, jetons, combat, jets secrets, narrations, consultations, médias |
+
+Le rôle signé seul ne suffit pas : la table vérifie actuellement la campagne,
+la séance et ses participants via le hub. Les affectations, propriétaires et
+références sont contrôlés côté serveur, y compris après les lectures distantes.
+Une exclusion, fermeture ou expiration bloque aussi les relectures de reçus.
+
+## REST
+
+La racine métier est `/api/v1/sessions/{uuid_hub}`. Une lecture ne crée jamais de
+partie ; `POST /table` par le MJ effectue cette initialisation explicite.
+
+| Groupe | Routes | Référence |
+|---|---|---|
+| État et reprise | `GET/PUT /state`, `GET /events`, `GET /presence`, `POST /chat` | [Salles](rooms.md), [protocole WS](websocket-v1.md) |
+| Carte et jetons | `PATCH /map`, `POST /tokens`, `PATCH/DELETE /tokens/{uuid}`, `POST /tokens/{uuid}/move` | [Battlemap](battlemap.md) |
+| Dés | `POST/GET /rolls` | [Dés](dice.md) |
+| Combat | `POST /combat/start`, `/combat/next`, `/combat/end` | [Combat](combat.md) |
+| MJ IA | `/agent-session`, `/agent-session/roster`, `/actions` et suivi par UUID | [Pont MJ IA](agents.md) |
+| MJ humain | `POST /narrations`, `POST /consult/{narrator,arbiter,scene}` | [MJ humain](human-gm.md) |
+| Médias et voix | `POST/GET /media`, `GET /media/{uuid}/file` | [Médias](media.md) |
+
+`GET /api/openapi.json` et `/api/docs` décrivent les modèles et les bornes.
+`/healthz` et le MCP `service_info` sont publics. Les autres lectures restent
+soumises à l'appartenance et à la projection de visibilité.
+
+Les mutations portent un `operation_id` UUID stable. Une nouvelle tentative
+réutilise ce même UUID et le même corps ; elle ne représente pas un nouveau jet
+ou un nouvel effet. Modifier le corps ou réutiliser l'opération dans une autre
+commande du même sujet/séance donne409. `expected_version` est obligatoire pour
+les mutations d'état : en cas de conflit, relire l'état et laisser l'utilisateur
+confirmer une nouvelle intention. Le client ne choisit jamais le résultat d'un dé,
+un propriétaire, une initiative ou un effet de personnage.
+
+Les erreurs REST ont le format `{error:{code,message,details:[]},request_id}`,
+avec codes401/403/404/409/422/429/503 stables. Les détails ne contiennent aucun
+secret, corps distant ou exception. `X-Request-ID` UUID est vérifié ou généré puis
+propagé. Les réponses métier sont `Cache-Control: no-store`.
+
+## MCP HTTP
+
+Endpoint : `POST /mcp`, JSON-RPC2.0, `Accept: application/json, text/event-stream`,
+`Content-Type: application/json`, Bearer serveur. Les erreurs métier ont
+`isError:true` et la même enveloppe dans `structuredContent`. Les références de
+source, langues et informations légales sont conservées dans les sorties autorisées.
+
+| Outil | Arguments principaux | Autorité |
+|---|---|---|
+| `service_info` | Aucun | Public |
+| `get_table_state` | `session_id`, `lang?` | read ; état projeté selon rôle courant |
+| `move_token` | `session_id`, `token_id` UUID, `operation_id`, `expected_version`, `x`, `y`, `override_speed?` | state PJ assigné révélé ou write MJ |
+| `roll` | `session_id`, `operation_id`, `expression`, `visibility?`, `reason?`, `lang?` | state pour public ; write MJ pour secret |
+| `start_combat` | `session_id`, `operation_id`, `expected_version`, `token_ids` refs `token/UUID` | write MJ |
+| `next_turn` | `session_id`, `operation_id`, `expected_version` | write MJ |
+| `end_combat` | `session_id`, `operation_id`, `expected_version` | write MJ |
+
+Les booléens et nombres sont stricts. Les champs inconnus sont refusés ; les
+références et versions passent par les mêmes DTO et règles que REST. Le MCP ne
+contourne ni les budgets de déplacement ni la confidentialité d'un jet secret.
+
+## MCP stdio
+
+`rpg-table mcp` lit `RPG_TOKEN_FILE`, fichier privé régulier0600 possédé par le
+processus, sans lien symbolique. `TABLE_SERVICE_ORIGIN` fixe le serveur HTTP ;
+HTTPS est requis sauf loopback dans le mode de développement explicite.
+Le jeton ne figure ni dans la commande, ni dans les arguments d'outil, ni dans les
+logs. Les erreurs d'authentification sont fermées ; aucun stockage local alternatif
+ou dé de secours n'est utilisé si HTTP est indisponible.
+
+## Vérification
+
+Les tests de salle, état, dés, battlemap et combat comparent REST/MCP aux reçus
+persistants ; `tests/test_dice_stdio.py` prouve la diffusion auprès des vrais peers
+HTTP via le transport stdio. Les intégrations réelles gm-agents utilisent ce même
+serveur pour les dés et les effets, et vérifient l'absence de doublon en reprise.
+La revue finale inclut l'interface SSO, les médias et un rebuild Docker du code final.

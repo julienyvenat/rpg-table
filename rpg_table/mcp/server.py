@@ -56,7 +56,7 @@ def create_mcp(app_getter=None, *, transport='http') -> MCPServer:
             holder['app'] = create_app()
         return holder['app']
 
-    server = MCPServer('rpg-table', instructions='Dés autoritaires de la table. Utiliser un operation_id stable pour chaque jet ; ne jamais relancer pour choisir un résultat.',
+    server = MCPServer('rpg-table', instructions='État, déplacements, dés et combat autoritaires de la table. Utiliser un operation_id stable pour chaque commande ; relire l’état après conflit, ne jamais relancer pour choisir un résultat.',
         middleware=[normalize_errors])
 
     @server.tool(description='Vérifier que le service rpg-table répond et connaître sa version (public, aucun effet).')
@@ -66,7 +66,7 @@ def create_mcp(app_getter=None, *, transport='http') -> MCPServer:
     @server.tool(description=('Tirer et persister un dé autoritaire pour une action. session_id est le UUID hub/table ; '
         'expression additive NdM+K, adv/dis sur1d20, reason explique le jet. operation_id UUID stable obligatoire : '
         'un retry rend le même reçu sans nouveau tirage. visibility public ou gm (MJ courant + table:write). '
-        'table:state obligatoire ; renvoie roll_id, dés bruts/retenus, total, natural/crit, séquence et état du journal hub.'))
+        'table:state pour un jet public, table:write pour un jet secret ; renvoie roll_id, dés bruts/retenus, total, natural/crit, séquence et état du journal hub.'))
     async def roll(session_id: UUID, operation_id: UUID,
                    expression: Annotated[str, Field(min_length=1, max_length=128, strict=True)], ctx: Context,
                    visibility: Literal['public', 'gm'] = 'public',
@@ -121,7 +121,7 @@ def create_mcp(app_getter=None, *, transport='http') -> MCPServer:
                     req = ctx.request_context.request
                 except (ValueError, LookupError, AttributeError):
                     req = None
-                if req is None or req.headers.get('cookie'):
+                if req is None or req.headers.get('cookie') or req.headers.get('origin') is not None:
                     raise TableError(401)
                 scheme, _, token = req.headers.get('authorization', '').partition(' ')
                 if scheme.lower() != 'bearer' or not token:
