@@ -22,15 +22,24 @@ class AgentClient:
         token = await self.sources._token('gm-agents', rid, scopes=['gm-agents:run'])
         return {'Authorization': 'Bearer ' + token, 'X-Request-ID': rid}
 
-    async def request(self, method, path, rid, *, body=None, subject=None, timeout=5):
-        try:
+    session_timeout = 30
+    metadata_timeout = 5
+
+    async def request(self, method, path, rid, *, body=None, subject=None, timeout=None):
+        budget = timeout if timeout is not None else (
+            self.session_timeout if method == 'POST' and path == '/sessions' else self.metadata_timeout)
+
+        async def send():
             headers = await self.headers(rid)
-            async with httpx.AsyncClient(timeout=httpx.Timeout(5, read=timeout), trust_env=False, follow_redirects=False, transport=self.transport) as client:
+            async with httpx.AsyncClient(timeout=httpx.Timeout(5, read=budget), trust_env=False,
+                    follow_redirects=False, transport=self.transport) as client:
                 return await bounded_json(client, method, self.origin + '/api/v1' + path, headers=headers,
                     json=body, params={'subject_sub': subject} if subject else None)
+        try:
+            return await asyncio.wait_for(send(), timeout=budget)
         except TableError:
             raise
-        except (httpx.HTTPError, ValueError, TypeError, OSError):
+        except (asyncio.TimeoutError, httpx.HTTPError, ValueError, TypeError, OSError):
             raise TableError(503) from None
 
     @staticmethod

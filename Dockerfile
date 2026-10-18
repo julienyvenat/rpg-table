@@ -5,16 +5,16 @@ WORKDIR /build
 COPY pyproject.toml README.md ./
 COPY rpg_table ./rpg_table
 RUN --mount=type=cache,target=/root/.cache/pip \
-    pip wheel --wheel-dir /wheels . \
+    pip wheel --wheel-dir /wheels '.[postgres]' \
     && python -m venv /opt/venv \
-    && /opt/venv/bin/pip install --no-index --find-links=/wheels rpg-table
+    && /opt/venv/bin/pip install --no-index --find-links=/wheels 'rpg-table[postgres]'
 
 FROM python:3.12-slim AS runtime
 ARG TABLE_UID=10001
 ARG TABLE_GID=10001
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 \
     PATH=/opt/venv/bin:$PATH TABLE_DATABASE_URL=sqlite:////var/lib/table/table.sqlite \
-    TABLE_DEVELOPMENT=false WEB_CONCURRENCY=1
+    TABLE_DEVELOPMENT=false WEB_CONCURRENCY=1 TABLE_BROWSER_DATA_DIR=/var/lib/table
 WORKDIR /app
 COPY --from=builder /opt/venv /opt/venv
 RUN test "$TABLE_UID" -gt 0 \

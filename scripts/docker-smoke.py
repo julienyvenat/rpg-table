@@ -2,6 +2,7 @@
 """Smoke a built image on a fresh private Compose project; clean only that project."""
 import argparse
 import http.client
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -83,11 +84,14 @@ from pathlib import Path
 import importlib.util
 import rpg_table
 import websockets
+import psycopg
+import hashlib
 assert os.getuid() == 10001 and os.getgid() == 10001
 assert importlib.util.find_spec('pytest') is None
 root = Path('/var/lib/table')
 assert root.stat().st_uid == 10001 and root.stat().st_mode & 0o777 == 0o700
 assert (root/'table.sqlite').stat().st_mode & 0o777 == 0o600
+assert (root/'browser.sqlite').stat().st_mode & 0o777 == 0o600
 fd = os.open(root/'.docker-smoke-persist', os.O_CREAT|os.O_WRONLY, 0o600)
 os.write(fd, b'task12-persistent'); os.close(fd)
 try: Path('/app/.readonly-probe').write_text('must fail')
@@ -96,13 +100,16 @@ else: raise AssertionError('Writable rootfs')
 Path('/tmp/.docker-smoke-temporary').write_text('allowed tmpfs')
 assets = Path(rpg_table.__file__).parent/'static'
 files = sorted(str(path.relative_to(assets)) for path in assets.rglob('*') if path.is_file())
-assert 'battlemap.js' in files
-print(json.dumps(files))
+assert {'battlemap.js','play/app.js','play/app.css','play/react.LICENSE.txt','play/react-dom.LICENSE.txt','play/app.js.LEGAL.txt'}.issubset(files)
+print(json.dumps({name:hashlib.sha256((assets/name).read_bytes()).hexdigest() for name in files}))
 '''
             assets = json.loads(command(['docker', 'exec', container, 'python', '-c', probe]))
             for asset in assets:
                 with opener.open(base + '/static/' + asset, timeout=5) as response:
-                    assert response.status == 200 and len(response.read()) > 0
+                    payload = response.read()
+                    assert response.status == 200 and payload
+                    assert hashlib.sha256(payload).hexdigest() == assets[asset]
+                    assert hashlib.sha256((root/'rpg_table'/'static'/asset).read_bytes()).hexdigest() == assets[asset]
             print('PASS: nonroot UID/GID10001, private data0700/SQLite0600, packaged assets, runtime WebSocket dependency', flush=True)
             ident = '00000000-0000-0000-0000-000000000012'
             try:

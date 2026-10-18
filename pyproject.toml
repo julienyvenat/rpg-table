@@ -19,6 +19,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+postgres = ["psycopg[binary]>=3.2,<4"]
 dev = ["pytest>=8", "httpx>=0.27", "playwright>=1.58,<2"]
 integration = ["argon2-cffi>=23.1,<26", "alembic>=1.13,<2", "psycopg[binary]>=3.2,<4"]
 

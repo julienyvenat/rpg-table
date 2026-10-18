@@ -33,7 +33,7 @@ sujet. Un seul tour s'exécute par séance, au maximum16 séances simultanées.
 Les actions attendues plus de60secondes échouent avant tout tour distant.
 L'autorisation, le personnage et le roster sont revérifiés avant l'envoi.
 Le délai d'un tour est120secondes, plafonné par la durée restante du jeton humain.
-Les lectures SSE ont un délai15secondes ; les requêtes JSON5secondes.
+Les lectures SSE ont un délai15secondes ; les métadonnées JSON5secondes. La création de liaison autorise30secondes au total pour les lectures initiales des services ; ces budgets incluent la connexion et la lecture.
 
 Les statuts sont `queued`, `running`, `completed`, `failed`, `cancelled` ou
 `uncertain`. Les événements `action.*` et `agent.*` partagent le compteur durable

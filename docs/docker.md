@@ -98,3 +98,23 @@ contexte extrait de Git pour exclure les travaux concurrents. Image locale
 `sha256:de90afe7e2b4711ef7e351dd1de5e56ce42d0d96367db2e4c0cec2306d064b42`.
 Construction multi-étapes, configurations Compose base/Traefik et toutes les
 sondes ci-dessus PASS ; projet temporaire nettoyé, aucune publication effectuée.
+
+Le runtime final installe aussi l’extra `postgres` (`psycopg[binary]>=3.2,<4`) :
+`TABLE_DATABASE_URL=postgresql+psycopg://…` est utilisable sans installer de dépendance
+dans le conteneur. Le Compose local conserve SQLite par défaut. Les preuves finales
+couvrent la migration, l’écriture et le redémarrage avec les deux moteurs.
+
+Validation reproductible de l’image finale, sans service externe ni credentials
+de production (remplacer le tag par celui construit localement) :
+
+```bash
+sg docker -c 'python3 scripts/docker-smoke.py --image rpg-table:final-local'
+sg docker -c 'python3 scripts/docker-postgres-smoke.py --image rpg-table:final-local'
+```
+
+La seconde commande crée un réseau Docker interne sans port exposé, un PostgreSQL17
+jetable et un volume privé. Elle vérifie le driver livré, les migrations, un jet
+autoritaire et son outbox, puis le même reçu après redémarrage, ainsi que le bundle
+React servi et le stockage privé du navigateur. Elle retire ses seules ressources.
+Les tests de concurrence et de requêtes JSON sont détaillés dans
+[postgres-validation.md](postgres-validation.md).

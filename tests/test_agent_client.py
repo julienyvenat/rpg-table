@@ -160,3 +160,22 @@ def test_malformed_reconciliation_is_never_accepted(mutate):
     with pytest.raises(TableError) as error:
         asyncio.run(client.lookup_turn(TURN, 'op', 'user/alice', 'rid'))
     assert error.value.status == 503
+
+
+def test_cold_session_creation_has_its_own_total_budget_and_metadata_stays_bounded():
+    tokens=Tokens()
+    async def handle(request):
+        await asyncio.sleep(.02)
+        return httpx.Response(200,json={'id':TURN})
+    client=AgentClient(SimpleNamespace(gm_agents_origin='https://gm.example'),tokens,
+        transport=httpx.MockTransport(handle))
+    client.metadata_timeout=.005
+    client.session_timeout=.2
+    async def run():
+        assert (await client.request('POST','/sessions','rid',body={'operation_id':TURN}))['id']==TURN
+        with pytest.raises(TableError) as error:
+            await client.request('GET','/sessions/'+TURN,'rid',subject='gm')
+        assert error.value.status==503
+        with pytest.raises(TableError):
+            await client.request('POST','/sessions','rid',body={},timeout=.005)
+    asyncio.run(run())
