@@ -30,3 +30,22 @@ def test_local_logout_during_hub_authorization_prevents_chat_commit(live):
         json={'operation_id': str(uuid4()), 'text': 'Must not commit after logout'})
     assert response.status_code == 401
     assert app.state.store.messages(live.session_id)[1] == 0
+
+
+def test_valid_cookie_can_read_and_write_then_logout_refuses_it(live):
+    import jwt
+    browser = live.app.state.browser
+    cookie = 'review-valid-browser-session'
+    token = live.tokens['gm']
+    claims = jwt.decode(token, options={'verify_signature': False})
+    with browser.db() as db:
+        db.execute('INSERT INTO browser_session VALUES (?,?,?,?)',
+            (digest(cookie), token, claims['sub'], claims['exp']))
+    live.client.cookies.set(browser.cookie, cookie)
+    assert live.client.get(path(live, 'state')).status_code == 200
+    response = live.client.post(path(live, 'chat'),
+        headers={'Origin': browser.origin, 'X-CSRF-Token': browser.csrf(cookie)},
+        json={'operation_id': str(uuid4()), 'text': 'Valid browser command'})
+    assert response.status_code == 200
+    browser.logout(cookie)
+    assert live.client.get(path(live, 'state')).status_code == 401
