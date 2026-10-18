@@ -76,6 +76,40 @@ class Agents:
                 self.store.complete_link(session, ident)
             return self.link_view(self.store.agent_link(session))
 
+    async def reconcile_setup(self, actor, session, rid):
+        """Recover the persisted creation identity after a lost response or reload."""
+        async with self.room(session).lock:
+            context = await self.human(actor, session, rid, gm=True)
+            self.store.snapshot(session, context['campaign_ref'])
+            link = self.store.agent_link(session)
+            if not link:
+                raise TableError(404)
+            if link.status == 'ready':
+                return self.link_view(link)
+            if any(link.request[k] != context[k] for k in ('campaign_ref', 'universe_ref', 'edition_id')):
+                raise TableError(409)
+            try:
+                value = await self.client.request('GET', '/table-sessions/' + session, rid, subject=actor['sub'])
+            except TableError as error:
+                if error.status != 404:
+                    raise
+                # Only the original, currently authorized creator can retry its exact POST.
+                if link.actor_sub != actor['sub']:
+                    raise TableError(409) from None
+                value = await self.client.request('POST', '/sessions', rid, body=link.request)
+            try:
+                ident = str(UUID(value['id']))
+                if (value['table_session_id'] != session or any(value[k] != context[k]
+                        for k in ('campaign_ref', 'universe_ref', 'edition_id'))):
+                    raise ValueError()
+            except (KeyError, TypeError, ValueError):
+                raise TableError(503) from None
+            current = await self.human(actor, session, rid, gm=True)
+            if any(current[k] != context[k] for k in ('campaign_ref', 'universe_ref', 'edition_id')):
+                raise TableError(409)
+            self.store.complete_link(session, ident)
+            return self.link_view(self.store.agent_link(session))
+
     async def binding(self, actor, session, rid):
         context = await self.hub.authorize(actor, session, rid, permission='read', running=False)
         self.store.snapshot(session, context['campaign_ref'])

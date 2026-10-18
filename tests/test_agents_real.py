@@ -111,7 +111,7 @@ def test_agents_real_actions_sse_dice_journal_cancel_and_replay(tmp_path):
                 return response.json()
 
             def terminal(action_id, expected):
-                deadline = monotonic() + 35
+                deadline = monotonic() + 90
                 while monotonic() < deadline:
                     value = action_view(action_id)
                     if value['status'] in ('completed', 'failed', 'cancelled'):

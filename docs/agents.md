@@ -77,3 +77,11 @@ distante ; elle n'applique aucun effet de personnage une seconde fois.
   table HTTP/WS/MCP dans le même runtime ; seul le fournisseur LLM est scripté.
   Coupure SSE après le premier événement, réconciliation sans deuxième tour,
   jet/effet/narration/journal uniques, reconnexion WS et annulation après soin réel.
+
+Après une réponse de création perdue, le MJ peut appeler
+`POST /api/v1/sessions/{id}/agent-session/reconcile` sans nouvelle opération.
+La table récupère le lien distant par séance ; si aucun lien n’existe, seul
+le créateur initial encore autorisé peut renvoyer le corps persisté et son
+identifiant d’origine. Une nouvelle langue ou un nouveau roster n’est jamais
+injecté dans cette reprise. Le bouton de reprise reste disponible après
+rechargement ; une session prête ne déclenche plus de création distante.
