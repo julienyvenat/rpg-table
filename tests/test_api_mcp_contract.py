@@ -53,7 +53,11 @@ def test_same_authority_read_combat_move_roll_and_receipts(live,monkeypatch):
     roll={'operation_id':str(uuid4()),'expression':'1d6+2','reason':'Contract acceptance','visibility':'public','lang':'en'}
     rolled=ok(call(live,'roll',{'session_id':live.session_id}|roll,'alice'))
     assert rolled['total']==3
-    assert live.client.post(path(live,'rolls'),headers=auth(live,'alice'),json=roll).json()==rolled
+    retried=live.client.post(path(live,'rolls'),headers=auth(live,'alice'),json=roll).json()
+    # Delivery progresses independently between transports; the durable roll stays identical.
+    assert rolled.pop('journal_status') in ('pending','sent')
+    assert retried.pop('journal_status') in ('pending','sent')
+    assert retried==rolled
     ending=operation(snapshot(live)['version'])
     ended=ok(call(live,'end_combat',{'session_id':live.session_id}|ending))
     assert live.client.post(path(live,'combat/end'),headers=auth(live),json=ending).json()==ended
