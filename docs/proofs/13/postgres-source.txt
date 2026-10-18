@@ -1,0 +1,6 @@
+postgres (PostgreSQL) 17.11 (Debian 17.11-1.pgdg13+2)
+Image: sha256:327daa8fae7178d61f93142f146b098467b345e10997b9eb79f63bd58e5c8f3c
+......                                                                   [100%]
+6 passed in 3.40s
+Disposable PostgreSQL proof exit: 0
+Private PostgreSQL container and its anonymous volumes removed: True

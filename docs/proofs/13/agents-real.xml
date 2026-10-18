@@ -1,0 +1,1 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="0" skipped="0" tests="1" time="90.865" timestamp="2026-10-18T15:44:00.861020+02:00" hostname="nas"><testcase classname="tests.test_agents_real" name="test_agents_real_actions_sse_dice_journal_cancel_and_replay" time="89.471" /></testsuite></testsuites>

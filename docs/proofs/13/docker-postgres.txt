@@ -1,0 +1,4 @@
+PASS: shipped psycopg driver, PostgreSQL schema6, authoritative write/outbox, stable retry after restart, private browser store, React HTTP asset
+IMAGE: sha256:7d5a41ef9e96252d689a0f21dbcb9c4a40f02ffbc22a8fd1b61aa02c7da94005
+POSTGRES: postgres (PostgreSQL) 17.11 (Debian 17.11-1.pgdg13+2)
+PASS: disposable PostgreSQL/image containers, volume and network cleaned

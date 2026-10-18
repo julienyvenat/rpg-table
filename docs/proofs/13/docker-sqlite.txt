@@ -1,0 +1,23 @@
+ Network table-task12-81d5cae694394417_default Creating 
+ Network table-task12-81d5cae694394417_default Created 
+ Volume table-task12-81d5cae694394417_table_data Creating 
+ Volume table-task12-81d5cae694394417_table_data Created 
+ Container table-task12-81d5cae694394417-table-1 Creating 
+ Container table-task12-81d5cae694394417-table-1 Created 
+ Container table-task12-81d5cae694394417-table-1 Starting 
+ Container table-task12-81d5cae694394417-table-1 Started 
+PASS: isolated local Compose, loopback, no Traefik exposure, readonly rootfs, healthz
+PASS: nonroot UID/GID10001, private data0700/SQLite0600, packaged assets, runtime WebSocket dependency
+PASS: REST/MCP/real WebSocket handshake reject missing identity
+ Container table-task12-81d5cae694394417-table-1 Restarting 
+ Container table-task12-81d5cae694394417-table-1 Started 
+PASS: volume persists across restart and image HEALTHCHECK is healthy
+IMAGE: sha256:7d5a41ef9e96252d689a0f21dbcb9c4a40f02ffbc22a8fd1b61aa02c7da94005
+ Container table-task12-81d5cae694394417-table-1 Stopping 
+ Container table-task12-81d5cae694394417-table-1 Stopped 
+ Container table-task12-81d5cae694394417-table-1 Removing 
+ Container table-task12-81d5cae694394417-table-1 Removed 
+ Volume table-task12-81d5cae694394417_table_data Removing 
+ Network table-task12-81d5cae694394417_default Removing 
+ Volume table-task12-81d5cae694394417_table_data Removed 
+ Network table-task12-81d5cae694394417_default Removed 
