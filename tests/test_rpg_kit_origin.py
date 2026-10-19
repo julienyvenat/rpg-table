@@ -44,3 +44,13 @@ def test_rpg_kit_is_not_a_resolvable_dependency():
     dependencies = declared.split("dependencies = [", 1)[1].split("\n]", 1)[0]
     assert "rpg-kit" not in dependencies.lower().replace("_", "-")
     assert '"PyJWT[crypto]>=2.15.1,<3"' in dependencies and '"httpx>=0.27,<1"' in dependencies
+
+
+def unowned_pth_files(site_dir):
+    # A .pth runs code at every start; the RECORD check above cannot see one dropped outside any RECORD.
+    owned = {f.as_posix() for d in importlib.metadata.distributions(path=[str(site_dir)]) for f in d.files or []}
+    return sorted(p.name for p in site_dir.glob("*.pth") if p.name not in owned and p.name != "_virtualenv.pth")
+
+
+def test_no_unowned_pth_in_site_packages():
+    assert unowned_pth_files(pathlib.Path(rpg_kit.__file__).resolve().parent.parent) == []
