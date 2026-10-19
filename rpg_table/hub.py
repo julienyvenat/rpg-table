@@ -3,8 +3,9 @@ from time import monotonic
 from uuid import UUID
 
 import httpx
+from rpg_kit.hub import AsyncHubClient, HubUnavailable
 
-from rpg_table.auth import bounded_json, private_text, scope
+from rpg_table.auth import bounded_json, hub_secret, scope
 from rpg_table.errors import TableError
 
 
@@ -23,18 +24,23 @@ class Hub:
         self.lock = asyncio.Lock()
         self.browser = None
 
+    async def service_token(self, rid):
+        """Jeton machine du hub (audience rpg-hub), mis en cache jusqu'à 15 s avant son expiration."""
+        async with self.lock:
+            if self.expires <= monotonic():
+                async with httpx.AsyncClient(timeout=5, trust_env=False, follow_redirects=False, transport=self.transport) as client:
+                    data = await bounded_json(client, 'POST', self.settings.hub_origin + '/api/v1/auth/service-token',
+                        headers={'X-Request-ID': rid}, json={'service': 'table', 'secret': hub_secret(self.settings.hub_secret_file),
+                            'audience': 'rpg-hub', 'scopes': ['hub:read', 'hub:membership', 'hub:append']})
+                if not isinstance(data.get('access_token'), str) or type(data.get('expires_in')) is not int or not 1 <= data['expires_in'] <= 300:
+                    raise TableError(503)
+                self.token, self.expires = data['access_token'], monotonic() + max(0, data['expires_in'] - 15)
+            return self.token
+
     async def request(self, method, path, rid, *, params=None, json=None):
         try:
+            token = await self.service_token(rid)
             async with httpx.AsyncClient(timeout=5, trust_env=False, follow_redirects=False, transport=self.transport) as client:
-                async with self.lock:
-                    if self.expires <= monotonic():
-                        data = await bounded_json(client, 'POST', self.settings.hub_origin + '/api/v1/auth/service-token',
-                            headers={'X-Request-ID': rid}, json={'service': 'table', 'secret': private_text(self.settings.hub_secret_file, 128),
-                                'audience': 'rpg-hub', 'scopes': ['hub:read', 'hub:membership', 'hub:append']})
-                        if not isinstance(data.get('access_token'), str) or type(data.get('expires_in')) is not int or not 1 <= data['expires_in'] <= 300:
-                            raise TableError(503)
-                        self.token, self.expires = data['access_token'], monotonic() + max(0, data['expires_in'] - 15)
-                    token = self.token
                 return await bounded_json(client, method, self.settings.hub_origin + path,
                     headers={'Authorization': 'Bearer ' + token, 'X-Request-ID': rid}, params=params, json=json)
         except TableError as error:
@@ -43,6 +49,16 @@ class Hub:
             raise TableError(503) from None
         except (httpx.HTTPError, OSError, ValueError, KeyError, TypeError):
             # Upstream credentials, errors and payloads never become caller-visible details.
+            raise TableError(503) from None
+
+    async def membership(self, subject, campaign, rid):
+        """Appartenance courante (hub identity/check) via rpg_kit.hub.AsyncHubClient : réponse bornée et validée,
+        X-Request-ID transmis. Toute défaillance (hub, jeton, réponse) est un 503 générique."""
+        try:
+            client = AsyncHubClient(self.settings.hub_origin, lambda: self.service_token(rid),
+                development=self.settings.development, transport=self.transport)
+            return await client.check(subject, campaign, request_id=rid)
+        except (HubUnavailable, ValueError):
             raise TableError(503) from None
 
     async def validate_local(self, actor):
@@ -60,9 +76,8 @@ class Hub:
             claimed = actor['campaigns'].get(campaign)
             if claimed not in ('gm', 'player'):
                 raise TableError(404)
-            membership = await self.request('GET', '/api/v1/identity/check', rid, params={'subject': actor['sub'], 'campaign_ref': campaign})
-            if (membership.get('subject') != actor['sub'] or membership.get('campaign_ref') != campaign
-                    or membership.get('active') is not True or membership.get('role') != claimed):
+            membership = await self.membership(actor['sub'], campaign, rid)
+            if not membership.active or membership.role != claimed:
                 raise TableError(404)
             if gm and claimed != 'gm' or actor['token_use'] == 'service' and claimed != 'gm':
                 raise TableError(403)

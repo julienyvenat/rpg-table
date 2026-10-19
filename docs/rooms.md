@@ -11,7 +11,8 @@ HTTPS sont les valeurs par défaut. Le client machine `table` doit être
 provisionné dans le hub avec audience `rpg-hub`, scopes `hub:read`,
 `hub:membership`, `hub:append` et les campagnes allouées gm. Son secret est
 stocké dans `TABLE_HUB_SECRET_FILE`, fichier régulier privé600 appartenant à
-l'utilisateur du processus, sans lien symbolique. Table obtient des JWT courts
+l'utilisateur du processus, sans lien symbolique, dans un dossier non modifiable par le groupe ou les autres
+(lecture stricte de rpg-kit : tout écart est un 503 générique, le secret n'est jamais envoyé). Table obtient des JWT courts
 par l'API du hub ; aucun secret ne passe dans les arguments de lancement.
 
 En local uniquement, `TABLE_DEVELOPMENT=true` autorise les origines HTTP

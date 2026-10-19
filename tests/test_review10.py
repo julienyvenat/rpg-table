@@ -16,15 +16,14 @@ def test_local_logout_during_hub_authorization_prevents_chat_commit(live):
         db.execute('INSERT INTO browser_session VALUES (?,?,?,?)',
             (digest(cookie), token, claims['sub'], claims['exp']))
     live.client.cookies.set(browser.cookie, cookie)
-    original = app.state.hub.request
+    original = app.state.hub.membership
 
-    async def request_then_logout(method, route, *args, **kwargs):
-        value = await original(method, route, *args, **kwargs)
-        if route == '/api/v1/identity/check':
-            browser.logout(cookie)
+    async def membership_then_logout(*args, **kwargs):
+        value = await original(*args, **kwargs)
+        browser.logout(cookie)
         return value
 
-    app.state.hub.request = request_then_logout
+    app.state.hub.membership = membership_then_logout
     response = live.client.post(path(live, 'chat'),
         headers={'Origin': browser.origin, 'X-CSRF-Token': browser.csrf(cookie)},
         json={'operation_id': str(uuid4()), 'text': 'Must not commit after logout'})

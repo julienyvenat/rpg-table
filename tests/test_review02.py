@@ -18,19 +18,18 @@ def test_expiration_during_real_hub_call_is_rechecked(live):
         token = jwt.encode(claims, key, algorithm='RS256', headers=jwt.get_unverified_header(live.tokens['gm']))
         actor = await live.app.state.identity.verify(token)
         hub = live.app.state.hub
-        original = hub.request
+        original = hub.membership
 
-        async def delayed(method, path, rid, **kwargs):
-            result = await original(method, path, rid, **kwargs)
-            if path == '/api/v1/identity/check':
-                await asyncio.sleep(max(0, actor['exp'] - time()) + 0.05)
+        async def delayed(*args, **kwargs):
+            result = await original(*args, **kwargs)
+            await asyncio.sleep(max(0, actor['exp'] - time()) + 0.05)
             return result
 
-        hub.request = delayed
+        hub.membership = delayed
         try:
             with pytest.raises(TableError) as error:
                 await hub.authorize(actor, live.session_id, 'ecb6ab2e-a1dd-4193-9b93-a3eb65583cd9')
             assert error.value.status == 401
         finally:
-            hub.request = original
+            hub.membership = original
     live.client.portal.call(scenario)

@@ -6,7 +6,7 @@ from uuid import UUID
 
 import httpx
 
-from rpg_table.auth import bounded_json, private_text
+from rpg_table.auth import bounded_json, hub_secret
 from rpg_table.config import trusted_url
 from rpg_table.errors import TableError
 from rpg_table.hub import Hub
@@ -39,7 +39,7 @@ class Sources:
                     transport=self.transports.get('hub', self.transport)) as client:
                 body = await bounded_json(client, 'POST', self.settings.hub_origin.rstrip('/') + '/api/v1/auth/service-token',
                     headers={'X-Request-ID': rid}, json={'service': 'table',
-                        'secret': private_text(self.settings.hub_secret_file, 128),
+                        'secret': hub_secret(self.settings.hub_secret_file),
                         'audience': 'rpg-' + service, 'scopes': scopes})
             token, ttl = body.get('access_token'), body.get('expires_in')
             if not isinstance(token, str) or not token or len(token) > 16384 or type(ttl) is not int or not 1 <= ttl <= 300:

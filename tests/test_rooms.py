@@ -139,7 +139,7 @@ def test_hub_real_rotation_and_wrong_identity(live):
     live.issuer.rotate()
     rotated = live.issuer.user_token(live.cookies['alice'], 'rpg-table')['access_token']
     assert live.client.get(path(live, 'state'), headers={'Authorization': 'Bearer ' + rotated}).status_code == 401
-    live.app.state.identity.clock = lambda: monotonic() + 31
+    live.app.state.identity.cache._clock = lambda: monotonic() + 31
     assert live.client.get(path(live, 'state'), headers={'Authorization': 'Bearer ' + rotated}).status_code == 200
     # Previous key remains trusted during rotation overlap.
     assert live.client.get(path(live, 'state'), headers=auth(live, 'alice')).status_code == 200

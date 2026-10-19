@@ -117,15 +117,23 @@ def test_expiration_cookie_security_origin_and_backend_bearer(browser_app):
 @pytest.mark.parametrize('override',[None,{'sub':'user/bob'},{'aud':'rpg-table'}, {'purpose':'other'},
     {'session_ref':'session/00000000-0000-4000-8000-000000000000'}, {'scope':['hub:read']},
     {'browser_ref':'invalid'}, {'character_ref':'characters:character/not-a-uuid'}])
-def test_presence_signed_user_grant_is_bound_to_main_subject_session_and_scope(browser_app,override):
+def test_presence_signed_user_grant_is_bound_to_main_subject_session_and_scope(browser_app,override,tmp_path):
     import jwt
+    from rpg_kit.jwks import AsyncJwksCache
     from cryptography.hazmat.primitives.asymmetric import rsa
     app,origin,tokens=browser_app
     b=app.state.browser
     key=rsa.generate_private_key(public_exponent=65537,key_size=2048)
     public=json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(key.public_key()))
     public.update(kid='browser-test',alg='RS256',use='sig')
-    app.state.identity.keys={'keys':[public]}
+    (tmp_path/'jwks.json').write_text(json.dumps({'keys':[public]}))
+    app.state.identity.cache=AsyncJwksCache(file=tmp_path/'jwks.json',development=True)
+    fake_verify=app.state.identity.verify
+    del app.state.identity.verify
+    real_verify=app.state.identity.verify  # RS256 réel contre le JWKS ci-dessus pour l'audience rpg-hub
+    async def verify(token,audience='rpg-table'):
+        return await (real_verify(token,audience) if audience=='rpg-hub' else fake_verify(token))
+    app.state.identity.verify=verify
     cookie='local-main-cookie'
     session=str(uuid4())
     with b.db() as db:

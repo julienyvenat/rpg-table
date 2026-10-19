@@ -29,13 +29,12 @@ def signed_browser(live):
 def test_private_rest_reads_stop_when_local_logout_happens_during_hub_check(live,suffix):
     browser,cookie=signed_browser(live)
     live.client.cookies.set(browser.cookie,cookie)
-    original=live.app.state.hub.request
-    async def request(method,route,*args,**kwargs):
-        value=await original(method,route,*args,**kwargs)
-        if route=='/api/v1/identity/check':
-            browser.logout(cookie)
+    original=live.app.state.hub.membership
+    async def membership(*args,**kwargs):
+        value=await original(*args,**kwargs)
+        browser.logout(cookie)
         return value
-    live.app.state.hub.request=request
+    live.app.state.hub.membership=membership
     response=live.client.get(path(live,suffix))
     assert response.status_code==401
     assert live.app.state.store.messages(live.session_id)[1]==0
@@ -65,18 +64,17 @@ def test_roster_pagination_rechecks_local_session_without_serializing_actor(live
 def test_sender_drops_event_if_browser_logout_occurs_during_hub_authorization(live):
     browser,cookie=signed_browser(live)
     hub=live.app.state.hub
-    original=hub.request
+    original=hub.membership
     delivered,closed=[],[]
-    async def request(method,route,*args,**kwargs):
-        value=await original(method,route,*args,**kwargs)
-        if route=='/api/v1/identity/check':
-            browser.logout(cookie)
+    async def membership(*args,**kwargs):
+        value=await original(*args,**kwargs)
+        browser.logout(cookie)
         return value
     async def send_json(value):
         delivered.append(value)
     async def close(*,code):
         closed.append(code)
-    hub.request=request
+    hub.membership=membership
     async def run():
         actor=await browser.principal(cookie)
         peer=Peer(SimpleNamespace(send_json=send_json,close=close),actor,live.session_id,role='gm')

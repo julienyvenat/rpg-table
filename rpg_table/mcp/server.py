@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 import os
-from pathlib import Path
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -11,7 +10,9 @@ from mcp.server.mcpserver import Context, MCPServer
 from mcp.types import CallToolResult, TextContent
 from pydantic import Field
 
-from rpg_table.auth import private_text, bounded_json
+from rpg_kit.secrets import PrivateFileError, read_token_file
+
+from rpg_table.auth import bounded_json
 from rpg_table.config import trusted_url
 from rpg_table.errors import TableError, envelope, request_id
 
@@ -113,8 +114,8 @@ def create_mcp(app_getter=None, *, transport='http') -> MCPServer:
                 if not filename:
                     raise TableError(401)
                 try:
-                    token = private_text(Path(filename))
-                except TableError:
+                    token = read_token_file(filename)
+                except PrivateFileError:
                     raise TableError(401) from None
             else:
                 try:

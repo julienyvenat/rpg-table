@@ -20,7 +20,6 @@ from sqlalchemy.engine import make_url
 
 from rpg_table.config import trusted_url
 from rpg_table.errors import TableError, request_id
-from rpg_table.security import verify_token, InvalidIdentity
 
 
 def digest(value):
@@ -192,9 +191,7 @@ class Browser:
             return cookie, row['destination']
         actor = await self.principal(main_cookie)
         try:
-            # The table verifier's trusted JWKS has just been populated above.
-            granted = verify_token(token, self.identity.keys, issuer=self.settings.issuer,
-                audience='rpg-hub', development=self.settings.development)
+            granted = await self.identity.verify(token, audience='rpg-hub')
             if (granted['token_use'] != 'user' or granted['sub'] != actor['sub']
                     or granted.get('purpose') != 'table_presence' or granted.get('scope') != ['hub:state']
                     or granted.get('session_ref') != row['session_ref']
@@ -202,7 +199,7 @@ class Browser:
                     or granted.get('character_ref') is not None and not re.fullmatch(
                         r'characters:character/[0-9a-f-]{36}', granted['character_ref'])):
                 raise ValueError()
-        except (InvalidIdentity, ValueError, TypeError):
+        except (TableError, ValueError, TypeError):
             raise TableError(403) from None
         with self.db() as db:
             db.execute('INSERT OR REPLACE INTO browser_presence VALUES (?,?,?,?,?,?,0)',
