@@ -5,6 +5,8 @@
 !README.md
 !rpg_table/
 !rpg_table/**
+!vendor/
+!vendor/rpg_kit-*.whl
 **/__pycache__/
 **/*.pyc
 **/*.pyo
