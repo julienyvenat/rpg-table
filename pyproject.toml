@@ -8,7 +8,7 @@ version = "0.1.0"
 description = "Service rpg-table de la plateforme JDR (API REST, MCP)"
 readme = "README.md"
 requires-python = ">=3.10"
-# rpg-kit (vendor/rpg_kit-0.1.0-py3-none-any.whl) n'est volontairement PAS déclaré : nom libre sur PyPI.
+# rpg-kit (vendor/rpg_kit-0.1.1-py3-none-any.whl) n'est volontairement PAS déclaré : nom libre sur PyPI.
 # Installation par chemin exact après sha256sum -c (Dockerfile, README).
 dependencies = [
     "fastapi>=0.110",

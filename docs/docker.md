@@ -7,7 +7,7 @@ environnement local, base ou secret ne fait partie du contexte autorisé.
 Les assets `rpg_table/static` sont inclus par le wheel. `websockets` est une
 dépendance runtime explicite : le serveur WS fonctionne aussi hors de l'extra dev.
 
-rpg-kit : `vendor/rpg_kit-0.1.0-py3-none-any.whl` est contrôlée par `sha256sum -c` puis installée
+rpg-kit : `vendor/rpg_kit-0.1.1-py3-none-any.whl` est contrôlée par `sha256sum -c` puis installée
 par son chemin exact (`pip install --no-index --no-deps --force-reinstall`) dans le
 venv du builder, sans index ni résolution par nom ; `/vendor` reste dans le builder
 et n'entre pas dans l'image finale.

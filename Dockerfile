@@ -5,13 +5,13 @@ WORKDIR /build
 COPY pyproject.toml README.md ./
 COPY rpg_table ./rpg_table
 # rpg-kit : roue vendue épinglée par sha256, installée par son chemin exact (jamais résolue par son nom, sans réseau).
-COPY vendor/rpg_kit-0.1.0-py3-none-any.whl /vendor/
+COPY vendor/rpg_kit-0.1.1-py3-none-any.whl /vendor/
 RUN --mount=type=cache,target=/root/.cache/pip \
     pip wheel --wheel-dir /wheels '.[postgres]' \
     && python -m venv /opt/venv \
     && /opt/venv/bin/pip install --no-index --find-links=/wheels 'rpg-table[postgres]' \
-    && echo "f61960b7f0393721087d67074f41002c3f7770ec6dee3490384002ec7b16dfc9  /vendor/rpg_kit-0.1.0-py3-none-any.whl" | sha256sum -c - \
-    && /opt/venv/bin/pip install --no-index --no-deps --force-reinstall /vendor/rpg_kit-0.1.0-py3-none-any.whl
+    && echo "1cba45d139ae7a4abb571dd66b20755260de1303f5260f0f0e3c799684e835b1  /vendor/rpg_kit-0.1.1-py3-none-any.whl" | sha256sum -c - \
+    && /opt/venv/bin/pip install --no-index --no-deps --force-reinstall /vendor/rpg_kit-0.1.1-py3-none-any.whl
 
 FROM python:3.12-slim AS runtime
 ARG TABLE_UID=10001
