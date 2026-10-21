@@ -5,6 +5,7 @@ from time import monotonic, time
 from uuid import UUID, uuid5, NAMESPACE_URL
 
 from rpg_table.actions import action_view
+from rpg_table.agent_client import MAX_TURN_SECONDS
 from rpg_table.auth import scope
 from rpg_table.errors import TableError, request_id
 from rpg_table.realtime import Room
@@ -12,7 +13,7 @@ from rpg_table.realtime import Room
 
 class Agents:
     queue_timeout = 60
-    turn_timeout = 120
+    turn_timeout = MAX_TURN_SECONDS
 
     def __init__(self, rooms, client):
         self.rooms, self.client = rooms, client

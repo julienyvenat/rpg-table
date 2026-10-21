@@ -28,12 +28,12 @@ class Sources:
         self.tokens = {}
         self.lock = asyncio.Lock()
 
-    async def _token(self, service, rid, *, scopes=None):
+    async def _token(self, service, rid, *, scopes=None, min_validity=0):
         scopes = scopes or [service + ':read']
         cache_key = (service, tuple(sorted(scopes)))
         async with self.lock:
             cached = self.tokens.get(cache_key)
-            if cached and cached[1] > monotonic():
+            if cached and cached[1] > monotonic() + min_validity:
                 return cached[0]
             async with httpx.AsyncClient(timeout=5, trust_env=False, follow_redirects=False,
                     transport=self.transports.get('hub', self.transport)) as client:
@@ -45,6 +45,10 @@ class Sources:
             if not isinstance(token, str) or not token or len(token) > 16384 or type(ttl) is not int or not 1 <= ttl <= 300:
                 raise TableError(503)
             self.tokens[cache_key] = token, monotonic() + max(0, ttl - 15)
+            if min_validity and ttl - 15 <= min_validity:
+                # A stream may outlive a valid but short-lived machine token.
+                # Fail before its POST, never extend or ignore JWT expiration.
+                raise TableError(503)
             return token
 
     async def read(self, service, path, rid, *, params=None):

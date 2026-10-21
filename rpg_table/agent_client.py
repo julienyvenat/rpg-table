@@ -8,6 +8,8 @@ import httpx
 from rpg_table.auth import bounded_json
 from rpg_table.errors import TableError
 
+MAX_TURN_SECONDS = 120
+
 EVENTS = {'turn.started', 'intent', 'roll', 'rule.cited', 'effect.proposed', 'effect.applied',
     'effect.rejected', 'resolution.refused', 'resolution.warning', 'narration',
     'turn.completed', 'turn.cancelled', 'error', 'media.requested', 'media.failed'}
@@ -18,8 +20,8 @@ class AgentClient:
     def __init__(self, settings, sources, *, transport=None):
         self.origin, self.sources, self.transport = settings.gm_agents_origin.rstrip('/'), sources, transport
 
-    async def headers(self, rid):
-        token = await self.sources._token('gm-agents', rid, scopes=['gm-agents:run'])
+    async def headers(self, rid, *, min_validity=0):
+        token = await self.sources._token('gm-agents', rid, scopes=['gm-agents:run'], min_validity=min_validity)
         return {'Authorization': 'Bearer ' + token, 'X-Request-ID': rid}
 
     session_timeout = 30
@@ -62,7 +64,8 @@ class AgentClient:
             'visibility': 'public' if visibility == 'all' and event in PUBLIC else 'gm'}
 
     async def stream(self, gm_session, body, rid):
-        headers = await self.headers(rid)
+        # Freshness must cover the whole bounded turn, plus transport margin.
+        headers = await self.headers(rid, min_validity=MAX_TURN_SECONDS + 15)
         headers['Accept'] = 'text/event-stream'
         try:
             async with httpx.AsyncClient(timeout=httpx.Timeout(5, read=15), trust_env=False,

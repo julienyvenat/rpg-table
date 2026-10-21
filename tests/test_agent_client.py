@@ -18,7 +18,7 @@ class Tokens:
     def __init__(self):
         self.calls = []
 
-    async def _token(self, audience, rid, *, scopes):
+    async def _token(self, audience, rid, *, scopes, min_validity=0):
         self.calls.append((audience, scopes, rid))
         return 'PRIVATE_MACHINE_TOKEN'
 
@@ -179,3 +179,48 @@ def test_cold_session_creation_has_its_own_total_budget_and_metadata_stays_bound
         with pytest.raises(TableError):
             await client.request('POST','/sessions','rid',body={},timeout=.005)
     asyncio.run(run())
+
+
+@pytest.mark.parametrize('remaining,expected,refreshes', [(100,'fresh-token',1),(200,'cached-token',0)])
+def test_stream_token_covers_the_whole_turn_before_post(tmp_path,remaining,expected,refreshes):
+    from time import monotonic
+    from rpg_table.config import Settings
+    from rpg_table.sources import Sources
+    secret = tmp_path/'hub.secret'
+    secret.write_text('machine-secret');secret.chmod(0o600)
+    settings = Settings(hub_secret_file=secret)
+    minted, posted = [], []
+    def hub(request):
+        minted.append(request)
+        return httpx.Response(200,json={'access_token':'fresh-token','expires_in':300})
+    def gm(request):
+        posted.append(request.headers['authorization'])
+        return httpx.Response(200,headers={'content-type':'text/event-stream'},
+            content=b'event: turn.completed\ndata: '+json.dumps(frame()).encode()+b'\n\n')
+    sources = Sources(settings,transports={'hub':httpx.MockTransport(hub)})
+    sources.tokens[('gm-agents',('gm-agents:run',))] = ('cached-token',monotonic()+remaining)
+    client = AgentClient(settings,sources,transport=httpx.MockTransport(gm))
+    async def exercise():
+        for _ in range(2):
+            assert len([f async for f in client.stream(TURN,{},'rid')]) == 1
+    asyncio.run(exercise())
+    assert posted == ['Bearer '+expected]*2 and len(minted) == refreshes
+
+
+def test_short_machine_token_refuses_stream_before_post_but_can_serve_metadata(tmp_path):
+    from rpg_table.config import Settings
+    from rpg_table.sources import Sources
+    secret = tmp_path/'hub.secret';secret.write_text('machine-secret');secret.chmod(0o600)
+    settings = Settings(hub_secret_file=secret)
+    def hub(request):
+        return httpx.Response(200,json={'access_token':'short-token','expires_in':120})
+    def gm(request):
+        pytest.fail('No turn POST may use a token shorter than the turn deadline')
+    sources = Sources(settings,transports={'hub':httpx.MockTransport(hub)})
+    client = AgentClient(settings,sources,transport=httpx.MockTransport(gm))
+    async def exercise():
+        with pytest.raises(TableError) as error:
+            [f async for f in client.stream(TURN,{},'rid')]
+        assert error.value.status == 503
+        assert (await client.headers('metadata-rid'))['Authorization'] == 'Bearer short-token'
+    asyncio.run(exercise())
