@@ -268,6 +268,13 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
         rooms.rate(principal['sub'])
         return await agents.cancel(principal, str(ident), str(action), body, request.state.request_id)
 
+    @app.post('/api/v1/sessions/{ident}/actions/{action}/events/refresh')
+    async def action_events_refresh(ident: UUID, action: UUID, request: Request):
+        query(request, set())
+        principal = await actor(request)
+        rooms.rate(principal['sub'])
+        return await agents.refresh_events(principal, str(ident), str(action), request.state.request_id)
+
     @app.post('/api/v1/sessions/{ident}/actions/{action}/reconcile')
     async def action_reconcile(ident: UUID, action: UUID, request: Request):
         query(request, set())

@@ -15,7 +15,11 @@ export function Play(){
   const audio=useRef<HTMLAudioElement|null>(null),audioObject=useRef('');
   const expire=useCallback(()=>{setExpired(true);setError('unauthorized');},[]);
   useEffect(()=>{window.addEventListener('table-session-expired',expire);return()=>window.removeEventListener('table-session-expired',expire);},[expire]);
-  const game=useGameWebSocket(session,Boolean(context?.presence_ready&&context.table_ready&&!expired),expire,lang);
+  const recoverPresence=useCallback(async()=>{
+    try{const [user,current]=await Promise.all([api('/auth/me'),api(base+'/browser-context')]);setMe(user);setContext(current);setError(current.presence_ready?'forbidden':'presence_authorization_required');}
+    catch(err){setError((err as Error).message);setContext(old=>old?{...old,presence_ready:false}:old);}
+  },[base]);
+  const game=useGameWebSocket(session,Boolean(context?.presence_ready&&context.table_ready&&!expired),recoverPresence,lang);
   const refresh=useCallback(async()=>{const value=await api(base+'/browser-context');setContext(value);return value as Context;},[base]);
   useEffect(()=>{let active=true;Promise.all([api('/auth/me'),refresh()]).then(([value])=>{if(active)setMe(value);}).catch(err=>{if(active)setError(err.message);}).finally(()=>{if(active)setLoading(false);});return()=>{active=false;};},[refresh]);
   useEffect(()=>{if(!me)return;const timer=setTimeout(expire,Math.max(0,me.expires_at*1000-Date.now()-1200));return()=>clearTimeout(timer);},[me,expire]);
@@ -24,6 +28,16 @@ export function Play(){
   const loadMedia=useCallback(()=>api(base+'/media').then(value=>setPublications(value.items.map((item:any)=>({...item,payload:item.media})))).catch(err=>setError(err.message)),[base]);
   useEffect(()=>{if(context?.table_ready&&context.presence_ready)loadMedia();},[context?.table_ready,context?.presence_ready,loadMedia]);
   useEffect(()=>{if(game.events.at(-1)?.type==='media.published')loadMedia();},[game.events,loadMedia]);
+  const lateMediaPolls=useRef(new Map<string,number>());
+  useEffect(()=>{
+    if(!me||context?.role!=='gm'||!context.presence_ready||expired)return;
+    const poll=()=>{
+      const ids=[...new Set(game.events.filter(event=>event.type==='action.completed').slice(-3).map(event=>event.payload.action_id).filter((value):value is string=>typeof value==='string'))];
+      for(const ref of ids){const count=lateMediaPolls.current.get(ref)||0;if(count>=24)continue;lateMediaPolls.current.set(ref,count+1);
+        api(base+'/actions/'+ref.replace('action/','')+'/events/refresh',{method:'POST'},me.csrf_token).catch(()=>{});}
+    };
+    const timer=setInterval(poll,5000);return()=>clearInterval(timer);
+  },[me,context?.role,context?.presence_ready,expired,game.events,base]);
   useEffect(()=>{if(!pendingAction||!context?.presence_ready)return;let stopped=false;const poll=async()=>{try{const result=await api(base+'/actions/'+pendingAction);if(stopped)return;if(['completed','failed','cancelled','indeterminate','uncertain'].includes(result.status)){setPendingAction(null);if(result.status==='completed'&&result.result){const value=result.result;setAdvisory(value.narrative||value.text||value.summary||value.message||value.description||(value.suggestion?[value.suggestion.ambiance,value.suggestion.gm_tip].filter(Boolean).join('\n\n'):null)||'Consultation terminée.');}else if(result.status!=='completed')setError(result.error_code||'request_failed');}}catch(err){if(!stopped){setError((err as Error).message);setPendingAction(null);}}};const timer=setInterval(poll,1000);poll();return()=>{stopped=true;clearInterval(timer);};},[pendingAction,base,context?.presence_ready]);
   useEffect(()=>()=>{if(audioObject.current)URL.revokeObjectURL(audioObject.current);},[]);
   useEffect(()=>{if(!context?.voice_enabled){audio.current?.pause();setAudioUrl('');setVoiceConsent(false);if(audioObject.current){URL.revokeObjectURL(audioObject.current);audioObject.current='';}}},[context?.voice_enabled]);
