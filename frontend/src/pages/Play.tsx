@@ -28,16 +28,17 @@ export function Play(){
   const loadMedia=useCallback(()=>api(base+'/media').then(value=>setPublications(value.items.map((item:any)=>({...item,payload:item.media})))).catch(err=>setError(err.message)),[base]);
   useEffect(()=>{if(context?.table_ready&&context.presence_ready)loadMedia();},[context?.table_ready,context?.presence_ready,loadMedia]);
   useEffect(()=>{if(game.events.at(-1)?.type==='media.published')loadMedia();},[game.events,loadMedia]);
-  const lateMediaPolls=useRef(new Map<string,number>());
+  const lateMediaPolls=useRef(new Map<string,number>()),lateEvents=useRef<Event[]>([]);
+  lateEvents.current=game.events;
   useEffect(()=>{
     if(!me||context?.role!=='gm'||!context.presence_ready||expired)return;
     const poll=()=>{
-      const ids=[...new Set(game.events.filter(event=>event.type==='action.completed').slice(-3).map(event=>event.payload.action_id).filter((value):value is string=>typeof value==='string'))];
-      for(const ref of ids){const count=lateMediaPolls.current.get(ref)||0;if(count>=24)continue;lateMediaPolls.current.set(ref,count+1);
+      const ids=[...new Set(lateEvents.current.filter(event=>event.type==='action.completed').slice(-3).map(event=>event.payload.action_id).filter((value):value is string=>typeof value==='string'))];
+      for(const ref of ids){const count=lateMediaPolls.current.get(ref)||0;if(count>=24)continue;lateMediaPolls.current.set(ref,count+1);if(lateMediaPolls.current.size>128)lateMediaPolls.current.delete(lateMediaPolls.current.keys().next().value!);
         api(base+'/actions/'+ref.replace('action/','')+'/events/refresh',{method:'POST'},me.csrf_token).catch(()=>{});}
     };
     const timer=setInterval(poll,5000);return()=>clearInterval(timer);
-  },[me,context?.role,context?.presence_ready,expired,game.events,base]);
+  },[me,context?.role,context?.presence_ready,expired,base]);
   useEffect(()=>{if(!pendingAction||!context?.presence_ready)return;let stopped=false;const poll=async()=>{try{const result=await api(base+'/actions/'+pendingAction);if(stopped)return;if(['completed','failed','cancelled','indeterminate','uncertain'].includes(result.status)){setPendingAction(null);if(result.status==='completed'&&result.result){const value=result.result;setAdvisory(value.narrative||value.text||value.summary||value.message||value.description||(value.suggestion?[value.suggestion.ambiance,value.suggestion.gm_tip].filter(Boolean).join('\n\n'):null)||'Consultation terminée.');}else if(result.status!=='completed')setError(result.error_code||'request_failed');}}catch(err){if(!stopped){setError((err as Error).message);setPendingAction(null);}}};const timer=setInterval(poll,1000);poll();return()=>{stopped=true;clearInterval(timer);};},[pendingAction,base,context?.presence_ready]);
   useEffect(()=>()=>{if(audioObject.current)URL.revokeObjectURL(audioObject.current);},[]);
   useEffect(()=>{if(!context?.voice_enabled){audio.current?.pause();setAudioUrl('');setVoiceConsent(false);if(audioObject.current){URL.revokeObjectURL(audioObject.current);audioObject.current='';}}},[context?.voice_enabled]);
