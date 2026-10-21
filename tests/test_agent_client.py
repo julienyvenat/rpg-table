@@ -224,3 +224,40 @@ def test_short_machine_token_refuses_stream_before_post_but_can_serve_metadata(t
         assert error.value.status == 503
         assert (await client.headers('metadata-rid'))['Authorization'] == 'Bearer short-token'
     asyncio.run(exercise())
+
+
+@pytest.mark.parametrize('timeout',[29,241,True,120.0,'120',None])
+def test_turn_timeout_rejects_unsafe_direct_settings(timeout):
+    from rpg_table.config import Settings
+    with pytest.raises(ValueError):
+        Settings(agent_turn_timeout_s=timeout)
+
+
+def test_long_turn_profile_reserves_its_actual_token_lifetime(tmp_path,monkeypatch):
+    from time import monotonic
+    from rpg_table.config import Settings
+    from rpg_table.sources import Sources
+    from rpg_table.agents import Agents
+    secret=tmp_path/'hub.secret';secret.write_text('machine-secret');secret.chmod(0o600)
+    monkeypatch.setenv('TABLE_AGENT_TURN_TIMEOUT_S','240')
+    settings=Settings.from_env();assert settings.agent_turn_timeout_s==240
+    from dataclasses import replace
+    settings=replace(settings,hub_secret_file=secret)
+    minted,posted=[],[]
+    def hub(request):
+        minted.append(True)
+        return httpx.Response(200,json={'access_token':'fresh-token','expires_in':300})
+    def gm(request):
+        posted.append(request.headers['authorization'])
+        return httpx.Response(200,headers={'content-type':'text/event-stream'},
+            content=b'event: turn.completed\ndata: '+json.dumps(frame()).encode()+b'\n\n')
+    sources=Sources(settings,transports={'hub':httpx.MockTransport(hub)})
+    # This cache entry covers the old 120s profile but not the 240s profile.
+    sources.tokens[('gm-agents',('gm-agents:run',))]=('old-token',monotonic()+200)
+    client=AgentClient(settings,sources,transport=httpx.MockTransport(gm))
+    rooms=SimpleNamespace(hub=None,store=None,sources=sources)
+    assert Agents(rooms,client).turn_timeout==client.turn_timeout==240
+    async def exercise():
+        assert len([f async for f in client.stream(TURN,{},'rid')])==1
+    asyncio.run(exercise())
+    assert minted==[True] and posted==['Bearer fresh-token']

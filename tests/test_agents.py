@@ -429,3 +429,18 @@ def test_late_event_recovery_rechecks_gm_after_the_remote_await(bridge):
         with Session(b.store.engine) as db:
             assert db.exec(select(Activity).where(Activity.type=='agent.media.failed')).all()==[]
     asyncio.run(run())
+
+
+def test_configured_long_turn_still_stops_at_actor_expiration(bridge):
+    b=bridge
+    async def exercise():
+        b.agents.turn_timeout=240
+        b.remote.wait=asyncio.Event()
+        b.remote.frames=[frame(str(uuid4()),1,'turn.started')]
+        b.alice['exp']=time()+.15
+        one=await b.agents.enqueue(b.alice,b.session,command(b),'rid')
+        action=b.store.claim_action(b.session)
+        await asyncio.wait_for(b.agents.execute(action),timeout=2)
+        assert b.remote.cancelled
+        assert b.store.get_action(b.session,one['action_id'][7:]).status in ('cancelled','uncertain')
+    asyncio.run(exercise())
