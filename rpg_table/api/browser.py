@@ -5,7 +5,8 @@ import secrets
 from urllib.parse import parse_qs, urlencode
 from uuid import UUID
 
-from fastapi import Request
+from fastapi import Request, Query
+import re
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
 from rpg_table.browser import canonical, digest
@@ -166,6 +167,42 @@ def attach_browser(app, browser):
                 'name': value['session'].get('name') or 'Table de jeu', 'character_ref': own,
                 'presence_ready': browser.presence_ready(request.cookies[browser.cookie], str(ident)),
                 'participants': [{'subject': row['user_id'], 'role': row['role'], 'character_ref': row.get('character_ref')} for row in value['participants']]}
+
+    @app.get('/api/v1/sessions/{ident}/form-choices')
+    async def form_choices(ident: UUID, request: Request, lang: str = Query('fr', pattern='^(fr|en)$'),
+                           limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0)):
+        actor = await browser.actor(request)
+        value = await app.state.hub.authorize(actor,str(ident),request_id(),permission='read',running=False)
+        owners = await app.state.hub.owners(value,str(ident),request_id())
+        def name(row, fallback):
+            item=row.get('name')
+            if isinstance(item,str): return item
+            if isinstance(item,dict):
+                return next((item[k] for k in ('text',lang,'fr','en') if isinstance(item.get(k),str) and item[k]),fallback)
+            return fallback
+        items=[]
+        if offset==0:
+            for ref in owners:
+                row=await app.state.sources.character(ref,value,request_id(),owners=owners)
+                items.append({'ref':ref,'label':name(row,'Personnage'),'kind':'character'})
+        next_offset=None
+        if value['role']=='gm':
+            slug=value['universe_ref'].removeprefix('codex:universe/')
+            if not re.fullmatch('[a-z0-9]+(?:[_-][a-z0-9]+)*',slug): raise TableError(503)
+            page=await app.state.sources.read('codex','/api/v1/universes/'+slug+'/entities',request_id(),
+                params={'campaign_ref':value['campaign_ref'],'types':['npc'],'lang':lang,'limit':limit,'offset':offset})
+            if (not isinstance(page,dict) or not isinstance(page.get('items'),list)
+                    or type(page.get('total')) is not int or page['total']<0
+                    or len(page['items'])>limit): raise TableError(503)
+            for row in page['items']:
+                if not isinstance(row,dict): raise TableError(503)
+                ref=row.get('id')
+                if not isinstance(ref,str) or not re.fullmatch('npc/[a-z0-9]+(?:[_-][a-z0-9]+)*',ref): raise TableError(503)
+                items.append({'ref':'codex:'+ref,'label':name(row,'Créature'),'kind':'npc'})
+            if offset+len(page['items'])<page['total']: next_offset=offset+limit
+        latest=await app.state.hub.authorize(actor,str(ident),request_id(),permission='read',running=False)
+        if latest['role']!=value['role'] or latest['campaign_ref']!=value['campaign_ref']: raise TableError(403)
+        return {'items':items,'next_offset':next_offset}
 
     @app.post('/api/v1/sessions/{ident}/heartbeat')
     async def heartbeat(ident: UUID, request: Request):
