@@ -105,6 +105,7 @@ class Presentation:
         current=await self.final(actor,ident,rid,ctx)
         enabled=current['session'].get('voice_enabled') is True
         if not enabled:state['voice']=None
+        if state['npc']:state['npc']={'card':state['npc']['card']}
         return state|{'server_time':time(),'voice_enabled':enabled}
 
     async def reveal(self,ref,channel,ctx,rid,actor,session):

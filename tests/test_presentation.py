@@ -32,6 +32,7 @@ def test_npc_shows_only_selected_fields_and_retires_on_revision_change(stage):
  live,_,sources,_,_=stage
  assert post(live,0,'npc','show',npc_ref='codex:npc/guide').status_code==200
  state=live.client.get(path(live,'presentation'),headers=auth(live,'alice')).json()
+ assert set(state['npc'])=={'card'}
  assert state['npc']['card']=={'name':'Guide'}
  assert 'GM_ONLY_SECRET' not in str(state) and 'SECRET_STATS' not in str(state)
  assert post(live,1,'npc','show',npc_ref='codex:npc/guide',fields=['role','appearance']).status_code==200
