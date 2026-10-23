@@ -133,14 +133,14 @@ class Sources:
             raise TableError(422)
         return body
 
-    async def npc(self, ref, context, rid, *, resolve_rules=False):
+    async def npc(self, ref, context, rid, *, resolve_rules=False, lang='en'):
         if not re.fullmatch('codex:npc/' + SLUG, ref):
             raise TableError(422)
         universe = context['universe_ref']
         if not re.fullmatch('codex:universe/' + SLUG, universe):
             raise TableError(503)
         path = '/api/v1/universes/' + universe.split('/')[-1] + '/entities/npc/' + ref.split('/')[-1]
-        body = await self.read('codex', path, rid, params={'campaign_ref': context['campaign_ref'], 'lang': 'en', 'resolve_rules': str(resolve_rules).lower()})
+        body = await self.read('codex', path, rid, params={'campaign_ref': context['campaign_ref'], 'lang': lang, 'resolve_rules': str(resolve_rules).lower()})
         if (body.get('id') != ref.removeprefix('codex:') or body.get('type') != 'npc'
                 or body.get('universe_id') != universe.removeprefix('codex:')):
             raise TableError(422)

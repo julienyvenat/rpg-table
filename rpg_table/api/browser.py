@@ -131,6 +131,7 @@ def attach_browser(app, browser):
         clear(response, browser.login_cookie)
         return response
 
+    @app.get('/sessions/{ident}/screen', include_in_schema=False)
     @app.get('/sessions/{ident}', include_in_schema=False)
     async def play(ident: UUID, request: Request):
         try:
@@ -138,7 +139,7 @@ def attach_browser(app, browser):
         except TableError as error:
             if error.status != 401:
                 raise
-            return RedirectResponse('/auth/login?' + urlencode({'return_to': '/sessions/' + str(ident)}), 303, headers=HEADERS)
+            return RedirectResponse('/auth/login?' + urlencode({'return_to': request.url.path}), 303, headers=HEADERS)
         return page('<div id="root"></div><script type="module" src="/static/play/app.js"></script>')
 
     @app.get('/api/v1/sessions/{ident}/browser-context')

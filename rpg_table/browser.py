@@ -29,7 +29,7 @@ def digest(value):
 def canonical(value):
     if value == '/':
         return value
-    match = re.fullmatch(r'/sessions/([0-9a-f-]{36})', value or '')
+    match = re.fullmatch(r'/sessions/([0-9a-f-]{36})(?:/screen)?', value or '')
     try:
         if not match or str(UUID(match[1])) != match[1]:
             raise ValueError()
@@ -99,7 +99,7 @@ class Browser:
         if presence and destination == '/':
             raise TableError(422)
         browser, state, verifier = [secrets.token_urlsafe(32) for _ in range(3)]
-        session_ref = 'session/' + destination.split('/')[-1] if presence else None
+        session_ref = 'session/' + destination.split('/')[2] if presence else None
         with self.db() as db:
             db.execute('DELETE FROM browser_pending WHERE expires<=?', (time(),))
             db.execute('DELETE FROM browser_session WHERE expires<=?', (time(),))
