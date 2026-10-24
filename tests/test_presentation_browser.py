@@ -71,10 +71,7 @@ def login(page, context, world, user):
         headers={'Origin':world.stack.urls['hub']},data={'username':user,'password':'A-private-long-password'})
     assert response.status == 200, response.text()
     page.goto(world.table_url+'/sessions/'+world.base.split('/')[-1])
-    page.get_by_role('button',name='Se connecter avec RPG Hub').click()
-    page.get_by_role('button',name='Continuer / Continue').click()
     page.get_by_role('button',name='Rejoindre la session').click()
-    page.get_by_role('button',name='Continuer / Continue').click()
     expect(page.get_by_role('heading',name='Authoritative table')).to_be_visible()
 
 

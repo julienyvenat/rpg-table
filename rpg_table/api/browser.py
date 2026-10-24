@@ -52,7 +52,16 @@ def attach_browser(app, browser):
         return page('<main class="welcome"><h1>Votre table, votre aventure</h1><p>Ouvrez une session depuis RPG Hub pour retrouver votre groupe.</p><a class="button" href="' + escape(browser.settings.hub_origin, quote=True) + '">Ouvrir RPG Hub</a></main>')
 
     @app.get('/auth/login', include_in_schema=False)
-    async def login(return_to: str = '/'):
+    async def login(request: Request, return_to: str = '/'):
+        if set(request.query_params) - {'return_to'} or len(request.query_params.getlist('return_to')) > 1:
+            raise TableError(422)
+        pending, url = browser.begin(canonical(return_to))
+        response = RedirectResponse(url, 303, headers=HEADERS)
+        cookie(response, browser.login_cookie, pending, 300)
+        return response
+
+    @app.get('/auth/manual', include_in_schema=False)
+    async def manual(return_to: str = '/'):
         destination = canonical(return_to)
         nonce = secrets.token_urlsafe(32)
         response = page('<main class="welcome"><h1>Rejoindre votre table</h1><p>Connectez-vous avec votre compte RPG Hub. Vos identifiants restent sur le hub.</p><form method="post" action="/auth/start"><input type="hidden" name="csrf_token" value="' + browser.csrf(nonce) + '"><input type="hidden" name="return_to" value="' + escape(destination, quote=True) + '"><button>Se connecter avec RPG Hub</button></form></main>')
@@ -72,9 +81,15 @@ def attach_browser(app, browser):
     async def callback(request: Request, state: str, code: str):
         if set(request.query_params) != {'state', 'code'} or any(len(request.query_params.getlist(k)) != 1 for k in request.query_params):
             raise TableError(422)
-        value, destination = await browser.callback(request.cookies.get(browser.login_cookie), state, code,
-                                                     request_id(request.headers.get('x-request-id')))
-        actor = await browser.principal(value)
+        try:
+            value, destination = await browser.callback(request.cookies.get(browser.login_cookie), state, code,
+                                                         request_id(request.headers.get('x-request-id')))
+            actor = await browser.principal(value)
+        except TableError as error:
+            if 'text/html' not in request.headers.get('accept', ''): raise
+            response = page('<main class="welcome"><h1>Connexion interrompue</h1><p>Réessayez pour retrouver votre table.</p><a href="/auth/login">Réessayer la connexion</a></main>')
+            response.status_code = error.status
+            return response
         from time import time
         response = RedirectResponse(destination, 303, headers=HEADERS)
         cookie(response, browser.cookie, value, actor['exp'] - time())
@@ -104,7 +119,7 @@ def attach_browser(app, browser):
             raise TableError(422)
         _, destination = await browser.callback(request.cookies.get(browser.login_cookie), state, code,
             request_id(request.headers.get('x-request-id')), main_cookie=request.cookies.get(browser.cookie), presence=True)
-        session = destination.split('/')[-1]
+        session = destination.split('/')[2]
         await browser.heartbeat(request.cookies[browser.cookie], session, request_id())
         response = RedirectResponse(destination, 303, headers=HEADERS)
         clear(response, browser.login_cookie)
@@ -126,7 +141,7 @@ def attach_browser(app, browser):
                 if peer.actor.get('_browser_key') == digest(cookie_value):
                     with suppress(RuntimeError):
                         await peer.socket.close(code=1008)
-        response = RedirectResponse('/', 303, headers=HEADERS)
+        response = RedirectResponse('/auth/manual', 303, headers=HEADERS)
         clear(response, browser.cookie)
         clear(response, browser.login_cookie)
         return response

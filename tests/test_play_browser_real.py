@@ -42,10 +42,7 @@ def test_real_sso_two_players_mobile_authority_replay_and_logout(tmp_path):
                 page.on('console', lambda message: failures.append(message.text) if message.type=='error' else None)
                 page.on('request', lambda request: requests.append((request.url,request.headers)))
                 page.goto(world.table_url+'/sessions/'+world.base.split('/')[-1])
-                page.get_by_role('button',name='Se connecter avec RPG Hub').click()
-                page.get_by_role('button',name='Continuer / Continue').click()
                 page.get_by_role('button',name='Rejoindre la session').click()
-                page.get_by_role('button',name='Continuer / Continue').click()
                 expect(page.get_by_role('heading',name='Authoritative table')).to_be_visible()
                 cookie = next(item for item in context.cookies() if item['name']=='rpg-table-dev-session')
                 assert cookie['httpOnly'] and cookie['sameSite']=='Lax' and '.' not in cookie['value']
