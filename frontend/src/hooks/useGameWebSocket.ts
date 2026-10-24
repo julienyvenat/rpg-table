@@ -1,7 +1,7 @@
 /** Adapted from AIGM's hook: opaque cookie, protocol v1, authority snapshots and bounded replay. */
 import {useEffect,useRef,useState,useCallback} from 'react';
 import type {Event,Snapshot} from '../types';
-export function useGameWebSocket(session:string,enabled:boolean,onExpire:()=>void,lang:'en'|'fr'='fr'){
+export function useGameWebSocket(session:string,enabled:boolean,onExpire:()=>boolean|Promise<boolean>,lang:'en'|'fr'='fr'){
   const [connected,setConnected]=useState(false),[snapshot,setSnapshot]=useState<Snapshot|null>(null),[events,setEvents]=useState<Event[]>([]),[error,setError]=useState('');
   const socket=useRef<WebSocket|null>(null),sequence=useRef(0),pending=useRef(new Map<string,any>()),seen=useRef(new Set<string>()),expire=useRef(onExpire);
   expire.current=onExpire;
@@ -29,7 +29,7 @@ export function useGameWebSocket(session:string,enabled:boolean,onExpire:()=>voi
         }catch{setError('invalid_message');}
       };
       ws.onerror=()=>{};
-      ws.onclose=event=>{setConnected(false);if(heartbeat)clearInterval(heartbeat);if(stopped||document.visibilityState!=='visible')return;if(event.code===1008){expire.current();return;}retry=setTimeout(connect,backoff);backoff=Math.min(backoff*2,10000);};
+      ws.onclose=event=>{if(stopped||socket.current!==ws)return;setConnected(false);if(heartbeat)clearInterval(heartbeat);if(document.visibilityState!=='visible')return;const schedule=()=>{if(stopped)return;retry=setTimeout(connect,backoff);backoff=Math.min(backoff*2,10000);};if(event.code===1008){void Promise.resolve(expire.current()).then(allowed=>{if(allowed)schedule();}).catch(schedule);return;}schedule();};
     };
     const visibility=()=>{if(document.visibilityState==='visible'){if(!socket.current||socket.current.readyState>WebSocket.OPEN)connect();}else{if(retry)clearTimeout(retry);socket.current?.close();}};
     document.addEventListener('visibilitychange',visibility);connect();

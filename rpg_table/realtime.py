@@ -446,7 +446,10 @@ class Rooms:
                     await self.queue(peer, {'v': 1, 'type': 'error', 'request_id': rid, 'payload': envelope(error, rid)})
         except (WebSocketDisconnect, RuntimeError):
             pass
-        except (asyncio.TimeoutError, ValidationError):
+        except asyncio.TimeoutError:
+            with suppress(RuntimeError):
+                await socket.close(code=1013)
+        except ValidationError:
             with suppress(RuntimeError):
                 await socket.close(code=1008)
         except TableError as error:
