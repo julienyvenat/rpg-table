@@ -28,6 +28,7 @@ class Resume(Strict):
 
 class Chat(Strict):
     operation_id: UUID
+    channel: Literal['adventure', 'ooc'] = 'adventure'
     text: str = Field(min_length=1, max_length=2000, strict=True)
 
 
@@ -131,7 +132,9 @@ class Rooms:
         room = self.rooms.setdefault(session_id, Room())
         async with room.lock:
             context = await self.hub.authorize(actor, session_id, rid)
-            event, created = self.store.chat(session_id, context['campaign_ref'], actor['sub'], str(body.operation_id), body.text)
+            participant = next((p for p in context.get('participants', []) if p.get('user_id') == actor['sub']), {})
+            event, created = self.store.chat(session_id, context['campaign_ref'], actor['sub'], str(body.operation_id), body.text,
+                channel=body.channel, author_role=context['role'], character_ref=participant.get('character_ref'))
             if created:
                 await self.broadcast(room, event)
         return {'operation_id': str(body.operation_id), 'event_id': event['event_id'], 'seq': event['seq'], 'journal_status': self.store.delivery_status(event['event_id'])}

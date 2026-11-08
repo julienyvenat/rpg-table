@@ -35,6 +35,14 @@ class ChatEvent(SQLModel, table=True):
     created_at: str
 
 
+class ChatDetails(SQLModel, table=True):
+    """Additive metadata: historical ChatEvent rows remain unchanged and readable."""
+    event_id: str = Field(primary_key=True, foreign_key='chatevent.id')
+    channel: str = Field(index=True)
+    author_role: str
+    character_ref: str | None = None
+
+
 class JournalDelivery(SQLModel, table=True):
     event_id: str = Field(primary_key=True)
     session_id: str
@@ -91,9 +99,12 @@ def state_view(row, role):
     return project_event({'v': 1, 'type': 'state.updated', 'event_id': row.id, 'seq': row.seq,
         'created_at': row.created_at, 'payload': row.payload}, role)
 
-def chat_view(row):
+def chat_view(row, details=None):
     return {'v': 1, 'type': 'chat.message', 'event_id': row.id, 'seq': row.seq,
-        'created_at': row.created_at, 'payload': {'actor_sub': row.actor_sub, 'text': row.text, 'operation_id': row.operation_id}}
+        'created_at': row.created_at, 'payload': {'actor_sub': row.actor_sub, 'text': row.text, 'operation_id': row.operation_id,
+            'channel': details.channel if details else 'adventure',
+            'author_role': details.author_role if details else None,
+            'character_ref': details.character_ref if details else None}}
 
 
 def state_command_hash(command, action=None, token_id=None):
@@ -119,7 +130,8 @@ class Store(ActionStore):
         self.lock = RLock()
         upgrade(self.engine, [RoomRecord.__table__, ChatEvent.__table__, JournalDelivery.__table__],
             [PersistentState.__table__, StateEvent.__table__, TokenIdentity.__table__], RollRecord.__table__,
-            [AgentLink.__table__, AgentAction.__table__, Activity.__table__, AgentCancellation.__table__, AgentControl.__table__])
+            [AgentLink.__table__, AgentAction.__table__, Activity.__table__, AgentCancellation.__table__, AgentControl.__table__],
+            chat_tables=[ChatDetails.__table__])
 
     def transaction(self, db):
         if self.engine.dialect.name == 'sqlite':
@@ -166,11 +178,21 @@ class Store(ActionStore):
                     .where(StateEvent.session_id == session_id, StateEvent.seq > after), visible_rolls, visible_activities).subquery()
             total = db.exec(select(func.count()).select_from(index)).one()
             page = db.execute(select(index).order_by(index.c.seq, index.c.event_id).offset(offset).limit(limit)).all()
-            rows = [chat_view(db.get(ChatEvent, row.event_id)) if row.kind == 'chat'
+            rows = [chat_view(db.get(ChatEvent, row.event_id), db.get(ChatDetails, row.event_id)) if row.kind == 'chat'
                 else state_view(db.get(StateEvent, row.event_id), role) if row.kind == 'state'
                 else activity_view(db.get(Activity, row.event_id), role) if row.kind == 'activity'
                 else roll_view(db.get(RollRecord, row.event_id)) for row in page]
             return rows, total
+
+    def chat_history(self, session_id, channel, *, before_seq=None, limit=50):
+        with self.lock, Session(self.engine) as db:
+            query = select(ChatEvent).outerjoin(ChatDetails, ChatDetails.event_id == ChatEvent.id).where(
+                ChatEvent.session_id == session_id, func.coalesce(ChatDetails.channel, 'adventure') == channel)
+            if before_seq is not None:
+                query = query.where(ChatEvent.seq < before_seq)
+            page = db.exec(query.order_by(ChatEvent.seq.desc()).limit(limit + 1)).all()
+            items = [chat_view(row, db.get(ChatDetails, row.id)) for row in reversed(page[:limit])]
+            return {'items': items, 'next_before_seq': page[limit - 1].seq if len(page) > limit else None}
 
     def state_operation(self, session_id, campaign, actor_sub, command, *, action=None, token_id=None):
         command_hash = state_command_hash(command, action, token_id)
@@ -273,7 +295,9 @@ class Store(ActionStore):
         db.add_all([row, JournalDelivery(event_id=ident, session_id=room.id, entry=entry)])
         return roll_view(row)
 
-    def chat(self, session_id, campaign, actor_sub, operation_id, message):
+    def chat(self, session_id, campaign, actor_sub, operation_id, message, *, channel='adventure', author_role='player', character_ref=None):
+        if channel not in ('adventure', 'ooc'):
+            raise TableError(422)
         with self.lock, Session(self.engine) as db:
             self.transaction(db)
             room = db.get(RoomRecord, session_id)
@@ -290,19 +314,27 @@ class Store(ActionStore):
             old = db.exec(select(ChatEvent).where(ChatEvent.session_id == session_id,
                 ChatEvent.actor_sub == actor_sub, ChatEvent.operation_id == operation_id)).first()
             if old:
-                if old.text != message:
+                details = db.get(ChatDetails, old.id)
+                if old.text != message or (details.channel if details else 'adventure') != channel:
                     raise TableError(409)
-                return chat_view(old), False
+                return chat_view(old, details), False
             room.seq += 1
             row = ChatEvent(id=str(uuid4()), session_id=session_id, seq=room.seq, actor_sub=actor_sub,
                 operation_id=operation_id, text=message, created_at=datetime.now(timezone.utc).isoformat().replace('+00:00', 'Z'))
             entry = {'event_id': row.id, 'type': 'message', 'text': message, 'visibility': 'public',
-                'data': {'source_ref': 'table:table/' + session_id, 'actor_sub': actor_sub, 'operation_id': operation_id}}
+                'data': {'source_ref': 'table:table/' + session_id, 'actor_sub': actor_sub, 'operation_id': operation_id, 'channel': channel}}
             db.add(room)
             db.add(row)
-            db.add(JournalDelivery(event_id=row.id, session_id=session_id, entry=entry))
+            # SQLAlchemy models have no ORM relationship; flush the parent first
+            # so PostgreSQL enforces the metadata FK in this same transaction.
+            db.flush()
+            details = ChatDetails(event_id=row.id, channel=channel, author_role=author_role, character_ref=character_ref)
+            db.add(details)
+            # Off-topic conversations stay durable in Table, outside the story journal.
+            if channel == 'adventure':
+                db.add(JournalDelivery(event_id=row.id, session_id=session_id, entry=entry))
             db.commit()
-            return chat_view(row), True
+            return chat_view(row, details), True
 
     def pending(self, now):
         with self.lock, Session(self.engine) as db:
@@ -322,7 +354,8 @@ class Store(ActionStore):
 
     def delivery_status(self, event_id):
         with self.lock, Session(self.engine) as db:
-            return db.get(JournalDelivery, event_id).status
+            row = db.get(JournalDelivery, event_id)
+            return row.status if row else 'not_applicable'
 
     def roll(self, session_id, campaign, actor_sub, command):
         expression = parse(command.expression)

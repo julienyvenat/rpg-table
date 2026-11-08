@@ -62,6 +62,8 @@ class Authority:
             return route.fulfill(json={})
         if path.endswith('/form-choices'):
             return route.fulfill(json={'items':[], 'total':0, 'next_offset':None, 'limit':50, 'offset':0})
+        if path.endswith('/chat') and request.method == 'GET':
+            return route.fulfill(json={'items':[], 'next_before_seq':None})
         if path.endswith('/media'):
             return route.fulfill(json={'items':[]})
         if path.endswith('/presentation'):

@@ -323,6 +323,14 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
         return {'items': [{'subject': sub} for sub in subjects[offset:offset + limit]], 'total': len(subjects),
             'limit': limit, 'offset': offset, 'lang': lang}
 
+    @app.get('/api/v1/sessions/{ident}/chat')
+    async def chat_history(ident: UUID, request: Request, channel: Literal['adventure', 'ooc'] = 'adventure',
+                           before_seq: int | None = Query(default=None, ge=1), limit: int = Query(default=50, ge=1, le=200)):
+        query(request, {'channel', 'before_seq', 'limit'})
+        context = await hub.authorize(await actor(request), str(ident), request.state.request_id, permission='read', running=False)
+        store.snapshot(str(ident), context['campaign_ref'])
+        return store.chat_history(str(ident), channel, before_seq=before_seq, limit=limit)
+
     @app.post('/api/v1/sessions/{ident}/chat')
     async def chat(ident: UUID, body: Chat, request: Request):
         query(request, set())

@@ -7,11 +7,13 @@ const labels:Record<string,string>={
   'action.failed':'Action interrompue', 'agent.error':'Le MJ IA est indisponible', 'agent.media.failed':'Média indisponible'
 };
 const effects:Record<string,string>={spend_slot:'Emplacement de sort dépensé',heal:'Soin appliqué',damage:'Dégâts appliqués',condition_add:'État appliqué',condition_remove:'État retiré'};
-export const visibleGameEvents=new Set(['chat.message','narration.published','roll.result','action.completed','action.failed','agent.narration','agent.rule.cited','agent.effect.applied','agent.error','agent.media.failed']);
+export const visibleGameEvents=new Set(['action.queued','chat.message','narration.published','roll.result','action.completed','action.failed','agent.narration','agent.rule.cited','agent.effect.applied','agent.error','agent.media.failed']);
 export function GameEvent({event,subject}:{event:Event;subject:string}){
   const payload=event.payload,data=payload.data||{};
   let body=text(payload.text)||text(payload.message)||text(payload.result?.narrative);
   if(event.type==='roll.result')body=`${text(payload.expression)} → ${payload.total}${payload.reason?' · '+text(payload.reason):''}`;
+  if(event.type==='agent.error')body='Le MJ IA ne peut pas répondre pour le moment. Votre message et la table sont conservés.';
+  if(event.type==='action.failed')body='Le tour a été interrompu. Vérifiez son état avant de réessayer.';
   if(event.type==='agent.media.failed')body='La génération d’un média a échoué. Le récit reste disponible.';
   if(event.type==='agent.narration')body=text(data.text);
   if(event.type==='agent.effect.applied')body=effects[data.kind]||'Un effet a été appliqué au personnage.';

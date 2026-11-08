@@ -4,6 +4,7 @@ Only the pre-existing scripted LLM/image providers are synthetic. No JWT is
 installed in a browser, no table/character association is seeded through SQL.
 """
 import json
+from urllib.parse import urlsplit
 from uuid import uuid4
 from time import monotonic, sleep
 
@@ -39,7 +40,7 @@ def test_real_sso_two_players_mobile_authority_replay_and_logout(tmp_path):
                 page = context.new_page(); pages[user] = page
                 page.clock.install()
                 page.on('pageerror', lambda error: failures.append(str(error)))
-                page.on('console', lambda message: failures.append(message.text) if message.type=='error' else None)
+                page.on('console', lambda message: failures.append(message.text+' ('+urlsplit(message.location.get('url','')).path+')') if message.type=='error' else None)
                 page.on('request', lambda request: requests.append((request.url,request.headers)))
                 page.goto(world.table_url+'/sessions/'+world.base.split('/')[-1])
                 page.get_by_role('button',name='Rejoindre la session').click()
