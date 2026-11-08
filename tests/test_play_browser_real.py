@@ -156,7 +156,8 @@ def test_real_sso_two_players_mobile_authority_replay_and_logout(tmp_path):
             assert 'token' not in me and 'access_token' not in me
             old_cookie = next(item['value'] for item in contexts[1].cookies() if item['name']=='rpg-table-dev-session')
             alice.get_by_role('button',name='Déconnexion',exact=True).click()
-            expect(alice.get_by_role('heading',name='Votre table, votre aventure')).to_be_visible()
+            expect(alice.get_by_role('heading',name='Rejoindre votre table')).to_be_visible()
+            assert alice.url==world.table_url+'/auth/manual'
             stale = httpx.get(world.table_url+'/auth/me',cookies={'rpg-table-dev-session':old_cookie})
             assert stale.status_code==401
             browser.close()
