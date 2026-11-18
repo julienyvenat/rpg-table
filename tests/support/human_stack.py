@@ -11,15 +11,19 @@ from time import monotonic, sleep
 from types import SimpleNamespace
 
 import httpx
+import pytest
 import uvicorn
 
 from rpg_table.api.app import create_app
 from rpg_table.config import Settings
-from tests.support.battlemap_stack import ROOT, Stack, free_port
+from tests.support.battlemap_stack import ROOT, Stack, free_port, missing_reason
 
 
 @contextmanager
 def human_world(folder):
+    reason = missing_reason()
+    if reason:
+        pytest.skip(reason)
     stack = Stack(folder).start()
     server = process = thread = None
     try:
