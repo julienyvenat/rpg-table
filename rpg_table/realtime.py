@@ -145,6 +145,7 @@ class Rooms:
             if old:
                 event, created = old, False
             else:
+                self.store.assert_running(session_id)
                 if command.state.phase != 'narrative' or command.state.combat is not None:
                     raise TableError(422)
                 if current['phase'] == 'combat':
@@ -285,6 +286,69 @@ class Rooms:
                 await self.broadcast(room, event)
             return {'operation_id': str(command.operation_id), 'event_id': event['event_id'],
                 'version': event['payload']['version'], 'seq': event['seq']}
+
+    async def lifecycle(self, actor, session_id, command, rid, *, action):
+        """Pause, resume or end the table. Same authority, lock and transaction as combat: the saved state, roster and
+        journal summary are committed with the sequenced state event, and nothing is emitted on rollback."""
+        from copy import deepcopy
+        from datetime import datetime, timezone
+        from rpg_table.state import State
+        from rpg_table.auth import scope
+        from uuid import uuid4
+        from rpg_table.store import SessionLifecycle, SessionSnapshot, JournalDelivery
+        from sqlmodel import select
+        from pydantic import ValidationError
+        room = self.rooms.setdefault(session_id, Room())
+        async with room.lock:
+            context = await self.hub.authorize(actor, session_id, rid, permission='write', gm=True, running=False)
+            old = self.store.state_operation(session_id, context['campaign_ref'], actor['sub'], command, action=action)
+            if old:
+                event, created = old, False
+            else:
+                roster = await self.hub.roster(context, session_id, rid)
+                owners = await self.hub.owners(context, session_id, rid)
+                scope(actor, 'write')
+                now = datetime.now(timezone.utc).isoformat().replace('+00:00', 'Z')
+                def prepare(db, record, state):
+                    status = self.store.lifecycle_status(db, session_id)
+                    allowed = {'session.pause': ('running',), 'session.resume': ('paused',), 'session.end': ('running', 'paused')}[action]
+                    if status not in allowed:
+                        raise TableError(409, code='session_' + status)
+                    if action == 'session.resume':
+                        snap = db.exec(select(SessionSnapshot).where(SessionSnapshot.session_id == session_id,
+                            SessionSnapshot.kind == 'pause').order_by(SessionSnapshot.seq.desc())).first()
+                        if snap is None:
+                            raise TableError(409)
+                        return deepcopy(snap.state)  # restore the saved turns, tokens and map
+                    return deepcopy(state)
+                def validated(state):
+                    clean = deepcopy(state)
+                    for token in clean['tokens']:
+                        token.pop('owner_sub', None)
+                    return State.model_validate(clean)
+                def finish(db, record, row, state):
+                    new = {'session.pause': 'paused', 'session.resume': 'running', 'session.end': 'ended'}[action]
+                    lifecycle = db.get(SessionLifecycle, session_id) or SessionLifecycle(session_id=session_id, status=new, updated_at=now)
+                    lifecycle.status, lifecycle.updated_seq, lifecycle.updated_at = new, record.seq, now
+                    db.add(lifecycle)
+                    if action != 'session.resume':
+                        db.add(SessionSnapshot(id=str(uuid4()), session_id=session_id, kind='pause' if action == 'session.pause' else 'end',
+                            seq=record.seq, version=record.version, state=state, participants=roster,
+                            journal=self.store.session_journal(db, session_id, record), created_at=now))
+                    text = {'session.pause': 'Session paused', 'session.resume': 'Session resumed', 'session.end': 'Session ended'}[action]
+                    db.add(JournalDelivery(event_id=row.id, session_id=session_id, entry={'event_id': row.id, 'type': 'message',
+                        'text': text, 'visibility': 'public', 'data': {'source_ref': 'table:table/' + session_id,
+                            'actor_sub': actor['sub'], 'operation_id': str(command.operation_id)}}))
+                try:
+                    event, created = self.store.update_state(session_id, context['campaign_ref'], actor['sub'], command, owners,
+                        action=action, transform=validated, prepare=prepare, change={'type': action}, finish=finish)
+                except ValidationError:
+                    raise TableError(422) from None
+            if created:
+                await self.broadcast(room, event)
+            return {'operation_id': str(command.operation_id), 'event_id': event['event_id'],
+                'version': event['payload']['version'], 'seq': event['seq'],
+                'status': {'session.pause': 'paused', 'session.resume': 'running', 'session.end': 'ended'}[action]}
 
     async def roll(self, actor, session_id, command, rid, *, check_rate=True):
         if check_rate:

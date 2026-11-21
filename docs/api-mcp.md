@@ -35,6 +35,7 @@ partie ; `POST /table` par le MJ effectue cette initialisation explicite.
 | Carte et jetons | `PATCH /map`, `POST /tokens`, `PATCH/DELETE /tokens/{uuid}`, `POST /tokens/{uuid}/move` | [Battlemap](battlemap.md) |
 | Dés | `POST/GET /rolls` | [Dés](dice.md) |
 | Combat | `POST /combat/start`, `/combat/next`, `/combat/end` | [Combat](combat.md) |
+| Cycle de vie | `POST /pause`, `/resume`, `/end`, `GET /lifecycle` | [Session](session-lifecycle.md) |
 | MJ IA | `/agent-session`, `/agent-session/roster`, `/actions` et suivi par UUID | [Pont MJ IA](agents.md) |
 | MJ humain | `POST /narrations`, `POST /consult/{narrator,arbiter,scene}` | [MJ humain](human-gm.md) |
 | Médias et voix | `POST/GET /media`, `GET /media/{uuid}/file` | [Médias](media.md) |

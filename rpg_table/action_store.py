@@ -115,6 +115,7 @@ class ActionStore:
                 return old, None
             if self.any_operation_used(db, session_id, actor['sub'], str(command.operation_id)):
                 raise TableError(409)
+            self.require_running(db, session_id)
             queued = db.exec(select(AgentAction).where(AgentAction.session_id == session_id,
                 AgentAction.status == 'queued')).all()
             if len(queued) >= 20 or sum(a.actor_sub == actor['sub'] for a in queued) >= 2:

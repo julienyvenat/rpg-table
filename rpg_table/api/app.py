@@ -209,6 +209,30 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
     async def combat_end(ident: UUID, body: Versioned, request: Request):
         return await combat_command(ident, body, request, 'combat.end')
 
+    async def lifecycle_command(ident, body, request, action):
+        query(request, set())
+        principal = await actor(request)
+        rooms.rate(principal['sub'])
+        return await rooms.lifecycle(principal, str(ident), body, request.state.request_id, action=action)
+
+    @app.post('/api/v1/sessions/{ident}/pause')
+    async def session_pause(ident: UUID, body: Versioned, request: Request):
+        return await lifecycle_command(ident, body, request, 'session.pause')
+
+    @app.post('/api/v1/sessions/{ident}/resume')
+    async def session_resume(ident: UUID, body: Versioned, request: Request):
+        return await lifecycle_command(ident, body, request, 'session.resume')
+
+    @app.post('/api/v1/sessions/{ident}/end')
+    async def session_end(ident: UUID, body: Versioned, request: Request):
+        return await lifecycle_command(ident, body, request, 'session.end')
+
+    @app.get('/api/v1/sessions/{ident}/lifecycle')
+    async def session_lifecycle(ident: UUID, request: Request):
+        query(request, set())
+        context = await hub.authorize(await actor(request), str(ident), request.state.request_id, permission='read', running=False)
+        return store.lifecycle(str(ident), context['campaign_ref'], role=context['role'])
+
     @app.post('/api/v1/sessions/{ident}/agent-session')
     async def agent_setup(ident: UUID, body: AgentSetup, request: Request):
         query(request, set())

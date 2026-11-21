@@ -134,3 +134,21 @@ class Hub:
                     raise TableError(503)
         except (KeyError, TypeError):
             raise TableError(503) from None
+
+    async def roster(self, context, session_id, rid):
+        """Current session participants (all pages), reduced to user, role and character for the save."""
+        result, page, offset = [], context, 0
+        try:
+            while True:
+                result.extend({'user_id': p['user_id'], 'role': p['role'], 'character_ref': p.get('character_ref')}
+                    for p in page['participants'])
+                offset += len(page['participants'])
+                if offset >= page['total']:
+                    return result
+                if not page['participants'] or offset > 10000:
+                    raise TableError(503)
+                page = await self.request('GET', f'/api/v1/sessions/{session_id}/context', rid, params={'limit': 200, 'offset': offset})
+                if page.get('campaign_ref') != context['campaign_ref'] or page.get('session', {}).get('id') != 'session/' + session_id:
+                    raise TableError(503)
+        except (KeyError, TypeError):
+            raise TableError(503) from None

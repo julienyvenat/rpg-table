@@ -63,6 +63,27 @@ class StateEvent(SQLModel, table=True):
 
 
 
+class SessionLifecycle(SQLModel, table=True):
+    """Table-side lifecycle; no row means 'running'. 'ended' is terminal."""
+    session_id: str = Field(primary_key=True)
+    status: str
+    updated_seq: int = 0
+    updated_at: str
+
+
+class SessionSnapshot(SQLModel, table=True):
+    """State (turns/combat, map, tokens), roster and journal summary saved at pause or end."""
+    id: str = Field(primary_key=True)
+    session_id: str = Field(index=True)
+    kind: str
+    seq: int
+    version: int
+    state: dict = Field(sa_column=Column(JSON, nullable=False))
+    participants: list = Field(sa_column=Column(JSON, nullable=False))
+    journal: dict = Field(sa_column=Column(JSON, nullable=False))
+    created_at: str
+
+
 class TokenIdentity(SQLModel, table=True):
     id: str = Field(primary_key=True)
     session_id: str = Field(index=True)
@@ -119,7 +140,8 @@ class Store(ActionStore):
         self.lock = RLock()
         upgrade(self.engine, [RoomRecord.__table__, ChatEvent.__table__, JournalDelivery.__table__],
             [PersistentState.__table__, StateEvent.__table__, TokenIdentity.__table__], RollRecord.__table__,
-            [AgentLink.__table__, AgentAction.__table__, Activity.__table__, AgentCancellation.__table__, AgentControl.__table__])
+            [AgentLink.__table__, AgentAction.__table__, Activity.__table__, AgentCancellation.__table__, AgentControl.__table__],
+            [SessionLifecycle.__table__, SessionSnapshot.__table__])
 
     def transaction(self, db):
         if self.engine.dialect.name == 'sqlite':
@@ -192,7 +214,7 @@ class Store(ActionStore):
                 raise TableError(409)
         return None
 
-    def update_state(self, session_id, campaign, actor_sub, command, owners, *, transform=None, action=None, token_id=None, prepare=None, change=None):
+    def update_state(self, session_id, campaign, actor_sub, command, owners, *, transform=None, action=None, token_id=None, prepare=None, change=None, finish=None):
         command_hash = state_command_hash(command, action, token_id)
         with self.lock, Session(self.engine) as db:
             self.transaction(db)
@@ -216,6 +238,8 @@ class Store(ActionStore):
                 return state_view(old, 'gm'), False
             if room.version != command.expected_version:
                 raise TableError(409)
+            if not (action or '').startswith('session.'):
+                self.require_running(db, session_id)
             current = db.get(PersistentState, session_id)
             source = current.data if current else State().model_dump(mode='json')
             if prepare:
@@ -245,8 +269,51 @@ class Store(ActionStore):
             record = db.get(PersistentState, session_id) or PersistentState(session_id=session_id, data=state)
             record.data = state
             db.add_all([room, record, row])
+            if finish:
+                finish(db, room, row, state)
             db.commit()
             return state_view(row, 'gm'), True
+
+    def lifecycle_status(self, db, session_id):
+        row = db.get(SessionLifecycle, session_id)
+        return row.status if row else 'running'
+
+    def require_running(self, db, session_id):
+        """Paused or ended tables accept no new chat, roll, state or action: 409 with a stable code."""
+        status = self.lifecycle_status(db, session_id)
+        if status != 'running':
+            raise TableError(409, code='session_' + status)
+
+    def assert_running(self, session_id):
+        with self.lock, Session(self.engine) as db:
+            self.require_running(db, session_id)
+
+    def lifecycle(self, session_id, campaign, role='player'):
+        with self.lock, Session(self.engine) as db:
+            room = db.get(RoomRecord, session_id)
+            if room is None or room.campaign_ref != campaign:
+                raise TableError(404)
+            row = db.get(SessionLifecycle, session_id)
+            result = {'status': row.status if row else 'running', 'version': room.version, 'last_seq': room.seq,
+                'updated_at': row.updated_at if row else None, 'snapshot': None}
+            snap = db.exec(select(SessionSnapshot).where(SessionSnapshot.session_id == session_id)
+                .order_by(SessionSnapshot.seq.desc())).first()
+            if snap:
+                result['snapshot'] = {'id': 'snapshot/' + snap.id, 'kind': snap.kind, 'seq': snap.seq,
+                    'version': snap.version, 'created_at': snap.created_at, 'state': project_state(snap.state, role)}
+                if role == 'gm':
+                    result['snapshot'] |= {'participants': snap.participants, 'journal': snap.journal}
+            return result
+
+    def session_journal(self, db, session_id, room):
+        """Journal summary at save time: counters and the last public chat lines."""
+        chats = db.exec(select(ChatEvent).where(ChatEvent.session_id == session_id).order_by(ChatEvent.seq.desc()).limit(10)).all()
+        return {'last_seq': room.seq,
+            'chat_count': db.exec(select(func.count()).select_from(ChatEvent).where(ChatEvent.session_id == session_id)).one(),
+            'roll_count': db.exec(select(func.count()).select_from(RollRecord).where(RollRecord.session_id == session_id)).one(),
+            'pending_deliveries': db.exec(select(func.count()).select_from(JournalDelivery).where(
+                JournalDelivery.session_id == session_id, JournalDelivery.status == 'pending')).one(),
+            'recent_chat': [{'seq': c.seq, 'actor_sub': c.actor_sub, 'text': c.text} for c in reversed(chats)]}
 
     def initiative(self, db, room, actor_sub, operation, bonus, visibility):
         """Called inside the combat state's transaction; source failures happen before RNG."""
@@ -293,6 +360,7 @@ class Store(ActionStore):
                 if old.text != message:
                     raise TableError(409)
                 return chat_view(old), False
+            self.require_running(db, session_id)
             room.seq += 1
             row = ChatEvent(id=str(uuid4()), session_id=session_id, seq=room.seq, actor_sub=actor_sub,
                 operation_id=operation_id, text=message, created_at=datetime.now(timezone.utc).isoformat().replace('+00:00', 'Z'))
@@ -344,6 +412,7 @@ class Store(ActionStore):
                 if old.command_hash != command_hash:
                     raise TableError(409)
                 return roll_view(old), False
+            self.require_running(db, session_id)
             result = evaluate(expression)
             ident = str(uuid4())
             room.seq += 1
