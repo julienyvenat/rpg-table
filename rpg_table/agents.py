@@ -76,6 +76,25 @@ class Agents:
                 self.store.complete_link(session, ident)
             return self.link_view(self.store.agent_link(session))
 
+    async def launch(self, actor, session, command, rid):
+        """Lancement LC-2 : table + liaison MJ IA d'une session de campagne existante, en un appel MJ.
+
+        Rien n'est recodé : la table est créée par `Store.create` (idempotent) puis la liaison par `setup`, qui porte
+        déjà reçu persistant, roster, autorisations et reprise. Rejouer la même opération renvoie le même résultat.
+        """
+        async with self.room(session).lock:
+            context = await self.human(actor, session, rid, gm=True)
+            if context['gm_type'] != 'ai':
+                raise TableError(409)
+            owners = await self.hub.owners(context, session, rid)
+            if not 1 <= len(owners) <= 12:
+                raise TableError(422)
+            scope(actor, 'write')
+            table = self.store.create(session, context['campaign_ref'])
+        link = await self.setup(actor, session, command, rid)
+        return {'table': table, 'agent_session': link, 'campaign_ref': context['campaign_ref'],
+            'players': len(owners), 'character_refs': sorted(owners), 'ready': link['status'] == 'ready'}
+
     async def reconcile_setup(self, actor, session, rid):
         """Recover the persisted creation identity after a lost response or reload."""
         async with self.room(session).lock:

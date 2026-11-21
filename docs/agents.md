@@ -85,3 +85,11 @@ le créateur initial encore autorisé peut renvoyer le corps persisté et son
 identifiant d’origine. Une nouvelle langue ou un nouveau roster n’est jamais
 injecté dans cette reprise. Le bouton de reprise reste disponible après
 rechargement ; une session prête ne déclenche plus de création distante.
+
+## Lancement LC-2
+
+`POST /api/v1/sessions/{uuid}/launch`, corps `{operation_id, lang?}`, MJ actuel uniquement. Pour une session de campagne
+existante (hub : `gm_type` `ai`, session `running`, 1 à 12 joueurs avec personnage), crée la table (idempotent) puis la
+liaison MJ IA (`Agents.setup`, reçu persistant). Réponse : `{table, agent_session, campaign_ref, players, character_refs,
+ready}`. Même `operation_id` : même réponse ; autre opération : 409 ; MJ humain : 409 ; roster vide : 422 ; joueur : 403.
+Ensuite les joueurs agissent par `POST /actions` (file `Agents.enqueue/drain` inchangée). Tests : `tests/test_launch_lc2.py`.

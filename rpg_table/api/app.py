@@ -30,7 +30,7 @@ from rpg_table.state import Update
 from rpg_table.dice import RollCommand
 from rpg_table.battlemap import MapPatch, TokenCreate, TokenPatch, Versioned, Move
 from rpg_table.combat import Start
-from rpg_table.actions import AgentSetup, ActionCommand, Operation, RosterSync
+from rpg_table.actions import AgentSetup, Launch, ActionCommand, Operation, RosterSync
 
 logger = logging.getLogger('rpg-table.requests')
 
@@ -215,6 +215,13 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
         principal = await actor(request)
         rooms.rate(principal['sub'])
         return await agents.setup(principal, str(ident), body, request.state.request_id)
+
+    @app.post('/api/v1/sessions/{ident}/launch')
+    async def session_launch(ident: UUID, body: Launch, request: Request):
+        query(request, set())
+        principal = await actor(request)
+        rooms.rate(principal['sub'])
+        return await agents.launch(principal, str(ident), body, request.state.request_id)
 
     @app.post('/api/v1/sessions/{ident}/agent-session/reconcile')
     async def agent_setup_reconcile(ident: UUID, request: Request):

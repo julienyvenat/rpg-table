@@ -17,6 +17,10 @@ class AgentSetup(Operation):
     lang: Literal['en', 'fr'] = 'en'
 
 
+class Launch(AgentSetup):
+    """Lancement LC-2 : même corps que la liaison des agents (operation_id, lang)."""
+
+
 class RosterSync(Operation):
     expected_roster_revision: StrictInt = InputField(ge=1)
 
