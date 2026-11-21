@@ -148,6 +148,9 @@ class ActionStore:
     def claim_action(self, session_id):
         with self.lock, Session(self.engine) as db:
             self.transaction(db)
+            # Paused or ended tables claim nothing: queued actions stay queued until resume (never after end).
+            if self.lifecycle_status(db, session_id) != 'running':
+                return None
             active = db.exec(select(AgentAction).where(AgentAction.session_id == session_id,
                 AgentAction.status.in_(['running', 'uncertain']))).first()
             if active:
@@ -161,7 +164,8 @@ class ActionStore:
 
     def pending_action_sessions(self):
         with self.lock, Session(self.engine) as db:
-            return list(db.exec(select(AgentAction.session_id).where(AgentAction.status == 'queued').distinct()).all())
+            ids = db.exec(select(AgentAction.session_id).where(AgentAction.status == 'queued').distinct()).all()
+            return [i for i in ids if self.lifecycle_status(db, i) == 'running']
 
     def recover_actions(self):
         with self.lock, Session(self.engine) as db:
@@ -171,6 +175,26 @@ class ActionStore:
                 row.status, row.error_code = 'uncertain', 'reconciliation_required'
                 db.add(row)
             db.commit()
+
+    def start_action(self, ident):
+        """Announce a claimed action as running, atomically with the lifecycle check.
+
+        Returns (started, event). If the table was paused or ended between claim and start, the action goes back to
+        'queued' (nothing was sent upstream) and (False, None) is returned.
+        """
+        from rpg_table.store import RoomRecord
+        with self.lock, Session(self.engine) as db:
+            self.transaction(db)
+            row = db.get(AgentAction, ident)
+            if self.lifecycle_status(db, row.session_id) != 'running':
+                if row.status == 'running' and not row.gm_turn_id:
+                    row.status, row.started_at = 'queued', None
+                    db.add(row); db.commit()
+                return False, None
+            event = self._activity(db, db.get(RoomRecord, row.session_id), row.actor_sub,
+                'action.running', action_view(row), row.visibility)
+            db.add(row); db.commit()
+            return True, activity_view(event)
 
     def update_action(self, ident, *, status=None, gm_turn_id=None, error_code=None, emit=True):
         from rpg_table.store import RoomRecord
