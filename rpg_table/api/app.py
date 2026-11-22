@@ -28,7 +28,7 @@ from rpg_table.realtime import Rooms, Chat, deliver_outbox
 from rpg_table.store import Store
 from rpg_table.state import Update
 from rpg_table.dice import RollCommand
-from rpg_table.battlemap import MapPatch, TokenCreate, TokenPatch, Versioned, Move
+from rpg_table.battlemap import MapPatch, FogPatch, TokenCreate, TokenPatch, Versioned, Move
 from rpg_table.combat import Start
 from rpg_table.actions import AgentSetup, ActionCommand, Operation, RosterSync
 
@@ -176,6 +176,10 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
     @app.patch('/api/v1/sessions/{ident}/map')
     async def map_update(ident: UUID, body: MapPatch, request: Request):
         return await map_command(ident, body, request, 'map')
+
+    @app.put('/api/v1/sessions/{ident}/fog')
+    async def fog_update(ident: UUID, body: FogPatch, request: Request):
+        return await map_command(ident, body, request, 'fog')
 
     @app.post('/api/v1/sessions/{ident}/tokens')
     async def token_create(ident: UUID, body: TokenCreate, request: Request):

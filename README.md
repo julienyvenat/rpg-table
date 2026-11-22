@@ -34,6 +34,8 @@ Composant de carte testé à390px avec Chromium (`playwright install chromium`).
 
 Combat, initiative et budgets de déplacement : [docs/combat.md](docs/combat.md).
 
+Mise en scène « jeu vidéo » (initiative, dés, récit, brouillard) : [docs/game-feel.md](docs/game-feel.md).
+
 Pont MJ IA, file persistante, annulation et reprise : [docs/agents.md](docs/agents.md).
 
 Mode MJ humain, narration officielle et conseils privés : [docs/human-gm.md](docs/human-gm.md).

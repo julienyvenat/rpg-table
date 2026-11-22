@@ -16,7 +16,7 @@ from rpg_table.errors import TableError, envelope, request_id
 
 class Command(Strict):
     v: StrictInt = Field(ge=1, le=1)
-    type: Literal['resume', 'ping', 'chat.send', 'state.replace', 'roll.request', 'map.update', 'token.create', 'token.update', 'token.delete', 'token.move', 'combat.start', 'combat.next', 'combat.end', 'action.submit', 'action.cancel', 'narration.publish', 'consult.request']
+    type: Literal['resume', 'ping', 'chat.send', 'state.replace', 'roll.request', 'map.update', 'fog.update', 'token.create', 'token.update', 'token.delete', 'token.move', 'combat.start', 'combat.next', 'combat.end', 'action.submit', 'action.cancel', 'narration.publish', 'consult.request']
     request_id: UUID
     payload: dict
 
@@ -234,7 +234,7 @@ class Rooms:
                 event, created = old, False
             else:
                 current = self.store.snapshot(session_id, context['campaign_ref'], role='gm')
-                current = {k: v for k, v in current.items() if k in ('map', 'tokens', 'phase', 'combat')}
+                current = {k: v for k, v in current.items() if k in ('map', 'tokens', 'phase', 'combat', 'fog')}
                 owners = await self.hub.owners(context, session_id, rid)
                 metrics = {}
                 if action == 'combat.start':
@@ -421,9 +421,9 @@ class Rooms:
                         model = Start if command.type == 'combat.start' else Versioned
                         result = await self.combat(actor, session_id, model.model_validate(command.payload), rid, action=command.type)
                         await self.queue(peer, {'v': 1, 'type': 'ack', 'request_id': rid, 'payload': result})
-                    elif command.type.startswith(('map.', 'token.')):
-                        from rpg_table.battlemap import MapPatch, TokenCreate, TokenPatch, Versioned, Move
-                        action, model = {'map.update': ('map', MapPatch), 'token.create': ('create', TokenCreate),
+                    elif command.type.startswith(('map.', 'fog.', 'token.')):
+                        from rpg_table.battlemap import MapPatch, FogPatch, TokenCreate, TokenPatch, Versioned, Move
+                        action, model = {'map.update': ('map', MapPatch), 'fog.update': ('fog', FogPatch), 'token.create': ('create', TokenCreate),
                             'token.update': ('patch', TokenPatch), 'token.delete': ('delete', Versioned),
                             'token.move': ('move', Move)}[command.type]
                         payload = dict(command.payload)

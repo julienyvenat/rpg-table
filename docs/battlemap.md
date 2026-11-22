@@ -70,3 +70,23 @@ Depuis06 : les commandes combat contrôlent phase, initiative et budgets
 rattachement characters14 et l'assignation hub corrigée13 ; aucun seed de campagne
 PJ n'est nécessaire. Les jetons existants persistent en cas d'absence du roster,
 sans conférer de droit de déplacement à un sujet non assigné actuellement.
+
+## Brouillard de guerre
+
+`state.fog` : liste (100 au plus) de rectangles de cases cachés aux joueurs,
+`{x, y, w, h}`, contenus dans la carte. Commande MJ seulement : `PUT
+/api/v1/sessions/{uuid}/fog` ou WS `fog.update`, avec `operation_id`,
+`expected_version` et la liste complète (`[]` révèle tout). Même autorité,
+rejeu idempotent et versionnement que les autres commandes de carte. Un
+changement de carte rogne les zones aux nouvelles dimensions.
+
+Projection joueur : tout pion PNJ/créature dont une case touche une zone cachée
+est retiré (et donc aussi de l'ordre d'initiative visible). Les personnages
+joueurs ne sont jamais cachés. Les rectangles eux-mêmes sont transmis pour
+dessiner le voile. Pas de migration : un état sans `fog` vaut `[]`, et une
+ancienne opération `PUT /state` garde son empreinte.
+
+**Limite connue** : l'image de fond de la carte reste téléchargeable entière par
+les joueurs ; le brouillard cache les créatures, pas les détails dessinés sur la
+carte. Pour un secret visuel, publier une carte sans ce détail.
+Pas d'outil MCP, comme pour le reste de l'édition de carte.

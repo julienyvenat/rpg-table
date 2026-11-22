@@ -64,11 +64,20 @@ class CombatState(Strict):
     moved_ft: float = Field(default=0, ge=0, le=1000000, strict=True, allow_inf_nan=False)
 
 
+class FogRect(Strict):
+    """A rectangle of cells hidden from players; the MJ always sees through it."""
+    x: StrictInt = Field(ge=0, le=199)
+    y: StrictInt = Field(ge=0, le=199)
+    w: StrictInt = Field(ge=1, le=200)
+    h: StrictInt = Field(ge=1, le=200)
+
+
 class State(Strict):
     map: Map = Field(default_factory=Map)
     tokens: list[Token] = Field(default_factory=list, max_length=200)
     phase: Literal['narrative', 'combat'] = 'narrative'
     combat: CombatState | None = None
+    fog: list[FogRect] = Field(default_factory=list, max_length=100)
 
     @model_validator(mode='after')
     def token_invariants(self):
@@ -77,6 +86,9 @@ class State(Strict):
         for token in self.tokens:
             if token.x + token.size > self.map.width or token.y + token.size > self.map.height:
                 raise ValueError('Token outside map')
+        for rect in self.fog:
+            if rect.x + rect.w > self.map.width or rect.y + rect.h > self.map.height:
+                raise ValueError('Fog outside map')
         if self.combat is not None:
             ids = [entry.token_id for entry in self.combat.order]
             if (self.phase != 'combat' or len(set(ids)) != len(ids)
@@ -93,10 +105,31 @@ class Update(Strict):
     state: State
 
 
+def fogged(token: dict, fog: list) -> bool:
+    """Creatures touching a hidden area stay secret; the party's own characters never do."""
+    if token['source_ref'].startswith('characters:'):
+        return False
+    size = token.get('size', 1)
+    return any(token['x'] < r['x'] + r['w'] and r['x'] < token['x'] + size
+        and token['y'] < r['y'] + r['h'] and r['y'] < token['y'] + size for r in fog)
+
+
+def clip_fog(fog: list, width: int, height: int) -> list:
+    """Keep the hidden areas that still fit a resized map, trimmed to its borders."""
+    result = []
+    for r in fog:
+        w, h = min(r['w'], width - r['x']), min(r['h'], height - r['y'])
+        if w >= 1 and h >= 1:
+            result.append({'x': r['x'], 'y': r['y'], 'w': w, 'h': h})
+    return result
+
+
 def project_state(state: dict, role: str):
     result = deepcopy(state)
     if role != 'gm':
-        result['tokens'] = [token for token in result.get('tokens', []) if token['visibility'] == 'public']
+        fog = result.get('fog') or []
+        result['tokens'] = [token for token in result.get('tokens', [])
+            if token['visibility'] == 'public' and not fogged(token, fog)]
         if result.get('combat'):
             visible = {t['id'] for t in result['tokens']}
             result['combat']['order'] = [entry for entry in result['combat']['order'] if entry['token_id'] in visible]

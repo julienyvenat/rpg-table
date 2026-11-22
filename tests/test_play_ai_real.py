@@ -81,7 +81,7 @@ def test_real_browser_ai_action_two_recipients_effect_journal_and_replay(tmp_pat
             for page in (alice, gm):
                 page.bring_to_front()
                 try:
-                    expect(page.get_by_text(narration, exact=True)).to_be_visible(timeout=90000)
+                    expect(page.get_by_role('log',name='Fil de l’aventure').get_by_text(narration, exact=True)).to_be_visible(timeout=90000)
                 except AssertionError as error:
                     status = world.client.get(world.base + '/actions/' + action_id.removeprefix('action/'), headers=world.gm)
                     raise AssertionError(f'{error}\nAuthoritative action: {status.text}\nLLM counters: {world.llm(op="calls")}') from error
@@ -122,7 +122,7 @@ def test_real_browser_ai_action_two_recipients_effect_journal_and_replay(tmp_pat
                 page.bring_to_front()
                 page.reload()
                 expect(page.get_by_text('En direct', exact=True)).to_be_visible(timeout=15000)
-                expect(page.get_by_text(narration, exact=True)).to_have_count(1)
+                expect(page.get_by_role('log',name='Fil de l’aventure').get_by_text(narration, exact=True)).to_have_count(1)
                 expect(page.get_by_text('Jet autoritaire', exact=True)).to_have_count(1)
                 expect(page.get_by_text('CC-BY-4.0', exact=False).first).to_be_visible()
             assert world.llm(op='calls')['calls'] == calls

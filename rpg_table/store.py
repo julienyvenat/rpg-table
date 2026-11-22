@@ -114,6 +114,8 @@ def state_command_hash(command, action=None, token_id=None):
         request.pop('override_speed')
     if action is None and request.get('state', {}).get('combat') is None:
         request.get('state', {}).pop('combat', None)
+    if action is None and not request.get('state', {}).get('fog', True):
+        request.get('state', {}).pop('fog', None)
     if action:
         request.update(action=action, token_id=token_id)
     return hashlib.sha256(json.dumps(request, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
