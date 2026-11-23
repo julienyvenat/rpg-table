@@ -66,6 +66,16 @@ class Rooms:
         self.rooms = {}
         self.rates = {}
         self.browser = None
+        self.preparation = None
+
+    async def resume_preparation(self, actor, session_id, context):
+        """OT-3 : à la connexion d'un joueur, la table finit seule une préparation demandée par l'hôte."""
+        if self.preparation is None or actor.get('token_use') != 'user':
+            return
+        with suppress(TableError):
+            owners = await self.hub.owners(context, session_id, request_id())
+            own = next((ref for ref, subject in owners.items() if subject == actor['sub']), None)
+            await self.preparation.resume(session_id, request_id(), own)
 
     def rate(self, sub):
         now = monotonic()
@@ -414,6 +424,7 @@ class Rooms:
             context = await self.hub.authorize(actor, session_id, request_id(), permission='read')
             from rpg_table.auth import scope
             scope(actor, 'read')
+            await self.resume_preparation(actor, session_id, context)
             self.store.snapshot(session_id, context['campaign_ref'])
             await socket.accept(subprotocol='rpg-table.v1')
             command = await self.read_command(socket, 5, actor)
@@ -421,7 +432,9 @@ class Rooms:
                 raise TableError(400)
             resume = Resume.model_validate(command.payload)
             room = self.rooms.setdefault(session_id, Room())
-            peer = Peer(socket, actor, session_id, role=context['role'], view=resume.view)
+            # Une TV appairée ne reçoit jamais que la vue publique, quoi qu'elle demande.
+            peer = Peer(socket, actor, session_id, role=context['role'],
+                view='tv' if actor.get('token_use') == 'tv' else resume.view)
             peer.task = asyncio.create_task(self.sender(peer))
             audience, subject = peer.audience(context['role'])
             async with room.lock:

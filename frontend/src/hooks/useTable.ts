@@ -14,12 +14,12 @@ export function useTable(view:'default'|'tv'='default'){
   const [party,setParty]=useState<Party|null>(null),[publications,setPublications]=useState<Publication[]>([]);
   const expire=useCallback(()=>{setExpired(true);setError('unauthorized');},[]);
   useEffect(()=>{window.addEventListener('table-session-expired',expire);return()=>window.removeEventListener('table-session-expired',expire);},[expire]);
-  const game=useGameWebSocket(session,Boolean(context?.presence_ready&&context.table_ready&&!expired),expire,lang,view);
+  const game=useGameWebSocket(session,Boolean(context?.presence_ready&&context.table_ready&&!expired&&(!context.tv||context.session_state==='running')),expire,lang,view);
   const refresh=useCallback(async()=>{const value=await api(base+'/browser-context');setContext(value);return value as Context;},[base]);
   useEffect(()=>{let active=true;Promise.all([api('/auth/me'),refresh()]).then(([value])=>{if(active)setMe(value);}).catch(err=>{if(active)setError(err.message);}).finally(()=>{if(active)setLoading(false);});return()=>{active=false;};},[refresh]);
   useEffect(()=>{if(!me)return;const timer=setTimeout(expire,Math.max(0,me.expires_at*1000-Date.now()-1200));return()=>clearTimeout(timer);},[me,expire]);
   useEffect(()=>{if(!context||expired)return;const timer=setInterval(()=>{if(document.visibilityState!=='visible')return;if(context.presence_ready&&me)api(base+'/heartbeat',{method:'POST',body:'{}'},me.csrf_token).then(refresh).catch(err=>{setError(err.message);setContext(old=>old?{...old,presence_ready:false}:old);});else refresh().catch(err=>setError(err.message));},30000);return()=>clearInterval(timer);},[context,base,me,expired,refresh]);
-  useEffect(()=>{if(!context||context.table_ready)return;const timer=setInterval(()=>{refresh().catch(err=>setError(err.message));},5000);return()=>clearInterval(timer);},[context,refresh]);
+  useEffect(()=>{if(!context||context.table_ready&&(!context.tv||context.session_state==='running'))return;const timer=setInterval(()=>{refresh().catch(err=>setError(err.message));},5000);return()=>clearInterval(timer);},[context,refresh]);
   const ready=Boolean(context?.table_ready&&context.presence_ready);
   const suffix=view==='tv'?'?view=tv':'';
   const loadParty=useCallback(()=>api(base+'/party'+suffix).then(setParty).catch(()=>setParty(null)),[base,suffix]);

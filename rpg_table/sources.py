@@ -28,6 +28,12 @@ class Sources:
         self.tokens = {}
         self.lock = asyncio.Lock()
 
+    def forget_without(self, campaign):
+        """Jetons machine émis avant la création de la campagne : redemandés au prochain appel."""
+        from rpg_table.auth import unverified_campaigns
+        self.tokens = {key: value for key, value in self.tokens.items() if campaign in unverified_campaigns(value[0])}
+        self.hub.forget_without(campaign)
+
     async def _token(self, service, rid, *, scopes=None):
         scopes = scopes or [service + ':read']
         cache_key = (service, tuple(sorted(scopes)))

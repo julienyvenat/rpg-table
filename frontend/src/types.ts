@@ -1,5 +1,5 @@
 export type Mode='narration'|'exploration'|'combat';
-export type Context={session_id:string;subject:string;role:'gm'|'player';gm_type:'human'|'ai';session_state:string;voice_enabled:boolean;name:string;presence_ready:boolean;table_ready:boolean;agents_ready:boolean;agents_pending:boolean;character_ref:string|null;participants:{subject:string;role:string;character_ref:string|null}[]};
+export type Context={session_id:string;subject:string;role:'gm'|'player';gm_type:'human'|'ai';session_state:string;voice_enabled:boolean;name:string;presence_ready:boolean;table_ready:boolean;agents_ready:boolean;agents_pending:boolean;character_ref:string|null;participants:{subject:string;role:string;character_ref:string|null}[];tv?:boolean};
 export type Me={subject:string;expires_at:number;csrf_token:string;hub_origin:string};
 export type Name={en?:string|null;fr?:string|null};
 export type Token={id:string;source_ref:string;name:Name;x:number;y:number;size:number;visibility:'public'|'gm';asset_ref:string|null;owner_sub?:string|null};

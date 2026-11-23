@@ -3,12 +3,12 @@ from sqlalchemy import Column, Integer, MetaData, Table, inspect, select
 
 SCHEMA = MetaData()
 VERSION = Table('table_schema_version', SCHEMA, Column('id', Integer, primary_key=True), Column('version', Integer, nullable=False))
-LATEST = 7
+LATEST = 8
 # Columns added after their table's creation version; absent in legacy schemas until migrated.
 ADDED = {'chatevent': {'recipient'}}
 
 
-def upgrade(engine, initial_tables, state_tables, roll_table, activity_tables=()):
+def upgrade(engine, initial_tables, state_tables, roll_table, activity_tables=(), preparation_tables=()):
     with engine.begin() as connection:
         if engine.dialect.name == 'sqlite':
             connection.exec_driver_sql('BEGIN IMMEDIATE')
@@ -73,3 +73,8 @@ def upgrade(engine, initial_tables, state_tables, roll_table, activity_tables=()
                     kind = column.type.compile(dialect=connection.dialect)
                     connection.exec_driver_sql(f'ALTER TABLE {table.name} ADD COLUMN {name} {kind}')
             connection.execute(VERSION.update().where(VERSION.c.id == 1).values(version=7))
+        if version < 8:
+            # Lot 3 : préparation idempotente de la table et code d'appairage de la TV.
+            for table in preparation_tables:
+                table.create(connection, checkfirst=True)
+            connection.execute(VERSION.update().where(VERSION.c.id == 1).values(version=8))
