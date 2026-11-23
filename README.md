@@ -41,3 +41,5 @@ Mode MJ humain, narration officielle et conseils privés : [docs/human-gm.md](do
 Images et voix en jeu, publication MJ et consentement : [docs/media.md](docs/media.md).
 
 Contrats REST et MCP HTTP/stdio : [docs/api-mcp.md](docs/api-mcp.md).
+
+Modes narration/exploration/combat, écrans joueur/TV/MJ, brouillard et visibilité : [docs/modes.md](docs/modes.md).

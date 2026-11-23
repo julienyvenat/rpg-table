@@ -1,7 +1,7 @@
 /** Adapted from AIGM's hook: opaque cookie, protocol v1, authority snapshots and bounded replay. */
 import {useEffect,useRef,useState,useCallback} from 'react';
 import type {Event,Snapshot} from '../types';
-export function useGameWebSocket(session:string,enabled:boolean,onExpire:()=>void,lang:'en'|'fr'='fr'){
+export function useGameWebSocket(session:string,enabled:boolean,onExpire:()=>void,lang:'en'|'fr'='fr',view:'default'|'tv'='default'){
   const [connected,setConnected]=useState(false),[snapshot,setSnapshot]=useState<Snapshot|null>(null),[events,setEvents]=useState<Event[]>([]),[error,setError]=useState('');
   const socket=useRef<WebSocket|null>(null),sequence=useRef(0),pending=useRef(new Map<string,any>()),seen=useRef(new Set<string>()),expire=useRef(onExpire);
   expire.current=onExpire;
@@ -12,7 +12,7 @@ export function useGameWebSocket(session:string,enabled:boolean,onExpire:()=>voi
     const connect=()=>{
       if(stopped||document.visibilityState!=='visible')return;
       const ws=new WebSocket(`${location.protocol==='https:'?'wss:':'ws:'}//${location.host}/api/v1/sessions/${session}/ws`,'rpg-table.v1');socket.current=ws;
-      ws.onopen=()=>{backoff=1000;setConnected(true);setError('');ws.send(JSON.stringify({v:1,type:'resume',request_id:crypto.randomUUID(),payload:{after_seq:sequence.current,lang}}));heartbeat=setInterval(()=>{if(ws.readyState===WebSocket.OPEN&&document.visibilityState==='visible')ws.send(JSON.stringify({v:1,type:'ping',request_id:crypto.randomUUID(),payload:{}}));},25000);};
+      ws.onopen=()=>{backoff=1000;setConnected(true);setError('');ws.send(JSON.stringify({v:1,type:'resume',request_id:crypto.randomUUID(),payload:{after_seq:sequence.current,lang,view}}));heartbeat=setInterval(()=>{if(ws.readyState===WebSocket.OPEN&&document.visibilityState==='visible')ws.send(JSON.stringify({v:1,type:'ping',request_id:crypto.randomUUID(),payload:{}}));},25000);};
       ws.onmessage=message=>{
         try{
           const event:Event=JSON.parse(message.data);
@@ -34,7 +34,7 @@ export function useGameWebSocket(session:string,enabled:boolean,onExpire:()=>voi
     const visibility=()=>{if(document.visibilityState==='visible'){if(!socket.current||socket.current.readyState>WebSocket.OPEN)connect();}else{if(retry)clearTimeout(retry);socket.current?.close();}};
     document.addEventListener('visibilitychange',visibility);connect();
     return()=>{document.removeEventListener('visibilitychange',visibility);stopped=true;if(retry)clearTimeout(retry);if(heartbeat)clearInterval(heartbeat);socket.current?.close();socket.current=null;setConnected(false);};
-  },[session,enabled,lang]);
+  },[session,enabled,lang,view]);
   const send=useCallback((type:string,payload:Record<string,unknown>)=>{const ws=socket.current;if(!ws||ws.readyState!==WebSocket.OPEN){setError('connection_required');return false;}if(pending.current.size>=100){setError('connection_required');return false;}const command={v:1,type,request_id:crypto.randomUUID(),payload};pending.current.set(command.request_id,command);ws.send(JSON.stringify(command));return true;},[]);
   return {connected,snapshot,events,error,setError,send,setSnapshot};
 }

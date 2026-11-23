@@ -4,7 +4,7 @@ from uuid import uuid4
 
 import pytest
 from sqlalchemy import create_engine, inspect, text
-from sqlmodel import Session
+from sqlmodel import Session, select
 from starlette.websockets import WebSocketDisconnect
 
 from rpg_table.errors import TableError
@@ -222,7 +222,7 @@ def test_private_messages_reach_only_author_recipient_and_gm(live):
         assert until(tv, 'chat.message')['payload']['text'] == 'PUBLIC_HELLO'
     # The hub journal has no per-player audience: private lines are journaled as GM-only.
     with Session(live.app.state.store.engine) as db:
-        rows = {row.entry['text']: row.entry['visibility'] for row in db.query(JournalDelivery).all()}
+        rows = {row.entry['text']: row.entry['visibility'] for row in db.exec(select(JournalDelivery)).all()}
     assert rows == {'PRIVATE_TO_GM': 'gm', 'WHISPER_ALICE': 'gm', 'PUBLIC_HELLO': 'public'}
 
 
@@ -360,3 +360,49 @@ def test_map_file_is_masked_for_players_and_tv_not_for_gm(live, monkeypatch):
     assert pixel('gm', '?view=tv') == (0, 0, 0)
     assert live.client.get(route + '?view=gm', headers=auth(live)).status_code == 422
     assert tokens
+
+
+def test_real_gm_agents_client_switches_mode_through_table_mcp(live):
+    """The AI GM side (rpg-gm-agents' TableDice + set_table_mode tool) drives this table's MCP."""
+    import asyncio
+    table_dice = pytest.importorskip('rpg_gm_agents.table_dice')
+    if not hasattr(table_dice, 'register_mode_tool'):
+        pytest.skip('rpg-gm-agents without set_table_mode')
+    from rpg_gm_agents.config import Settings as GmSettings
+    from rpg_gm_agents.db import GameSession, make_engine
+    from rpg_gm_agents.mcp_clients.backend import CallableBackend, ToolResult
+    from rpg_gm_agents.mcp_clients.registry import CallContext, ToolRegistry
+
+    def mcp(tool, arguments, token):
+        response = live.client.post('/mcp', headers=MCP_HEADERS | auth(live) | {'Host': '127.0.0.1'},
+            json={'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': {'name': tool, 'arguments': arguments}})
+        result = response.json()['result']
+        data = result.get('structuredContent') or {}
+        return ToolResult(not result.get('isError'), data, (data.get('error') or {}).get('code'))
+
+    class Tokens:
+        async def token(self, audience, scopes, *, view='gm'):
+            return 'unused'  # the MCP double above presents the GM's real hub token
+
+    engine = make_engine('sqlite://')
+    dice = table_dice.TableDice(engine, GmSettings(env='dev'), Tokens(), backend=CallableBackend(mcp))
+    from sqlmodel import Session as GmSession
+    with GmSession(engine) as db:
+        db.add(GameSession(id='gm-session', campaign_ref='campaign/x', universe_ref='codex:universe/aria', edition_id='e', owner_sub='service/gm'))
+        db.flush()
+        db.add(table_dice.TableLink(session_id='gm-session', table_session_id=live.session_id, campaign_ref='campaign/x'))
+        db.commit()
+    registry = ToolRegistry({}, Tokens())
+    table_dice.register_mode_tool(registry, dice)
+    with ws(live, 'alice') as alice:
+        resume(alice); until(alice, 'presence.updated')
+        context = CallContext(view='player', session_id='gm-session', turn_id='turn-1')
+        result = asyncio.run(registry.call('narrator', 'set_table_mode', {'mode': 'combat'}, context))
+        assert result.ok and result.data['applied'] and result.data['mode'] == 'combat', result
+        event = until(alice, 'state.updated')
+        assert event['payload']['state']['mode'] == 'combat' and event['payload']['change']['type'] == 'mode.set'
+    # Replaying the same turn neither writes again nor bumps the version.
+    version = snapshot(live)['version']
+    assert asyncio.run(registry.call('narrator', 'set_table_mode', {'mode': 'combat'}, context)).data['applied'] is False
+    assert snapshot(live)['version'] == version
+    engine.dispose()

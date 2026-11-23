@@ -29,7 +29,7 @@ def digest(value):
 def canonical(value):
     if value == '/':
         return value
-    match = re.fullmatch(r'/sessions/([0-9a-f-]{36})', value or '')
+    match = re.fullmatch(r'/sessions/([0-9a-f-]{36})(?:/tv)?', value or '')
     try:
         if not match or str(UUID(match[1])) != match[1]:
             raise ValueError()
