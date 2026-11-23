@@ -67,13 +67,17 @@ def create_mcp(app_getter=None, *, transport='http') -> MCPServer:
     @server.tool(description=('Tirer et persister un dé autoritaire pour une action. session_id est le UUID hub/table ; '
         'expression additive NdM+K, adv/dis sur1d20, reason explique le jet. operation_id UUID stable obligatoire : '
         'un retry rend le même reçu sans nouveau tirage. visibility public ou gm (MJ courant + table:write). '
-        'table:state pour un jet public, table:write pour un jet secret ; renvoie roll_id, dés bruts/retenus, total, natural/crit, séquence et état du journal hub.'))
+        'table:state pour un jet public, table:write pour un jet secret ; renvoie roll_id, dés bruts/retenus, total, natural/crit, séquence et état du journal hub. '
+        'Vrais dés : entered = faces lues par le joueur dans l’ordre de l’expression (deux d20 pour adv/dis) ; le modificateur reste ajouté par le serveur, source=manual.'))
     async def roll(session_id: UUID, operation_id: UUID,
                    expression: Annotated[str, Field(min_length=1, max_length=128, strict=True)], ctx: Context,
                    visibility: Literal['public', 'gm'] = 'public',
-                   reason: Annotated[str, Field(max_length=200, strict=True)] = '', lang: Literal['en', 'fr'] = 'en') -> CallToolResult:
-        return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/rolls', body={
-            'operation_id': str(operation_id), 'expression': expression, 'visibility': visibility, 'reason': reason, 'lang': lang})
+                   reason: Annotated[str, Field(max_length=200, strict=True)] = '', lang: Literal['en', 'fr'] = 'en',
+                   entered: list[Annotated[int, Field(strict=True, ge=1, le=1000)]] | None = None) -> CallToolResult:
+        body = {'operation_id': str(operation_id), 'expression': expression, 'visibility': visibility, 'reason': reason, 'lang': lang}
+        if entered is not None:
+            body['entered'] = entered
+        return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/rolls', body=body)
 
     @server.tool(description='Lire l’état de table visible et ses références hub/campagne/univers/édition vérifiées. table:read, membre courant ; sans écriture. Utiliser pour lier une session gm-agents à sa véritable table.')
     async def get_table_state(session_id: UUID, ctx: Context, lang: Literal['en', 'fr'] = 'en') -> CallToolResult:

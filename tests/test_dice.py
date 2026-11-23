@@ -140,3 +140,31 @@ def test_mcp_roll_shared_identity_retry_and_errors(live):
     assert invalid['isError'] and 'DO_NOT_ECHO' not in json.dumps(invalid)
     denied = mcp_call(live, args, 'outsider')
     assert denied['isError'] and denied['structuredContent']['error']['code'] == 'not_found'
+
+
+def test_real_dice_faces_are_bounded_and_modifier_added_by_server():
+    result = evaluate(parse('1d20+5'), entered=[14])
+    assert result['source'] == 'manual' and result['total'] == 19 and result['natural'] == 14
+    assert evaluate(parse('1d20+2 adv'), entered=[3, 18])['total'] == 20
+    assert evaluate(parse('2d6+1d4-1'), entered=[6, 6, 4])['total'] == 15
+    assert evaluate(parse('1d20'), randbelow=lambda sides: 0)['source'] == 'server'
+    for expression, faces in (('1d20+5', [21]), ('1d20+5', [14, 2]), ('1d20 adv', [5]), ('2d6', [6, 7]), ('1d20', [])):
+        with pytest.raises(TableError) as error:
+            evaluate(parse(expression), entered=faces)
+        assert error.value.status == 422
+    with pytest.raises(ValueError):
+        RollCommand.model_validate({'operation_id': str(uuid4()), 'expression': '1d20', 'entered': [0]})
+
+
+def test_real_dice_roll_over_http_retry_and_hash_compatibility(live, monkeypatch):
+    monkeypatch.setattr('rpg_table.dice.secrets.randbelow', lambda sides: (_ for _ in ()).throw(AssertionError('no server draw')))
+    body = command() | {'expression': '1d20+4', 'entered': [11]}
+    first = live.client.post(path(live, 'rolls'), headers=auth(live, 'alice'), json=body)
+    assert first.status_code == 200, first.text
+    assert first.json()['source'] == 'manual' and first.json()['total'] == 15 and first.json()['modifier'] == 4
+    assert live.client.post(path(live, 'rolls'), headers=auth(live, 'alice'), json=body).json()['roll_id'] == first.json()['roll_id']
+    assert live.client.post(path(live, 'rolls'), headers=auth(live, 'alice'), json=body | {'entered': [12]}).status_code == 409
+    assert live.client.post(path(live, 'rolls'), headers=auth(live, 'alice'), json=command() | {'expression': '1d20', 'entered': [25]}).status_code == 422
+    # A server roll hashes exactly as before manual entry existed (no "entered" key).
+    plain = RollCommand.model_validate(command())
+    assert 'entered' not in plain.hashed('1d20+2 adv')

@@ -326,7 +326,7 @@ class Store(ActionStore):
 
     def roll(self, session_id, campaign, actor_sub, command):
         expression = parse(command.expression)
-        request = command.model_dump(mode='json') | {'expression': expression.normalized}
+        request = command.hashed(expression.normalized)
         command_hash = hashlib.sha256(json.dumps(request, sort_keys=True).encode()).hexdigest()
         operation = str(command.operation_id)
         with self.lock, Session(self.engine) as db:
@@ -344,7 +344,7 @@ class Store(ActionStore):
                 if old.command_hash != command_hash:
                     raise TableError(409)
                 return roll_view(old), False
-            result = evaluate(expression)
+            result = evaluate(expression) if command.entered is None else evaluate(expression, entered=command.entered)
             ident = str(uuid4())
             room.seq += 1
             payload = result | {'roll_id': 'roll/' + ident, 'actor_sub': actor_sub, 'operation_id': operation,
