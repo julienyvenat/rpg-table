@@ -4,6 +4,7 @@ import {BattleMap} from '../components/BattleMap';
 import {Initiative,MiniMap,ModePill,PartyBar,lastNarration} from '../components/Common';
 import {Gate} from '../components/Gate';
 import {useTable} from '../hooks/useTable';
+import {useVoice} from '../hooks/useVoice';
 import type {Table} from '../hooks/useTable';
 
 export function Tv(){
@@ -18,13 +19,15 @@ function TvScreen({table}:{table:Table}){
   const scene=publications.find(p=>p.media.kind==='scene'),ambience=publications.find(p=>p.media.kind==='ambience');
   const file=(ref:string)=>`${table.base}/media/${ref.split('/')[1]}/file?view=tv`;
   const subtitle=lastNarration(game.events);
-  useSpeech(subtitle,sound);
+  // Public GM lines only (server-routed): Piper through rpg-media, browser voice as fallback.
+  const voice=useVoice(table,'tv',sound);
   const audio=useRef<HTMLAudioElement|null>(null);
   useEffect(()=>{const node=audio.current;if(!node)return;if(sound&&mode==='exploration')node.play().catch(()=>{});else node.pause();},[sound,mode,ambience?.event_id]);
   const map=<BattleMap snapshot={snapshot} session={session} subject="" role="player" view="tv" readonly lang={table.lang} move={()=>{}}/>;
   return <div className={'screen tv mode-'+mode}>
     <header className="tv-bar"><ModePill mode={mode}/>{snapshot.scene?.title&&<h1>{snapshot.scene.title}</h1>}
-      <button className="quiet" aria-pressed={sound} onClick={()=>{setSound(!sound);if(sound)speechSynthesis.cancel();}}>{sound?'Couper le son':'Activer le son et la voix'}</button></header>
+      <button className="quiet" aria-pressed={sound} onClick={()=>setSound(!sound)}>{sound?'Couper le son':voice.available?'Activer le son et la voix':'Activer le son'}</button>
+      {sound&&voice.available&&voice.source&&<small className="voice-source" role="status">{voice.source==='piper'?'Voix : Piper':'Voix du navigateur (secours)'}</small>}</header>
     {mode==='narration'&&<main className="tv-narration">
       <figure className="tv-scene">{scene?<img src={file(scene.media.asset_ref)} alt="Illustration de la scène"/>:<div className="placeholder">Le MJ plante le décor…</div>}
         <aside className="tv-minimap"><MiniMap snapshot={snapshot}/><small>Position du groupe</small></aside></figure>
@@ -44,13 +47,4 @@ function TvScreen({table}:{table:Table}){
     <footer className="tv-party"><PartyBar table={table} compact/></footer>
     {me&&<span className="sr-only">Connecté en tant que {me.subject}</span>}
   </div>;
-}
-
-/** Browser speech synthesis until Piper (lot 5); text is already on screen before speech starts. */
-function useSpeech(text:string,enabled:boolean){
-  useEffect(()=>{
-    if(!enabled||!text||!('speechSynthesis' in window))return;
-    const utterance=new SpeechSynthesisUtterance(text);utterance.lang='fr-FR';
-    speechSynthesis.cancel();speechSynthesis.speak(utterance);
-  },[text,enabled]);
 }

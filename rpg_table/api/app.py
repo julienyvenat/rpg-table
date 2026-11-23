@@ -139,6 +139,9 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
     from rpg_table.media_events import attach_media
     attach_media(app, rooms, actor, query)
 
+    from rpg_table.voice import attach_voice
+    attach_voice(app, rooms, actor, query)
+
     from rpg_table.api.human import attach_human
     attach_human(app, rooms, actor, query, human)
 
@@ -382,6 +385,15 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
         subjects = await rooms.subjects(room) if room else []
         return {'items': [{'subject': sub} for sub in subjects[offset:offset + limit]], 'total': len(subjects),
             'limit': limit, 'offset': offset, 'lang': lang}
+
+    @app.get('/api/v1/sessions/{ident}/private-messages')
+    async def private_messages(ident: UUID, request: Request, after_seq: int = Query(0, ge=0),
+                               limit: int = Query(50, ge=1, le=200)):
+        query(request, {'after_seq', 'limit'})
+        context = await hub.authorize(await actor(request), str(ident), request.state.request_id, permission='read',
+                                      gm=True, running=False)
+        store.snapshot(str(ident), context['campaign_ref'], role='gm')
+        return {'items': store.private_messages(str(ident), after_seq, limit), 'after_seq': after_seq, 'limit': limit}
 
     @app.post('/api/v1/sessions/{ident}/chat')
     async def chat(ident: UUID, body: Chat, request: Request):

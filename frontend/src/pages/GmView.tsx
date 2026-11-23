@@ -3,6 +3,7 @@ import {useCallback,useEffect,useState} from 'react';
 import {api} from '../api';
 import {BattleMap} from '../components/BattleMap';
 import {Feed,Initiative,ModePill,Notice,PartyBar} from '../components/Common';
+import {GameEvent} from '../components/GameEvent';
 import {MODES,ORDER,label,op} from '../modes';
 import type {Table} from '../hooks/useTable';
 import type {Element,Rect,Snapshot} from '../types';
@@ -11,41 +12,46 @@ export function GmView({table}:{table:Table}){
   const {game,context,me,session}=table;
   const snapshot=game.snapshot!;
   const mode=snapshot.mode||'narration';
+  // H-1/H-2: with an AI GM, the human holding the GM role is the host: same omniscient view, read-only.
+  const host=context!.gm_type==='ai';
+  const audio=usePrivateAudioList(table,!host);
   const send=useCallback((type:string,payload:Record<string,unknown>)=>game.send(type,{operation_id:op(),expected_version:game.snapshot!.version,...payload}),[game]);
   const move=useCallback((value:any)=>{game.send('token.move',value);},[game.send]);
   const players=context!.participants.filter(p=>p.role!=='gm').map((p,i)=>({subject:p.subject,label:table.party?.characters.find(c=>c.owner_sub===p.subject)?.name||`Joueur ${i+1}`}));
-  const map=<section className="panel"><div className="section-title"><h2>Carte complète</h2><span>Vue MJ · tout est visible</span></div><BattleMap snapshot={snapshot} session={session} subject={me!.subject} role="gm" lang={table.lang} move={move}/></section>;
-  return <div className={'screen gm mode-'+mode}>
+  const map=<section className="panel"><div className="section-title"><h2>Carte complète</h2><span>Vue MJ · tout est visible</span></div><BattleMap snapshot={snapshot} session={session} subject={me!.subject} role="gm" lang={table.lang} move={move} readonly={host}/></section>;
+  const feed=<Feed table={table} recipients={players} readonly={host}/>;
+  return <div className={'screen gm mode-'+mode+(host?' host':'')}>
     <header className="bar gm-bar">
-      <div className="mode-switch" role="group" aria-label="Mode de la table">{ORDER.map(m=><button key={m} className={'mode-button '+m+(m===mode?' current':'')} aria-pressed={m===mode} onClick={()=>m!==mode&&send('mode.set',{mode:m})}>{MODES[m].label}</button>)}</div>
+      {host&&<strong className="host-title">Console de l’hôte · lecture seule</strong>}
+      <div className="mode-switch" role="group" aria-label={host?'Forcer le mode de la table':'Mode de la table'}>{ORDER.map(m=><button key={m} className={'mode-button '+m+(m===mode?' current':'')} aria-pressed={m===mode} title={host?'Forcer ce mode (le MJ IA garde la main ensuite)':undefined} onClick={()=>m!==mode&&send('mode.set',{mode:m})}>{host&&m!==mode?'Forcer : ':''}{MODES[m].label}</button>)}</div>
       <ModePill mode={mode}/>
       <a className="quiet link" href={`/sessions/${session}/tv`} target="_blank" rel="noopener">Ouvrir l’écran TV</a>
       <span className={'connection '+(game.connected?'live':'')}>{game.connected?'En direct':'En attente'}</span>
     </header>
     <main className="gm-main">
       <Notice table={table}/>
-      <QuickBar table={table} players={players} send={send}/>
+      {host?<HostPanel table={table}/>:<QuickBar table={table} players={players} send={send} audio={audio}/>}
       {mode==='narration'&&<div className="columns">
-        <div className="column"><Notes snapshot={snapshot} send={send}/><Storyteller table={table}/></div>
-        <div className="column"><section className="panel"><h2>État des joueurs</h2><PartyBar table={table}/></section><Feed table={table} recipients={players}/></div>
+        <div className="column"><Notes snapshot={snapshot} send={send} readonly={host}/>{!host&&<Storyteller table={table}/>}</div>
+        <div className="column"><section className="panel"><h2>État des joueurs</h2><PartyBar table={table}/></section>{feed}</div>
       </div>}
       {mode==='exploration'&&<div className="columns">
-        <div className="column">{map}<Fog snapshot={snapshot} send={send}/></div>
-        <div className="column"><Elements snapshot={snapshot} send={send}/><Tokens table={table}/><Publish table={table}/><Feed table={table} recipients={players}/></div>
+        <div className="column">{map}{!host&&<Fog snapshot={snapshot} send={send}/>}</div>
+        <div className="column"><Elements snapshot={snapshot} send={send} readonly={host}/>{!host&&<><Tokens table={table}/><Publish table={table}/></>}{feed}</div>
       </div>}
       {mode==='combat'&&<div className="columns">
         <div className="column">{map}</div>
         <div className="column"><section className="panel"><div className="section-title"><h2>Initiative</h2><span>{snapshot.combat?`Round ${snapshot.combat.round}`:'Hors combat'}</span></div>
           <Initiative snapshot={snapshot} party={table.party} gm/>
-          <div className="controls">{snapshot.phase!=='combat'?<button disabled={!snapshot.tokens.length} onClick={()=>send('combat.start',{token_ids:snapshot.tokens.map(t=>t.id)})}>Lancer l’initiative</button>:<><button onClick={()=>send('combat.next',{})}>Tour suivant</button><button className="quiet" onClick={()=>send('combat.end',{})}>Terminer le combat</button></>}</div></section>
+          {!host&&<div className="controls">{snapshot.phase!=='combat'?<button disabled={!snapshot.tokens.length} onClick={()=>send('combat.start',{token_ids:snapshot.tokens.map(t=>t.id)})}>Lancer l’initiative</button>:<><button onClick={()=>send('combat.next',{})}>Tour suivant</button><button className="quiet" onClick={()=>send('combat.end',{})}>Terminer le combat</button></>}</div>}</section>
           <section className="panel"><h2>Points de vie</h2><PartyBar table={table} compact/></section>
-          <Dice table={table}/><Feed table={table} recipients={players}/></div>
+          {!host&&<Dice table={table}/>}{feed}</div>
       </div>}
     </main>
   </div>;
 }
 
-function QuickBar({table,players,send}:{table:Table;players:{subject:string;label:string}[];send:(type:string,payload:Record<string,unknown>)=>boolean}){
+function QuickBar({table,players,send,audio}:{table:Table;players:{subject:string;label:string}[];send:(type:string,payload:Record<string,unknown>)=>boolean;audio:Set<string>}){
   const snapshot=table.game.snapshot!;
   const hidden=[...snapshot.elements.filter(e=>e.visibility==='gm').map(e=>({id:e.id,kind:'element',name:label(e.label)})),
     ...snapshot.tokens.filter(t=>t.visibility==='gm').map(t=>({id:t.id,kind:'token',name:label(t.name)}))];
@@ -54,16 +60,18 @@ function QuickBar({table,players,send}:{table:Table;players:{subject:string;labe
     if(item.kind==='element')send('element.update',{element_id:item.id,visibility:'public'});else send('token.update',{token_id:item.id.slice(6),visibility:'public'});setTarget('');};
   const whisper=(e:React.FormEvent)=>{e.preventDefault();const recipient=to||players[0]?.subject;if(recipient&&table.game.send('chat.send',{operation_id:op(),text,to:recipient}))setText('');};
   return <section className="panel quickbar" aria-label="Actions rapides du MJ">
-    <form className="private-form" onSubmit={whisper}><label>Message privé<select value={to} onChange={e=>setTo(e.target.value)}>{players.map(p=><option key={p.subject} value={p.subject}>{p.label}</option>)}</select></label><label>Texte<input value={text} maxLength={2000} required onChange={e=>setText(e.target.value)}/></label><button disabled={!players.length||!text.trim()}>Envoyer</button></form>
+    <form className="private-form" onSubmit={whisper}><label>🔒 Message privé<select value={to} onChange={e=>setTo(e.target.value)}>{players.map(p=><option key={p.subject} value={p.subject}>{p.label}{audio.has(p.subject)?' · 🎧 lu à l’oreille':' · texte seul'}</option>)}</select></label><label>Texte<input value={text} maxLength={2000} required onChange={e=>setText(e.target.value)}/></label><button disabled={!players.length||!text.trim()}>Envoyer</button></form>
     <div className="reveal"><label>Élément caché<select value={target} onChange={e=>setTarget(e.target.value)}>{hidden.length?hidden.map(h=><option key={h.id} value={h.id}>{h.name} ({h.kind==='token'?'pion':'élément'})</option>):<option value="">Rien de caché</option>}</select></label><button className="secondary" disabled={!hidden.length} onClick={reveal}>Révéler</button></div>
   </section>;
 }
 
-function Notes({snapshot,send}:{snapshot:Snapshot;send:(type:string,payload:Record<string,unknown>)=>boolean}){
+function Notes({snapshot,send,readonly=false}:{snapshot:Snapshot;send:(type:string,payload:Record<string,unknown>)=>boolean;readonly?:boolean}){
   const notes=snapshot.notes||{scenario:'',next_step:'',goal:''};
   const [draft,setDraft]=useState({...notes,title:snapshot.scene.title});
   useEffect(()=>{setDraft({...notes,title:snapshot.scene.title});},[snapshot.notes?.scenario,snapshot.notes?.next_step,snapshot.notes?.goal,snapshot.scene.title]);
   const field=(key:keyof typeof draft)=>(e:React.ChangeEvent<HTMLInputElement|HTMLTextAreaElement>)=>setDraft({...draft,[key]:e.target.value});
+  if(readonly)return <section className="panel"><div className="section-title"><h2>Scénario</h2><span>Privé MJ</span></div>
+    <dl className="notes"><dt>Lieu affiché</dt><dd>{snapshot.scene.title||'—'}</dd><dt>Scénario</dt><dd>{notes.scenario||'—'}</dd><dt>Prochaine étape</dt><dd>{notes.next_step||'—'}</dd><dt>But du groupe</dt><dd>{notes.goal||'—'}</dd></dl></section>;
   return <section className="panel"><div className="section-title"><h2>Scénario</h2><span>Privé MJ</span></div>
     <form onSubmit={e=>{e.preventDefault();send('notes.update',{notes:{scenario:draft.scenario,next_step:draft.next_step,goal:draft.goal},scene:{title:draft.title}});}}>
       <label>Lieu affiché à la table<input value={draft.title} maxLength={200} onChange={field('title')}/></label>
@@ -107,16 +115,16 @@ function Fog({snapshot,send}:{snapshot:Snapshot;send:(type:string,payload:Record
 
 const KINDS:[Element['kind'],string][]=[['clue','Indice'],['item','Objet'],['trap','Piège'],['door','Passage'],['place','Lieu'],['note','Note']];
 
-function Elements({snapshot,send}:{snapshot:Snapshot;send:(type:string,payload:Record<string,unknown>)=>boolean}){
+function Elements({snapshot,send,readonly=false}:{snapshot:Snapshot;send:(type:string,payload:Record<string,unknown>)=>boolean;readonly?:boolean}){
   const [kind,setKind]=useState<Element['kind']>('clue'),[name,setName]=useState(''),[detail,setDetail]=useState(''),[x,setX]=useState(''),[y,setY]=useState('');
   const create=(e:React.FormEvent)=>{e.preventDefault();const placed=x!==''&&y!=='';if(send('element.create',{kind,label:{fr:name},detail,visibility:'gm',...(placed?{x:Number(x),y:Number(y)}:{})})){setName('');setDetail('');}};
   return <section className="panel"><h2>Éléments cachés</h2>
     {snapshot.elements.length?<ul className="list">{snapshot.elements.map(e=><li key={e.id} className={e.visibility==='gm'?'hidden':''}><span>{label(e.label)} <small>{KINDS.find(k=>k[0]===e.kind)?.[1]}{e.x!=null?` · ${e.x},${e.y}`:''}{e.visibility==='gm'?' · caché':' · révélé'}</small></span>
-      <span className="row"><button className="secondary small" onClick={()=>send('element.update',{element_id:e.id,visibility:e.visibility==='gm'?'public':'gm'})}>{e.visibility==='gm'?'Révéler':'Recacher'}</button><button className="quiet small" aria-label={'Supprimer '+label(e.label)} onClick={()=>send('element.delete',{element_id:e.id})}>✕</button></span></li>)}</ul>:<p className="muted">Aucun élément préparé.</p>}
-    <form onSubmit={create}><div className="fields"><label>Type<select value={kind} onChange={e=>setKind(e.target.value as Element['kind'])}>{KINDS.map(([k,n])=><option key={k} value={k}>{n}</option>)}</select></label><label>Nom<input required maxLength={200} value={name} onChange={e=>setName(e.target.value)}/></label></div>
+      {!readonly&&<span className="row"><button className="secondary small" onClick={()=>send('element.update',{element_id:e.id,visibility:e.visibility==='gm'?'public':'gm'})}>{e.visibility==='gm'?'Révéler':'Recacher'}</button><button className="quiet small" aria-label={'Supprimer '+label(e.label)} onClick={()=>send('element.delete',{element_id:e.id})}>✕</button></span>}</li>)}</ul>:<p className="muted">Aucun élément préparé.</p>}
+    {!readonly&&<form onSubmit={create}><div className="fields"><label>Type<select value={kind} onChange={e=>setKind(e.target.value as Element['kind'])}>{KINDS.map(([k,n])=><option key={k} value={k}>{n}</option>)}</select></label><label>Nom<input required maxLength={200} value={name} onChange={e=>setName(e.target.value)}/></label></div>
       <label>Détail révélé aux joueurs<input maxLength={1000} value={detail} onChange={e=>setDetail(e.target.value)}/></label>
       <div className="fields"><label>Colonne (option)<input type="number" min={0} max={snapshot.map.width-1} value={x} onChange={e=>setX(e.target.value)}/></label><label>Ligne (option)<input type="number" min={0} max={snapshot.map.height-1} value={y} onChange={e=>setY(e.target.value)}/></label></div>
-      <button className="secondary">Ajouter (caché)</button></form>
+      <button className="secondary">Ajouter (caché)</button></form>}
   </section>;
 }
 
@@ -146,4 +154,38 @@ function Dice({table}:{table:Table}){
   return <section className="panel"><h2>Dés</h2><form onSubmit={e=>{e.preventDefault();table.game.send('roll.request',{operation_id:op(),expression,reason,visibility:secret?'gm':'public',lang:table.lang});}}>
     <div className="fields"><label>Expression<input value={expression} maxLength={128} required onChange={e=>setExpression(e.target.value)}/></label><label>Raison<input value={reason} maxLength={200} onChange={e=>setReason(e.target.value)}/></label></div>
     <label className="check"><input type="checkbox" checked={secret} onChange={e=>setSecret(e.target.checked)}/>Jet secret</label><button className="secondary">Lancer</button></form></section>;
+}
+
+/** GM tablet: which players declared a private audio (their whispers are read in their ear, otherwise text only). */
+function usePrivateAudioList(table:Table,enabled:boolean){
+  const [subjects,setSubjects]=useState<Set<string>>(new Set());
+  useEffect(()=>{
+    if(!enabled)return;
+    let active=true;
+    const load=()=>api(table.base+'/private-audio').then(value=>{if(active)setSubjects(new Set(value.subjects));}).catch(()=>{});
+    load();const timer=setInterval(()=>{if(document.visibilityState==='visible')load();},20000);
+    return()=>{active=false;clearInterval(timer);};
+  },[enabled,table.base]);
+  return subjects;
+}
+
+/** H-3: the host watches the AI GM and unblocks it: retry the preparation (agents link), see its latest failures. */
+function HostPanel({table}:{table:Table}){
+  const {context,game}=table;
+  const problems=game.events.filter(e=>['agent.error','action.failed'].includes(e.type)).slice(-3);
+  const last=[...game.events].reverse().find(e=>e.type.startsWith('agent.')||e.type.startsWith('action.'));
+  const retry=async()=>{await table.mutate(context!.agents_pending?'/agent-session/reconcile':'/agent-session',context!.agents_pending?{}:{lang:table.lang});await table.refresh().catch(()=>{});};
+  const ready=context!.table_ready&&context!.agents_ready;
+  return <section className="panel host-panel" aria-label="Console de l’hôte">
+    <div className="section-title"><h2>Le MJ IA</h2><span>{ready?'Opérationnel':'Bloqué'}</span></div>
+    <ul className="list status">
+      <li><span>Table prête</span><b className={context!.table_ready?'ok':'ko'}>{context!.table_ready?'Oui':'Non'}</b></li>
+      <li><span>MJ IA branché</span><b className={context!.agents_ready?'ok':'ko'}>{context!.agents_ready?'Oui':context!.agents_pending?'Liaison en cours':'Non'}</b></li>
+      <li><span>Dernière activité</span><small>{last?new Date(String(last.created_at||Date.now())).toLocaleTimeString('fr-FR'):'—'}</small></li>
+    </ul>
+    <div className="controls"><button disabled={table.busy} onClick={retry}>Réessayer la préparation</button>
+      <button className="quiet" onClick={()=>table.refresh().catch(()=>{})}>Actualiser l’état</button></div>
+    {problems.length>0&&<><h3>Derniers blocages</h3><div className="events">{problems.map(e=><GameEvent key={e.event_id||e.seq} event={e} subject={table.me!.subject}/>)}</div></>}
+    <p className="muted small">Lecture seule : le MJ IA mène la partie. Vous pouvez forcer un changement de mode en haut de l’écran.</p>
+  </section>;
 }

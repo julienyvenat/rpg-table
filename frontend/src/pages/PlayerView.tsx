@@ -1,6 +1,8 @@
 /** Phone-first player screen (390 px): no big map, one mode at a time, chosen by the GM. */
-import {useEffect,useState} from 'react';
+import {useEffect,useRef,useState} from 'react';
 import {Feed,HpBar,Initiative,ModePill,Notice} from '../components/Common';
+import {api} from '../api';
+import {useVoice} from '../hooks/useVoice';
 import {label,op,pretty} from '../modes';
 import type {Table} from '../hooks/useTable';
 import type {Character,Mode,Snapshot} from '../types';
@@ -20,15 +22,27 @@ export function PlayerView({table}:{table:Table}){
   const [tab,setTab]=useState<Tab>(TABS[mode][0][0]);
   useEffect(()=>{setTab(TABS[mode][0][0]);},[mode]);
   const mine=party?.characters.find(c=>c.owner_sub===me!.subject||c.ref===context!.character_ref);
+  const audio=usePrivateAudio(table);
+  const voice=useVoice(table,'default',audio.enabled===true);
+  const whisper=useWhisper(table,tab==='recit');
   const act=async(text:string)=>{
     // With an AI GM the action is resolved by the agents; with a human GM it is a message they answer.
     if(context!.gm_type==='ai'&&context!.character_ref&&context!.agents_ready)return Boolean(await table.mutate('/actions',{text,character_ref:context!.character_ref,lang:table.lang}));
     return game.send('chat.send',{operation_id:op(),text});
   };
   return <div className={'screen player mode-'+mode}>
-    <header className="bar"><ModePill mode={mode}/><span className={'connection '+(game.connected?'live':'')}>{game.connected?'En direct':'En attente'}</span></header>
+    <header className="bar"><ModePill mode={mode}/>
+      {audio.enabled!==null&&<button className="quiet small audio-toggle" aria-pressed={audio.enabled} onClick={()=>audio.set(!audio.enabled)} title="Audio privé : oreillette ou jeu à distance">{audio.enabled?'🎧 Audio privé':'🔇 Texte seul'}</button>}
+      <span className={'connection '+(game.connected?'live':'')}>{game.connected?'En direct':'En attente'}</span></header>
     <main className="player-main">
       <Notice table={table}/>
+      {audio.enabled===null&&<section className="panel private audio-ask" aria-label="Audio privé">
+        <h2>🎧 Avez-vous un audio privé ?</h2>
+        <p>Oreillette, casque ou jeu à distance : les messages privés du MJ vous seront lus à l’oreille. Sinon, ils restent en texte, visibles par vous seul.</p>
+        <div className="controls"><button onClick={()=>audio.set(true)}>Oui, j’ai un audio privé</button><button className="secondary" onClick={()=>audio.set(false)}>Non, texte seulement</button></div>
+      </section>}
+      {whisper.unread>0&&<button className="whisper-banner private" onClick={()=>{setTab('recit');whisper.clear();}}>🔒 Message privé du MJ{whisper.unread>1?` (${whisper.unread})`:''} · Visible par toi seul — Lire</button>}
+      {audio.enabled&&voice.speaking&&<p className="muted small" role="status">🎧 Lecture privée{voice.source==='browser'?' (voix du navigateur)':''}…</p>}
       {snapshot.scene?.title&&<p className="eyebrow">{snapshot.scene.title}</p>}
       {tab==='recit'&&<Feed table={table} title={mode==='narration'?'Échanger avec le MJ':'Récit'}/>}
       {tab==='fiche'&&<Sheet character={mine}/>}
@@ -98,4 +112,37 @@ function CombatSheet({table,character,act}:{table:Table;character?:Character;act
     </section>
     <section className="panel"><h2>Initiative</h2><Initiative snapshot={snapshot}/></section>
   </>;
+}
+
+/** COM-5: the player says once (per session, on this device) whether they have a private audio; the server is told on every connection. */
+function usePrivateAudio(table:Table){
+  const key=`rpg-table:private-audio:${table.session}`;
+  const stored=localStorage.getItem(key);
+  const [enabled,setEnabled]=useState<boolean|null>(stored===null?null:stored==='true');
+  const connected=table.game.connected;
+  useEffect(()=>{
+    if(enabled===null||!connected||!table.me)return;
+    api(table.base+'/private-audio',{method:'PUT',body:JSON.stringify({enabled})},table.me.csrf_token).catch(()=>{});
+  },[enabled,connected,table.me,table.base]);
+  const set=(value:boolean)=>{localStorage.setItem(key,String(value));setEnabled(value);};
+  return {enabled,set};
+}
+
+/** COM-3: a whisper received outside the story tab raises a violet banner until it is read. */
+function useWhisper(table:Table,reading:boolean){
+  const subject=table.me!.subject,seen=useRef(new Set<string>()),start=useRef<number|null>(null);
+  const [unread,setUnread]=useState(0);
+  useEffect(()=>{if(start.current===null&&table.game.snapshot)start.current=table.game.snapshot.last_seq;},[table.game.snapshot]);
+  useEffect(()=>{
+    if(start.current===null)return;
+    let fresh=0;
+    for(const e of table.game.events){
+      if(e.type!=='chat.message'||!e.event_id||seen.current.has(e.event_id))continue;
+      seen.current.add(e.event_id);
+      if(e.payload?.to===subject&&e.payload.actor_sub!==subject&&(e.seq||0)>start.current)fresh++;
+    }
+    if(fresh&&!reading)setUnread(n=>n+fresh);
+  },[table.game.events,subject,reading]);
+  useEffect(()=>{if(reading)setUnread(0);},[reading]);
+  return {unread,clear:()=>setUnread(0)};
 }

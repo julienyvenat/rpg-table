@@ -142,6 +142,21 @@ def create_mcp(app_getter=None, *, transport='http') -> MCPServer:
         return await call(ctx, 'PATCH', f'/api/v1/sessions/{session_id}/elements/{element_id}', body={
             'operation_id': str(operation_id), 'expected_version': expected_version, 'visibility': visibility})
 
+    @server.tool(description=('Envoyer un message privé du MJ à UN joueur (chuchotement, COM-2) : visible et lu à voix haute '
+        'par lui seul (s\'il a un audio privé), jamais par les autres joueurs ni la TV. to = référence characters:character/<uuid> '
+        'du personnage (get_party) ou sujet du joueur. MJ courant + table:write ; operation_id stable (un retry ne duplique rien).'))
+    async def send_private_message(session_id: UUID, operation_id: UUID,
+                                   to: Annotated[str, Field(min_length=1, max_length=200)],
+                                   text: Annotated[str, Field(min_length=1, max_length=2000)], ctx: Context) -> CallToolResult:
+        return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/chat', body={
+            'operation_id': str(operation_id), 'text': text, 'to': to})
+
+    @server.tool(description=('Lire les messages privés de la session (réponses des joueurs au MJ et chuchotements envoyés), '
+        'du plus ancien au plus récent, après after_seq. MJ courant seulement ; sans écriture.'))
+    async def list_private_messages(session_id: UUID, ctx: Context,
+                                    after_seq: Annotated[int, Field(ge=0, strict=True)] = 0) -> CallToolResult:
+        return await call(ctx, 'GET', f'/api/v1/sessions/{session_id}/private-messages', params={'after_seq': after_seq})
+
     async def call(ctx, method, path, *, body=None, params=None):
         rid = request_id()
         try:
