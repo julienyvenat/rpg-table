@@ -45,6 +45,9 @@ class Browser:
         trusted_url(self.origin, settings.development, origin=True)
         self.cookie = 'rpg-table-dev-session' if settings.development else '__Host-rpg-session'
         self.login_cookie = 'rpg-table-dev-login' if settings.development else '__Host-rpg-login'
+        # TV appairée par code (P-3) : cookie opaque, lecture seule, vue publique d'une seule session.
+        self.tv_cookie = 'rpg-table-dev-tv' if settings.development else '__Host-rpg-tv'
+        self.pair_attempts = {}
         database = make_url(settings.database_url)
         self.temporary = None
         if os.environ.get('TABLE_BROWSER_DATA_DIR'):
@@ -67,6 +70,7 @@ class Browser:
             db.execute('CREATE TABLE IF NOT EXISTS browser_session (key TEXT PRIMARY KEY, token TEXT NOT NULL, subject TEXT NOT NULL, expires REAL NOT NULL)')
             db.execute('CREATE TABLE IF NOT EXISTS browser_pending (state TEXT PRIMARY KEY, browser TEXT NOT NULL, verifier TEXT NOT NULL, kind TEXT NOT NULL, main_key TEXT, destination TEXT NOT NULL, session_ref TEXT, expires REAL NOT NULL)')
             db.execute('CREATE TABLE IF NOT EXISTS browser_presence (main_key TEXT NOT NULL, session_ref TEXT NOT NULL, token TEXT NOT NULL, subject TEXT NOT NULL, character_ref TEXT, expires REAL NOT NULL, last_heartbeat REAL NOT NULL DEFAULT 0, PRIMARY KEY(main_key,session_ref))')
+            db.execute('CREATE TABLE IF NOT EXISTS browser_tv (key TEXT PRIMARY KEY, session_id TEXT NOT NULL, expires REAL NOT NULL)')
         self.locks = {}
 
     @contextmanager
@@ -241,12 +245,63 @@ class Browser:
                            (time(), key[0], row['session_ref']))
             return {'status': 'present', 'expires_in': value.get('expires_in', 90)}
 
+    tv_lifetime = 12 * 3600
+
+    def pair_allowed(self, client):
+        """Au plus 10 essais de code par minute et par adresse : le code TV ne se devine pas par force brute."""
+        now = time()
+        if len(self.pair_attempts) > 4096:
+            self.pair_attempts = {k: v for k, v in self.pair_attempts.items() if v and v[-1] > now - 60}
+        recent = [t for t in self.pair_attempts.get(client, []) if t > now - 60]
+        if len(recent) >= 10:
+            self.pair_attempts[client] = recent
+            raise TableError(429)
+        self.pair_attempts[client] = recent + [now]
+
+    def pair(self, session_id):
+        cookie = secrets.token_urlsafe(32)
+        with self.db() as db:
+            db.execute('DELETE FROM browser_tv WHERE expires<=?', (time(),))
+            if db.execute('SELECT COUNT(*) FROM browser_tv').fetchone()[0] >= 1000:
+                raise TableError(503)
+            db.execute('INSERT INTO browser_tv VALUES (?,?,?)', (digest(cookie), session_id, time() + self.tv_lifetime))
+        return cookie
+
+    def tv_principal(self, cookie):
+        if not cookie or len(cookie) > 128:
+            raise TableError(401)
+        key = digest(cookie)
+        with self.db() as db:
+            row = db.execute('SELECT * FROM browser_tv WHERE key=?', (key,)).fetchone()
+        if row is None or row['expires'] <= time():
+            raise TableError(401)
+        return {'sub': 'tv/' + key[:32], 'token_use': 'tv', 'scope': ['table:read'], 'campaigns': {},
+                'exp': row['expires'], '_tv_key': key, '_tv_session': row['session_id']}
+
+    def tv_session(self, request):
+        """Session de la TV si la requête ne porte que le cookie TV (jamais en plus d'une identité)."""
+        if request.cookies.get(self.cookie) or request.headers.get('authorization') is not None:
+            return None
+        cookie = request.cookies.get(self.tv_cookie)
+        if not cookie:
+            return None
+        try:
+            return self.tv_principal(cookie)['_tv_session']
+        except TableError:
+            return None
+
     async def actor(self, request):
         if request.headers.get('authorization') is not None:
             if request.headers.get('origin') is not None or request.headers.get('cookie'):
                 raise TableError(401)
             from rpg_table.auth import bearer
             return await self.identity.verify(bearer(request.headers))
+        if not request.cookies.get(self.cookie) and request.cookies.get(self.tv_cookie):
+            tv = request.cookies[self.tv_cookie]
+            actor = self.tv_principal(tv)
+            if request.method not in ('GET', 'HEAD', 'OPTIONS'):
+                self.check_csrf(request, tv)
+            return actor
         cookie = request.cookies.get(self.cookie)
         actor = await self.principal(cookie)
         if request.method not in ('GET', 'HEAD', 'OPTIONS'):
@@ -254,6 +309,9 @@ class Browser:
         return actor
 
     async def websocket_actor(self, socket, session_id):
+        if (socket.headers.get('origin') == self.origin and socket.headers.get('authorization') is None
+                and not socket.cookies.get(self.cookie) and socket.cookies.get(self.tv_cookie)):
+            return self.tv_principal(socket.cookies[self.tv_cookie])
         if (socket.headers.get('origin') != self.origin or socket.headers.get('authorization') is not None
                 or not socket.cookies.get(self.cookie)):
             raise TableError(401)
@@ -263,6 +321,11 @@ class Browser:
         return actor | {'_browser_session_id': session_id}
 
     async def validate_actor(self, actor):
+        if actor.get('_tv_key'):
+            with self.db() as db:
+                row = db.execute('SELECT expires FROM browser_tv WHERE key=?', (actor['_tv_key'],)).fetchone()
+            if row is None or row['expires'] <= time():
+                raise TableError(401)
         if actor.get('_browser_key'):
             current = await self.principal_key(actor['_browser_key'])
             if current['sub'] != actor['sub']:

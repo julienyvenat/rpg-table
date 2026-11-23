@@ -15,6 +15,7 @@ from rpg_table.migrations import upgrade
 from rpg_table.dice import parse, evaluate
 from rpg_table.actions import AgentLink, AgentAction, Activity, AgentCancellation, AgentControl, activity_view
 from rpg_table.action_store import ActionStore
+from rpg_table.preparation import TablePreparation
 
 
 class RoomRecord(SQLModel, table=True):
@@ -129,7 +130,8 @@ class Store(ActionStore):
         self.lock = RLock()
         upgrade(self.engine, [RoomRecord.__table__, ChatEvent.__table__, JournalDelivery.__table__],
             [PersistentState.__table__, StateEvent.__table__, TokenIdentity.__table__], RollRecord.__table__,
-            [AgentLink.__table__, AgentAction.__table__, Activity.__table__, AgentCancellation.__table__, AgentControl.__table__])
+            [AgentLink.__table__, AgentAction.__table__, Activity.__table__, AgentCancellation.__table__, AgentControl.__table__],
+            [TablePreparation.__table__])
 
     def transaction(self, db):
         if self.engine.dialect.name == 'sqlite':

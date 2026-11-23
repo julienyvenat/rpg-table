@@ -82,9 +82,40 @@ def attach_browser(app, browser):
 
     @app.get('/auth/me')
     async def me(request: Request):
+        if browser.tv_session(request):
+            actor = browser.tv_principal(request.cookies[browser.tv_cookie])
+            return {'subject': actor['sub'], 'expires_at': actor['exp'], 'tv': True,
+                    'csrf_token': browser.csrf(request.cookies[browser.tv_cookie]), 'hub_origin': browser.settings.hub_origin}
         actor = await browser.principal(request.cookies.get(browser.cookie))
         return {'subject': actor['sub'], 'expires_at': actor['exp'],
                 'csrf_token': browser.csrf(request.cookies[browser.cookie]), 'hub_origin': browser.settings.hub_origin}
+
+    @app.get('/tv', include_in_schema=False)
+    async def tv_pairing(error: str = ''):
+        """P-3 : la TV saisit le code affiché dans le salon de l'hôte ; aucun compte n'est ouvert sur la TV."""
+        nonce = secrets.token_urlsafe(32)
+        message = '<p class="error" role="alert">Code inconnu ou partie terminée. Vérifiez le code du salon.</p>' if error else ''
+        response = page('<main class="welcome tv-pair"><h1>Connecter la télé</h1><p>Saisissez le code affiché dans le salon de l’hôte.</p>' + message + '<form method="post" action="/tv/pair"><input type="hidden" name="csrf_token" value="' + browser.csrf(nonce) + '"><label for="code">Code TV</label><input id="code" name="code" autocomplete="off" autocapitalize="characters" inputmode="text" maxlength="12" required autofocus><button>Afficher la table</button></form></main>')
+        cookie(response, browser.login_cookie, nonce, 300)
+        return response
+
+    @app.post('/tv/pair', include_in_schema=False)
+    async def tv_pair(request: Request):
+        data = await fields(request, {'csrf_token', 'code'})
+        browser.check_csrf(request, request.cookies.get(browser.login_cookie), data.get('csrf_token', ''))
+        browser.pair_allowed(request.client.host if request.client else 'unknown')
+        from rpg_table.preparation import normalize_code
+        try:
+            row = app.state.preparation.by_code(normalize_code(data.get('code')))
+        except TableError:
+            row = None
+        if row is None:
+            return RedirectResponse('/tv?error=1', 303, headers=HEADERS)
+        value = browser.pair(row.session_id)
+        response = RedirectResponse('/sessions/' + row.session_id + '/tv', 303, headers=HEADERS)
+        cookie(response, browser.tv_cookie, value, browser.tv_lifetime)
+        clear(response, browser.login_cookie)
+        return response
 
     @app.post('/auth/presence/start', include_in_schema=False)
     async def presence_start(request: Request):
@@ -131,11 +162,15 @@ def attach_browser(app, browser):
         return response
 
     async def game_page(ident, request, suffix=''):
+        if suffix == '/tv' and browser.tv_session(request) == str(ident):
+            return page('<div id="root"></div><script type="module" src="/static/play/app.js"></script>')
         try:
             await browser.principal(request.cookies.get(browser.cookie))
         except TableError as error:
             if error.status != 401:
                 raise
+            if suffix == '/tv' and request.cookies.get(browser.tv_cookie):
+                return RedirectResponse('/tv', 303, headers=HEADERS)
             return RedirectResponse('/auth/login?' + urlencode({'return_to': '/sessions/' + str(ident) + suffix}), 303, headers=HEADERS)
         return page('<div id="root"></div><script type="module" src="/static/play/app.js"></script>')
 
@@ -150,12 +185,16 @@ def attach_browser(app, browser):
 
     @app.get('/api/v1/sessions/{ident}/browser-context')
     async def context(ident: UUID, request: Request):
-        if not request.cookies.get(browser.cookie):
+        if not request.cookies.get(browser.cookie) and not browser.tv_session(request):
             raise TableError(401)
         actor = await browser.actor(request)
         value = await app.state.hub.authorize(actor, str(ident), request_id(), permission='read', running=False)
         owners = await app.state.hub.owners(value, str(ident), request_id())
         own = next((ref for ref, subject in owners.items() if subject == actor['sub']), None)
+        if actor.get('token_use') == 'user':
+            # OT-3 : l'ouverture de la page d'un joueur relance une préparation inachevée.
+            with suppress(TableError):
+                await app.state.preparation.resume(str(ident), request_id(), own)
         try:
             app.state.store.snapshot(str(ident), value['campaign_ref'], role=value['role'])
             table_ready = True
@@ -172,11 +211,15 @@ def attach_browser(app, browser):
                 'session_state': value['session']['state'], 'gm_type': value['gm_type'],
                 'voice_enabled': value['session'].get('voice_enabled') is True,
                 'name': value['session'].get('name') or 'Table de jeu', 'character_ref': own,
-                'presence_ready': browser.presence_ready(request.cookies[browser.cookie], str(ident)),
+                'presence_ready': actor.get('token_use') == 'tv' or browser.presence_ready(request.cookies[browser.cookie], str(ident)),
+                'tv': actor.get('token_use') == 'tv',
                 'participants': [{'subject': row['user_id'], 'role': row['role'], 'character_ref': row.get('character_ref')} for row in value['participants']]}
 
     @app.post('/api/v1/sessions/{ident}/heartbeat')
     async def heartbeat(ident: UUID, request: Request):
+        if browser.tv_session(request) == str(ident):
+            await browser.actor(request)
+            return {'status': 'present', 'expires_in': 90}
         if not request.cookies.get(browser.cookie):
             raise TableError(401)
         await browser.actor(request)

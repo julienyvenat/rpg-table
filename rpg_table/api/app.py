@@ -32,6 +32,7 @@ from rpg_table.battlemap import MapPatch, TokenCreate, TokenPatch, Versioned, Mo
 from rpg_table.combat import Start
 from rpg_table.table_modes import ModeSet, FogUpdate, NotesUpdate, ElementCreate, ElementPatch
 from rpg_table.actions import AgentSetup, ActionCommand, Operation, RosterSync
+from rpg_table.preparation import Preparation, PrepareCommand
 
 logger = logging.getLogger('rpg-table.requests')
 
@@ -57,6 +58,8 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
     from rpg_table.human import Human
     human = Human(agents)
     agents.human_controller = rooms.human = human
+    preparation = Preparation(agents, browser.origin + '/tv')
+    rooms.preparation = preparation
     mcp = create_mcp(lambda: app)
     allowed_hosts = ['localhost', 'localhost:*', '127.0.0.1', '127.0.0.1:*', '[::1]', '[::1]:*']
     allowed_hosts.extend(h.strip() for h in os.environ.get('TABLE_ALLOWED_HOSTS', '').split(',') if h.strip())
@@ -84,7 +87,7 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
     app.state.mcp, app.state.store, app.state.hub = mcp, store, hub
     app.state.identity, app.state.rooms, app.state.settings = identity, rooms, settings
     app.state.sources, app.state.agents, app.state.human = sources, agents, human
-    app.state.browser = browser
+    app.state.browser, app.state.preparation = browser, preparation
 
     def response(error, rid, headers=None):
         return JSONResponse(envelope(error, rid), status_code=error.status, headers=headers)
@@ -148,6 +151,19 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
         query(request, set())
         context = await hub.authorize(await actor(request), str(ident), request.state.request_id, permission='write', gm=True)
         return store.create(str(ident), context['campaign_ref'])
+
+    @app.post('/api/v1/sessions/{ident}/prepare')
+    async def prepare(ident: UUID, request: Request, body: PrepareCommand | None = None):
+        """« Prépare-toi » (OT-1/OT-2) : idempotent, ne refait que ce qui manque. Appelé par le hub pour l'hôte."""
+        query(request, set())
+        principal = await actor(request)
+        rooms.rate(principal['sub'])
+        return await preparation.prepare(principal, str(ident), body or PrepareCommand(), request.state.request_id)
+
+    @app.get('/api/v1/sessions/{ident}/prepare')
+    async def preparation_status(ident: UUID, request: Request):
+        query(request, set())
+        return await preparation.status(await actor(request), str(ident), request.state.request_id)
 
     @app.get('/api/v1/sessions/{ident}/state')
     async def state(ident: UUID, request: Request, lang: Literal['en', 'fr'] = 'en'):
