@@ -22,8 +22,12 @@ def result(payload, failed=False):
         structured_content=payload, is_error=failed)
 
 
+STRICT_TOOLS = ('roll', 'get_table_state', 'move_token', 'start_combat', 'next_turn', 'end_combat',
+    'set_mode', 'get_party', 'reveal_element')
+
+
 async def normalize_errors(ctx, call_next):
-    if ctx.method == 'tools/call' and (ctx.params or {}).get('name') in ('roll', 'get_table_state', 'move_token', 'start_combat', 'next_turn', 'end_combat'):
+    if ctx.method == 'tools/call' and (ctx.params or {}).get('name') in STRICT_TOOLS:
         arguments = (ctx.params or {}).get('arguments', {})
         allowed = {'session_id', 'operation_id', 'expression', 'visibility', 'reason', 'lang'}
         if (ctx.params or {}).get('name') == 'move_token':
@@ -34,12 +38,18 @@ async def normalize_errors(ctx, call_next):
                 allowed.add('token_ids')
         if (ctx.params or {}).get('name') == 'get_table_state':
             allowed = {'session_id', 'lang'}
+        if (ctx.params or {}).get('name') == 'set_mode':
+            allowed = {'session_id', 'operation_id', 'expected_version', 'mode'}
+        if (ctx.params or {}).get('name') == 'get_party':
+            allowed = {'session_id'}
+        if (ctx.params or {}).get('name') == 'reveal_element':
+            allowed = {'session_id', 'element_id', 'operation_id', 'expected_version', 'visibility'}
         if not isinstance(arguments, dict) or set(arguments) - allowed:
             return result(envelope(TableError(422), request_id()), True)
     value = await call_next(ctx)
     parsed = CallToolResult.model_validate(value) if ctx.method == 'tools/call' and isinstance(value, dict) else value
     if ctx.method == 'tools/call' and isinstance(parsed, CallToolResult) and parsed.is_error and parsed.structured_content is None:
-        code = 422 if (ctx.params or {}).get('name') in ('service_info', 'roll', 'get_table_state', 'move_token', 'start_combat', 'next_turn', 'end_combat') else 404
+        code = 422 if (ctx.params or {}).get('name') in STRICT_TOOLS + ('service_info',) else 404
         return result(envelope(TableError(code), request_id()), True)
     return value
 
@@ -57,7 +67,7 @@ def create_mcp(app_getter=None, *, transport='http') -> MCPServer:
             holder['app'] = create_app()
         return holder['app']
 
-    server = MCPServer('rpg-table', instructions='État, déplacements, dés et combat autoritaires de la table. Utiliser un operation_id stable pour chaque commande ; relire l’état après conflit, ne jamais relancer pour choisir un résultat.',
+    server = MCPServer('rpg-table', instructions='État, mode affiché (narration/exploration/combat), déplacements, dés et combat autoritaires de la table. Utiliser un operation_id stable pour chaque commande ; relire l’état après conflit, ne jamais relancer pour choisir un résultat.',
         middleware=[normalize_errors])
 
     @server.tool(description='Vérifier que le service rpg-table répond et connaître sa version (public, aucun effet).')
@@ -105,6 +115,28 @@ def create_mcp(app_getter=None, *, transport='http') -> MCPServer:
                          expected_version: Annotated[int, Field(ge=1, strict=True)], ctx: Context) -> CallToolResult:
         return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/combat/end', body={
             'operation_id': str(operation_id), 'expected_version': expected_version})
+
+    @server.tool(description=('Changer le mode affiché par toute la table : narration (récit, image de scène), exploration '
+        '(carte avec brouillard, actions rapides) ou combat (battlemap, initiative). Seul le MJ courant (table:write) décide ; '
+        'TV et écrans joueurs basculent immédiatement. expected_version vient de get_table_state ; operation_id stable.'))
+    async def set_mode(session_id: UUID, operation_id: UUID,
+                       expected_version: Annotated[int, Field(ge=1, strict=True)],
+                       mode: Literal['narration', 'exploration', 'combat'], ctx: Context) -> CallToolResult:
+        return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/mode', body={
+            'operation_id': str(operation_id), 'expected_version': expected_version, 'mode': mode})
+
+    @server.tool(description=('Lire le groupe : PV, CA, états de chaque personnage ; le MJ reçoit aussi le détail des fiches '
+        'et les statistiques des PNJ, y compris cachés. table:read, membre courant ; sans écriture.'))
+    async def get_party(session_id: UUID, ctx: Context) -> CallToolResult:
+        return await call(ctx, 'GET', f'/api/v1/sessions/{session_id}/party')
+
+    @server.tool(description=('Révéler (visibility public) ou recacher (gm) un élément caché de la scène : indice, objet, piège, '
+        'porte, lieu. MJ courant + table:write ; element_id (UUID) vient de get_table_state, operation_id stable.'))
+    async def reveal_element(session_id: UUID, element_id: UUID, operation_id: UUID,
+                             expected_version: Annotated[int, Field(ge=1, strict=True)], ctx: Context,
+                             visibility: Literal['public', 'gm'] = 'public') -> CallToolResult:
+        return await call(ctx, 'PATCH', f'/api/v1/sessions/{session_id}/elements/{element_id}', body={
+            'operation_id': str(operation_id), 'expected_version': expected_version, 'visibility': visibility})
 
     async def call(ctx, method, path, *, body=None, params=None):
         rid = request_id()
