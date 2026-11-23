@@ -30,6 +30,7 @@ from rpg_table.state import Update
 from rpg_table.dice import RollCommand
 from rpg_table.battlemap import MapPatch, TokenCreate, TokenPatch, Versioned, Move
 from rpg_table.combat import Start
+from rpg_table.table_modes import ModeSet, FogUpdate, NotesUpdate, ElementCreate, ElementPatch
 from rpg_table.actions import AgentSetup, ActionCommand, Operation, RosterSync
 
 logger = logging.getLogger('rpg-table.requests')
@@ -209,6 +210,53 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
     async def combat_end(ident: UUID, body: Versioned, request: Request):
         return await combat_command(ident, body, request, 'combat.end')
 
+    @app.post('/api/v1/sessions/{ident}/combat/end-turn')
+    async def combat_end_turn(ident: UUID, body: Versioned, request: Request):
+        return await combat_command(ident, body, request, 'combat.end_turn')
+
+    async def display_command(ident, body, request, action, element=None):
+        query(request, set())
+        principal = await actor(request)
+        rooms.rate(principal['sub'])
+        return await rooms.display(principal, str(ident), body, request.state.request_id,
+            action=action, element_id='element/' + str(element) if element else None)
+
+    @app.post('/api/v1/sessions/{ident}/mode')
+    async def mode_set(ident: UUID, body: ModeSet, request: Request):
+        return await display_command(ident, body, request, 'mode.set')
+
+    @app.patch('/api/v1/sessions/{ident}/fog')
+    async def fog_update(ident: UUID, body: FogUpdate, request: Request):
+        return await display_command(ident, body, request, 'fog.update')
+
+    @app.patch('/api/v1/sessions/{ident}/notes')
+    async def notes_update(ident: UUID, body: NotesUpdate, request: Request):
+        return await display_command(ident, body, request, 'notes.update')
+
+    @app.post('/api/v1/sessions/{ident}/elements')
+    async def element_create(ident: UUID, body: ElementCreate, request: Request):
+        return await display_command(ident, body, request, 'element.create')
+
+    @app.patch('/api/v1/sessions/{ident}/elements/{element}')
+    async def element_update(ident: UUID, element: UUID, body: ElementPatch, request: Request):
+        return await display_command(ident, body, request, 'element.update', element)
+
+    @app.delete('/api/v1/sessions/{ident}/elements/{element}')
+    async def element_delete(ident: UUID, element: UUID, body: Versioned, request: Request):
+        return await display_command(ident, body, request, 'element.delete', element)
+
+    @app.get('/api/v1/sessions/{ident}/party')
+    async def party(ident: UUID, request: Request, view: Literal['default', 'tv'] = 'default'):
+        query(request, {'view'})
+        from rpg_table.party import party_summary
+        principal = await actor(request)
+        context = await hub.authorize(principal, str(ident), request.state.request_id, permission='read', running=False)
+        role, subject = ('player', None) if view == 'tv' else (context['role'], principal['sub'])
+        snapshot = store.snapshot(str(ident), context['campaign_ref'], role=role)
+        result = await party_summary(sources, hub, context, str(ident), snapshot, role, subject, request.state.request_id)
+        await hub.authorize(principal, str(ident), request.state.request_id, permission='read', running=False)
+        return result
+
     @app.post('/api/v1/sessions/{ident}/agent-session')
     async def agent_setup(ident: UUID, body: AgentSetup, request: Request):
         query(request, set())
@@ -276,22 +324,27 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
         return await agents.reconcile(principal, str(ident), str(action), request.state.request_id)
 
     @app.get('/api/v1/sessions/{ident}/assets/{asset}/file')
-    async def asset_file(ident: UUID, asset: UUID, request: Request):
-        query(request, set())
+    async def asset_file(ident: UUID, asset: UUID, request: Request, view: Literal['default', 'tv'] = 'default'):
+        query(request, {'view'})
         principal = await actor(request)
         context = await hub.authorize(principal, str(ident), request.state.request_id, permission='read', running=False)
-        snapshot = store.snapshot(str(ident), context['campaign_ref'], role=context['role'])
+        role = 'player' if view == 'tv' else context['role']
+        snapshot = store.snapshot(str(ident), context['campaign_ref'], role=role)
         ref = 'media:asset/' + str(asset)
         is_map = snapshot['map']['asset_ref'] == ref
         if not is_map and not any(t['asset_ref'] == ref for t in snapshot['tokens']):
             raise TableError(404)
         try:
             raw, mime = await sources.file(ref, context, request.state.request_id,
-                public=context['role'] != 'gm', kind='battlemap' if is_map else 'token')
+                public=role != 'gm', kind='battlemap' if is_map else 'token')
         except TableError as error:
             if error.status == 422:
                 raise TableError(404) from None
             raise
+        if is_map and role != 'gm' and snapshot['fog']['enabled']:
+            from rpg_table.fog import mask
+            # Fogged cells are erased from the bytes themselves, not just hidden by the client.
+            raw, mime = mask(raw, snapshot['map'], snapshot['fog'])
         await hub.authorize(principal, str(ident), request.state.request_id, permission='read', running=False)
         return Response(raw, media_type=mime, headers={'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'})
 
@@ -301,7 +354,7 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
         query(request, {'lang', 'limit', 'offset', 'after_seq'})
         context = await hub.authorize(await actor(request), str(ident), request.state.request_id, permission='read', running=False)
         store.snapshot(str(ident), context['campaign_ref'])
-        items, total = store.messages(str(ident), after_seq, limit, offset, role=context['role'])
+        items, total = store.messages(str(ident), after_seq, limit, offset, role=context['role'], subject=context.actor['sub'])
         return {'items': items, 'total': total, 'limit': limit, 'offset': offset, 'lang': lang}
 
     @app.get('/api/v1/sessions/{ident}/presence')

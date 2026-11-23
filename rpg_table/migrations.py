@@ -3,7 +3,9 @@ from sqlalchemy import Column, Integer, MetaData, Table, inspect, select
 
 SCHEMA = MetaData()
 VERSION = Table('table_schema_version', SCHEMA, Column('id', Integer, primary_key=True), Column('version', Integer, nullable=False))
-LATEST = 6
+LATEST = 7
+# Columns added after their table's creation version; absent in legacy schemas until migrated.
+ADDED = {'chatevent': {'recipient'}}
 
 
 def upgrade(engine, initial_tables, state_tables, roll_table, activity_tables=()):
@@ -22,7 +24,8 @@ def upgrade(engine, initial_tables, state_tables, roll_table, activity_tables=()
             for table in initial_tables:
                 if inspector.has_table(table.name):
                     columns = inspector.get_columns(table.name)
-                    if ({c['name'] for c in columns} != {c.name for c in table.columns}
+                    added = ADDED.get(table.name, set())
+                    if ({c['name'] for c in columns} - added != {c.name for c in table.columns} - added
                             or any(c['type']._type_affinity != table.columns[c['name']].type._type_affinity for c in columns)
                             or set(inspector.get_pk_constraint(table.name)['constrained_columns']) != {c.name for c in table.primary_key.columns}):
                         raise RuntimeError('Unrecognized legacy schema; explicit migration required')
@@ -61,3 +64,12 @@ def upgrade(engine, initial_tables, state_tables, roll_table, activity_tables=()
             for table in activity_tables:
                 table.create(connection, checkfirst=True)
             connection.execute(VERSION.update().where(VERSION.c.id == 1).values(version=6))
+        if version < 7:
+            inspector = inspect(connection)
+            for table in initial_tables:
+                present = {c['name'] for c in inspector.get_columns(table.name)}
+                for name in sorted(ADDED.get(table.name, set()) - present):
+                    column = table.columns[name]
+                    kind = column.type.compile(dialect=connection.dialect)
+                    connection.exec_driver_sql(f'ALTER TABLE {table.name} ADD COLUMN {name} {kind}')
+            connection.execute(VERSION.update().where(VERSION.c.id == 1).values(version=7))

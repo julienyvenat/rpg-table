@@ -16,7 +16,8 @@ from rpg_table.auth import scope
 from rpg_table.errors import TableError
 from rpg_table.realtime import Room
 
-KINDS = {'scene':('scene',), 'battlemap':('battlemap',), 'token':('portrait',), 'voice':('voice',)}
+# Ambience reuses media's audio asset type until media gets a dedicated one; MP3 only.
+KINDS = {'scene':('scene',), 'battlemap':('battlemap',), 'token':('portrait',), 'voice':('voice',), 'ambience':('voice',)}
 IMAGES = ('image/png', 'image/jpeg')
 AUDIO = ('audio/wav', 'audio/mpeg')
 MAXIMUM = 8 * 1024 * 1024
@@ -24,7 +25,7 @@ MAXIMUM = 8 * 1024 * 1024
 
 class Publication(Operation):
     asset_ref: str = Field(pattern=r'^media:asset/[0-9a-f-]{36}$')
-    kind: Literal['scene','battlemap','token','voice']
+    kind: Literal['scene','battlemap','token','voice','ambience']
     job_ref: str | None = Field(default=None, pattern=r'^media:job/[0-9a-f-]{36}$')
     visibility: Literal['public','gm'] = 'public'
 
@@ -63,7 +64,7 @@ class MediaEvents:
         if (value.get('id')!='asset/'+ident or value.get('type') not in KINDS[kind]
                 or value.get('campaign_ref')!=context['campaign_ref']
                 or value.get('universe_ref')!=context['universe_ref']
-                or value.get('mime') not in (AUDIO if kind=='voice' else IMAGES)
+                or value.get('mime') not in (AUDIO if kind=='voice' else ('audio/mpeg',) if kind=='ambience' else IMAGES)
                 or type(value.get('size_bytes')) is not int or not 1<=value['size_bytes']<=MAXIMUM
                 or value.get('url')!='/api/v1/assets/'+ident+'/file'
                 or public and value.get('revealed') is not True):
@@ -138,9 +139,9 @@ class MediaEvents:
             total=db.exec(select(func.count()).select_from(query.subquery())).one()
             return db.exec(query.order_by(Activity.seq.desc()).offset(offset).limit(limit)).all(),total
 
-    async def listing(self,actor,session,rid,limit,offset):
+    async def listing(self,actor,session,rid,limit,offset,view='default'):
         context=await self.context(actor,session,rid)
-        rows,total=self.publications(session,context['role'],limit=limit,offset=offset)
+        rows,total=self.publications(session,'player' if view=='tv' else context['role'],limit=limit,offset=offset)
         # Paginate before remote reads: historical publication count cannot amplify a request.
         items=[]
         for row in rows:
@@ -156,10 +157,10 @@ class MediaEvents:
         return {'items':items,'total':total,'limit':limit,'offset':offset,
             'voice_enabled':current.get('session',{}).get('voice_enabled') is True}
 
-    async def file(self,actor,session,ident,rid,*,consent=False):
+    async def file(self,actor,session,ident,rid,*,consent=False,view='default'):
         context=await self.context(actor,session,rid)
         ref='media:asset/'+ident
-        rows,_=self.publications(session,context['role'],asset_ref=ref,limit=1)
+        rows,_=self.publications(session,'player' if view=='tv' else context['role'],asset_ref=ref,limit=1)
         if not rows: raise TableError(404)
         # A private publication cannot bypass a public publication's revelation check for a player.
         row=rows[0]
@@ -204,15 +205,16 @@ def attach_media(app,rooms,actor,query):
         return await service.publish(principal,str(ident),body,request.state.request_id)
 
     @app.get('/api/v1/sessions/{ident}/media')
-    async def listing(ident:UUID,request:Request,limit:int=Query(50,ge=1,le=100),offset:int=Query(0,ge=0)):
-        query(request,{'limit','offset'})
-        return await service.listing(await actor(request),str(ident),request.state.request_id,limit,offset)
+    async def listing(ident:UUID,request:Request,limit:int=Query(50,ge=1,le=100),offset:int=Query(0,ge=0),
+            view:Literal['default','tv']='default'):
+        query(request,{'limit','offset','view'})
+        return await service.listing(await actor(request),str(ident),request.state.request_id,limit,offset,view)
 
     @app.get('/api/v1/sessions/{ident}/media/{asset}/file')
-    async def file(ident:UUID,asset:UUID,request:Request):
-        query(request,set())
+    async def file(ident:UUID,asset:UUID,request:Request,view:Literal['default','tv']='default'):
+        query(request,{'view'})
         raw,mime=await service.file(await actor(request),str(ident),str(asset),request.state.request_id,
-            consent=request.headers.get('X-Voice-Consent')=='true')
+            consent=request.headers.get('X-Voice-Consent')=='true',view=view)
         return Response(raw,media_type=mime,headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'})
 
     return service

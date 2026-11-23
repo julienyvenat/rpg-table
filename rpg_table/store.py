@@ -33,6 +33,8 @@ class ChatEvent(SQLModel, table=True):
     operation_id: str
     text: str
     created_at: str
+    # Private message recipient ('gm' or a subject); absent for table-wide messages.
+    recipient: str | None = None
 
 
 class JournalDelivery(SQLModel, table=True):
@@ -92,8 +94,11 @@ def state_view(row, role):
         'created_at': row.created_at, 'payload': row.payload}, role)
 
 def chat_view(row):
+    payload = {'actor_sub': row.actor_sub, 'text': row.text, 'operation_id': row.operation_id}
+    if row.recipient:
+        payload['to'] = row.recipient
     return {'v': 1, 'type': 'chat.message', 'event_id': row.id, 'seq': row.seq,
-        'created_at': row.created_at, 'payload': {'actor_sub': row.actor_sub, 'text': row.text, 'operation_id': row.operation_id}}
+        'created_at': row.created_at, 'payload': payload}
 
 
 def state_command_hash(command, action=None, token_id=None):
@@ -103,6 +108,11 @@ def state_command_hash(command, action=None, token_id=None):
         request.pop('override_speed')
     if action is None and request.get('state', {}).get('combat') is None:
         request.get('state', {}).pop('combat', None)
+    if action is None and 'state' in request:
+        # Display fields postdate stored fingerprints; only explicit ones are part of the command.
+        for key in ('mode', 'fog', 'elements', 'notes', 'scene'):
+            if key not in command.state.model_fields_set:
+                request['state'].pop(key, None)
     if action:
         request.update(action=action, token_id=token_id)
     return hashlib.sha256(json.dumps(request, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
@@ -149,8 +159,14 @@ class Store(ActionStore):
             payload = state.data if state else State().model_dump(mode='json')
             return project_state(payload, role) | {'version': room.version, 'last_seq': room.seq}
 
-    def messages(self, session_id, after=0, limit=50, offset=0, role='player'):
+    def messages(self, session_id, after=0, limit=50, offset=0, role='player', subject=None):
         with self.lock, Session(self.engine) as db:
+            visible_chat = select(ChatEvent.id.label('event_id'), ChatEvent.seq.label('seq'), literal('chat').label('kind')).where(
+                ChatEvent.session_id == session_id, ChatEvent.seq > after)
+            if role != 'gm':
+                private = ChatEvent.recipient.is_not(None)
+                mine = (ChatEvent.actor_sub == subject) | (ChatEvent.recipient == subject) if subject else literal(False)
+                visible_chat = visible_chat.where(~private | mine)
             visible_rolls = select(RollRecord.id.label('event_id'), RollRecord.seq.label('seq'), literal('roll').label('kind')).where(
                 RollRecord.session_id == session_id, RollRecord.seq > after)
             if role != 'gm':
@@ -159,9 +175,7 @@ class Store(ActionStore):
                 Activity.session_id == session_id, Activity.seq > after)
             if role != 'gm':
                 visible_activities = visible_activities.where(Activity.visibility == 'public')
-            index = union_all(
-                select(ChatEvent.id.label('event_id'), ChatEvent.seq.label('seq'), literal('chat').label('kind'))
-                    .where(ChatEvent.session_id == session_id, ChatEvent.seq > after),
+            index = union_all(visible_chat,
                 select(StateEvent.id.label('event_id'), StateEvent.seq.label('seq'), literal('state').label('kind'))
                     .where(StateEvent.session_id == session_id, StateEvent.seq > after), visible_rolls, visible_activities).subquery()
             total = db.exec(select(func.count()).select_from(index)).one()
@@ -273,7 +287,7 @@ class Store(ActionStore):
         db.add_all([row, JournalDelivery(event_id=ident, session_id=room.id, entry=entry)])
         return roll_view(row)
 
-    def chat(self, session_id, campaign, actor_sub, operation_id, message):
+    def chat(self, session_id, campaign, actor_sub, operation_id, message, to=None):
         with self.lock, Session(self.engine) as db:
             self.transaction(db)
             room = db.get(RoomRecord, session_id)
@@ -290,14 +304,17 @@ class Store(ActionStore):
             old = db.exec(select(ChatEvent).where(ChatEvent.session_id == session_id,
                 ChatEvent.actor_sub == actor_sub, ChatEvent.operation_id == operation_id)).first()
             if old:
-                if old.text != message:
+                if old.text != message or old.recipient != to:
                     raise TableError(409)
                 return chat_view(old), False
             room.seq += 1
             row = ChatEvent(id=str(uuid4()), session_id=session_id, seq=room.seq, actor_sub=actor_sub,
-                operation_id=operation_id, text=message, created_at=datetime.now(timezone.utc).isoformat().replace('+00:00', 'Z'))
-            entry = {'event_id': row.id, 'type': 'message', 'text': message, 'visibility': 'public',
-                'data': {'source_ref': 'table:table/' + session_id, 'actor_sub': actor_sub, 'operation_id': operation_id}}
+                operation_id=operation_id, text=message, recipient=to,
+                created_at=datetime.now(timezone.utc).isoformat().replace('+00:00', 'Z'))
+            # The hub journal has no per-player audience: private messages stay GM-only there.
+            entry = {'event_id': row.id, 'type': 'message', 'text': message, 'visibility': 'gm' if to else 'public',
+                'data': {'source_ref': 'table:table/' + session_id, 'actor_sub': actor_sub, 'operation_id': operation_id}
+                    | ({'to': to} if to else {})}
             db.add(room)
             db.add(row)
             db.add(JournalDelivery(event_id=row.id, session_id=session_id, entry=entry))

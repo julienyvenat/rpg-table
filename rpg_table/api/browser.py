@@ -130,15 +130,23 @@ def attach_browser(app, browser):
         clear(response, browser.login_cookie)
         return response
 
-    @app.get('/sessions/{ident}', include_in_schema=False)
-    async def play(ident: UUID, request: Request):
+    async def game_page(ident, request, suffix=''):
         try:
             await browser.principal(request.cookies.get(browser.cookie))
         except TableError as error:
             if error.status != 401:
                 raise
-            return RedirectResponse('/auth/login?' + urlencode({'return_to': '/sessions/' + str(ident)}), 303, headers=HEADERS)
+            return RedirectResponse('/auth/login?' + urlencode({'return_to': '/sessions/' + str(ident) + suffix}), 303, headers=HEADERS)
         return page('<div id="root"></div><script type="module" src="/static/play/app.js"></script>')
+
+    @app.get('/sessions/{ident}', include_in_schema=False)
+    async def play(ident: UUID, request: Request):
+        return await game_page(ident, request)
+
+    @app.get('/sessions/{ident}/tv', include_in_schema=False)
+    async def tv(ident: UUID, request: Request):
+        # Same bundle; the client resumes with view=tv and the server projects publicly.
+        return await game_page(ident, request, '/tv')
 
     @app.get('/api/v1/sessions/{ident}/browser-context')
     async def context(ident: UUID, request: Request):

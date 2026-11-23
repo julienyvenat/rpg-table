@@ -1,0 +1,149 @@
+/** GM tablet: the same three modes, omniscient (whole map, hidden elements, every statistic). */
+import {useCallback,useEffect,useState} from 'react';
+import {api} from '../api';
+import {BattleMap} from '../components/BattleMap';
+import {Feed,Initiative,ModePill,Notice,PartyBar} from '../components/Common';
+import {MODES,ORDER,label,op} from '../modes';
+import type {Table} from '../hooks/useTable';
+import type {Element,Rect,Snapshot} from '../types';
+
+export function GmView({table}:{table:Table}){
+  const {game,context,me,session}=table;
+  const snapshot=game.snapshot!;
+  const mode=snapshot.mode||'narration';
+  const send=useCallback((type:string,payload:Record<string,unknown>)=>game.send(type,{operation_id:op(),expected_version:game.snapshot!.version,...payload}),[game]);
+  const move=useCallback((value:any)=>{game.send('token.move',value);},[game.send]);
+  const players=context!.participants.filter(p=>p.role!=='gm').map((p,i)=>({subject:p.subject,label:table.party?.characters.find(c=>c.owner_sub===p.subject)?.name||`Joueur ${i+1}`}));
+  const map=<section className="panel"><div className="section-title"><h2>Carte complète</h2><span>Vue MJ · tout est visible</span></div><BattleMap snapshot={snapshot} session={session} subject={me!.subject} role="gm" lang={table.lang} move={move}/></section>;
+  return <div className={'screen gm mode-'+mode}>
+    <header className="bar gm-bar">
+      <div className="mode-switch" role="group" aria-label="Mode de la table">{ORDER.map(m=><button key={m} className={'mode-button '+m+(m===mode?' current':'')} aria-pressed={m===mode} onClick={()=>m!==mode&&send('mode.set',{mode:m})}>{MODES[m].label}</button>)}</div>
+      <ModePill mode={mode}/>
+      <a className="quiet link" href={`/sessions/${session}/tv`} target="_blank" rel="noopener">Ouvrir l’écran TV</a>
+      <span className={'connection '+(game.connected?'live':'')}>{game.connected?'En direct':'En attente'}</span>
+    </header>
+    <main className="gm-main">
+      <Notice table={table}/>
+      <QuickBar table={table} players={players} send={send}/>
+      {mode==='narration'&&<div className="columns">
+        <div className="column"><Notes snapshot={snapshot} send={send}/><Storyteller table={table}/></div>
+        <div className="column"><section className="panel"><h2>État des joueurs</h2><PartyBar table={table}/></section><Feed table={table} recipients={players}/></div>
+      </div>}
+      {mode==='exploration'&&<div className="columns">
+        <div className="column">{map}<Fog snapshot={snapshot} send={send}/></div>
+        <div className="column"><Elements snapshot={snapshot} send={send}/><Tokens table={table}/><Publish table={table}/><Feed table={table} recipients={players}/></div>
+      </div>}
+      {mode==='combat'&&<div className="columns">
+        <div className="column">{map}</div>
+        <div className="column"><section className="panel"><div className="section-title"><h2>Initiative</h2><span>{snapshot.combat?`Round ${snapshot.combat.round}`:'Hors combat'}</span></div>
+          <Initiative snapshot={snapshot} party={table.party} gm/>
+          <div className="controls">{snapshot.phase!=='combat'?<button disabled={!snapshot.tokens.length} onClick={()=>send('combat.start',{token_ids:snapshot.tokens.map(t=>t.id)})}>Lancer l’initiative</button>:<><button onClick={()=>send('combat.next',{})}>Tour suivant</button><button className="quiet" onClick={()=>send('combat.end',{})}>Terminer le combat</button></>}</div></section>
+          <section className="panel"><h2>Points de vie</h2><PartyBar table={table} compact/></section>
+          <Dice table={table}/><Feed table={table} recipients={players}/></div>
+      </div>}
+    </main>
+  </div>;
+}
+
+function QuickBar({table,players,send}:{table:Table;players:{subject:string;label:string}[];send:(type:string,payload:Record<string,unknown>)=>boolean}){
+  const snapshot=table.game.snapshot!;
+  const hidden=[...snapshot.elements.filter(e=>e.visibility==='gm').map(e=>({id:e.id,kind:'element',name:label(e.label)})),
+    ...snapshot.tokens.filter(t=>t.visibility==='gm').map(t=>({id:t.id,kind:'token',name:label(t.name)}))];
+  const [target,setTarget]=useState(''),[to,setTo]=useState(''),[text,setText]=useState('');
+  const reveal=()=>{const item=hidden.find(h=>h.id===target)||hidden[0];if(!item)return;
+    if(item.kind==='element')send('element.update',{element_id:item.id,visibility:'public'});else send('token.update',{token_id:item.id.slice(6),visibility:'public'});setTarget('');};
+  const whisper=(e:React.FormEvent)=>{e.preventDefault();const recipient=to||players[0]?.subject;if(recipient&&table.game.send('chat.send',{operation_id:op(),text,to:recipient}))setText('');};
+  return <section className="panel quickbar" aria-label="Actions rapides du MJ">
+    <form className="private-form" onSubmit={whisper}><label>Message privé<select value={to} onChange={e=>setTo(e.target.value)}>{players.map(p=><option key={p.subject} value={p.subject}>{p.label}</option>)}</select></label><label>Texte<input value={text} maxLength={2000} required onChange={e=>setText(e.target.value)}/></label><button disabled={!players.length||!text.trim()}>Envoyer</button></form>
+    <div className="reveal"><label>Élément caché<select value={target} onChange={e=>setTarget(e.target.value)}>{hidden.length?hidden.map(h=><option key={h.id} value={h.id}>{h.name} ({h.kind==='token'?'pion':'élément'})</option>):<option value="">Rien de caché</option>}</select></label><button className="secondary" disabled={!hidden.length} onClick={reveal}>Révéler</button></div>
+  </section>;
+}
+
+function Notes({snapshot,send}:{snapshot:Snapshot;send:(type:string,payload:Record<string,unknown>)=>boolean}){
+  const notes=snapshot.notes||{scenario:'',next_step:'',goal:''};
+  const [draft,setDraft]=useState({...notes,title:snapshot.scene.title});
+  useEffect(()=>{setDraft({...notes,title:snapshot.scene.title});},[snapshot.notes?.scenario,snapshot.notes?.next_step,snapshot.notes?.goal,snapshot.scene.title]);
+  const field=(key:keyof typeof draft)=>(e:React.ChangeEvent<HTMLInputElement|HTMLTextAreaElement>)=>setDraft({...draft,[key]:e.target.value});
+  return <section className="panel"><div className="section-title"><h2>Scénario</h2><span>Privé MJ</span></div>
+    <form onSubmit={e=>{e.preventDefault();send('notes.update',{notes:{scenario:draft.scenario,next_step:draft.next_step,goal:draft.goal},scene:{title:draft.title}});}}>
+      <label>Lieu affiché à la table<input value={draft.title} maxLength={200} onChange={field('title')}/></label>
+      <label>Scénario<textarea rows={4} maxLength={4000} value={draft.scenario} onChange={field('scenario')}/></label>
+      <label>Prochaine étape<textarea rows={2} maxLength={2000} value={draft.next_step} onChange={field('next_step')}/></label>
+      <label>But du groupe<textarea rows={2} maxLength={2000} value={draft.goal} onChange={field('goal')}/></label>
+      <button className="secondary">Enregistrer</button>
+    </form></section>;
+}
+
+function Storyteller({table}:{table:Table}){
+  const {context}=table;
+  const [narration,setNarration]=useState(''),[advice,setAdvice]=useState(''),[kind,setKind]=useState('narrator'),[pending,setPending]=useState<string|null>(null),[advisory,setAdvisory]=useState('');
+  useEffect(()=>{if(!pending)return;let stopped=false;const poll=async()=>{try{const result=await api(table.base+'/actions/'+pending);if(stopped)return;if(['completed','failed','cancelled','indeterminate','uncertain'].includes(result.status)){setPending(null);const value=result.result||{};setAdvisory(value.narrative||value.text||value.summary||value.message||(value.suggestion?[value.suggestion.ambiance,value.suggestion.gm_tip].filter(Boolean).join('\n\n'):'')||'Consultation terminée.');}}catch{if(!stopped)setPending(null);}};const timer=setInterval(poll,1000);poll();return()=>{stopped=true;clearInterval(timer);};},[pending,table.base]);
+  const link=async()=>{await table.mutate(context!.agents_pending?'/agent-session/reconcile':'/agent-session',context!.agents_pending?{}:{lang:table.lang});await table.refresh().catch(()=>{});};
+  if(context!.gm_type!=='human')return <section className="panel"><h2>MJ IA</h2><p className="muted">Le MJ IA mène la partie et change lui-même de mode. Vous gardez la main sur ces boutons.</p>{!context!.agents_ready&&<button className="secondary" disabled={table.busy} onClick={link}>{context!.agents_pending?'Reprendre la liaison des agents':'Relier les agents à la table'}</button>}</section>;
+  return <section className="panel"><h2>Raconter</h2>
+    <form onSubmit={async e=>{e.preventDefault();if(await table.mutate('/narrations',{text:narration,visibility:'public',lang:table.lang}))setNarration('');}}><label>Récit officiel (affiché en sous-titre sur la TV)<textarea rows={3} maxLength={16000} required value={narration} onChange={e=>setNarration(e.target.value)}/></label><button disabled={table.busy}>Publier la narration</button></form>
+    {!context!.agents_ready?<button className="secondary" disabled={table.busy} onClick={link}>{context!.agents_pending?'Reprendre la liaison des agents':'Relier les agents pour les conseils'}</button>:
+    <form className="private-form" onSubmit={async e=>{e.preventDefault();const result=await table.mutate('/consult/'+kind,{text:advice,lang:table.lang,...(kind==='arbiter'?{character_ref:context!.participants.find(p=>p.character_ref)?.character_ref}:{})});if(result)setPending(result.action_id.replace('action/',''));}}>
+      <label>Conseil privé<select value={kind} onChange={e=>setKind(e.target.value)}><option value="narrator">Narrateur</option><option value="arbiter">Arbitre</option><option value="scene">Scène</option></select></label>
+      <label>Votre question<textarea rows={2} maxLength={2000} required value={advice} onChange={e=>setAdvice(e.target.value)}/></label><button className="secondary" disabled={table.busy||Boolean(pending)}>Demander</button></form>}
+    {pending&&<p role="status">Le conseil se prépare…</p>}{advisory&&<aside className="advice"><strong>Conseil privé · aucune application automatique</strong><p>{advisory}</p></aside>}
+  </section>;
+}
+
+function Fog({snapshot,send}:{snapshot:Snapshot;send:(type:string,payload:Record<string,unknown>)=>boolean}){
+  const {width,height}=snapshot.map,fog=snapshot.fog;
+  const [zone,setZone]=useState<Rect>({x:0,y:0,w:3,h:3});
+  const clip=(r:Rect):Rect|null=>{const x=Math.max(0,Math.min(width-1,r.x)),y=Math.max(0,Math.min(height-1,r.y));return {x,y,w:Math.max(1,Math.min(width-x,r.w-(x-r.x))),h:Math.max(1,Math.min(height-y,r.h-(y-r.y)))};};
+  const reveal=(rects:Rect[])=>send('fog.update',{revealed:[...fog.revealed,...rects.map(clip).filter(Boolean)].slice(-256)});
+  const around=()=>reveal(snapshot.tokens.filter(t=>t.source_ref.startsWith('characters:')).map(t=>({x:t.x-3,y:t.y-3,w:t.size+6,h:t.size+6})));
+  const num=(key:keyof Rect)=>(e:React.ChangeEvent<HTMLInputElement>)=>setZone({...zone,[key]:Number(e.target.value)});
+  return <section className="panel"><div className="section-title"><h2>Brouillard de guerre</h2><span>{fog.enabled?'Actif pour les joueurs':'Désactivé'}</span></div>
+    <label className="check"><input type="checkbox" checked={fog.enabled} onChange={e=>send('fog.update',{enabled:e.target.checked})}/>Masquer aux joueurs et à la TV ce qui n’est pas révélé</label>
+    <div className="fields four"><label>Colonne<input type="number" min={0} max={width-1} value={zone.x} onChange={num('x')}/></label><label>Ligne<input type="number" min={0} max={height-1} value={zone.y} onChange={num('y')}/></label><label>Largeur<input type="number" min={1} max={width} value={zone.w} onChange={num('w')}/></label><label>Hauteur<input type="number" min={1} max={height} value={zone.h} onChange={num('h')}/></label></div>
+    <div className="controls"><button className="secondary" onClick={()=>reveal([zone])}>Révéler la zone</button><button className="secondary" onClick={around}>Révéler autour du groupe</button><button className="quiet" onClick={()=>send('fog.update',{revealed:[]})}>Tout recouvrir</button></div>
+    {fog.revealed.length>0&&<ul className="list">{fog.revealed.map((r,i)=><li key={i}><span>Zone {r.x},{r.y} · {r.w}×{r.h}</span><button className="quiet small" onClick={()=>send('fog.update',{revealed:fog.revealed.filter((_,j)=>j!==i)})}>Recouvrir</button></li>)}</ul>}
+  </section>;
+}
+
+const KINDS:[Element['kind'],string][]=[['clue','Indice'],['item','Objet'],['trap','Piège'],['door','Passage'],['place','Lieu'],['note','Note']];
+
+function Elements({snapshot,send}:{snapshot:Snapshot;send:(type:string,payload:Record<string,unknown>)=>boolean}){
+  const [kind,setKind]=useState<Element['kind']>('clue'),[name,setName]=useState(''),[detail,setDetail]=useState(''),[x,setX]=useState(''),[y,setY]=useState('');
+  const create=(e:React.FormEvent)=>{e.preventDefault();const placed=x!==''&&y!=='';if(send('element.create',{kind,label:{fr:name},detail,visibility:'gm',...(placed?{x:Number(x),y:Number(y)}:{})})){setName('');setDetail('');}};
+  return <section className="panel"><h2>Éléments cachés</h2>
+    {snapshot.elements.length?<ul className="list">{snapshot.elements.map(e=><li key={e.id} className={e.visibility==='gm'?'hidden':''}><span>{label(e.label)} <small>{KINDS.find(k=>k[0]===e.kind)?.[1]}{e.x!=null?` · ${e.x},${e.y}`:''}{e.visibility==='gm'?' · caché':' · révélé'}</small></span>
+      <span className="row"><button className="secondary small" onClick={()=>send('element.update',{element_id:e.id,visibility:e.visibility==='gm'?'public':'gm'})}>{e.visibility==='gm'?'Révéler':'Recacher'}</button><button className="quiet small" aria-label={'Supprimer '+label(e.label)} onClick={()=>send('element.delete',{element_id:e.id})}>✕</button></span></li>)}</ul>:<p className="muted">Aucun élément préparé.</p>}
+    <form onSubmit={create}><div className="fields"><label>Type<select value={kind} onChange={e=>setKind(e.target.value as Element['kind'])}>{KINDS.map(([k,n])=><option key={k} value={k}>{n}</option>)}</select></label><label>Nom<input required maxLength={200} value={name} onChange={e=>setName(e.target.value)}/></label></div>
+      <label>Détail révélé aux joueurs<input maxLength={1000} value={detail} onChange={e=>setDetail(e.target.value)}/></label>
+      <div className="fields"><label>Colonne (option)<input type="number" min={0} max={snapshot.map.width-1} value={x} onChange={e=>setX(e.target.value)}/></label><label>Ligne (option)<input type="number" min={0} max={snapshot.map.height-1} value={y} onChange={e=>setY(e.target.value)}/></label></div>
+      <button className="secondary">Ajouter (caché)</button></form>
+  </section>;
+}
+
+function Tokens({table}:{table:Table}){
+  const snapshot=table.game.snapshot!,context=table.context!;
+  const [source,setSource]=useState(''),[name,setName]=useState(''),[x,setX]=useState(1),[y,setY]=useState(1),[secret,setSecret]=useState(true);
+  return <section className="panel"><h2>Pions</h2>
+    <ul className="list">{snapshot.tokens.map(t=><li key={t.id} className={t.visibility==='gm'?'hidden':''}><span>{label(t.name)} <small>{t.x},{t.y}{t.visibility==='gm'?' · caché':''}</small></span><button className="secondary small" onClick={()=>table.game.send('token.update',{operation_id:op(),expected_version:snapshot.version,token_id:t.id.slice(6),visibility:t.visibility==='gm'?'public':'gm'})}>{t.visibility==='gm'?'Révéler':'Cacher'}</button></li>)}</ul>
+    <form onSubmit={async e=>{e.preventDefault();await table.mutate('/tokens',{expected_version:snapshot.version,source_ref:source||context.participants.find(p=>p.character_ref)?.character_ref,name:{fr:name},x,y,visibility:secret?'gm':'public'});}}>
+      <div className="fields"><label>Source<input list="token-sources" value={source} onChange={e=>setSource(e.target.value)} placeholder="codex:npc/…"/></label><label>Nom<input required maxLength={200} value={name} onChange={e=>setName(e.target.value)}/></label></div>
+      <datalist id="token-sources">{context.participants.filter(p=>p.character_ref).map(p=><option key={p.character_ref!} value={p.character_ref!}/>)}</datalist>
+      <div className="fields"><label>Colonne<input type="number" min={0} max={snapshot.map.width-1} value={x} onChange={e=>setX(Number(e.target.value))}/></label><label>Ligne<input type="number" min={0} max={snapshot.map.height-1} value={y} onChange={e=>setY(Number(e.target.value))}/></label></div>
+      <label className="check"><input type="checkbox" checked={secret} onChange={e=>setSecret(e.target.checked)}/>Caché aux joueurs</label><button className="secondary" disabled={table.busy}>Ajouter le pion</button></form>
+  </section>;
+}
+
+function Publish({table}:{table:Table}){
+  const [asset,setAsset]=useState(''),[kind,setKind]=useState('scene');
+  return <section className="panel"><h2>Image et ambiance du lieu</h2><p className="muted small">Asset déjà révélé dans media : image de scène (PNG/JPEG) ou ambiance MP3, diffusés sur la TV.</p>
+    <form onSubmit={async e=>{e.preventDefault();if(await table.mutate('/media',{asset_ref:'media:asset/'+asset.replace(/^media:asset\//,''),kind,visibility:'public'}))setAsset('');}}>
+      <div className="fields"><label>Type<select value={kind} onChange={e=>setKind(e.target.value)}><option value="scene">Image de scène</option><option value="ambience">Ambiance sonore</option></select></label><label>Asset<input required value={asset} onChange={e=>setAsset(e.target.value)} placeholder="UUID de l’asset"/></label></div>
+      <button className="secondary" disabled={table.busy}>Diffuser</button></form></section>;
+}
+
+function Dice({table}:{table:Table}){
+  const [expression,setExpression]=useState('1d20'),[reason,setReason]=useState(''),[secret,setSecret]=useState(true);
+  return <section className="panel"><h2>Dés</h2><form onSubmit={e=>{e.preventDefault();table.game.send('roll.request',{operation_id:op(),expression,reason,visibility:secret?'gm':'public',lang:table.lang});}}>
+    <div className="fields"><label>Expression<input value={expression} maxLength={128} required onChange={e=>setExpression(e.target.value)}/></label><label>Raison<input value={reason} maxLength={200} onChange={e=>setReason(e.target.value)}/></label></div>
+    <label className="check"><input type="checkbox" checked={secret} onChange={e=>setSecret(e.target.checked)}/>Jet secret</label><button className="secondary">Lancer</button></form></section>;
+}

@@ -34,7 +34,8 @@ partie ; `POST /table` par le MJ effectue cette initialisation explicite.
 | État et reprise | `GET/PUT /state`, `GET /events`, `GET /presence`, `POST /chat` | [Salles](rooms.md), [protocole WS](websocket-v1.md) |
 | Carte et jetons | `PATCH /map`, `POST /tokens`, `PATCH/DELETE /tokens/{uuid}`, `POST /tokens/{uuid}/move` | [Battlemap](battlemap.md) |
 | Dés | `POST/GET /rolls` | [Dés](dice.md) |
-| Combat | `POST /combat/start`, `/combat/next`, `/combat/end` | [Combat](combat.md) |
+| Combat | `POST /combat/start`, `/combat/next`, `/combat/end`, `/combat/end-turn` | [Combat](combat.md), [Modes](modes.md) |
+| Modes et visibilité | `POST /mode`, `PATCH /fog`, `PATCH /notes`, `POST /elements`, `PATCH/DELETE /elements/{uuid}`, `GET /party` | [Modes de jeu](modes.md) |
 | MJ IA | `/agent-session`, `/agent-session/roster`, `/actions` et suivi par UUID | [Pont MJ IA](agents.md) |
 | MJ humain | `POST /narrations`, `POST /consult/{narrator,arbiter,scene}` | [MJ humain](human-gm.md) |
 | Médias et voix | `POST/GET /media`, `GET /media/{uuid}/file` | [Médias](media.md) |
@@ -72,6 +73,9 @@ source, langues et informations légales sont conservées dans les sorties autor
 | `start_combat` | `session_id`, `operation_id`, `expected_version`, `token_ids` refs `token/UUID` | write MJ |
 | `next_turn` | `session_id`, `operation_id`, `expected_version` | write MJ |
 | `end_combat` | `session_id`, `operation_id`, `expected_version` | write MJ |
+| `set_mode` | `session_id`, `operation_id`, `expected_version`, `mode` narration/exploration/combat | write MJ |
+| `get_party` | `session_id` | read ; PV publics, détails propriétaire/MJ, PNJ MJ |
+| `reveal_element` | `session_id`, `element_id` UUID, `operation_id`, `expected_version`, `visibility?` | write MJ |
 
 Les booléens et nombres sont stricts. Les champs inconnus sont refusés ; les
 références et versions passent par les mêmes DTO et règles que REST. Le MCP ne

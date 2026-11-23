@@ -52,11 +52,18 @@ class Move(Versioned):
 def change_state(state, action, command, token_id, *, actor, role, owners):
     """Apply only after operation lookup/version check in the write transaction."""
     # owner_sub is derived afresh; never accepted as an input field.
-    state = {k: v for k, v in state.items() if k in ('map', 'tokens', 'phase', 'combat')}
+    state = {k: v for k, v in state.items() if k in State.model_fields}
     state = dict(state, tokens=[{k: v for k, v in t.items() if k != 'owner_sub'} for t in state['tokens']])
     payload = command.model_dump(mode='json', exclude={'operation_id', 'expected_version'}, exclude_unset=True)
     if action == 'map':
         state['map'] = command.map.model_dump(mode='json')
+        width, height = state['map']['width'], state['map']['height']
+        # A smaller map clips the fog and unpins elements instead of refusing the GM's resize.
+        fog = state.get('fog') or {'enabled': False, 'revealed': []}
+        state['fog'] = dict(fog, revealed=[dict(r, w=min(r['w'], width - r['x']), h=min(r['h'], height - r['y']))
+            for r in fog['revealed'] if r['x'] < width and r['y'] < height])
+        state['elements'] = [dict(e, x=None, y=None) if e.get('x') is not None and (e['x'] >= width or e['y'] >= height) else e
+            for e in state.get('elements', [])]
     elif action == 'create':
         state['tokens'].append(Token.model_validate(payload | {'id': 'token/' + str(uuid4())}).model_dump(mode='json'))
     else:
