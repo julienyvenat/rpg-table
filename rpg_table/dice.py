@@ -2,7 +2,7 @@
 from dataclasses import dataclass
 import re
 import secrets
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
 from pydantic import Field
@@ -19,6 +19,16 @@ class RollCommand(Strict):
     visibility: Literal['public', 'gm'] = 'public'
     reason: str = Field(default='', max_length=200, strict=True)
     lang: Literal['en', 'fr'] = 'en'
+    # Real dice (FP-8): faces read by the player, in expression order (two d20 for adv/dis).
+    # The server still parses the expression and adds every modifier itself.
+    entered: list[Annotated[int, Field(ge=1, le=1000, strict=True)]] | None = Field(default=None, min_length=1, max_length=100)
+
+    def hashed(self, normalized):
+        request = self.model_dump(mode='json') | {'expression': normalized}
+        if request['entered'] is None:
+            # Server rolls keep the hash they had before manual entry existed.
+            del request['entered']
+        return request
 
 
 @dataclass(frozen=True)
@@ -68,8 +78,18 @@ def parse(expression: str) -> Expression:
     return Expression(tuple(terms), mode, ''.join(parts) + (' ' + mode if mode != 'normal' else ''))
 
 
-def evaluate(expression: Expression, *, randbelow=None):
+def evaluate(expression: Expression, *, randbelow=None, entered=None):
     rng = randbelow or secrets.randbelow
+    if entered is not None:
+        faces = iter(entered)
+        expected = sum(2 if expression.mode != 'normal' else count for _, count, sides in expression.terms if sides)
+        if len(entered) != expected:
+            raise TableError(422)
+        sides_list = [sides for _, count, sides in expression.terms if sides
+                      for _ in range(2 if expression.mode != 'normal' else count)]
+        if any(not 1 <= face <= sides for face, sides in zip(entered, sides_list)):
+            raise TableError(422)
+        rng = lambda sides: next(faces) - 1
     terms, dice, kept, modifier = [], [], [], 0
     for sign, count, sides in expression.terms:
         if sides:
@@ -83,6 +103,7 @@ def evaluate(expression: Expression, *, randbelow=None):
             terms.append({'modifier': sign * count})
     is_d20 = expression.terms[0] == (1, 1, 20) and all(not t[2] for t in expression.terms[1:])
     natural = kept[0] if is_d20 else None
-    return {'expression': expression.normalized, 'terms': terms, 'dice': dice, 'kept': kept,
+    return {'expression': expression.normalized, 'source': 'manual' if entered is not None else 'server',
+        'terms': terms, 'dice': dice, 'kept': kept,
         'modifier': modifier, 'total': sum(kept) + modifier, 'mode': expression.mode,
         'natural': natural, 'crit': {20: 'crit', 1: 'fumble'}.get(natural)}

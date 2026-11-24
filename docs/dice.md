@@ -29,6 +29,14 @@ hub de type roll avec même UUID et visibilité public/gm ; le jet est donc déj
 journalisé par table, son consommateur ne doit pas le journaliser une seconde
 fois. La relecture d'un reçu exige à nouveau les droits courants.
 
+Vrais dés (lot 2 JDR 4.0, FP-8) : champ facultatif `entered`, faces lues par le
+joueur dans l'ordre des dés de l'expression (deux d20 pour adv/dis), chacune
+entre 1 et le nombre de faces du dé ; nombre de faces exact sinon 422. Le serveur
+analyse toujours l'expression et ajoute lui-même les modificateurs ; le résultat
+porte `source: manual` (sinon `server`). `entered` entre dans l'empreinte de la
+commande (autres faces sous la même opération => 409) ; un jet serveur garde
+l'empreinte d'avant ce champ. Outil MCP `roll` : même paramètre `entered`.
+
 MCP HTTP `/mcp` transmet le Bearer au même chemin REST, sans cookie ambigu.
 Stdio `rpg-table mcp` recharge RPG_TOKEN_FILE privé600 avant chaque outil,
 transmet le JWT au serveur HTTP autoritaire configuré par TABLE_SERVICE_ORIGIN
