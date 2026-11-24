@@ -188,6 +188,13 @@ class Store(ActionStore):
                 else roll_view(db.get(RollRecord, row.event_id)) for row in page]
             return rows, total
 
+    def private_messages(self, session_id, after=0, limit=50):
+        """GM inbox and outbox of whispers (COM-6): every private line of the session, oldest first."""
+        with self.lock, Session(self.engine) as db:
+            query = select(ChatEvent).where(ChatEvent.session_id == session_id, ChatEvent.recipient.is_not(None), ChatEvent.seq > after)
+            rows = db.exec(query.order_by(ChatEvent.seq).limit(limit)).all()
+            return [chat_view(row) for row in rows]
+
     def state_operation(self, session_id, campaign, actor_sub, command, *, action=None, token_id=None):
         command_hash = state_command_hash(command, action, token_id)
         with self.lock, Session(self.engine) as db:

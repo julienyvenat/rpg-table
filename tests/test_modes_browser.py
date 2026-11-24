@@ -98,7 +98,7 @@ def browser():
 class Table:
     """Scripted HTTP API and WebSocket for one screen."""
 
-    def __init__(self, page, role, subject, snapshot):
+    def __init__(self, page, role, subject, snapshot, **overrides):
         self.page, self.sent, self.socket, self.resume = page, [], None, None
         self.errors = []
         page.on('pageerror', lambda e: self.errors.append(str(e)))
@@ -106,7 +106,7 @@ class Table:
             'subject': subject, 'session_state': 'running', 'gm_type': 'human', 'voice_enabled': False, 'name': 'Tonight',
             'character_ref': HERO if subject == ALICE else None, 'presence_ready': True,
             'participants': [{'subject': GM, 'role': 'gm', 'character_ref': None}, {'subject': ALICE, 'role': 'player', 'character_ref': HERO},
-                {'subject': 'user/bob', 'role': 'player', 'character_ref': 'characters:character/bram'}]}
+                {'subject': 'user/bob', 'role': 'player', 'character_ref': 'characters:character/bram'}]} | overrides
 
         def api(route):
             url = route.request.url

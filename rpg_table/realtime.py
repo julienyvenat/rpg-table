@@ -34,7 +34,7 @@ class Resume(Strict):
 class Chat(Strict):
     operation_id: UUID
     text: str = Field(min_length=1, max_length=2000, strict=True)
-    # Private recipient: 'gm' for every current GM, or a participant subject (GM only).
+    # Private recipient: 'gm' for every current GM, or a participant subject or character ref (GM only).
     to: str | None = Field(default=None, min_length=1, max_length=200, strict=True)
 
 
@@ -57,6 +57,8 @@ class Room:
     def __init__(self):
         self.peers = set()
         self.lock = asyncio.Lock()
+        # Subjects who declared a private audio (earpiece, remote play): private GM voice may reach them (lot 5).
+        self.private_audio = set()
 
 
 class Rooms:
@@ -145,21 +147,30 @@ class Rooms:
     async def chat(self, actor, session_id, body, rid, *, check_rate=True):
         if check_rate:
             self.rate(actor['sub'])
-        context = await self.hub.authorize(actor, session_id, rid)
-        if actor['token_use'] != 'user':
+        # The AI GM (gm-agents service identity, GM of the campaign, table:write) may only whisper to one player;
+        # its public narration goes through its turns.
+        service = actor['token_use'] == 'service'
+        if service and body.to in (None, 'gm'):
+            raise TableError(403)
+        context = await self.hub.authorize(actor, session_id, rid, permission='write' if service else 'state', gm=service)
+        if actor['token_use'] != 'user' and not service:
             raise TableError(403)
         if not body.text.strip():
             raise TableError(422)
         room = self.rooms.setdefault(session_id, Room())
         async with room.lock:
-            context = await self.hub.authorize(actor, session_id, rid)
-            if body.to is not None and body.to != 'gm':
+            context = await self.hub.authorize(actor, session_id, rid, permission='write' if service else 'state', gm=service)
+            to = body.to
+            if to is not None and to != 'gm':
                 # Only a GM addresses one participant; players write privately to the GM role.
                 if context['role'] != 'gm':
                     raise TableError(403)
-                if body.to not in {p.get('user_id') for p in context.get('participants', [])}:
+                if to.startswith('characters:character/'):
+                    # The scenario knows characters, not accounts: resolve the current owner server-side.
+                    to = (await self.hub.owners(context, session_id, rid)).get(to)
+                if to not in {p.get('user_id') for p in context.get('participants', [])}:
                     raise TableError(422)
-            event, created = self.store.chat(session_id, context['campaign_ref'], actor['sub'], str(body.operation_id), body.text, to=body.to)
+            event, created = self.store.chat(session_id, context['campaign_ref'], actor['sub'], str(body.operation_id), body.text, to=to)
             if created:
                 await self.broadcast(room, event)
         return {'operation_id': str(body.operation_id), 'event_id': event['event_id'], 'seq': event['seq'], 'journal_status': self.store.delivery_status(event['event_id'])}

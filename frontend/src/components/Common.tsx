@@ -68,23 +68,24 @@ export const lastNarration=(events:Event[])=>{
 };
 
 /** Story feed and chat. Private messages (violet) go to the GM, or from the GM to one player. */
-export function Feed({table,title='Le fil de l’aventure',recipients=[]}:{table:Table;title?:string;recipients?:{subject:string;label:string}[]}){
+export function Feed({table,title='Le fil de l’aventure',recipients=[],readonly=false}:{table:Table;title?:string;recipients?:{subject:string;label:string}[];readonly?:boolean}){
   const {game,me,context}=table;
   const [text,setText]=useState(''),[to,setTo]=useState('');
   const gm=context?.role==='gm';
-  const list=useRef<HTMLDivElement|null>(null);
+  const list=useRef<HTMLDivElement|null>(null),input=useRef<HTMLTextAreaElement|null>(null);
+  const reply=gm?undefined:()=>{setTo('gm');input.current?.focus();};
   const events=game.events.filter(e=>visibleGameEvents.has(e.type));
   useEffect(()=>{list.current?.scrollTo({top:list.current.scrollHeight});},[events.length]);
   const send=(event:React.FormEvent)=>{event.preventDefault();if(game.send('chat.send',{operation_id:crypto.randomUUID(),text,...(to?{to}:{})}))setText('');};
   return <section className="panel story"><div className="section-title"><h2>{title}</h2><span>Messages et dés</span></div>
-    <div className="events" ref={list} aria-live="polite" aria-label={title}>{events.map(e=><GameEvent key={e.event_id||e.seq} event={e} subject={me!.subject}/>)}{!events.length&&<p className="muted">Le premier chapitre reste à écrire.</p>}</div>
-    <form onSubmit={send} className={to?'private-form':''}>
-      <label>{to?'Message privé':'Votre message'}<textarea value={text} onChange={e=>setText(e.target.value)} maxLength={2000} required rows={2} placeholder={gm?'Parlez à la table…':'Que dites-vous ?'}/></label>
+    <div className="events" ref={list} aria-live="polite" aria-label={title}>{events.map(e=><GameEvent key={e.event_id||e.seq} event={e} subject={me!.subject} onReply={reply}/>)}{!events.length&&<p className="muted">Le premier chapitre reste à écrire.</p>}</div>
+    {!readonly&&<form onSubmit={send} className={to?'private-form':''}>
+      <label>{to?'🔒 Message privé':'Votre message'}<textarea ref={input} value={text} onChange={e=>setText(e.target.value)} maxLength={2000} required rows={2} placeholder={gm?'Parlez à la table…':'Que dites-vous ?'}/></label>
       <div className="controls">
         {gm?<label className="inline">Destinataire<select value={to} onChange={e=>setTo(e.target.value)}><option value="">Toute la table</option>{recipients.map(r=><option key={r.subject} value={r.subject}>{r.label} (privé)</option>)}</select></label>
           :<label className="check private-toggle"><input type="checkbox" checked={to==='gm'} onChange={e=>setTo(e.target.checked?'gm':'')}/>Au MJ seulement</label>}
         <button disabled={!game.connected||!text.trim()}>{to?'Envoyer en privé':'Envoyer'}</button>
       </div>
-    </form>
+    </form>}
   </section>;
 }

@@ -25,8 +25,8 @@ leurs commandes `combat.*`. Le MJ passe en mode combat puis lance l'initiative.
   déplacement restant, ressources, choix de cible, « Attaquer » et « Finir mon tour ».
   Les actions partent au MJ IA (`POST /actions`) s'il est relié, sinon en message au MJ.
 - **TV** : narration = image de scène + mini-carte (position du groupe, brouillard),
-  dernière narration en sous-titre (synthèse vocale du navigateur, en attendant Piper
-  au lot 5 ; le texte s'affiche immédiatement) et bandeau PV ; exploration = carte
+  dernière narration en sous-titre (texte immédiat, voix Piper phrase par phrase et
+  voix du navigateur en secours, voir [voice.md](voice.md)) et bandeau PV ; exploration = carte
   avec brouillard, image du lieu, ambiance MP3 en boucle ; combat = battlemap et
   initiative (type PJ / ennemi). Son et voix ne démarrent qu'après « Activer le son ».
 - **MJ** : mêmes modes en omniscient. Barre d'actions rapides (message privé à un

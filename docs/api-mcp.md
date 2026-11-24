@@ -76,6 +76,8 @@ source, langues et informations légales sont conservées dans les sorties autor
 | `set_mode` | `session_id`, `operation_id`, `expected_version`, `mode` narration/exploration/combat | write MJ |
 | `get_party` | `session_id` | read ; PV publics, détails propriétaire/MJ, PNJ MJ |
 | `reveal_element` | `session_id`, `element_id` UUID, `operation_id`, `expected_version`, `visibility?` | write MJ |
+| `send_private_message` | `session_id`, `operation_id`, `to` (`characters:character/<uuid>` ou sujet), `text` (2000 max) | write MJ (service gm-agents accepté), voir [voice.md](voice.md) |
+| `list_private_messages` | `session_id`, `after_seq?` | read MJ |
 
 Les booléens et nombres sont stricts. Les champs inconnus sont refusés ; les
 références et versions passent par les mêmes DTO et règles que REST. Le MCP ne
