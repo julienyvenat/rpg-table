@@ -37,19 +37,22 @@ origine. L'origine canonique est la première `TABLE_ALLOWED_ORIGINS`, ou
 `TABLE_UI_ORIGIN` explicitement configurée. Aucun hôte ou redirect de la requête
 ne détermine la destination OAuth. Les JWT durent au plus 900 s, sans refresh.
 
-`GET /auth/login?return_to=/sessions/<UUID>` affiche un bouton de connexion.
-`POST /auth/start` exige nonce et Origin exact, crée state et PKCE S256 côté
-serveur, puis redirige vers `/oauth/authorize`. Le consentement hub porte son
-CSRF/Origin. `/auth/callback` consomme une fois l'état lié au navigateur ; seul
+`GET /auth/login?return_to=/sessions/<UUID>` crée directement state et PKCE S256
+côté serveur et redirige vers le Hub. Si le compte Hub est connecté, le code du
+client enregistré est émis automatiquement ; sinon un seul login Hub est demandé.
+`/auth/manual` reste une entrée explicite et stable après logout. L’ancienne entrée
+`POST /auth/start` exige toujours nonce et Origin exact.
+`/auth/callback` consomme une fois l'état lié au navigateur ; seul
 le backend appelle `/oauth/token` avec client_id, redirect_uri, code et
 code_verifier. Le JWT n'apparaît ni dans une page, ni dans une URL, ni dans
 localStorage/sessionStorage. Le code OAuth transitoire est consommé et le
 callback redirige vers un chemin canonique sans query. Les réponses privées
 sont `no-store` et les callbacks `no-referrer`.
 
-Le second consentement, déclenché par **Rejoindre la session**, utilise
+L’autorisation de présence, déclenchée par le clic explicite **Rejoindre la session**, utilise
 `/auth/presence/start` et `/auth/presence/callback`. Authorize et token portent
-`session_ref=session/<UUID>`. La table vérifie signature, audience hub,
+`session_ref=session/<UUID>`. Le Hub ne présente plus de confirmation redondante ;
+un GET authorize ne crée aucune participation. La table vérifie signature, audience hub,
 purpose, scope exact, expiration, même sujet que le SSO principal et liaison
 session/browser/character. Le jeton reste au serveur et sert exclusivement au
 `PUT /api/v1/sessions/<UUID>/presence` hub. Celui-ci revalide compte,
@@ -105,7 +108,7 @@ réseau de compilation en production. Mentions MIT livrées avec les assets.
 `tests/test_play_browser_real.py` lance les vrais services hub/rules/codex/
 characters/media/gm-agents et trois contextes Chromium 390 px : MJ, Alice, Bob.
 Login réel par mot de passe via l'API hub, puis les deux formulaires de
-consentement dans chaque page ; aucune injection JWT. La seconde fiche est
+connexion automatique et clic de présence dans chaque page ; aucune injection JWT. La seconde fiche est
 créée par son propriétaire via l'API et assignée par le hub. La preuve couvre
 création explicite MJ, pions propriétaires, déplacement, chat, dés, narration
 publique/privée, replay unique, conseils privés, image protégée, voix consentie

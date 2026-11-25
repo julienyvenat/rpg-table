@@ -146,7 +146,7 @@ def test_player_declares_private_audio_and_hears_only_whispers(server, browser):
     whisper.get_by_role('button', name='Répondre en privé').click()
     page.get_by_label('Message privé').fill('Compris.')
     page.get_by_role('button', name='Envoyer en privé').click()
-    assert table.command('chat.send')['payload'] | {'operation_id': None} == {'operation_id': None, 'text': 'Compris.', 'to': 'gm'}
+    assert table.command('chat.send')['payload'] | {'operation_id': None} == {'operation_id': None, 'text': 'Compris.', 'channel': 'adventure', 'to': 'gm'}
     # Without a private audio, whispers stay text only.
     page.get_by_role('button', name='🎧 Audio privé').click()
     page.get_by_role('button', name='🔇 Texte seul').wait_for()

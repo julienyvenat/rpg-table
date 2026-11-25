@@ -6,5 +6,7 @@ import {PlayerView} from './PlayerView';
 
 export function Play(){
   const table=useTable();
-  return <Gate table={table}>{table.context?.role==='gm'?<GmView table={table}/>:<PlayerView table={table}/>}</Gate>;
+  // A changed identity (browser-context recovery) remounts the screen: drafts, chat history and AI recovery start over.
+  const key=table.me?.subject;
+  return <Gate table={table}>{table.context?.role==='gm'?<GmView key={key} table={table}/>:<PlayerView key={key} table={table}/>}</Gate>;
 }

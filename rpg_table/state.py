@@ -74,10 +74,25 @@ class Rect(Strict):
     h: StrictInt = Field(ge=1, le=200)
 
 
+# A rectangle of cells hidden from players by the NAS fog painter; the GM always sees through it.
+FogRect = Rect
+
+
 class Fog(Strict):
-    """Revealed rectangles; everything else is hidden from player and TV projections."""
+    """Two complementary GM tools, both enforced server-side for player and TV projections.
+
+    ``enabled``/``revealed`` (lot 1): when enabled, everything outside the revealed rectangles is hidden.
+    ``hidden`` (NAS staging): rectangles always hidden, whatever ``enabled`` says.
+    """
     enabled: StrictBool = False
     revealed: list[Rect] = Field(default_factory=list, max_length=256)
+    hidden: list[Rect] = Field(default_factory=list, max_length=100)
+
+    @model_validator(mode='before')
+    @classmethod
+    def legacy_list(cls, value):
+        # States written by the NAS build stored the hidden rectangles as a bare list.
+        return normalize_fog(value) if isinstance(value, list) else value
 
 
 class Element(Strict):
@@ -135,7 +150,7 @@ class State(Strict):
                 raise ValueError('Element position requires x and y')
             if element.x is not None and (element.x >= self.map.width or element.y >= self.map.height):
                 raise ValueError('Element outside map')
-        for rect in self.fog.revealed:
+        for rect in self.fog.revealed + self.fog.hidden:
             if rect.x + rect.w > self.map.width or rect.y + rect.h > self.map.height:
                 raise ValueError('Fog outside map')
         if self.combat is not None:
@@ -154,8 +169,17 @@ class Update(Strict):
     state: State
 
 
-DEFAULTS = {'mode': 'narration', 'fog': {'enabled': False, 'revealed': []}, 'elements': [],
+DEFAULTS = {'mode': 'narration', 'fog': {'enabled': False, 'revealed': [], 'hidden': []}, 'elements': [],
     'notes': {'scenario': '', 'next_step': '', 'goal': ''}, 'scene': {'title': ''}}
+
+
+def normalize_fog(fog) -> dict:
+    """Canonical fog object; accepts the NAS list of hidden rectangles and pre-merge objects."""
+    if isinstance(fog, list):
+        return {'enabled': False, 'revealed': [], 'hidden': [dict(r) for r in fog]}
+    if not isinstance(fog, dict):
+        return deepcopy(DEFAULTS['fog'])
+    return {'enabled': False, 'revealed': [], 'hidden': []} | fog
 
 
 def with_defaults(state: dict):
@@ -163,13 +187,44 @@ def with_defaults(state: dict):
     result = deepcopy(state)
     for key, value in DEFAULTS.items():
         result.setdefault(key, deepcopy(value))
+    result['fog'] = normalize_fog(result['fog'])
     return result
+
+
+def overlaps(r: dict, x: int, y: int, size: int = 1):
+    return r['x'] < x + size and x < r['x'] + r['w'] and r['y'] < y + size and y < r['y'] + r['h']
+
+
+def fogged(token: dict, fog) -> bool:
+    """Creatures touching a hidden area stay secret; the party's own characters never do."""
+    if token['source_ref'].startswith('characters:'):
+        return False
+    fog = normalize_fog(fog)
+    x, y, size = token['x'], token['y'], token.get('size', 1)
+    if any(overlaps(r, x, y, size) for r in fog['hidden']):
+        return True
+    return fog['enabled'] and not revealed(fog, x, y, size)
+
+
+def clip_rects(rects: list, width: int, height: int) -> list:
+    """Keep the rectangles that still fit a resized map, trimmed to its borders."""
+    result = []
+    for r in rects:
+        w, h = min(r['w'], width - r['x']), min(r['h'], height - r['y'])
+        if w >= 1 and h >= 1:
+            result.append({'x': r['x'], 'y': r['y'], 'w': w, 'h': h})
+    return result
+
+
+def clip_fog(fog, width: int, height: int) -> dict:
+    """A smaller map clips both revealed and hidden areas instead of refusing the GM's resize."""
+    fog = normalize_fog(fog)
+    return dict(fog, revealed=clip_rects(fog['revealed'], width, height), hidden=clip_rects(fog['hidden'], width, height))
 
 
 def revealed(fog: dict, x: int, y: int, size: int = 1):
     """True when any cell of the footprint lies in a revealed rectangle."""
-    return any(r['x'] < x + size and x < r['x'] + r['w'] and r['y'] < y + size and y < r['y'] + r['h']
-        for r in fog.get('revealed', []))
+    return any(overlaps(r, x, y, size) for r in fog.get('revealed', []))
 
 
 def project_state(state: dict, role: str):
@@ -177,9 +232,8 @@ def project_state(state: dict, role: str):
     if role != 'gm':
         fog = result['fog']
         # Player characters stay visible; other public tokens must also be outside the fog.
-        result['tokens'] = [token for token in result.get('tokens', []) if token['visibility'] == 'public'
-            and (not fog['enabled'] or token['source_ref'].startswith('characters:')
-                or revealed(fog, token['x'], token['y'], token.get('size', 1)))]
+        result['tokens'] = [token for token in result.get('tokens', [])
+            if token['visibility'] == 'public' and not fogged(token, fog)]
         result['elements'] = [element for element in result['elements'] if element['visibility'] == 'public']
         result.pop('notes', None)
         if result.get('combat'):

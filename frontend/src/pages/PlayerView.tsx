@@ -2,6 +2,12 @@
 import {useEffect,useRef,useState} from 'react';
 import {Feed,HpBar,Initiative,ModePill,Notice} from '../components/Common';
 import {api} from '../api';
+import {InitiativeBar} from '../components/InitiativeBar';
+import {PresentationView} from '../components/PresentationView';
+import {StoryStage} from '../components/StoryStage';
+import {Staging,FxSettings,useStaging} from '../components/Staging';
+import {useAiAction} from '../hooks/useAiAction';
+import {useChoices} from '../hooks/useChoices';
 import {useVoice} from '../hooks/useVoice';
 import {label,op,pretty} from '../modes';
 import type {Table} from '../hooks/useTable';
@@ -25,14 +31,19 @@ export function PlayerView({table}:{table:Table}){
   const audio=usePrivateAudio(table);
   const voice=useVoice(table,'default',audio.enabled===true);
   const whisper=useWhisper(table,tab==='recit');
+  const choices=useChoices(table);
+  const staging=useStaging(table,choices.names);
+  const ai=useAiAction(table);
   const act=async(text:string)=>{
-    // With an AI GM the action is resolved by the agents; with a human GM it is a message they answer.
-    if(context!.gm_type==='ai'&&context!.character_ref&&context!.agents_ready)return Boolean(await table.mutate('/actions',{text,character_ref:context!.character_ref,lang:table.lang}));
+    // With an AI GM the action is resolved by the agents (retry-safe, never replayed); with a human GM it is a message they answer.
+    if(context!.gm_type==='ai'&&context!.character_ref&&context!.agents_ready)return ai.submit(text);
     return game.send('chat.send',{operation_id:op(),text});
   };
-  return <div className={'screen player mode-'+mode}>
-    <header className="bar"><ModePill mode={mode}/>
+  return <div className={'screen player mode-'+mode+(staging.fx.visual?' fx':'')+(snapshot.phase==='combat'?' in-combat':'')}>
+    <Staging table={table} staging={staging}/>
+    <header className="bar"><h1 className="table-name">{context!.name}</h1><ModePill mode={mode}/>
       {audio.enabled!==null&&<button className="quiet small audio-toggle" aria-pressed={audio.enabled} onClick={()=>audio.set(!audio.enabled)} title="Audio privé : oreillette ou jeu à distance">{audio.enabled?'🎧 Audio privé':'🔇 Texte seul'}</button>}
+      <FxSettings fx={staging.fx}/>
       <span className={'connection '+(game.connected?'live':'')}>{game.connected?'En direct':'En attente'}</span></header>
     <main className="player-main">
       <Notice table={table}/>
@@ -44,11 +55,13 @@ export function PlayerView({table}:{table:Table}){
       {whisper.unread>0&&<button className="whisper-banner private" onClick={()=>{setTab('recit');whisper.clear();}}>🔒 Message privé du MJ{whisper.unread>1?` (${whisper.unread})`:''} · Visible par toi seul — Lire</button>}
       {audio.enabled&&voice.speaking&&<p className="muted small" role="status">🎧 Lecture privée{voice.source==='browser'?' (voix du navigateur)':''}…</p>}
       {snapshot.scene?.title&&<p className="eyebrow">{snapshot.scene.title}</p>}
-      {tab==='recit'&&<Feed table={table} title={mode==='narration'?'Échanger avec le MJ':'Récit'}/>}
+      {tab==='recit'&&<><StoryStage events={game.events} scenes={table.publications.filter(item=>item.media?.kind==='scene').map(item=>({...item,payload:item.media}))} base={table.base} visual={staging.fx.visual} card={staging.sceneCard}/>
+        <PresentationView session={table.session}/>
+        <Feed table={table} title={mode==='narration'?'Échanger avec le MJ':'Récit'} names={choices.names} action={ai}/></>}
       {tab==='fiche'&&<Sheet character={mine}/>}
       {tab==='inventaire'&&<Inventory character={mine}/>}
       {(tab==='lore'||tab==='decouvertes')&&<Discoveries snapshot={snapshot}/>}
-      {tab==='actions'&&<QuickActions act={act} busy={table.busy}/>}
+      {tab==='actions'&&<QuickActions act={act} busy={table.busy||(context!.gm_type==='ai'&&Boolean(context!.character_ref)&&context!.agents_ready&&ai.disabled)}/>}
       {tab==='combat'&&<CombatSheet table={table} character={mine} act={act}/>}
     </main>
     <nav className="tabs" aria-label="Sections">{TABS[mode].map(([key,name])=><button key={key} className={tab===key?'current':''} aria-current={tab===key?'page':undefined} onClick={()=>setTab(key)}>{name}</button>)}</nav>
@@ -98,6 +111,7 @@ function CombatSheet({table,character,act}:{table:Table;character?:Character;act
   const [target,setTarget]=useState(''),[attack,setAttack]=useState(attacks[0]);
   const chosen=snapshot.tokens.find(t=>t.id===target);
   return <>
+    {combat&&<InitiativeBar snapshot={snapshot} subject={table.me!.subject} lang={table.lang} session={table.session}/>}
     <section className={'panel turn-state'+(active?' active':'')}><h2>{active?'C’est votre tour':combat?'En attente de votre tour':'Combat en préparation'}</h2>
       {character&&<HpBar character={character}/>}
       <dl className="stats-grid"><div><dt>CA</dt><dd>{character?.ac??'—'}</dd></div><div><dt>Déplacement</dt><dd>{entry?`${active?Math.max(0,entry.walk_speed_ft-combat!.moved_ft):entry.walk_speed_ft} / ${entry.walk_speed_ft} ft`:character?.speed_ft?`${character.speed_ft} ft`:'—'}</dd></div></dl>

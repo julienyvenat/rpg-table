@@ -5,6 +5,7 @@ from time import monotonic, time
 from uuid import UUID, uuid5, NAMESPACE_URL
 
 from rpg_table.actions import action_view
+from rpg_table.config import DEFAULT_AGENT_TURN_TIMEOUT_S
 from rpg_table.auth import scope
 from rpg_table.errors import TableError, request_id
 from rpg_table.realtime import Room
@@ -12,10 +13,11 @@ from rpg_table.realtime import Room
 
 class Agents:
     queue_timeout = 60
-    turn_timeout = 120
+    turn_timeout = DEFAULT_AGENT_TURN_TIMEOUT_S
 
     def __init__(self, rooms, client):
         self.rooms, self.client = rooms, client
+        self.turn_timeout = getattr(client, 'turn_timeout', DEFAULT_AGENT_TURN_TIMEOUT_S)
         self.hub, self.store, self.sources = rooms.hub, rooms.store, rooms.sources
         self.workers = {}
         self.dispatcher = None
@@ -232,6 +234,25 @@ class Agents:
                 self.store.update_action(action.id, status=status, error_code=error_code))
             if event:
                 await self.rooms.broadcast(self.room(action.session_id), event)
+
+    async def refresh_events(self, actor, session, ident, rid):
+        # Late media events are private to the CURRENT human GM, regardless of the
+        # initiating player's identity. Never reuse that player's delegated view.
+        await self.human(actor, session, rid, gm=True, running=False)
+        action = self.store.get_action(session, ident, 'gm')
+        if action.kind != 'action' or not action.gm_turn_id:
+            return {'refreshed': False}
+        link = self.store.agent_link(session)
+        _, turn, frames = await self.client.lookup_turn(link.gm_session_id,
+            self.upstream_operation(action), actor['sub'], rid)
+        await self.human(actor, session, rid, gm=True, running=False)
+        if turn != action.gm_turn_id:
+            raise TableError(503)
+        for frame in frames:
+            if frame['event'] in ('media.requested', 'media.failed'):
+                # Force the private projection even if an upstream mistakenly marks it public.
+                await self.emit(action, frame=frame | {'visibility':'gm'})
+        return {'refreshed': True}
 
     async def reconcile(self, actor, session, ident, rid):
         action = await self.authorized_action(actor, session, ident, rid)

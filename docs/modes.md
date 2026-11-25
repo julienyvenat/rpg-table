@@ -60,6 +60,7 @@ Toutes exigent `table:write`, le MJ courant, `operation_id` stable et
 |---|---|---|
 | `POST /mode` | `mode.set` | `mode` |
 | `PATCH /fog` | `fog.update` | `enabled?`, `revealed?` (liste complète de rectangles `{x,y,w,h}`, 256 max, dans la carte) |
+| `PUT /fog` | `fog.update` avec `fog` | `fog` : liste complète des zones toujours cachées (100 max), voir [battlemap.md](battlemap.md#brouillard-de-guerre) |
 | `PATCH /notes` | `notes.update` | `notes?` `{scenario,next_step,goal}`, `scene?` `{title}` |
 | `POST /elements` | `element.create` | `kind` clue/item/trap/door/place/note, `label{fr,en}`, `detail?`, `x?,y?`, `visibility` (défaut `gm`) |
 | `PATCH /elements/{uuid}` | `element.update` | `kind?`, `label?`, `detail?`, `visibility?` |

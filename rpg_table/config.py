@@ -4,6 +4,10 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 
+DEFAULT_AGENT_TURN_TIMEOUT_S = 120
+MAX_AGENT_TURN_TIMEOUT_S = 240
+
+
 def trusted_url(value: str, development: bool, *, origin=False):
     url = urlsplit(value)
     if (not url.hostname or url.username or url.password or url.query or url.fragment
@@ -27,8 +31,11 @@ class Settings:
     rules_origin: str = 'https://rules.jdr.yvenat.eu'
     hub_secret_file: Path | None = None
     allowed_origins: tuple[str, ...] = ('https://table.jdr.yvenat.eu',)
+    agent_turn_timeout_s: int = DEFAULT_AGENT_TURN_TIMEOUT_S
 
     def __post_init__(self):
+        if type(self.agent_turn_timeout_s) is not int or not 30 <= self.agent_turn_timeout_s <= MAX_AGENT_TURN_TIMEOUT_S:
+            raise ValueError('Agent turn timeout must be an integer between 30 and 240 seconds')
         for origin in (self.hub_origin, self.gm_agents_origin, self.media_origin, self.characters_origin, self.codex_origin, self.rules_origin):
             trusted_url(origin, self.development, origin=True)
         trusted_url(self.jwks_url, self.development)
@@ -47,7 +54,8 @@ class Settings:
             raise ValueError('Invalid development setting')
         if os.environ.get('WEB_CONCURRENCY', '1') != '1':
             raise ValueError('Table requires one worker')
-        return cls(database_url=os.environ.get('TABLE_DATABASE_URL', cls.database_url),
+        return cls(agent_turn_timeout_s=int(os.environ.get('TABLE_AGENT_TURN_TIMEOUT_S', DEFAULT_AGENT_TURN_TIMEOUT_S)),
+            database_url=os.environ.get('TABLE_DATABASE_URL', cls.database_url),
             development=mode == 'true', issuer=os.environ.get('TABLE_ISSUER', cls.issuer),
             jwks_url=os.environ.get('TABLE_JWKS_URL', cls.jwks_url),
             hub_origin=os.environ.get('TABLE_HUB_ORIGIN', cls.hub_origin),

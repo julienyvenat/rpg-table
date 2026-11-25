@@ -28,7 +28,7 @@ from rpg_table.realtime import Rooms, Chat, deliver_outbox
 from rpg_table.store import Store
 from rpg_table.state import Update
 from rpg_table.dice import RollCommand
-from rpg_table.battlemap import MapPatch, TokenCreate, TokenPatch, Versioned, Move
+from rpg_table.battlemap import MapPatch, FogPatch, TokenCreate, TokenPatch, Versioned, Move
 from rpg_table.combat import Start
 from rpg_table.table_modes import ModeSet, FogUpdate, NotesUpdate, ElementCreate, ElementPatch
 from rpg_table.actions import AgentSetup, ActionCommand, Operation, RosterSync
@@ -138,6 +138,8 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
 
     from rpg_table.media_events import attach_media
     attach_media(app, rooms, actor, query)
+    from rpg_table.presentation import attach_presentation
+    attach_presentation(app,rooms,actor,query)
 
     from rpg_table.voice import attach_voice
     attach_voice(app, rooms, actor, query)
@@ -194,6 +196,11 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
     @app.patch('/api/v1/sessions/{ident}/map')
     async def map_update(ident: UUID, body: MapPatch, request: Request):
         return await map_command(ident, body, request, 'map')
+
+    # PUT replaces the NAS always-hidden areas; PATCH (lot 1, below) toggles the fog and its revealed areas.
+    @app.put('/api/v1/sessions/{ident}/fog')
+    async def fog_hidden_replace(ident: UUID, body: FogPatch, request: Request):
+        return await map_command(ident, body, request, 'fog')
 
     @app.post('/api/v1/sessions/{ident}/tokens')
     async def token_create(ident: UUID, body: TokenCreate, request: Request):
@@ -335,6 +342,13 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
         rooms.rate(principal['sub'])
         return await agents.cancel(principal, str(ident), str(action), body, request.state.request_id)
 
+    @app.post('/api/v1/sessions/{ident}/actions/{action}/events/refresh')
+    async def action_events_refresh(ident: UUID, action: UUID, request: Request):
+        query(request, set())
+        principal = await actor(request)
+        rooms.rate(principal['sub'])
+        return await agents.refresh_events(principal, str(ident), str(action), request.state.request_id)
+
     @app.post('/api/v1/sessions/{ident}/actions/{action}/reconcile')
     async def action_reconcile(ident: UUID, action: UUID, request: Request):
         query(request, set())
@@ -360,8 +374,8 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
             if error.status == 422:
                 raise TableError(404) from None
             raise
-        if is_map and role != 'gm' and snapshot['fog']['enabled']:
-            from rpg_table.fog import mask
+        from rpg_table.fog import mask, needed
+        if is_map and role != 'gm' and needed(snapshot['fog']):
             # Fogged cells are erased from the bytes themselves, not just hidden by the client.
             raw, mime = mask(raw, snapshot['map'], snapshot['fog'])
         await hub.authorize(principal, str(ident), request.state.request_id, permission='read', running=False)
@@ -394,6 +408,16 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
                                       gm=True, running=False)
         store.snapshot(str(ident), context['campaign_ref'], role='gm')
         return {'items': store.private_messages(str(ident), after_seq, limit), 'after_seq': after_seq, 'limit': limit}
+
+    @app.get('/api/v1/sessions/{ident}/chat')
+    async def chat_history(ident: UUID, request: Request, channel: Literal['adventure', 'ooc'] = 'adventure',
+                           before_seq: int | None = Query(default=None, ge=1), limit: int = Query(default=50, ge=1, le=200)):
+        query(request, {'channel', 'before_seq', 'limit'})
+        context = await hub.authorize(await actor(request), str(ident), request.state.request_id, permission='read', running=False)
+        store.snapshot(str(ident), context['campaign_ref'])
+        # Private messages (lot 5) stay visible only to their author, their recipient and the GMs.
+        return store.chat_history(str(ident), channel, before_seq=before_seq, limit=limit,
+            role=context['role'], subject=context.actor['sub'])
 
     @app.post('/api/v1/sessions/{ident}/chat')
     async def chat(ident: UUID, body: Chat, request: Request):

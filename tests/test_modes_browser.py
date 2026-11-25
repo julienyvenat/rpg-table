@@ -110,6 +110,12 @@ class Table:
 
         def api(route):
             url = route.request.url
+            if url.split('?')[0].endswith('/chat'):
+                # The merged feed posts chat lines over REST (retry-safe receipt); keep asserting the command sent.
+                if route.request.method == 'POST':
+                    self.sent.append({'type': 'chat.send', 'payload': route.request.post_data_json})
+                    return route.fulfill(status=201, content_type='application/json', body='{}')
+                return route.fulfill(status=200, content_type='application/json', body=json.dumps({'items': [], 'next_before_seq': None}))
             body = ({'subject': subject, 'expires_at': 4102444800, 'csrf_token': 'csrf', 'hub_origin': 'https://hub.example'} if url.endswith('/auth/me')
                 else context if 'browser-context' in url else PARTY if '/party' in url
                 else {'items': [], 'total': 0, 'limit': 50, 'offset': 0, 'voice_enabled': False} if '/media' in url else {})
@@ -172,7 +178,7 @@ def test_player_phone_follows_gm_modes_without_big_map(server, browser):
     page.get_by_label('Au MJ seulement').check()
     page.get_by_label('Message privé').fill('Je cache la clé.')
     page.get_by_role('button', name='Envoyer en privé').click()
-    assert table.command('chat.send')['payload'] | {'operation_id': None} == {'operation_id': None, 'text': 'Je cache la clé.', 'to': 'gm'}
+    assert table.command('chat.send')['payload'] | {'operation_id': None} == {'operation_id': None, 'text': 'Je cache la clé.', 'channel': 'adventure', 'to': 'gm'}
     table.shot('player-narration-390')
 
     table.push('state.updated', {'state': state('exploration'), 'version': 6, 'change': {'type': 'mode.set', 'mode': 'exploration'}}, 4)

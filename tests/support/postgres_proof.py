@@ -6,6 +6,7 @@ from sqlalchemy.engine import URL
 root=Path(__file__).resolve().parents[2]
 private=Path(tempfile.mkdtemp(prefix='rpg-table-pg-proof-'))
 private.chmod(0o700)
+image=os.environ.get('TABLE_TEST_POSTGRES_IMAGE','postgres:17')
 name='rpg-table-test-pg-'+secrets.token_hex(6)
 dbname='rpg_table_test_'+secrets.token_hex(6)
 password=secrets.token_urlsafe(32)
@@ -19,7 +20,7 @@ def docker(*args,check=True):
 created=False
 try:
     docker('run','--detach','--rm','--name',name,'--env-file',str(envfile),
-        '--publish','127.0.0.1::5432','postgres:17')
+        '--publish','127.0.0.1::5432',image)
     created=True
     ready=False
     for attempt in range(60):
@@ -30,7 +31,7 @@ try:
     docker('exec',name,'psql','-U','postgres','-d',dbname,'-c',
         'COMMENT ON DATABASE "'+dbname+'" IS \'rpg-table disposable PostgreSQL integration tests\'')
     print(docker('exec',name,'postgres','--version').stdout.strip(),flush=True)
-    print('Image:',docker('image','inspect','postgres:17','--format','{{.Id}}').stdout.strip(),flush=True)
+    print('Image:',docker('image','inspect',image,'--format','{{.Id}}').stdout.strip(),flush=True)
     address=docker('port',name,'5432/tcp').stdout.strip()
     if not address.startswith('127.0.0.1:'):raise RuntimeError('Unexpected non-loopback PostgreSQL exposure')
     port=int(address.rsplit(':',1)[1])

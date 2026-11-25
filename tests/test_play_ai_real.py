@@ -4,6 +4,7 @@ The real Hub performs both PKCE exchanges. Table cookies authorize the actual
 HTTP/WS runtime used by gm's MCP dice client. Only LLM replies are scripted.
 """
 import json
+from urllib.parse import urlsplit
 from time import monotonic, sleep
 
 from playwright.sync_api import expect, sync_playwright
@@ -43,14 +44,11 @@ def test_real_browser_ai_action_two_recipients_effect_journal_and_replay(tmp_pat
                 page = context.new_page()
                 pages[user] = page
                 page.on('pageerror', lambda error: failures.append(str(error)))
-                page.on('console', lambda message: failures.append(message.text) if message.type == 'error' else None)
+                page.on('console', lambda message: failures.append(message.text+' ('+urlsplit(message.location.get('url','')).path+')') if message.type == 'error' else None)
                 page.on('request', lambda request: browser_requests.append((request.url, request.headers)))
                 page.on('websocket', lambda socket, who=user: socket.on('framereceived', lambda payload: receive_frame(who, payload)))
                 page.goto(world.table_url + '/sessions/' + world.base.split('/')[-1])
-                page.get_by_role('button', name='Se connecter avec RPG Hub').click()
-                page.get_by_role('button', name='Continuer / Continue').click()
                 page.get_by_role('button', name='Rejoindre la session').click()
-                page.get_by_role('button', name='Continuer / Continue').click()
                 expect(page.get_by_role('heading', name='Authoritative table')).to_be_visible()
                 cookie = next(item for item in context.cookies() if item['name'] == 'rpg-table-dev-session')
                 assert cookie['httpOnly'] and cookie['sameSite'] == 'Lax' and '.' not in cookie['value']
@@ -83,7 +81,7 @@ def test_real_browser_ai_action_two_recipients_effect_journal_and_replay(tmp_pat
             for page in (alice, gm):
                 page.bring_to_front()
                 try:
-                    expect(page.get_by_text(narration, exact=True)).to_be_visible(timeout=90000)
+                    expect(page.get_by_role('log',name='Fil de l’aventure').get_by_text(narration, exact=True)).to_be_visible(timeout=90000)
                 except AssertionError as error:
                     status = world.client.get(world.base + '/actions/' + action_id.removeprefix('action/'), headers=world.gm)
                     raise AssertionError(f'{error}\nAuthoritative action: {status.text}\nLLM counters: {world.llm(op="calls")}') from error
@@ -124,7 +122,7 @@ def test_real_browser_ai_action_two_recipients_effect_journal_and_replay(tmp_pat
                 page.bring_to_front()
                 page.reload()
                 expect(page.get_by_text('En direct', exact=True)).to_be_visible(timeout=15000)
-                expect(page.get_by_text(narration, exact=True)).to_have_count(1)
+                expect(page.get_by_role('log',name='Fil de l’aventure').get_by_text(narration, exact=True)).to_have_count(1)
                 expect(page.get_by_text('Jet autoritaire', exact=True)).to_have_count(1)
                 expect(page.get_by_text('CC-BY-4.0', exact=False).first).to_be_visible()
             assert world.llm(op='calls')['calls'] == calls
