@@ -54,9 +54,7 @@ class ChatAuthority(Authority):
         return super().serve(route)
 
 
-def prepare(page, authority):
-    page.clock.install()
-    page.add_init_script('''window.testSockets=[];window.WebSocket=class {
+SOCKET='''window.testSockets=[];window.WebSocket=class {
       static OPEN=1;readyState=1;
       constructor(){window.testSockets.push(this);setTimeout(()=>this.onopen?.(),0);}
       send(text){const frame=JSON.parse(text);if(frame.type==='resume'){
@@ -65,7 +63,12 @@ def prepare(page, authority):
       }else if(frame.type==='ping')this.onmessage?.({data:JSON.stringify({v:1,type:'pong',payload:{}})});}
       drop(code){this.readyState=3;this.onclose?.({code});}
       close(){this.drop(1000);}
-    };''')
+    };'''
+
+
+def prepare(page, authority):
+    page.clock.install()
+    page.add_init_script(SOCKET)
     page.route('**/*', authority.serve)
     page.goto(authority.url)
     expect(page.get_by_role('heading',name='Transient adventure',exact=True)).to_be_visible()
@@ -171,10 +174,8 @@ def test_history_failure_and_action_restore_loading_do_not_start_ai():
             page.clock.install()
             page.route('**/*',authority.serve)
             page.route('**/actions?*',lambda route:held.append(route))
-            page.add_init_script('''window.testSockets=[];window.WebSocket=class {
-                static OPEN=1;readyState=1;
-                constructor(){window.testSockets.push(this);setTimeout(()=>this.onopen?.(),0);}
-                send(){} close(){} };''')
+            # Lots 1-5: game screens mount once the table snapshot is synchronised.
+            page.add_init_script(SOCKET)
             page.goto(authority.url)
             expect(page.get_by_role('heading',name='Transient adventure',exact=True)).to_be_visible()
             expect(page.get_by_text('L’historique est indisponible. Changez de salon pour réessayer.',exact=True)).to_be_visible()
@@ -278,10 +279,7 @@ def test_action_restore_waits_until_table_is_ready():
                     reads.append(route.request.url)
                 return authority.serve(route)
             page.route('**/actions?*',actions)
-            page.add_init_script('''window.testSockets=[];window.WebSocket=class {
-              static OPEN=1;readyState=1;
-              constructor(){window.testSockets.push(this);setTimeout(()=>this.onopen?.(),0);}
-              send(){}close(){} };''')
+            page.add_init_script(SOCKET)
             page.goto(authority.url)
             expect(page.get_by_role('heading',name='Le décor attend votre groupe',exact=True)).to_be_visible()
             # Execute the readiness poll with the table still absent: recovery
