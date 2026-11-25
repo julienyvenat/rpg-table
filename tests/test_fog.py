@@ -28,7 +28,7 @@ def test_fog_must_fit_the_map_and_is_clipped_when_the_map_shrinks():
     import pytest
     with pytest.raises(ValueError):
         State.model_validate({'map': {'width': 5, 'height': 5}, 'fog': fog((4, 4, 2, 1))})
-    assert clip_fog(fog((2, 2, 6, 6), (9, 0, 1, 1)), 5, 4) == fog((2, 2, 3, 2))
+    assert clip_fog(fog((2, 2, 6, 6), (9, 0, 1, 1)), 5, 4)['hidden'] == fog((2, 2, 3, 2))  # the NAS list is now fog.hidden
 
 
 def test_gm_only_fog_command_hides_creatures_and_retries(live):
@@ -48,7 +48,7 @@ def test_gm_only_fog_command_hides_creatures_and_retries(live):
         event = until(alice, 'state.updated')
         assert 'tavern-keeper' not in str(event['payload']['state']['tokens'])
         assert hero['id'] in str(event['payload']['state']['tokens'])  # the party is never hidden
-        assert event['payload']['state']['fog'] == command['fog']
+        assert event['payload']['state']['fog']['hidden'] == command['fog']
     assert live.client.put(route, headers=auth(live), json=command).json() == response.json()
     player = live.client.get(path(live, 'state'), headers=auth(live, 'alice')).json()
     assert all(t['source_ref'] != 'codex:npc/tavern-keeper' for t in player['tokens'])
@@ -62,7 +62,7 @@ def test_gm_only_fog_command_hides_creatures_and_retries(live):
     # A map change keeps the fog, trimmed to the new size.
     resize = operation(gm['version']) | {'map': gm['map'] | {'width': 20, 'height': 12}}
     assert live.client.patch(path(live, 'map'), headers=auth(live), json=resize).status_code == 200
-    assert live.client.get(path(live, 'state'), headers=auth(live)).json()['fog'] == command['fog']
+    assert live.client.get(path(live, 'state'), headers=auth(live)).json()['fog']['hidden'] == command['fog']
     # Revealing everything brings the creature back.
     reveal = operation(gm['version'] + 1) | {'fog': []}
     assert live.client.put(route, headers=auth(live), json=reveal).status_code == 200
@@ -82,4 +82,4 @@ def test_fog_update_over_websocket_is_reserved_to_the_gm(live):
         resume(gm)
         gm.send_json({'v': 1, 'type': 'fog.update', 'request_id': str(uuid4()), 'payload': payload})
         assert until(gm, 'ack')['payload']['version'] == version + 1
-    assert live.client.get(path(live, 'state'), headers=auth(live)).json()['fog'] == payload['fog']
+    assert live.client.get(path(live, 'state'), headers=auth(live)).json()['fog']['hidden'] == payload['fog']

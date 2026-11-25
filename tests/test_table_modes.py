@@ -119,7 +119,7 @@ def test_fog_hides_unrevealed_tokens_from_players_and_tv_but_not_gm(live):
     # Own character stays visible, the far public NPC is in the fog, the GM token never leaks.
     assert any(t['source_ref'] == owned(live) for t in player['tokens'])
     assert 'FAR_BANDIT' not in names and 'GM_SECRET' not in str(player)
-    assert player['fog'] == {'enabled': True, 'revealed': [{'x': 0, 'y': 0, 'w': 4, 'h': 4}]}
+    assert player['fog'] == {'enabled': True, 'revealed': [{'x': 0, 'y': 0, 'w': 4, 'h': 4}], 'hidden': []}
     gm = snapshot(live)
     assert len(gm['tokens']) == 3
     with ws(live) as tv:
@@ -324,7 +324,8 @@ def test_migration_adds_private_recipient_to_legacy_chat(tmp_path):
     engine.dispose()
     store = Store(location)
     assert 'recipient' in {c['name'] for c in inspect(store.engine).get_columns('chatevent')}
-    assert store.messages('s', subject='user/other')[0][0]['payload'] == {'actor_sub': 'user/old', 'text': 'legacy', 'operation_id': 'op'}
+    assert store.messages('s', subject='user/other')[0][0]['payload'] == {'actor_sub': 'user/old', 'text': 'legacy', 'operation_id': 'op',
+        'channel': 'adventure', 'author_role': None, 'character_ref': None}  # legacy rows default to the story channel
     event, created = store.chat('s', 'campaign/old', 'user/old', str(uuid4()), 'secret', to='gm')
     assert created and event['payload']['to'] == 'gm'
     assert [e['payload']['text'] for e in store.messages('s', subject='user/other')[0]] == ['legacy']

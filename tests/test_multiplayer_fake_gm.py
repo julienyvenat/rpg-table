@@ -67,7 +67,7 @@ class Sources(Sheets):
     def __init__(self, names):
         self.names = names
 
-    async def _token(self, service, rid, scopes=None):
+    async def _token(self, service, rid, scopes=None, min_validity=0):
         return 'machine-token'
 
 
