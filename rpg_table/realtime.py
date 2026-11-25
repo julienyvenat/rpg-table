@@ -14,9 +14,12 @@ from rpg_table.auth import bearer
 from rpg_table.errors import TableError, envelope, request_id
 
 
+DISPLAY_FIELDS = ('mode', 'fog', 'elements', 'notes', 'scene')
+
+
 class Command(Strict):
     v: StrictInt = Field(ge=1, le=1)
-    type: Literal['resume', 'ping', 'chat.send', 'state.replace', 'roll.request', 'map.update', 'token.create', 'token.update', 'token.delete', 'token.move', 'combat.start', 'combat.next', 'combat.end', 'action.submit', 'action.cancel', 'narration.publish', 'consult.request']
+    type: Literal['resume', 'ping', 'chat.send', 'state.replace', 'roll.request', 'map.update', 'token.create', 'token.update', 'token.delete', 'token.move', 'combat.start', 'combat.next', 'combat.end', 'combat.end_turn', 'mode.set', 'fog.update', 'element.create', 'element.update', 'element.delete', 'notes.update', 'action.submit', 'action.cancel', 'narration.publish', 'consult.request']
     request_id: UUID
     payload: dict
 
@@ -24,11 +27,16 @@ class Command(Strict):
 class Resume(Strict):
     after_seq: StrictInt = Field(default=0, ge=0)
     lang: Literal['en', 'fr'] = 'en'
+    # The shared TV never receives GM or private data, whoever signed in on it.
+    view: Literal['default', 'tv'] = 'default'
 
 
 class Chat(Strict):
     operation_id: UUID
+    channel: Literal['adventure', 'ooc'] = 'adventure'
     text: str = Field(min_length=1, max_length=2000, strict=True)
+    # Private recipient: 'gm' for every current GM, or a participant subject or character ref (GM only).
+    to: str | None = Field(default=None, min_length=1, max_length=200, strict=True)
 
 
 @dataclass(eq=False)
@@ -39,12 +47,19 @@ class Peer:
     queue: asyncio.Queue = field(default_factory=lambda: asyncio.Queue(maxsize=100))
     task: asyncio.Task | None = None
     role: str = 'player'
+    view: str = 'default'
+
+    def audience(self, role):
+        """Projection role and subject; the TV view is always a public, subject-less audience."""
+        return ('player', None) if self.view == 'tv' else (role, self.actor['sub'])
 
 
 class Room:
     def __init__(self):
         self.peers = set()
         self.lock = asyncio.Lock()
+        # Subjects who declared a private audio (earpiece, remote play): private GM voice may reach them (lot 5).
+        self.private_audio = set()
 
 
 class Rooms:
@@ -54,6 +69,16 @@ class Rooms:
         self.rooms = {}
         self.rates = {}
         self.browser = None
+        self.preparation = None
+
+    async def resume_preparation(self, actor, session_id, context):
+        """OT-3 : à la connexion d'un joueur, la table finit seule une préparation demandée par l'hôte."""
+        if self.preparation is None or actor.get('token_use') != 'user':
+            return
+        with suppress(TableError):
+            owners = await self.hub.owners(context, session_id, request_id())
+            own = next((ref for ref, subject in owners.items() if subject == actor['sub']), None)
+            await self.preparation.resume(session_id, request_id(), own)
 
     def rate(self, sub):
         now = monotonic()
@@ -86,7 +111,7 @@ class Rooms:
                     await self.browser.validate_actor(peer.actor)
                 context = await self.hub.authorize(peer.actor, peer.session_id, request_id(), permission='read')
                 from rpg_table.state import project_event
-                projected = project_event(message, context['role'])
+                projected = project_event(message, *peer.audience(context['role']))
                 if projected is not None:
                     await asyncio.wait_for(peer.socket.send_json(projected), timeout=5)
         except (WebSocketDisconnect, RuntimeError, asyncio.TimeoutError):
@@ -123,15 +148,32 @@ class Rooms:
     async def chat(self, actor, session_id, body, rid, *, check_rate=True):
         if check_rate:
             self.rate(actor['sub'])
-        context = await self.hub.authorize(actor, session_id, rid)
-        if actor['token_use'] != 'user':
+        # The AI GM (gm-agents service identity, GM of the campaign, table:write) may only whisper to one player;
+        # its public narration goes through its turns.
+        service = actor['token_use'] == 'service'
+        if service and body.to in (None, 'gm'):
+            raise TableError(403)
+        context = await self.hub.authorize(actor, session_id, rid, permission='write' if service else 'state', gm=service)
+        if actor['token_use'] != 'user' and not service:
             raise TableError(403)
         if not body.text.strip():
             raise TableError(422)
         room = self.rooms.setdefault(session_id, Room())
         async with room.lock:
-            context = await self.hub.authorize(actor, session_id, rid)
-            event, created = self.store.chat(session_id, context['campaign_ref'], actor['sub'], str(body.operation_id), body.text)
+            context = await self.hub.authorize(actor, session_id, rid, permission='write' if service else 'state', gm=service)
+            to = body.to
+            if to is not None and to != 'gm':
+                # Only a GM addresses one participant; players write privately to the GM role.
+                if context['role'] != 'gm':
+                    raise TableError(403)
+                if to.startswith('characters:character/'):
+                    # The scenario knows characters, not accounts: resolve the current owner server-side.
+                    to = (await self.hub.owners(context, session_id, rid)).get(to)
+                if to not in {p.get('user_id') for p in context.get('participants', [])}:
+                    raise TableError(422)
+            participant = next((p for p in context.get('participants', []) if p.get('user_id') == actor['sub']), {})
+            event, created = self.store.chat(session_id, context['campaign_ref'], actor['sub'], str(body.operation_id), body.text, to=to,
+                channel=body.channel, author_role=context['role'], character_ref=participant.get('character_ref'))
             if created:
                 await self.broadcast(room, event)
         return {'operation_id': str(body.operation_id), 'event_id': event['event_id'], 'seq': event['seq'], 'journal_status': self.store.delivery_status(event['event_id'])}
@@ -155,7 +197,12 @@ class Rooms:
                 owners = await self.hub.owners(context, session_id, rid)
                 from rpg_table.auth import scope
                 scope(actor, 'write')
-                event, created = self.store.update_state(session_id, context['campaign_ref'], actor['sub'], command, owners)
+                # A full replacement omitting display fields keeps the GM's current mode, fog and notes.
+                kept = {key: current[key] for key in DISPLAY_FIELDS if key not in command.state.model_fields_set}
+                from rpg_table.state import State
+                merged = State.model_validate(command.state.model_dump(mode='json') | kept)
+                event, created = self.store.update_state(session_id, context['campaign_ref'], actor['sub'], command, owners,
+                    transform=lambda state: merged)
             if created:
                 await self.broadcast(room, event)
         return {'operation_id': str(command.operation_id), 'event_id': event['event_id'],
@@ -223,15 +270,19 @@ class Rooms:
         from rpg_table.combat import next_combat
         from rpg_table.auth import scope
         room = self.rooms.setdefault(session_id, Room())
+        # A player may end only the turn of the character they currently own; the GM may end any.
+        own_turn = action == 'combat.end_turn'
+        writer = bool(actor['campaigns']) and 'table:write' in actor['scope']
+        permission = 'write' if not own_turn or writer else 'state'
         async with room.lock:
-            context = await self.hub.authorize(actor, session_id, rid, permission='write', gm=True)
+            context = await self.hub.authorize(actor, session_id, rid, permission=permission, gm=not own_turn)
             old = self.store.state_operation(session_id, context['campaign_ref'], actor['sub'], command, action=action)
             initiative_events = []
             if old:
                 event, created = old, False
             else:
                 current = self.store.snapshot(session_id, context['campaign_ref'], role='gm')
-                current = {k: v for k, v in current.items() if k in ('map', 'tokens', 'phase', 'combat')}
+                current = {k: v for k, v in current.items() if k in State.model_fields}
                 owners = await self.hub.owners(context, session_id, rid)
                 metrics = {}
                 if action == 'combat.start':
@@ -244,9 +295,17 @@ class Rooms:
                         metrics[ident] = await self.sources.combat_mechanics(token, context, rid, owners=owners)
                 elif not current.get('combat'):
                     raise TableError(409)
-                context = await self.hub.authorize(actor, session_id, rid, permission='write', gm=True)
+                def check_turn(state, current_owners):
+                    if own_turn and context['role'] != 'gm':
+                        active = next((t for t in state['tokens'] if t['id'] == state['combat']['active_token_id']), None)
+                        if (active is None or active['visibility'] != 'public' or not active['source_ref'].startswith('characters:')
+                                or current_owners.get(active['source_ref']) != actor['sub']):
+                            raise TableError(403)
+                check_turn(current, owners)
+                context = await self.hub.authorize(actor, session_id, rid, permission=permission, gm=not own_turn)
                 owners = await self.hub.owners(context, session_id, rid)
-                scope(actor, 'write')
+                scope(actor, 'write' if context['role'] == 'gm' else 'state')
+                check_turn(current, owners)
                 def prepare(db, record, state):
                     state = deepcopy(state)
                     # No client payload can replace combat state, initiative, budget or round.
@@ -263,7 +322,7 @@ class Rooms:
                                 'initiative': roll['payload']['total'], 'roll_id': roll['payload']['roll_id'], **metric})
                         order.sort(key=lambda e: (-e['initiative'], -e['bonus'], e['token_id']))
                         state.update(phase='combat', combat={'round': 1, 'active_token_id': order[0]['token_id'], 'order': order, 'moved_ft': 0})
-                    elif action == 'combat.next':
+                    elif action in ('combat.next', 'combat.end_turn'):
                         next_combat(state)
                     elif action == 'combat.end':
                         state.update(phase='narrative', combat=None)
@@ -285,6 +344,39 @@ class Rooms:
                 await self.broadcast(room, event)
             return {'operation_id': str(command.operation_id), 'event_id': event['event_id'],
                 'version': event['payload']['version'], 'seq': event['seq']}
+
+    async def display(self, actor, session_id, command, rid, *, action, element_id=None):
+        """GM-only display commands (mode, fog, elements, notes), versioned like the battlemap."""
+        from pydantic import ValidationError
+        from rpg_table.auth import scope
+        from rpg_table.table_modes import change_display
+        room = self.rooms.setdefault(session_id, Room())
+        async with room.lock:
+            context = await self.hub.authorize(actor, session_id, rid, permission='write', gm=True)
+            scope(actor, 'write')
+            old = self.store.state_operation(session_id, context['campaign_ref'], actor['sub'], command,
+                action=action, token_id=element_id)
+            if old:
+                event, created = old, False
+            else:
+                current = self.store.snapshot(session_id, context['campaign_ref'], role='gm')
+                try:
+                    candidate = change_display(current, action, command, element_id)
+                except ValidationError:
+                    raise TableError(422) from None
+                change = {'type': action}
+                if action == 'mode.set':
+                    change |= {'mode': command.mode, 'previous': current['mode']}
+                context = await self.hub.authorize(actor, session_id, rid, permission='write', gm=True)
+                owners = await self.hub.owners(context, session_id, rid)
+                scope(actor, 'write')
+                event, created = self.store.update_state(session_id, context['campaign_ref'], actor['sub'], command, owners,
+                    action=action, token_id=element_id, transform=lambda state: candidate, change=change)
+            if created:
+                await self.broadcast(room, event)
+            return {'operation_id': str(command.operation_id), 'event_id': event['event_id'],
+                'version': event['payload']['version'], 'seq': event['seq'],
+                'mode': event['payload']['state'].get('mode', 'narration')}
 
     async def roll(self, actor, session_id, command, rid, *, check_rate=True):
         if check_rate:
@@ -346,6 +438,7 @@ class Rooms:
             context = await self.hub.authorize(actor, session_id, request_id(), permission='read')
             from rpg_table.auth import scope
             scope(actor, 'read')
+            await self.resume_preparation(actor, session_id, context)
             self.store.snapshot(session_id, context['campaign_ref'])
             await socket.accept(subprotocol='rpg-table.v1')
             command = await self.read_command(socket, 5, actor)
@@ -353,20 +446,23 @@ class Rooms:
                 raise TableError(400)
             resume = Resume.model_validate(command.payload)
             room = self.rooms.setdefault(session_id, Room())
-            peer = Peer(socket, actor, session_id, role=context['role'])
+            # Une TV appairée ne reçoit jamais que la vue publique, quoi qu'elle demande.
+            peer = Peer(socket, actor, session_id, role=context['role'],
+                view='tv' if actor.get('token_use') == 'tv' else resume.view)
             peer.task = asyncio.create_task(self.sender(peer))
+            audience, subject = peer.audience(context['role'])
             async with room.lock:
-                snapshot = self.store.snapshot(session_id, context['campaign_ref'], role=context['role'])
+                snapshot = self.store.snapshot(session_id, context['campaign_ref'], role=audience)
                 if resume.after_seq > snapshot['last_seq']:
                     raise TableError(409)
                 if sum(len(r.peers) for r in self.rooms.values()) >= 500:
                     raise TableError(429)
                 await self.queue(peer, {'v': 1, 'type': 'session.ready', 'request_id': str(command.request_id),
-                    'payload': {'session_id': session_id, 'role': context['role'], 'lang': resume.lang}})
+                    'payload': {'session_id': session_id, 'role': context['role'], 'lang': resume.lang, 'view': resume.view}})
                 await self.queue(peer, {'v': 1, 'type': 'state.snapshot', 'payload': snapshot})
                 after = resume.after_seq
                 while after < snapshot['last_seq']:
-                    events, _ = self.store.messages(session_id, after, limit=50, role=context['role'])
+                    events, _ = self.store.messages(session_id, after, limit=50, role=audience, subject=subject)
                     if not events:
                         break
                     for event in events:
@@ -418,9 +514,20 @@ class Rooms:
                         model = Start if command.type == 'combat.start' else Versioned
                         result = await self.combat(actor, session_id, model.model_validate(command.payload), rid, action=command.type)
                         await self.queue(peer, {'v': 1, 'type': 'ack', 'request_id': rid, 'payload': result})
-                    elif command.type.startswith(('map.', 'token.')):
-                        from rpg_table.battlemap import MapPatch, TokenCreate, TokenPatch, Versioned, Move
-                        action, model = {'map.update': ('map', MapPatch), 'token.create': ('create', TokenCreate),
+                    elif command.type in ('mode.set', 'notes.update') or command.type.startswith('element.') or (
+                            command.type == 'fog.update' and 'fog' not in command.payload):
+                        # fog.update carries either lot 1's {enabled, revealed} or the NAS painter's {fog: [hidden areas]}.
+                        from rpg_table.table_modes import MODELS, element_ref
+                        payload = dict(command.payload)
+                        element_id = None
+                        if command.type in ('element.update', 'element.delete'):
+                            element_id = element_ref(payload.pop('element_id'))
+                        result = await self.display(actor, session_id, MODELS[command.type].model_validate(payload), rid,
+                            action=command.type, element_id=element_id)
+                        await self.queue(peer, {'v': 1, 'type': 'ack', 'request_id': rid, 'payload': result})
+                    elif command.type.startswith(('map.', 'fog.', 'token.')):
+                        from rpg_table.battlemap import MapPatch, FogPatch, TokenCreate, TokenPatch, Versioned, Move
+                        action, model = {'map.update': ('map', MapPatch), 'fog.update': ('fog', FogPatch), 'token.create': ('create', TokenCreate),
                             'token.update': ('patch', TokenPatch), 'token.delete': ('delete', Versioned),
                             'token.move': ('move', Move)}[command.type]
                         payload = dict(command.payload)
@@ -446,7 +553,10 @@ class Rooms:
                     await self.queue(peer, {'v': 1, 'type': 'error', 'request_id': rid, 'payload': envelope(error, rid)})
         except (WebSocketDisconnect, RuntimeError):
             pass
-        except (asyncio.TimeoutError, ValidationError):
+        except asyncio.TimeoutError:
+            with suppress(RuntimeError):
+                await socket.close(code=1013)
+        except ValidationError:
             with suppress(RuntimeError):
                 await socket.close(code=1008)
         except TableError as error:

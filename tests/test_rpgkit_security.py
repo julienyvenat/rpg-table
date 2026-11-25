@@ -121,7 +121,8 @@ ACTOR = {'sub': 'user/gm', 'token_use': 'user', 'scope': ['table:read', 'table:s
 
 def hub_world(check_body):
     campaign, session = 'campaign/' + str(uuid4()), str(uuid4())
-    actor = dict(ACTOR, campaigns={campaign: 'gm'})
+    # Fresh expiry per test: the module constant is computed at collection, and a long suite outlives it.
+    actor = dict(ACTOR, campaigns={campaign: 'gm'}, exp=int(time()) + 600)
     seen = []
 
     def upstream(request):

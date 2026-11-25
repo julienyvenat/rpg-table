@@ -1,40 +1,52 @@
 /** Adapted from AIGM's hook: opaque cookie, protocol v1, authority snapshots and bounded replay. */
 import {useEffect,useRef,useState,useCallback} from 'react';
 import type {Event,Snapshot} from '../types';
-export function useGameWebSocket(session:string,enabled:boolean,onExpire:()=>void,lang:'en'|'fr'='fr'){
+/** Display fields postdate older servers (and test doubles): a snapshot always carries them. */
+export function withDisplayDefaults(state:any):Snapshot{
+  const fog=Array.isArray(state?.fog)?{enabled:false,revealed:[],hidden:state.fog}:{enabled:false,revealed:[],hidden:[],...(state?.fog||{})};
+  return {mode:'narration',elements:[],scene:{title:''},...state,fog};
+}
+/** onExpire (1008 close) resolves whether the socket may reconnect: a transient outage keeps the presence. */
+export function useGameWebSocket(session:string,enabled:boolean,onExpire:()=>boolean|void|Promise<boolean|void>,lang:'en'|'fr'='fr',view:'default'|'tv'='default',subject?:string){
+  const [online,setOnline]=useState<string[]>([]);
+  const identity=useRef('');
   const [connected,setConnected]=useState(false),[snapshot,setSnapshot]=useState<Snapshot|null>(null),[events,setEvents]=useState<Event[]>([]),[error,setError]=useState('');
   const socket=useRef<WebSocket|null>(null),sequence=useRef(0),pending=useRef(new Map<string,any>()),seen=useRef(new Set<string>()),expire=useRef(onExpire);
   expire.current=onExpire;
   useEffect(()=>{
+    const key=session+':'+(subject||'');
+    if(identity.current!==key){identity.current=key;sequence.current=0;pending.current.clear();seen.current.clear();setEvents([]);setSnapshot(null);setOnline([]);setError('');}
     if(!enabled)return;
     let stopped=false,retry:ReturnType<typeof setTimeout>|undefined,heartbeat:ReturnType<typeof setInterval>|undefined;
     let backoff=1000;
     const connect=()=>{
       if(stopped||document.visibilityState!=='visible')return;
       const ws=new WebSocket(`${location.protocol==='https:'?'wss:':'ws:'}//${location.host}/api/v1/sessions/${session}/ws`,'rpg-table.v1');socket.current=ws;
-      ws.onopen=()=>{backoff=1000;setConnected(true);setError('');ws.send(JSON.stringify({v:1,type:'resume',request_id:crypto.randomUUID(),payload:{after_seq:sequence.current,lang}}));heartbeat=setInterval(()=>{if(ws.readyState===WebSocket.OPEN&&document.visibilityState==='visible')ws.send(JSON.stringify({v:1,type:'ping',request_id:crypto.randomUUID(),payload:{}}));},25000);};
+      ws.onopen=()=>{backoff=1000;setConnected(true);setError('');ws.send(JSON.stringify({v:1,type:'resume',request_id:crypto.randomUUID(),payload:{after_seq:sequence.current,lang,view}}));heartbeat=setInterval(()=>{if(ws.readyState===WebSocket.OPEN&&document.visibilityState==='visible')ws.send(JSON.stringify({v:1,type:'ping',request_id:crypto.randomUUID(),payload:{}}));},25000);};
       ws.onmessage=message=>{
+        if(stopped||socket.current!==ws)return;
         try{
           const event:Event=JSON.parse(message.data);
           if(event.v!==1)return;
-          if(event.type==='state.snapshot'){setSnapshot(event.payload);return;}
+          if(event.type==='state.snapshot'){setSnapshot(withDisplayDefaults(event.payload));return;}
           if(event.type==='session.ready'){for(const command of pending.current.values())ws.send(JSON.stringify(command));return;}
           if(event.type==='ack'){pending.current.delete(event.request_id||'');return;}
           if(event.type==='error'){pending.current.delete(event.request_id||'');setError(event.payload?.error?.code||'request_failed');return;}
-          if(event.type==='pong'||event.type==='presence.updated')return;
+          if(event.type==='presence.updated'){setOnline(Array.isArray(event.payload.subjects)?event.payload.subjects.filter((v:unknown)=>typeof v==='string'):[]);return;}
+          if(event.type==='pong')return;
           if(event.event_id){if(seen.current.has(event.event_id))return;seen.current.add(event.event_id);if(seen.current.size>2000)seen.current.delete(seen.current.values().next().value!);}
           sequence.current=Math.max(sequence.current,event.seq||0);
-          if(event.type==='state.updated')setSnapshot({...event.payload.state,version:event.payload.version,last_seq:event.seq||0});
+          if(event.type==='state.updated')setSnapshot(withDisplayDefaults({...event.payload.state,version:event.payload.version,last_seq:event.seq||0}));
           setEvents(old=>[...old,event].slice(-250));
         }catch{setError('invalid_message');}
       };
       ws.onerror=()=>{};
-      ws.onclose=event=>{setConnected(false);if(heartbeat)clearInterval(heartbeat);if(stopped||document.visibilityState!=='visible')return;if(event.code===1008){expire.current();return;}retry=setTimeout(connect,backoff);backoff=Math.min(backoff*2,10000);};
+      ws.onclose=event=>{if(stopped||socket.current!==ws)return;setConnected(false);if(heartbeat)clearInterval(heartbeat);if(document.visibilityState!=='visible')return;const schedule=()=>{if(stopped)return;retry=setTimeout(connect,backoff);backoff=Math.min(backoff*2,10000);};if(event.code===1008){void Promise.resolve(expire.current()).then(allowed=>{if(allowed)schedule();}).catch(schedule);return;}schedule();};
     };
     const visibility=()=>{if(document.visibilityState==='visible'){if(!socket.current||socket.current.readyState>WebSocket.OPEN)connect();}else{if(retry)clearTimeout(retry);socket.current?.close();}};
     document.addEventListener('visibilitychange',visibility);connect();
     return()=>{document.removeEventListener('visibilitychange',visibility);stopped=true;if(retry)clearTimeout(retry);if(heartbeat)clearInterval(heartbeat);socket.current?.close();socket.current=null;setConnected(false);};
-  },[session,enabled,lang]);
+  },[session,enabled,lang,view,subject]);
   const send=useCallback((type:string,payload:Record<string,unknown>)=>{const ws=socket.current;if(!ws||ws.readyState!==WebSocket.OPEN){setError('connection_required');return false;}if(pending.current.size>=100){setError('connection_required');return false;}const command={v:1,type,request_id:crypto.randomUUID(),payload};pending.current.set(command.request_id,command);ws.send(JSON.stringify(command));return true;},[]);
-  return {connected,snapshot,events,error,setError,send,setSnapshot};
+  return {connected,snapshot,events,online,error,setError,send,setSnapshot};
 }

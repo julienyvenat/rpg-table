@@ -22,8 +22,12 @@ def result(payload, failed=False):
         structured_content=payload, is_error=failed)
 
 
+STRICT_TOOLS = ('roll', 'get_table_state', 'move_token', 'start_combat', 'next_turn', 'end_combat',
+    'set_mode', 'get_party', 'reveal_element')
+
+
 async def normalize_errors(ctx, call_next):
-    if ctx.method == 'tools/call' and (ctx.params or {}).get('name') in ('roll', 'get_table_state', 'move_token', 'start_combat', 'next_turn', 'end_combat'):
+    if ctx.method == 'tools/call' and (ctx.params or {}).get('name') in STRICT_TOOLS:
         arguments = (ctx.params or {}).get('arguments', {})
         allowed = {'session_id', 'operation_id', 'expression', 'visibility', 'reason', 'lang'}
         if (ctx.params or {}).get('name') == 'move_token':
@@ -34,12 +38,18 @@ async def normalize_errors(ctx, call_next):
                 allowed.add('token_ids')
         if (ctx.params or {}).get('name') == 'get_table_state':
             allowed = {'session_id', 'lang'}
+        if (ctx.params or {}).get('name') == 'set_mode':
+            allowed = {'session_id', 'operation_id', 'expected_version', 'mode'}
+        if (ctx.params or {}).get('name') == 'get_party':
+            allowed = {'session_id'}
+        if (ctx.params or {}).get('name') == 'reveal_element':
+            allowed = {'session_id', 'element_id', 'operation_id', 'expected_version', 'visibility'}
         if not isinstance(arguments, dict) or set(arguments) - allowed:
             return result(envelope(TableError(422), request_id()), True)
     value = await call_next(ctx)
     parsed = CallToolResult.model_validate(value) if ctx.method == 'tools/call' and isinstance(value, dict) else value
     if ctx.method == 'tools/call' and isinstance(parsed, CallToolResult) and parsed.is_error and parsed.structured_content is None:
-        code = 422 if (ctx.params or {}).get('name') in ('service_info', 'roll', 'get_table_state', 'move_token', 'start_combat', 'next_turn', 'end_combat') else 404
+        code = 422 if (ctx.params or {}).get('name') in STRICT_TOOLS + ('service_info',) else 404
         return result(envelope(TableError(code), request_id()), True)
     return value
 
@@ -57,7 +67,7 @@ def create_mcp(app_getter=None, *, transport='http') -> MCPServer:
             holder['app'] = create_app()
         return holder['app']
 
-    server = MCPServer('rpg-table', instructions='État, déplacements, dés et combat autoritaires de la table. Utiliser un operation_id stable pour chaque commande ; relire l’état après conflit, ne jamais relancer pour choisir un résultat.',
+    server = MCPServer('rpg-table', instructions='État, mode affiché (narration/exploration/combat), déplacements, dés et combat autoritaires de la table. Utiliser un operation_id stable pour chaque commande ; relire l’état après conflit, ne jamais relancer pour choisir un résultat.',
         middleware=[normalize_errors])
 
     @server.tool(description='Vérifier que le service rpg-table répond et connaître sa version (public, aucun effet).')
@@ -67,13 +77,17 @@ def create_mcp(app_getter=None, *, transport='http') -> MCPServer:
     @server.tool(description=('Tirer et persister un dé autoritaire pour une action. session_id est le UUID hub/table ; '
         'expression additive NdM+K, adv/dis sur1d20, reason explique le jet. operation_id UUID stable obligatoire : '
         'un retry rend le même reçu sans nouveau tirage. visibility public ou gm (MJ courant + table:write). '
-        'table:state pour un jet public, table:write pour un jet secret ; renvoie roll_id, dés bruts/retenus, total, natural/crit, séquence et état du journal hub.'))
+        'table:state pour un jet public, table:write pour un jet secret ; renvoie roll_id, dés bruts/retenus, total, natural/crit, séquence et état du journal hub. '
+        'Vrais dés : entered = faces lues par le joueur dans l’ordre de l’expression (deux d20 pour adv/dis) ; le modificateur reste ajouté par le serveur, source=manual.'))
     async def roll(session_id: UUID, operation_id: UUID,
                    expression: Annotated[str, Field(min_length=1, max_length=128, strict=True)], ctx: Context,
                    visibility: Literal['public', 'gm'] = 'public',
-                   reason: Annotated[str, Field(max_length=200, strict=True)] = '', lang: Literal['en', 'fr'] = 'en') -> CallToolResult:
-        return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/rolls', body={
-            'operation_id': str(operation_id), 'expression': expression, 'visibility': visibility, 'reason': reason, 'lang': lang})
+                   reason: Annotated[str, Field(max_length=200, strict=True)] = '', lang: Literal['en', 'fr'] = 'en',
+                   entered: list[Annotated[int, Field(strict=True, ge=1, le=1000)]] | None = None) -> CallToolResult:
+        body = {'operation_id': str(operation_id), 'expression': expression, 'visibility': visibility, 'reason': reason, 'lang': lang}
+        if entered is not None:
+            body['entered'] = entered
+        return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/rolls', body=body)
 
     @server.tool(description='Lire l’état de table visible et ses références hub/campagne/univers/édition vérifiées. table:read, membre courant ; sans écriture. Utiliser pour lier une session gm-agents à sa véritable table.')
     async def get_table_state(session_id: UUID, ctx: Context, lang: Literal['en', 'fr'] = 'en') -> CallToolResult:
@@ -105,6 +119,43 @@ def create_mcp(app_getter=None, *, transport='http') -> MCPServer:
                          expected_version: Annotated[int, Field(ge=1, strict=True)], ctx: Context) -> CallToolResult:
         return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/combat/end', body={
             'operation_id': str(operation_id), 'expected_version': expected_version})
+
+    @server.tool(description=('Changer le mode affiché par toute la table : narration (récit, image de scène), exploration '
+        '(carte avec brouillard, actions rapides) ou combat (battlemap, initiative). Seul le MJ courant (table:write) décide ; '
+        'TV et écrans joueurs basculent immédiatement. expected_version vient de get_table_state ; operation_id stable.'))
+    async def set_mode(session_id: UUID, operation_id: UUID,
+                       expected_version: Annotated[int, Field(ge=1, strict=True)],
+                       mode: Literal['narration', 'exploration', 'combat'], ctx: Context) -> CallToolResult:
+        return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/mode', body={
+            'operation_id': str(operation_id), 'expected_version': expected_version, 'mode': mode})
+
+    @server.tool(description=('Lire le groupe : PV, CA, états de chaque personnage ; le MJ reçoit aussi le détail des fiches '
+        'et les statistiques des PNJ, y compris cachés. table:read, membre courant ; sans écriture.'))
+    async def get_party(session_id: UUID, ctx: Context) -> CallToolResult:
+        return await call(ctx, 'GET', f'/api/v1/sessions/{session_id}/party')
+
+    @server.tool(description=('Révéler (visibility public) ou recacher (gm) un élément caché de la scène : indice, objet, piège, '
+        'porte, lieu. MJ courant + table:write ; element_id (UUID) vient de get_table_state, operation_id stable.'))
+    async def reveal_element(session_id: UUID, element_id: UUID, operation_id: UUID,
+                             expected_version: Annotated[int, Field(ge=1, strict=True)], ctx: Context,
+                             visibility: Literal['public', 'gm'] = 'public') -> CallToolResult:
+        return await call(ctx, 'PATCH', f'/api/v1/sessions/{session_id}/elements/{element_id}', body={
+            'operation_id': str(operation_id), 'expected_version': expected_version, 'visibility': visibility})
+
+    @server.tool(description=('Envoyer un message privé du MJ à UN joueur (chuchotement, COM-2) : visible et lu à voix haute '
+        'par lui seul (s\'il a un audio privé), jamais par les autres joueurs ni la TV. to = référence characters:character/<uuid> '
+        'du personnage (get_party) ou sujet du joueur. MJ courant + table:write ; operation_id stable (un retry ne duplique rien).'))
+    async def send_private_message(session_id: UUID, operation_id: UUID,
+                                   to: Annotated[str, Field(min_length=1, max_length=200)],
+                                   text: Annotated[str, Field(min_length=1, max_length=2000)], ctx: Context) -> CallToolResult:
+        return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/chat', body={
+            'operation_id': str(operation_id), 'text': text, 'to': to})
+
+    @server.tool(description=('Lire les messages privés de la session (réponses des joueurs au MJ et chuchotements envoyés), '
+        'du plus ancien au plus récent, après after_seq. MJ courant seulement ; sans écriture.'))
+    async def list_private_messages(session_id: UUID, ctx: Context,
+                                    after_seq: Annotated[int, Field(ge=0, strict=True)] = 0) -> CallToolResult:
+        return await call(ctx, 'GET', f'/api/v1/sessions/{session_id}/private-messages', params={'after_seq': after_seq})
 
     async def call(ctx, method, path, *, body=None, params=None):
         rid = request_id()

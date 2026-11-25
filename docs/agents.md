@@ -93,3 +93,22 @@ existante (hub : `gm_type` `ai`, session `running`, 1 à 12 joueurs avec personn
 liaison MJ IA (`Agents.setup`, reçu persistant). Réponse : `{table, agent_session, campaign_ref, players, character_refs,
 ready}`. Même `operation_id` : même réponse ; autre opération : 409 ; MJ humain : 409 ; roster vide : 422 ; joueur : 403.
 Ensuite les joueurs agissent par `POST /actions` (file `Agents.enqueue/drain` inchangée). Tests : `tests/test_launch_lc2.py`.
+
+## Durée des tours automatiques
+
+`TABLE_AGENT_TURN_TIMEOUT_S` règle la durée des actions joueur liées au MJ IA :
+120 secondes par défaut, entier strict entre30et240. Client SSE et worker
+utilisent la même valeur ; l’expiration du jeton utilisateur peut raccourcir
+cette durée. Les consultations humaines gardent leur limite90s et la file son
+délai60s.
+
+Avant le POST SSE, le JWT machine doit couvrir la durée configurée plus15s,
+en conservant la marge cache15s. Pour240s, un jeton ayant moins de270s de vie
+réelle restante est renouvelé. Un nouveau JWT trop court est refusé avant le
+POST. Le TTL Hub300s et tous les contrôles d’expiration/révocation restent
+appliqués. Aucun tour n’est rejoué à la suite d’une expiration.
+
+Le profil gratuit120kjetons/240s est une expérimentation séparée du défaut
+60k/120s. Les anciens résultats ne sont pas requalifiés ; seule une nouvelle
+recette mesurée peut valider son usage. Ce réglage ne rend pas un fournisseur
+plus disponible et ne retire aucune limite de budget ou de tours d’outils.

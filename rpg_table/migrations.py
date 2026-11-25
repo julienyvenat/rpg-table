@@ -3,10 +3,22 @@ from sqlalchemy import Column, Integer, MetaData, Table, inspect, select
 
 SCHEMA = MetaData()
 VERSION = Table('table_schema_version', SCHEMA, Column('id', Integer, primary_key=True), Column('version', Integer, nullable=False))
-LATEST = 6
+LATEST = 9
+# Columns added after their table's creation version; absent in legacy schemas until migrated.
+ADDED = {'chatevent': {'recipient'}}
 
 
-def upgrade(engine, initial_tables, state_tables, roll_table, activity_tables=()):
+def add_missing_columns(connection, tables):
+    """Idempotent ALTER: only the ADDED columns a database does not have yet."""
+    inspector = inspect(connection)
+    for table in tables:
+        present = {c['name'] for c in inspector.get_columns(table.name)}
+        for name in sorted(ADDED.get(table.name, set()) - present):
+            kind = table.columns[name].type.compile(dialect=connection.dialect)
+            connection.exec_driver_sql(f'ALTER TABLE {table.name} ADD COLUMN {name} {kind}')
+
+
+def upgrade(engine, initial_tables, state_tables, roll_table, activity_tables=(), preparation_tables=(), chat_tables=()):
     with engine.begin() as connection:
         if engine.dialect.name == 'sqlite':
             connection.exec_driver_sql('BEGIN IMMEDIATE')
@@ -22,7 +34,8 @@ def upgrade(engine, initial_tables, state_tables, roll_table, activity_tables=()
             for table in initial_tables:
                 if inspector.has_table(table.name):
                     columns = inspector.get_columns(table.name)
-                    if ({c['name'] for c in columns} != {c.name for c in table.columns}
+                    added = ADDED.get(table.name, set())
+                    if ({c['name'] for c in columns} - added != {c.name for c in table.columns} - added
                             or any(c['type']._type_affinity != table.columns[c['name']].type._type_affinity for c in columns)
                             or set(inspector.get_pk_constraint(table.name)['constrained_columns']) != {c.name for c in table.primary_key.columns}):
                         raise RuntimeError('Unrecognized legacy schema; explicit migration required')
@@ -61,3 +74,29 @@ def upgrade(engine, initial_tables, state_tables, roll_table, activity_tables=()
             for table in activity_tables:
                 table.create(connection, checkfirst=True)
             connection.execute(VERSION.update().where(VERSION.c.id == 1).values(version=6))
+        # Two branches each shipped their own version 7: the lots 1-5 (v7 private chat
+        # recipient, v8 table preparation) and the NAS production build (v7 chat channel
+        # details). A NAS database is therefore at 7 without the recipient column nor the
+        # preparation tables; a lots database is at 8 without the chat details. Steps 7 and 8
+        # are idempotent (checkfirst / missing columns only) and step 9 re-applies every
+        # schema change of both branches, so 7 (NAS), 8 (lots) and fresh databases converge.
+        if version < 7:
+            add_missing_columns(connection, initial_tables)
+            connection.execute(VERSION.update().where(VERSION.c.id == 1).values(version=7))
+        if version < 8:
+            # Lot 3 : préparation idempotente de la table et code d'appairage de la TV.
+            for table in preparation_tables:
+                table.create(connection, checkfirst=True)
+            connection.execute(VERSION.update().where(VERSION.c.id == 1).values(version=8))
+        if version < 9:
+            add_missing_columns(connection, initial_tables)
+            for table in (*preparation_tables, *chat_tables):
+                table.create(connection, checkfirst=True)
+            # NAS fog of war stored the hidden rectangles as a list; the display fog is an object.
+            from rpg_table.state import normalize_fog
+            state_table = state_tables[0]
+            for session_id, data in connection.execute(select(state_table.c.session_id, state_table.c.data)).all():
+                if isinstance(data, dict) and isinstance(data.get('fog'), list):
+                    connection.execute(state_table.update().where(state_table.c.session_id == session_id)
+                        .values(data=dict(data, fog=normalize_fog(data['fog']))))
+            connection.execute(VERSION.update().where(VERSION.c.id == 1).values(version=9))

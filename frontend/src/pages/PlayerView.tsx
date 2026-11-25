@@ -1,0 +1,162 @@
+/** Phone-first player screen (390 px): no big map, one mode at a time, chosen by the GM. */
+import {useEffect,useRef,useState} from 'react';
+import {Feed,HpBar,Initiative,ModePill,Notice} from '../components/Common';
+import {api} from '../api';
+import {InitiativeBar} from '../components/InitiativeBar';
+import {PresentationView} from '../components/PresentationView';
+import {StoryStage} from '../components/StoryStage';
+import {Staging,FxSettings,useStaging} from '../components/Staging';
+import {useAiAction} from '../hooks/useAiAction';
+import {useChoices} from '../hooks/useChoices';
+import {useVoice} from '../hooks/useVoice';
+import {label,op,pretty} from '../modes';
+import type {Table} from '../hooks/useTable';
+import type {Character,Mode,Snapshot} from '../types';
+
+type Tab='recit'|'fiche'|'inventaire'|'lore'|'actions'|'decouvertes'|'combat';
+const TABS:Record<Mode,[Tab,string][]>={
+  narration:[['recit','Récit'],['fiche','Fiche'],['inventaire','Inventaire'],['lore','Lore']],
+  exploration:[['actions','Actions'],['decouvertes','Découvertes'],['inventaire','Inventaire'],['recit','Récit']],
+  combat:[['combat','Combat'],['recit','Récit']],
+};
+const QUICK:[string,string][]=[['Observer','J’observe attentivement les environs.'],['Fouiller','Je fouille les lieux.'],['Se déplacer','Je me déplace vers '],['Parler','Je parle à ']];
+
+export function PlayerView({table}:{table:Table}){
+  const {game,context,me,party}=table;
+  const snapshot=game.snapshot!;
+  const mode=snapshot.mode||'narration';
+  const [tab,setTab]=useState<Tab>(TABS[mode][0][0]);
+  useEffect(()=>{setTab(TABS[mode][0][0]);},[mode]);
+  const mine=party?.characters.find(c=>c.owner_sub===me!.subject||c.ref===context!.character_ref);
+  const audio=usePrivateAudio(table);
+  const voice=useVoice(table,'default',audio.enabled===true);
+  const whisper=useWhisper(table,tab==='recit');
+  const choices=useChoices(table);
+  const staging=useStaging(table,choices.names);
+  const ai=useAiAction(table);
+  const act=async(text:string)=>{
+    // With an AI GM the action is resolved by the agents (retry-safe, never replayed); with a human GM it is a message they answer.
+    if(context!.gm_type==='ai'&&context!.character_ref&&context!.agents_ready)return ai.submit(text);
+    return game.send('chat.send',{operation_id:op(),text});
+  };
+  return <div className={'screen player mode-'+mode+(staging.fx.visual?' fx':'')+(snapshot.phase==='combat'?' in-combat':'')}>
+    <Staging table={table} staging={staging}/>
+    <header className="bar"><h1 className="table-name">{context!.name}</h1><ModePill mode={mode}/>
+      {audio.enabled!==null&&<button className="quiet small audio-toggle" aria-pressed={audio.enabled} onClick={()=>audio.set(!audio.enabled)} title="Audio privé : oreillette ou jeu à distance">{audio.enabled?'🎧 Audio privé':'🔇 Texte seul'}</button>}
+      <FxSettings fx={staging.fx}/>
+      <span className={'connection '+(game.connected?'live':'')}>{game.connected?'En direct':'En attente'}</span></header>
+    <main className="player-main">
+      <Notice table={table}/>
+      {audio.enabled===null&&<section className="panel private audio-ask" aria-label="Audio privé">
+        <h2>🎧 Avez-vous un audio privé ?</h2>
+        <p>Oreillette, casque ou jeu à distance : les messages privés du MJ vous seront lus à l’oreille. Sinon, ils restent en texte, visibles par vous seul.</p>
+        <div className="controls"><button onClick={()=>audio.set(true)}>Oui, j’ai un audio privé</button><button className="secondary" onClick={()=>audio.set(false)}>Non, texte seulement</button></div>
+      </section>}
+      {whisper.unread>0&&<button className="whisper-banner private" onClick={()=>{setTab('recit');whisper.clear();}}>🔒 Message privé du MJ{whisper.unread>1?` (${whisper.unread})`:''} · Visible par toi seul — Lire</button>}
+      {audio.enabled&&voice.speaking&&<p className="muted small" role="status">🎧 Lecture privée{voice.source==='browser'?' (voix du navigateur)':''}…</p>}
+      {snapshot.scene?.title&&<p className="eyebrow">{snapshot.scene.title}</p>}
+      {tab==='recit'&&<><StoryStage events={game.events} scenes={table.publications.filter(item=>item.media?.kind==='scene').map(item=>({...item,payload:item.media}))} base={table.base} visual={staging.fx.visual} card={staging.sceneCard}/>
+        <PresentationView session={table.session}/>
+        <Feed table={table} title={mode==='narration'?'Échanger avec le MJ':'Récit'} names={choices.names} action={ai}/></>}
+      {tab==='fiche'&&<Sheet character={mine}/>}
+      {tab==='inventaire'&&<Inventory character={mine}/>}
+      {(tab==='lore'||tab==='decouvertes')&&<Discoveries snapshot={snapshot}/>}
+      {tab==='actions'&&<QuickActions act={act} busy={table.busy||(context!.gm_type==='ai'&&Boolean(context!.character_ref)&&context!.agents_ready&&ai.disabled)}/>}
+      {tab==='combat'&&<CombatSheet table={table} character={mine} act={act}/>}
+    </main>
+    <nav className="tabs" aria-label="Sections">{TABS[mode].map(([key,name])=><button key={key} className={tab===key?'current':''} aria-current={tab===key?'page':undefined} onClick={()=>setTab(key)}>{name}</button>)}</nav>
+  </div>;
+}
+
+function Sheet({character}:{character?:Character}){
+  if(!character)return <section className="panel"><p className="muted">Votre fiche se charge…</p></section>;
+  const d=character.detail;
+  return <section className="panel"><h2>{character.name}</h2><HpBar character={character}/>
+    <dl className="stats-grid"><div><dt>CA</dt><dd>{character.ac??'—'}</dd></div><div><dt>Niveau</dt><dd>{character.level??'—'}</dd></div><div><dt>Vitesse</dt><dd>{character.speed_ft?`${character.speed_ft} ft`:'—'}</dd></div><div><dt>Initiative</dt><dd>{d?.initiative_bonus!=null?(d.initiative_bonus>=0?'+':'')+d.initiative_bonus:'—'}</dd></div></dl>
+    {d&&<Resources detail={d}/>}
+  </section>;
+}
+
+function Resources({detail}:{detail:NonNullable<Character['detail']>}){
+  return <>{detail.spell_slots.length>0&&<><h3>Emplacements de sorts</h3><ul className="chips">{detail.spell_slots.map(s=><li key={s.level}>Niv. {s.level} : {s.remaining??'?'} / {s.max}</li>)}</ul></>}
+    {Object.keys(detail.class_resources).length>0&&<><h3>Ressources</h3><ul className="chips">{Object.entries(detail.class_resources).map(([k,v])=><li key={k}>{pretty(k)} : {v}</li>)}</ul></>}
+    {Object.keys(detail.hit_dice).length>0&&<><h3>Dés de vie</h3><ul className="chips">{Object.entries(detail.hit_dice).map(([k,v])=><li key={k}>{k} : {v}</li>)}</ul></>}</>;
+}
+
+function Inventory({character}:{character?:Character}){
+  const items=character?.detail?.inventory||[];
+  return <section className="panel"><h2>Inventaire</h2>{items.length?<ul className="list">{items.map((item,i)=><li key={item.ref+i}><span>{pretty(item.ref)}</span><small>{item.quantity>1?`×${item.quantity}`:''}{item.equipped?' · équipé':''}</small></li>)}</ul>:<p className="muted">Aucun objet suivi par la fiche.</p>}</section>;
+}
+
+function Discoveries({snapshot}:{snapshot:Snapshot}){
+  const found=snapshot.elements.filter(e=>e.visibility==='public');
+  return <section className="panel"><h2>Découvertes</h2>{found.length?<ul className="list">{found.map(e=><li key={e.id}><span>{label(e.label)}</span>{e.detail&&<small>{e.detail}</small>}</li>)}</ul>:<p className="muted">Rien de notable pour l’instant.</p>}</section>;
+}
+
+function QuickActions({act,busy}:{act:(text:string)=>Promise<boolean>|boolean;busy:boolean}){
+  const [text,setText]=useState('');
+  return <section className="panel"><h2>Que faites-vous ?</h2>
+    <div className="quick">{QUICK.map(([name,phrase])=><button key={name} className="secondary" disabled={busy} onClick={()=>phrase.endsWith(' ')?setText(phrase):act(phrase)}>{name}</button>)}</div>
+    <form onSubmit={async e=>{e.preventDefault();if(await act(text))setText('');}}><label>Décrire mon action<textarea rows={2} maxLength={2000} required value={text} onChange={e=>setText(e.target.value)}/></label><button disabled={busy||!text.trim()}>Agir</button></form>
+  </section>;
+}
+
+function CombatSheet({table,character,act}:{table:Table;character?:Character;act:(text:string)=>Promise<boolean>|boolean}){
+  const snapshot=table.game.snapshot!,combat=snapshot.combat;
+  const own=snapshot.tokens.find(t=>t.source_ref===character?.ref||t.owner_sub===table.me!.subject&&t.source_ref.startsWith('characters:'));
+  const active=Boolean(combat&&own&&combat.active_token_id===own.id);
+  const entry=combat?.order.find(e=>e.token_id===own?.id);
+  const targets=snapshot.tokens.filter(t=>!t.source_ref.startsWith('characters:')&&(!combat||combat.order.some(e=>e.token_id===t.id)));
+  const attacks=['Attaque au corps à corps','Attaque à distance',...(character?.detail?.spells||[]).map(pretty)];
+  const [target,setTarget]=useState(''),[attack,setAttack]=useState(attacks[0]);
+  const chosen=snapshot.tokens.find(t=>t.id===target);
+  return <>
+    {combat&&<InitiativeBar snapshot={snapshot} subject={table.me!.subject} lang={table.lang} session={table.session}/>}
+    <section className={'panel turn-state'+(active?' active':'')}><h2>{active?'C’est votre tour':combat?'En attente de votre tour':'Combat en préparation'}</h2>
+      {character&&<HpBar character={character}/>}
+      <dl className="stats-grid"><div><dt>CA</dt><dd>{character?.ac??'—'}</dd></div><div><dt>Déplacement</dt><dd>{entry?`${active?Math.max(0,entry.walk_speed_ft-combat!.moved_ft):entry.walk_speed_ft} / ${entry.walk_speed_ft} ft`:character?.speed_ft?`${character.speed_ft} ft`:'—'}</dd></div></dl>
+      {character?.detail&&<Resources detail={character.detail}/>}
+    </section>
+    <section className="panel"><h2>Attaques et sorts</h2>
+      <fieldset className="targets"><legend>Cible</legend>{targets.length?targets.map(t=><label key={t.id} className={'target'+(target===t.id?' chosen':'')}><input type="radio" name="target" value={t.id} checked={target===t.id} onChange={()=>setTarget(t.id)}/>{label(t.name)}</label>):<p className="muted">Aucun ennemi visible.</p>}</fieldset>
+      <label>Action<select value={attack} onChange={e=>setAttack(e.target.value)}>{attacks.map(a=><option key={a}>{a}</option>)}</select></label>
+      <p className="muted small">Les dégâts sont calculés par le MJ à partir de votre fiche.</p>
+      <div className="controls"><button disabled={!active||!chosen||table.busy} onClick={()=>act(`${attack} contre ${label(chosen!.name)}.`)}>Attaquer</button>
+        <button className="end-turn" disabled={!active} onClick={()=>table.game.send('combat.end_turn',{operation_id:op(),expected_version:snapshot.version})}>Finir mon tour</button></div>
+    </section>
+    <section className="panel"><h2>Initiative</h2><Initiative snapshot={snapshot}/></section>
+  </>;
+}
+
+/** COM-5: the player says once (per session, on this device) whether they have a private audio; the server is told on every connection. */
+function usePrivateAudio(table:Table){
+  const key=`rpg-table:private-audio:${table.session}`;
+  const stored=localStorage.getItem(key);
+  const [enabled,setEnabled]=useState<boolean|null>(stored===null?null:stored==='true');
+  const connected=table.game.connected;
+  useEffect(()=>{
+    if(enabled===null||!connected||!table.me)return;
+    api(table.base+'/private-audio',{method:'PUT',body:JSON.stringify({enabled})},table.me.csrf_token).catch(()=>{});
+  },[enabled,connected,table.me,table.base]);
+  const set=(value:boolean)=>{localStorage.setItem(key,String(value));setEnabled(value);};
+  return {enabled,set};
+}
+
+/** COM-3: a whisper received outside the story tab raises a violet banner until it is read. */
+function useWhisper(table:Table,reading:boolean){
+  const subject=table.me!.subject,seen=useRef(new Set<string>()),start=useRef<number|null>(null);
+  const [unread,setUnread]=useState(0);
+  useEffect(()=>{if(start.current===null&&table.game.snapshot)start.current=table.game.snapshot.last_seq;},[table.game.snapshot]);
+  useEffect(()=>{
+    if(start.current===null)return;
+    let fresh=0;
+    for(const e of table.game.events){
+      if(e.type!=='chat.message'||!e.event_id||seen.current.has(e.event_id))continue;
+      seen.current.add(e.event_id);
+      if(e.payload?.to===subject&&e.payload.actor_sub!==subject&&(e.seq||0)>start.current)fresh++;
+    }
+    if(fresh&&!reading)setUnread(n=>n+fresh);
+  },[table.game.events,subject,reading]);
+  useEffect(()=>{if(reading)setUnread(0);},[reading]);
+  return {unread,clear:()=>setUnread(0)};
+}

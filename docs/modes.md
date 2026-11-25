@@ -1,0 +1,106 @@
+# Modes de jeu et écrans — lot 1
+
+La table affiche un seul mode à la fois : **narration** (bleu), **exploration**
+(vert) ou **combat** (orange). Le violet est réservé au privé (messages privés,
+éléments cachés côté MJ). Seul le MJ change de mode : le MJ humain par les boutons
+de sa tablette, le MJ IA par l'outil MCP `set_mode`. Le mode est un champ de l'état
+serveur (`state.mode`), versionné comme la carte ; chaque changement produit un
+`state.updated` (avec `change: {type: "mode.set", mode, previous}`) diffusé en
+temps réel. TV et téléphones basculent dès sa réception, et une reconnexion reprend
+dans le mode courant.
+
+Le mode n'est pas la phase mécanique : `phase`/`combat` (initiative, budgets) gardent
+leurs commandes `combat.*`. Le MJ passe en mode combat puis lance l'initiative.
+
+## Écrans
+
+| URL | Écran | Projection |
+|---|---|---|
+| `/sessions/{uuid}` | Téléphone joueur (390 px d'abord) ou tablette MJ selon le rôle serveur | rôle courant |
+| `/sessions/{uuid}/tv` | TV commune, fond sombre, sans commande | toujours publique (`view=tv`) |
+
+- **Joueur** : pas de grande carte. Narration : chat avec le MJ (case « Au MJ
+  seulement »), fiche, inventaire, lore. Exploration : actions rapides (observer,
+  fouiller, se déplacer, parler), découvertes, inventaire. Combat : PV, CA,
+  déplacement restant, ressources, choix de cible, « Attaquer » et « Finir mon tour ».
+  Les actions partent au MJ IA (`POST /actions`) s'il est relié, sinon en message au MJ.
+- **TV** : narration = image de scène + mini-carte (position du groupe, brouillard),
+  dernière narration en sous-titre (texte immédiat, voix Piper phrase par phrase et
+  voix du navigateur en secours, voir [voice.md](voice.md)) et bandeau PV ; exploration = carte
+  avec brouillard, image du lieu, ambiance MP3 en boucle ; combat = battlemap et
+  initiative (type PJ / ennemi). Son et voix ne démarrent qu'après « Activer le son ».
+- **MJ** : mêmes modes en omniscient. Barre d'actions rapides (message privé à un
+  joueur, révéler un élément ou un pion caché). Narration : scénario, prochaine étape,
+  but, titre du lieu, état des joueurs, narration officielle et conseils privés.
+  Exploration : carte complète, brouillard, éléments cachés, pions, image/ambiance.
+  Combat : carte, initiative avec statistiques PNJ, PV, dés secrets.
+
+## Visibilité côté serveur
+
+Le serveur projette l'état pour chaque destinataire à l'envoi, au snapshot et au
+rejeu ; le client joueur ou TV ne reçoit jamais :
+
+- les notes MJ (`notes` : scénario, prochaine étape, but) ;
+- les éléments `visibility: gm` (indices, objets, pièges, passages… non révélés) ;
+- les pions `gm`, ni, quand le brouillard est actif, les pions non-PJ situés hors des
+  zones révélées (ils disparaissent aussi de l'ordre d'initiative projeté) ;
+- les pixels hors zones révélées : `GET /assets/{uuid}/file` renvoie pour la carte une
+  image PNG où ces cases sont noires (Pillow) ;
+- les messages privés dont il n'est ni l'auteur ni le destinataire.
+
+`view=tv` (reprise WS, `GET /party`, `GET /media`, fichiers) force la projection
+publique sans sujet : un MJ connecté sur la TV n'y voit ni secret ni message privé.
+
+## Commandes MJ (REST, WS, MCP)
+
+Toutes exigent `table:write`, le MJ courant, `operation_id` stable et
+`expected_version` ; un retry rend le même reçu, un corps modifié donne 409.
+
+| REST | WS | Corps |
+|---|---|---|
+| `POST /mode` | `mode.set` | `mode` |
+| `PATCH /fog` | `fog.update` | `enabled?`, `revealed?` (liste complète de rectangles `{x,y,w,h}`, 256 max, dans la carte) |
+| `PUT /fog` | `fog.update` avec `fog` | `fog` : liste complète des zones toujours cachées (100 max), voir [battlemap.md](battlemap.md#brouillard-de-guerre) |
+| `PATCH /notes` | `notes.update` | `notes?` `{scenario,next_step,goal}`, `scene?` `{title}` |
+| `POST /elements` | `element.create` | `kind` clue/item/trap/door/place/note, `label{fr,en}`, `detail?`, `x?,y?`, `visibility` (défaut `gm`) |
+| `PATCH /elements/{uuid}` | `element.update` | `kind?`, `label?`, `detail?`, `visibility?` |
+| `DELETE /elements/{uuid}` | `element.delete` | — |
+
+`PUT /state` conserve mode, brouillard, éléments, notes et scène s'ils sont omis.
+Redimensionner la carte rogne les zones révélées et retire la position des éléments
+hors carte.
+
+`POST /combat/end-turn` (WS `combat.end_turn`) passe au combattant suivant ; il est
+permis au MJ ou au joueur propriétaire du PJ actif (`table:state`).
+
+## Groupe et messages privés
+
+`GET /party` lit les fiches chez characters (et les PNJ chez codex pour le MJ) :
+PV courants/max/temporaires, CA, vitesse, états pour tous ; emplacements, ressources,
+dés de vie, inventaire et sorts pour le propriétaire et le MJ ; statistiques des PNJ,
+y compris cachés, pour le MJ seulement. Bornes : 12 PJ, 30 PNJ.
+
+`chat.send` / `POST /chat` acceptent `to` : `gm` (joueur → MJ) ou le sujet d'un
+participant (MJ seulement). Le journal hub, sans audience par joueur, reçoit ces
+messages en visibilité `gm`. Migration v7 : colonne `chatevent.recipient`.
+
+Médias : la publication `kind: "ambience"` accepte un asset audio MP3 révélé (type
+`voice` côté media, en attendant un type dédié) sans consentement voix, puisque ce
+n'est pas une voix de synthèse.
+
+## Limites connues
+
+- Pas de vidéo de lieu : rpg-media ne gère pas de type vidéo.
+- Les dégâts des attaques et sorts ne sont pas sur la fiche characters : l'écran de
+  combat propose cible + action, le MJ (humain ou IA) résout les dégâts.
+- Les écrans MJ narration/exploration ne sont pas maquettés : version sobre dérivée
+  de la vue combat.
+
+## Vérification
+
+`tests/test_table_modes.py` : diffusion du mode (joueur, TV, reprise), droits MJ,
+MCP `set_mode`, brouillard (projection et image masquée), éléments et notes jamais
+envoyés aux joueurs/TV, vue TV, messages privés (live, rejeu, `/events`, journal),
+fin de tour joueur, résumé du groupe, migration. `tests/test_modes_browser.py` :
+Chromium sur les trois écrans (390 px, tablette, 1920 px) avec API/WebSocket
+scriptés ; captures dans `docs/proofs/lot1/` (`TABLE_SCREENSHOTS=<dossier>`).

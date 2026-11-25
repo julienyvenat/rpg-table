@@ -58,6 +58,17 @@ class IdentityVerifier:
             raise TableError(401) from None
 
 
+def unverified_campaigns(token):
+    """Campagnes d'un jeton machine que la table a elle-même obtenu du hub (décision de cache seulement)."""
+    import base64
+    try:
+        payload = token.split('.')[1]
+        claims = json.loads(base64.urlsafe_b64decode(payload + '=' * (-len(payload) % 4)))
+        return claims.get('campaigns') or {}
+    except (IndexError, ValueError, TypeError, AttributeError):
+        return {}
+
+
 def bearer(headers):
     scheme, _, token = headers.get('authorization', '').partition(' ')
     if scheme.lower() != 'bearer' or not token or headers.get('cookie'):
