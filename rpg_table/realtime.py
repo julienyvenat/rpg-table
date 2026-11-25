@@ -14,7 +14,7 @@ from rpg_table.auth import bearer
 from rpg_table.errors import TableError, envelope, request_id
 
 
-DISPLAY_FIELDS = ('mode', 'fog', 'elements', 'notes', 'scene')
+DISPLAY_FIELDS = ('mode', 'fog', 'elements', 'notes', 'scene', 'clock')
 
 
 class Command(Strict):
@@ -201,7 +201,13 @@ class Rooms:
                 # A full replacement omitting display fields keeps the GM's current mode, fog and notes.
                 kept = {key: current[key] for key in DISPLAY_FIELDS if key not in command.state.model_fields_set}
                 from rpg_table.state import State
-                merged = State.model_validate(command.state.model_dump(mode='json') | kept)
+                merged = command.state.model_dump(mode='json') | kept
+                # Rules data (conditions, hit points, counters) survive a replacement that does not restate them.
+                previous = {token['id']: token.get('rules') for token in current['tokens']}
+                for token, sent in zip(merged['tokens'], command.state.tokens):
+                    if 'rules' not in sent.model_fields_set and previous.get(token['id']):
+                        token['rules'] = previous[token['id']]
+                merged = State.model_validate(merged)
                 event, created = self.store.update_state(session_id, context['campaign_ref'], actor['sub'], command, owners,
                     transform=lambda state: merged)
             if created:
@@ -343,8 +349,15 @@ class Rooms:
                 for roll in initiative_events:
                     await self.broadcast(room, roll)
                 await self.broadcast(room, event)
-            return {'operation_id': str(command.operation_id), 'event_id': event['event_id'],
-                'version': event['payload']['version'], 'seq': event['seq']}
+        receipt = {'operation_id': str(command.operation_id), 'event_id': event['event_id'],
+            'version': event['payload']['version'], 'seq': event['seq']}
+        resolver = getattr(self, 'resolver', None)
+        if created and resolver is not None and action in ('combat.next', 'combat.end_turn'):
+            # Clock by one round and condition end triggers, resolved by rpg-rules (RM-8, RM-21); never blocks the turn.
+            # The receipt stays the combat command's own, so a retry returns it unchanged; the follow-up is its own event.
+            with suppress(Exception):
+                await resolver.turn_changed(actor, session_id, current, str(command.operation_id), rid, permission=permission)
+        return receipt
 
     async def lifecycle(self, actor, session_id, command, rid, *, action):
         """Pause, resume or end the table. Same authority, lock and transaction as combat: the saved state, roster and

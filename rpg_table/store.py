@@ -16,6 +16,7 @@ from rpg_table.dice import parse, evaluate
 from rpg_table.actions import AgentLink, AgentAction, Activity, AgentCancellation, AgentControl, activity_view
 from rpg_table.action_store import ActionStore
 from rpg_table.preparation import TablePreparation
+from rpg_table.rules import RulesResolution, RulesReferral
 
 
 class RoomRecord(SQLModel, table=True):
@@ -151,7 +152,7 @@ def state_command_hash(command, action=None, token_id=None):
         request.get('state', {}).pop('combat', None)
     if action is None and 'state' in request:
         # Display fields postdate stored fingerprints; only explicit ones are part of the command.
-        for key in ('mode', 'fog', 'elements', 'notes', 'scene'):
+        for key in ('mode', 'fog', 'elements', 'notes', 'scene', 'clock'):
             if key not in command.state.model_fields_set:
                 request['state'].pop(key, None)
         fog = request['state'].get('fog')
@@ -179,7 +180,7 @@ class Store(ActionStore):
             [PersistentState.__table__, StateEvent.__table__, TokenIdentity.__table__], RollRecord.__table__,
             [AgentLink.__table__, AgentAction.__table__, Activity.__table__, AgentCancellation.__table__, AgentControl.__table__],
             [TablePreparation.__table__], [ChatDetails.__table__],
-            [SessionLifecycle.__table__, SessionSnapshot.__table__])
+            [SessionLifecycle.__table__, SessionSnapshot.__table__], [RulesResolution.__table__, RulesReferral.__table__])
 
     def transaction(self, db):
         if self.engine.dialect.name == 'sqlite':

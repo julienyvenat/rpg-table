@@ -1,5 +1,6 @@
 /** Phone-first player screen (390 px): no big map, one mode at a time, chosen by the GM. */
 import {useEffect,useRef,useState} from 'react';
+import {GameClock} from '../components/RulesPanel';
 import {Feed,HpBar,Initiative,ModePill,Notice} from '../components/Common';
 import {api} from '../api';
 import {InitiativeBar} from '../components/InitiativeBar';
@@ -41,7 +42,7 @@ export function PlayerView({table}:{table:Table}){
   };
   return <div className={'screen player mode-'+mode+(staging.fx.visual?' fx':'')+(snapshot.phase==='combat'?' in-combat':'')}>
     <Staging table={table} staging={staging}/>
-    <header className="bar"><h1 className="table-name">{context!.name}</h1><ModePill mode={mode}/>
+    <header className="bar"><h1 className="table-name">{context!.name}</h1><ModePill mode={mode}/><GameClock table={table}/>
       {audio.enabled!==null&&<button className="quiet small audio-toggle" aria-pressed={audio.enabled} onClick={()=>audio.set(!audio.enabled)} title="Audio privé : oreillette ou jeu à distance">{audio.enabled?'🎧 Audio privé':'🔇 Texte seul'}</button>}
       <FxSettings fx={staging.fx}/>
       <span className={'connection '+(game.connected?'live':'')}>{game.connected?'En direct':'En attente'}</span></header>

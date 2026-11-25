@@ -139,3 +139,6 @@ button.small{min-height:44px;padding:.3rem .7rem}
 @media(prefers-reduced-motion:reduce){.fx *,.fx *::before,.fx *::after{animation:none!important;transition:none!important}}
 @media(max-width:540px){.movement{margin-left:0}.story-stage{min-height:240px}.dice-tray{left:16px;right:16px;max-width:none}}
 .table-name{margin:0;font-size:1rem;line-height:1.2;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:40vw}
+.game-clock{font-variant-numeric:tabular-nums;color:var(--gold);white-space:nowrap}.rules-panel h3{margin:.8rem 0 .3rem}.clock-controls{flex-wrap:wrap}
+.referrals{list-style:none;margin:0;padding:0;display:grid;gap:.6rem}.referral{border-left:3px solid var(--gold);padding:.3rem .6rem}.referral.decided,.referral.dismissed{opacity:.7;border-color:var(--exploration)}
+.referral .rule-text{white-space:pre-wrap;max-height:12rem;overflow:auto;font-size:.9em}.referral .controls{display:flex;gap:.4rem;align-items:center}.referral input{flex:1}.badge{background:var(--combat);color:#fff;border-radius:1rem;padding:0 .5rem;font-size:.8em}

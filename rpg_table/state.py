@@ -3,7 +3,7 @@ from copy import deepcopy
 from typing import Literal
 from uuid import UUID
 
-from pydantic import Field, StrictBool, StrictInt, field_validator, model_validator
+from pydantic import Field, StrictBool, StrictInt, field_validator, model_serializer, model_validator
 from rpg_table.schemas import Strict
 
 REF = r'[a-z0-9]+(?:[_-][a-z0-9]+)*'
@@ -29,6 +29,34 @@ class Map(Strict):
     unit: Literal['ft', 'm'] = 'ft'
 
 
+class HitPoints(Strict):
+    current: StrictInt = Field(ge=0, le=100000)
+    max: StrictInt = Field(ge=1, le=100000)
+    temp: StrictInt = Field(default=0, ge=0, le=100000)
+
+
+class Usage(Strict):
+    """Limited-use counter kept by the table (RM-19); the rule itself comes from rpg-rules (`usage.limit`)."""
+    used: StrictInt = Field(default=0, ge=0, le=1000)
+    limit: dict | None = None
+
+
+class TokenRules(Strict):
+    """Game data the rules engine reads back with every request (RM-2): the table is the source of truth.
+
+    `conditions` are the instances returned by rpg-rules, stored as received."""
+    conditions: list[dict] = Field(default_factory=list, max_length=50)
+    hit_points: HitPoints | None = None
+    usages: dict[str, Usage] = Field(default_factory=dict, max_length=50)
+    concentrating_on: str | None = Field(default=None, max_length=200)
+
+
+class Clock(Strict):
+    """Single game clock in seconds (RM-21); shown to players unless the GM hides it."""
+    seconds: StrictInt = Field(default=0, ge=0, le=10 ** 11)
+    visible: StrictBool = True
+
+
 class Token(Strict):
     id: str = Field(pattern=r'^token/[0-9a-f-]{36}$')
     source_ref: str = Field(pattern=r'^(characters:character|codex:(npc|monster))/' + REF + r'$', max_length=160)
@@ -38,6 +66,15 @@ class Token(Strict):
     size: StrictInt = Field(default=1, ge=1, le=4)
     visibility: Literal['public', 'gm'] = 'gm'
     asset_ref: str | None = Field(default=None, pattern=r'^media:asset/' + REF + r'$', max_length=160)
+    rules: TokenRules | None = None
+
+    @model_serializer(mode='wrap')
+    def omit_empty_rules(self, handler):
+        # Tokens without rules data keep the exact shape they had before the rules engine.
+        value = handler(self)
+        if value.get('rules') is None:
+            value.pop('rules', None)
+        return value
 
     @field_validator('id')
     @classmethod
@@ -135,6 +172,7 @@ class State(Strict):
     elements: list[Element] = Field(default_factory=list, max_length=100)
     notes: Notes = Field(default_factory=Notes)
     scene: Scene = Field(default_factory=Scene)
+    clock: Clock = Field(default_factory=Clock)
 
     @model_validator(mode='after')
     def token_invariants(self):
@@ -170,7 +208,8 @@ class Update(Strict):
 
 
 DEFAULTS = {'mode': 'narration', 'fog': {'enabled': False, 'revealed': [], 'hidden': []}, 'elements': [],
-    'notes': {'scenario': '', 'next_step': '', 'goal': ''}, 'scene': {'title': ''}}
+    'notes': {'scenario': '', 'next_step': '', 'goal': ''}, 'scene': {'title': ''},
+    'clock': {'seconds': 0, 'visible': True}}
 
 
 def normalize_fog(fog) -> dict:
@@ -236,6 +275,14 @@ def project_state(state: dict, role: str):
             if token['visibility'] == 'public' and not fogged(token, fog)]
         result['elements'] = [element for element in result['elements'] if element['visibility'] == 'public']
         result.pop('notes', None)
+        if not result['clock']['visible']:
+            result['clock'] = {'seconds': None, 'visible': False}
+        for token in result['tokens']:
+            rules = token.get('rules')
+            if rules:
+                # Players see conditions; counters and creature hit points stay with the GM.
+                token['rules'] = {key: value for key, value in rules.items() if key not in ('usages', 'hit_points')
+                    or key == 'hit_points' and token['source_ref'].startswith('characters:')}
         if result.get('combat'):
             visible = {t['id'] for t in result['tokens']}
             result['combat']['order'] = [entry for entry in result['combat']['order'] if entry['token_id'] in visible]

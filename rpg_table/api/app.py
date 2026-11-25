@@ -33,6 +33,7 @@ from rpg_table.combat import Start
 from rpg_table.table_modes import ModeSet, FogUpdate, NotesUpdate, ElementCreate, ElementPatch
 from rpg_table.actions import AgentSetup, ActionCommand, Operation, RosterSync
 from rpg_table.preparation import Preparation, PrepareCommand
+from rpg_table.rules import RulesCommand, ReferralDecision, ClockCommand
 
 logger = logging.getLogger('rpg-table.requests')
 
@@ -60,6 +61,9 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
     agents.human_controller = rooms.human = human
     preparation = Preparation(agents, browser.origin + '/tv')
     rooms.preparation = preparation
+    from rpg_table.rules import Resolver, RulesGateway
+    resolver = Resolver(rooms, RulesGateway(rooms))
+    rooms.resolver = resolver
     mcp = create_mcp(lambda: app)
     allowed_hosts = ['localhost', 'localhost:*', '127.0.0.1', '127.0.0.1:*', '[::1]', '[::1]:*']
     allowed_hosts.extend(h.strip() for h in os.environ.get('TABLE_ALLOWED_HOSTS', '').split(',') if h.strip())
@@ -88,6 +92,7 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
     app.state.identity, app.state.rooms, app.state.settings = identity, rooms, settings
     app.state.sources, app.state.agents, app.state.human = sources, agents, human
     app.state.browser, app.state.preparation = browser, preparation
+    app.state.resolver = resolver
 
     def response(error, rid, headers=None):
         return JSONResponse(envelope(error, rid), status_code=error.status, headers=headers)
@@ -270,6 +275,40 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
     @app.delete('/api/v1/sessions/{ident}/elements/{element}')
     async def element_delete(ident: UUID, element: UUID, body: Versioned, request: Request):
         return await display_command(ident, body, request, 'element.delete', element)
+
+    @app.post('/api/v1/sessions/{ident}/resolve')
+    async def rules_resolve(ident: UUID, body: RulesCommand, request: Request):
+        """Moteur de règles (lot 9) : contexte complet envoyé à rpg-rules, dés de la table ou vrais dés, effets appliqués."""
+        query(request, set())
+        principal = await actor(request)
+        rooms.rate(principal['sub'])
+        return await resolver.resolve(principal, str(ident), body, request.state.request_id)
+
+    @app.get('/api/v1/sessions/{ident}/referrals')
+    async def rules_referrals(ident: UUID, request: Request, status: Literal['open', 'decided', 'dismissed'] | None = None,
+                              limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0)):
+        """Effets renvoyés au MJ pendant la partie (RM-31) : MJ et console de l'hôte seulement."""
+        query(request, {'status', 'limit', 'offset'})
+        context = await hub.authorize(await actor(request), str(ident), request.state.request_id, permission='read',
+                                      gm=True, running=False)
+        store.snapshot(str(ident), context['campaign_ref'], role='gm')
+        items, total = resolver.referrals(str(ident), status, limit, offset)
+        return {'items': items, 'total': total, 'limit': limit, 'offset': offset}
+
+    @app.post('/api/v1/sessions/{ident}/referrals/{referral}/decision')
+    async def rules_referral_decision(ident: UUID, referral: UUID, body: ReferralDecision, request: Request):
+        query(request, set())
+        principal = await actor(request)
+        rooms.rate(principal['sub'])
+        return await resolver.decide(principal, str(ident), str(referral), body, request.state.request_id)
+
+    @app.post('/api/v1/sessions/{ident}/clock')
+    async def rules_clock(ident: UUID, body: ClockCommand, request: Request):
+        """Horloge de jeu en secondes (RM-21 à RM-23) : avance, ellipse, repos, affichage."""
+        query(request, set())
+        principal = await actor(request)
+        rooms.rate(principal['sub'])
+        return await resolver.clock(principal, str(ident), body, request.state.request_id)
 
     @app.get('/api/v1/sessions/{ident}/party')
     async def party(ident: UUID, request: Request, view: Literal['default', 'tv'] = 'default'):

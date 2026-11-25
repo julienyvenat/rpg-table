@@ -157,6 +157,54 @@ def create_mcp(app_getter=None, *, transport='http') -> MCPServer:
                                     after_seq: Annotated[int, Field(ge=0, strict=True)] = 0) -> CallToolResult:
         return await call(ctx, 'GET', f'/api/v1/sessions/{session_id}/private-messages', params={'after_seq': after_seq})
 
+    @server.tool(description=('Moteur de règles (rpg-rules) : résoudre une action dans le contexte complet de la table '
+        '(phase, round, horloge, positions, états, fiches et stat blocks lus par la table). action = action du contrat '
+        'rpg-rules (cast_spell, recipe, saving_throw, attack_roll, damage, apply_condition, condition_event…). '
+        'dice=server : la table lance elle-même les dés requis ; dice=manual : la réponse liste les jets requis, '
+        'renvoyer la même action avec rolls=[{id, dice}] ou [{id, total}] (vrais dés). apply=true applique les effets '
+        '(états, PV, compteurs, emplacements et objets consommés sur la fiche). outcome gm_referral = renvoi au MJ avec '
+        'le texte de la règle : trancher puis decide_referral, le tour continue. MJ (table:write) ou joueur pour son '
+        'personnage ; expected_version et operation_id stables (un retry ne relance aucun dé).'))
+    async def resolve_rules(session_id: UUID, operation_id: UUID,
+                            expected_version: Annotated[int, Field(ge=1, strict=True)], action: dict, ctx: Context,
+                            rolls: Annotated[list[dict], Field(max_length=100)] | None = None,
+                            dice: Literal['server', 'manual'] = 'server', apply: bool = True,
+                            visibility: Literal['public', 'gm'] = 'public', lang: Literal['en', 'fr'] = 'en') -> CallToolResult:
+        return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/resolve', body={
+            'operation_id': str(operation_id), 'expected_version': expected_version, 'action': action,
+            'rolls': rolls or [], 'dice': dice, 'apply': apply, 'visibility': visibility, 'lang': lang})
+
+    @server.tool(description=('Lister les effets renvoyés au MJ pendant la partie (règle non traduite, contexte insuffisant, '
+        'rpg-rules indisponible…), avec la raison et le texte de la règle ; status open/decided/dismissed. MJ courant seulement.'))
+    async def list_referrals(session_id: UUID, ctx: Context,
+                             status: Literal['open', 'decided', 'dismissed'] | None = None) -> CallToolResult:
+        return await call(ctx, 'GET', f'/api/v1/sessions/{session_id}/referrals', params={'status': status} if status else None)
+
+    @server.tool(description=('Trancher un renvoi au MJ : decision = ce que le MJ décide (texte), status decided ou dismissed. '
+        'La table enregistre la décision ; appliquer ensuite les effets décidés avec resolve_rules (damage, apply_condition…). '
+        'MJ courant + table:write ; operation_id stable.'))
+    async def decide_referral(session_id: UUID, referral_id: UUID, operation_id: UUID,
+                              decision: Annotated[str, Field(min_length=1, max_length=2000)], ctx: Context,
+                              status: Literal['decided', 'dismissed'] = 'decided') -> CallToolResult:
+        return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/referrals/{referral_id}/decision', body={
+            'operation_id': str(operation_id), 'decision': decision, 'status': status})
+
+    @server.tool(description=('Avancer l’horloge de jeu (secondes) : seconds, ou duration {amount, unit} convertie par rpg-rules, '
+        'ou activity {type, …} estimée par rpg-rules (voyage, fouille…). Les états expirés sont retirés et listés ; '
+        'ask_rest=true propose un repos après une ellipse. rest short/long signale un repos, visible montre ou cache '
+        'l’horloge aux joueurs. MJ courant + table:write ; expected_version et operation_id stables.'))
+    async def advance_clock(session_id: UUID, operation_id: UUID,
+                            expected_version: Annotated[int, Field(ge=1, strict=True)], ctx: Context,
+                            seconds: Annotated[int, Field(ge=0, le=10 ** 9, strict=True)] | None = None,
+                            duration: dict | None = None, activity: dict | None = None,
+                            rest: Literal['short', 'long'] | None = None, visible: bool | None = None,
+                            lang: Literal['en', 'fr'] = 'en') -> CallToolResult:
+        body = {'operation_id': str(operation_id), 'expected_version': expected_version, 'lang': lang}
+        for key, value in (('seconds', seconds), ('duration', duration), ('activity', activity), ('rest', rest), ('visible', visible)):
+            if value is not None:
+                body[key] = value
+        return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/clock', body=body)
+
     async def call(ctx, method, path, *, body=None, params=None):
         rid = request_id()
         try:
@@ -183,7 +231,7 @@ def create_mcp(app_getter=None, *, transport='http') -> MCPServer:
                 origin = os.environ.get('TABLE_SERVICE_ORIGIN', 'https://table.jdr.yvenat.eu')
                 trusted_url(origin, os.environ.get('TABLE_DEVELOPMENT') == 'true', origin=True)
                 async with httpx.AsyncClient(base_url=origin, timeout=10, trust_env=False, follow_redirects=False) as client:
-                    payload = await bounded_json(client, method, path, maximum=131072,
+                    payload = await bounded_json(client, method, path, maximum=1048576,
                         headers={'Authorization': 'Bearer ' + token, 'X-Request-ID': rid}, json=body, params=params)
                 return result(payload)
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=get_app()), base_url='http://localhost', trust_env=False) as client:
