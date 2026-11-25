@@ -22,11 +22,12 @@ from rpg_table.migrations import VERSION
 from rpg_table.preparation import TablePreparation
 from rpg_table.state import State, Update
 from rpg_table.store import (ChatEvent, ChatDetails, JournalDelivery, PersistentState, RollRecord,
-    RoomRecord, StateEvent, Store, TokenIdentity)
+    RoomRecord, SessionLifecycle, SessionSnapshot, StateEvent, Store, TokenIdentity)
 
 MARKER='rpg-table disposable PostgreSQL integration tests'
 BASE=(RoomRecord,ChatEvent,JournalDelivery,PersistentState,StateEvent,TokenIdentity,RollRecord)
 ACTIVITY=(AgentLink,AgentAction,Activity,AgentCancellation,AgentControl)
+LIFECYCLE=(SessionLifecycle,SessionSnapshot)
 
 
 @dataclass
@@ -100,9 +101,9 @@ def test_postgres_fresh_migrations_are_serialized_across_store_instances(postgre
     stores=race([postgres.store,postgres.store])
     assert all(isinstance(store,Store) for store in stores)
     with stores[0].engine.connect() as db:
-        assert db.execute(select(VERSION.c.version)).one()==(9,)
+        assert db.execute(select(VERSION.c.version)).one()==(10,)
     names=set(inspect(stores[0].engine).get_table_names())
-    assert names=={model.__tablename__ for model in (*BASE,*ACTIVITY)}|{'table_schema_version', ChatDetails.__tablename__, TablePreparation.__tablename__}
+    assert names=={model.__tablename__ for model in (*BASE,*ACTIVITY,*LIFECYCLE)}|{'table_schema_version', ChatDetails.__tablename__, TablePreparation.__tablename__}
     session,campaign=room(stores[0])
     assert stores[1].snapshot(session,campaign)['version']==1
 
@@ -128,7 +129,7 @@ def test_postgres_migration_5_to_6_preserves_rows_and_json(postgres):
         assert upgraded.pending(41)==[]
         pending=upgraded.pending(42)
         assert len(pending)==1 and pending[0].attempts==3 and pending[0].entry['data']['nested']==[1,True,None]
-        with upgraded.engine.connect() as db:assert db.execute(select(VERSION.c.version)).scalar()==9
+        with upgraded.engine.connect() as db:assert db.execute(select(VERSION.c.version)).scalar()==10
         assert {model.__tablename__ for model in ACTIVITY}<=set(inspect(upgraded.engine).get_table_names())
     finally:engine.dispose()
 
@@ -283,7 +284,7 @@ def test_postgres_unversioned_initial_schema_is_adopted_without_losing_chat(post
         assert adopted.messages(session)[0][0]['payload']['text']=='Legacy chat'
         assert adopted.snapshot(session,campaign)['last_seq']==1
         assert adopted.delivery_status(ident)=='sent' and adopted.pending(0)==[]
-        with adopted.engine.connect() as db:assert db.execute(select(VERSION.c.version)).scalar()==9
+        with adopted.engine.connect() as db:assert db.execute(select(VERSION.c.version)).scalar()==10
     finally:engine.dispose()
 
 

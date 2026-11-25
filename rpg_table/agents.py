@@ -307,7 +307,12 @@ class Agents:
         if current.cancel_requested:
             await self.emit(action, status='cancelled')
             return
-        await self.emit(action, status='running')
+        async with self.room(action.session_id).lock:
+            started, event = self.store.start_action(action.id)
+            if event:
+                await self.rooms.broadcast(self.room(action.session_id), event)
+        if not started:
+            return  # paused/ended between claim and start: back to queued, nothing sent upstream
         link = self.store.agent_link(action.session_id)
         body = {'subject_sub': action.actor_sub, 'operation_id': self.upstream_operation(action),
             'actor': {'character_ref': action.payload['character_ref'], 'name': name},

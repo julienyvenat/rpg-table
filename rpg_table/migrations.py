@@ -3,7 +3,7 @@ from sqlalchemy import Column, Integer, MetaData, Table, inspect, select
 
 SCHEMA = MetaData()
 VERSION = Table('table_schema_version', SCHEMA, Column('id', Integer, primary_key=True), Column('version', Integer, nullable=False))
-LATEST = 9
+LATEST = 10
 # Columns added after their table's creation version; absent in legacy schemas until migrated.
 ADDED = {'chatevent': {'recipient'}}
 
@@ -18,7 +18,7 @@ def add_missing_columns(connection, tables):
             connection.exec_driver_sql(f'ALTER TABLE {table.name} ADD COLUMN {name} {kind}')
 
 
-def upgrade(engine, initial_tables, state_tables, roll_table, activity_tables=(), preparation_tables=(), chat_tables=()):
+def upgrade(engine, initial_tables, state_tables, roll_table, activity_tables=(), preparation_tables=(), chat_tables=(), lifecycle_tables=()):
     with engine.begin() as connection:
         if engine.dialect.name == 'sqlite':
             connection.exec_driver_sql('BEGIN IMMEDIATE')
@@ -100,3 +100,8 @@ def upgrade(engine, initial_tables, state_tables, roll_table, activity_tables=()
                     connection.execute(state_table.update().where(state_table.c.session_id == session_id)
                         .values(data=dict(data, fog=normalize_fog(data['fog']))))
             connection.execute(VERSION.update().where(VERSION.c.id == 1).values(version=9))
+        if version < 10:
+            # Pause/resume/end: additive tables; a session without a row is 'running'.
+            for table in lifecycle_tables:
+                table.create(connection, checkfirst=True)
+            connection.execute(VERSION.update().where(VERSION.c.id == 1).values(version=10))
