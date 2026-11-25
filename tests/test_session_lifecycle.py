@@ -19,6 +19,7 @@ from rpg_table.api.app import create_app
 from rpg_table.config import Settings
 from rpg_table.dice import RollCommand, evaluate
 from rpg_table.errors import TableError
+from rpg_table.hub import AuthorizedContext
 from rpg_table.realtime import Rooms
 from rpg_table.store import (JournalDelivery, PersistentState, SessionLifecycle, SessionSnapshot, StateEvent, Store)
 from tests.test_agents import Hub as HubDouble
@@ -36,6 +37,10 @@ class Table(HubDouble):
         super().__init__(session, campaign, owners)
         self.participants = [{'user_id': 'alice', 'role': 'player', 'character_ref': next(iter(owners))},
                              {'user_id': 'gm', 'role': 'gm', 'character_ref': None}]
+
+    async def authorize(self, actor, session, rid, **kwargs):
+        # Comme le vrai hub : contexte portant l'acteur (lu par /events pour les messages privés).
+        return AuthorizedContext(await super().authorize(actor, session, rid, **kwargs), actor)
 
     async def roster(self, context, session, rid):
         return deepcopy(self.participants)
@@ -376,7 +381,7 @@ def test_unit_rooms_lifecycle_broadcast_once(tmp_path):
     store.engine.dispose()
 
 
-def test_unit_migration_6_to_7_adds_tables_and_keeps_data(tmp_path):
+def test_unit_migration_6_to_latest_adds_tables_and_keeps_data(tmp_path):
     location = 'sqlite:///' + str(tmp_path / 'legacy.sqlite')
     first = Store(location)
     first.create('s1', 'campaign/c')
@@ -388,7 +393,7 @@ def test_unit_migration_6_to_7_adds_tables_and_keeps_data(tmp_path):
     first.engine.dispose()
     upgraded = Store(location)
     with upgraded.engine.begin() as connection:
-        assert connection.execute(text('SELECT version FROM table_schema_version')).scalar() == 7
+        assert connection.execute(text('SELECT version FROM table_schema_version')).scalar() == 10
         names = {row[0] for row in connection.execute(text("SELECT name FROM sqlite_master WHERE type='table'"))}
     assert {'sessionlifecycle', 'sessionsnapshot'} <= names
     assert upgraded.messages('s1')[0][0]['payload']['text'] == 'avant migration'

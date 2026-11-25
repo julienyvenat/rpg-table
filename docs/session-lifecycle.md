@@ -10,7 +10,7 @@ Sous `/api/v1/sessions/{uuid}` (MJ courant + `table:write`, `operation_id` UUID 
 | `GET /lifecycle` | statut + dernière sauvegarde. MJ : état complet, participants, journal. Autres rôles : statut et état projeté seulement |
 
 Chaque commande est un événement d'état séquencé (`state.updated`, `change.type` = `session.pause|resume|end`), commité dans
-la même transaction que la sauvegarde (tables `sessionlifecycle`, `sessionsnapshot`, migration 7) et que l'entrée de journal
+la même transaction que la sauvegarde (tables `sessionlifecycle`, `sessionsnapshot`, migration 10, après les schémas 7 à 9 de la réconciliation NAS) et que l'entrée de journal
 hub (« Session paused/resumed/ended », outbox). Rejeu avec la même opération : même reçu, rien de nouveau.
 
 Pendant `paused` et `ended`, chat, jets, états, battlemap, combat et actions MJ IA répondent `409` avec le code

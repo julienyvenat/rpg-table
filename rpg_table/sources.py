@@ -28,12 +28,18 @@ class Sources:
         self.tokens = {}
         self.lock = asyncio.Lock()
 
-    async def _token(self, service, rid, *, scopes=None):
+    def forget_without(self, campaign):
+        """Jetons machine émis avant la création de la campagne : redemandés au prochain appel."""
+        from rpg_table.auth import unverified_campaigns
+        self.tokens = {key: value for key, value in self.tokens.items() if campaign in unverified_campaigns(value[0])}
+        self.hub.forget_without(campaign)
+
+    async def _token(self, service, rid, *, scopes=None, min_validity=0):
         scopes = scopes or [service + ':read']
         cache_key = (service, tuple(sorted(scopes)))
         async with self.lock:
             cached = self.tokens.get(cache_key)
-            if cached and cached[1] > monotonic():
+            if cached and cached[1] > monotonic() + min_validity:
                 return cached[0]
             async with httpx.AsyncClient(timeout=5, trust_env=False, follow_redirects=False,
                     transport=self.transports.get('hub', self.transport)) as client:
@@ -45,6 +51,10 @@ class Sources:
             if not isinstance(token, str) or not token or len(token) > 16384 or type(ttl) is not int or not 1 <= ttl <= 300:
                 raise TableError(503)
             self.tokens[cache_key] = token, monotonic() + max(0, ttl - 15)
+            if min_validity and ttl - 15 <= min_validity:
+                # A stream may outlive a valid but short-lived machine token.
+                # Fail before its POST, never extend or ignore JWT expiration.
+                raise TableError(503)
             return token
 
     async def read(self, service, path, rid, *, params=None):
@@ -129,14 +139,14 @@ class Sources:
             raise TableError(422)
         return body
 
-    async def npc(self, ref, context, rid, *, resolve_rules=False):
+    async def npc(self, ref, context, rid, *, resolve_rules=False, lang='en'):
         if not re.fullmatch('codex:npc/' + SLUG, ref):
             raise TableError(422)
         universe = context['universe_ref']
         if not re.fullmatch('codex:universe/' + SLUG, universe):
             raise TableError(503)
         path = '/api/v1/universes/' + universe.split('/')[-1] + '/entities/npc/' + ref.split('/')[-1]
-        body = await self.read('codex', path, rid, params={'campaign_ref': context['campaign_ref'], 'lang': 'en', 'resolve_rules': str(resolve_rules).lower()})
+        body = await self.read('codex', path, rid, params={'campaign_ref': context['campaign_ref'], 'lang': lang, 'resolve_rules': str(resolve_rules).lower()})
         if (body.get('id') != ref.removeprefix('codex:') or body.get('type') != 'npc'
                 or body.get('universe_id') != universe.removeprefix('codex:')):
             raise TableError(422)

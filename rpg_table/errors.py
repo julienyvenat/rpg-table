@@ -1,9 +1,9 @@
 from uuid import UUID, uuid4
 
 MESSAGES = {400: 'Invalid request', 401: 'Authentication required', 403: 'Forbidden',
-    404: 'Not found', 409: 'State changed', 422: 'Invalid parameters',
+    404: 'Not found', 413: 'File too large', 409: 'State changed', 422: 'Invalid parameters',
     429: 'Rate limit exceeded', 500: 'Internal error', 503: 'Service unavailable'}
-CODES = {400: 'bad_request', 401: 'unauthorized', 403: 'forbidden', 404: 'not_found',
+CODES = {400: 'bad_request', 401: 'unauthorized', 403: 'forbidden', 404: 'not_found', 413: 'payload_too_large',
     409: 'conflict', 422: 'validation_error', 429: 'rate_limited',
     500: 'internal_error', 503: 'service_unavailable'}
 

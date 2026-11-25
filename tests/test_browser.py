@@ -46,8 +46,8 @@ def test_pkce_browser_binding_consumed_callback_and_no_jwt_leak(browser_app):
     browser.transport=httpx.MockTransport(transport)
     with TestClient(app,base_url=origin) as client:
         path='/sessions/'+str(uuid4())
-        assert client.get('/auth/login',params={'return_to':'https://evil.invalid'}).status_code==422
-        login=client.get('/auth/login',params={'return_to':path})
+        assert client.get('/auth/manual',params={'return_to':'https://evil.invalid'}).status_code==422
+        login=client.get('/auth/manual',params={'return_to':path})
         nonce=client.cookies.get(browser.login_cookie)
         fields={'csrf_token':browser.csrf(nonce),'return_to':path}
         assert client.post('/auth/start',data=fields,headers={'Origin':'https://evil.invalid'}).status_code==403
@@ -107,7 +107,8 @@ def test_expiration_cookie_security_origin_and_backend_bearer(browser_app):
         assert client.get('/api/v1/sessions/'+str(uuid4())+'/state',headers=headers).status_code==404
     prod=create_app(Settings(database_url='sqlite:///:memory:'))
     with TestClient(prod,base_url='https://table.jdr.yvenat.eu') as client:
-        response=client.get('/auth/login')
+        response=client.get('/auth/login',follow_redirects=False)
+        assert response.status_code==303 and 'code_challenge_method=S256' in response.headers['location']
         assert '__Host-rpg-login=' in response.headers['set-cookie']
         assert 'Secure' in response.headers['set-cookie'] and 'Domain=' not in response.headers['set-cookie']
     for bad in ('//evil.invalid','/sessions/../','/sessions/'+str(uuid4())+'?next=/','/sessions/00000000-0000-0000-0000-00000000000z'):

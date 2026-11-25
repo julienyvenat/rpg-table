@@ -5,7 +5,7 @@ from uuid import UUID, uuid4
 from pydantic import Field, StrictInt, StrictBool, model_validator
 
 from rpg_table.schemas import Strict
-from rpg_table.state import Map, Token, Name, State
+from rpg_table.state import Map, Token, Name, State, FogRect, clip_fog, normalize_fog
 from rpg_table.errors import TableError
 
 
@@ -43,6 +43,11 @@ class TokenPatch(Versioned):
         return self
 
 
+class FogPatch(Versioned):
+    """Replaces the hidden areas; an empty list reveals the whole map."""
+    fog: list[FogRect] = Field(max_length=100)
+
+
 class Move(Versioned):
     override_speed: StrictBool = False
     x: StrictInt = Field(ge=0)
@@ -52,11 +57,21 @@ class Move(Versioned):
 def change_state(state, action, command, token_id, *, actor, role, owners):
     """Apply only after operation lookup/version check in the write transaction."""
     # owner_sub is derived afresh; never accepted as an input field.
-    state = {k: v for k, v in state.items() if k in ('map', 'tokens', 'phase', 'combat')}
+    state = {k: v for k, v in state.items() if k in State.model_fields}
     state = dict(state, tokens=[{k: v for k, v in t.items() if k != 'owner_sub'} for t in state['tokens']])
     payload = command.model_dump(mode='json', exclude={'operation_id', 'expected_version'}, exclude_unset=True)
     if action == 'map':
         state['map'] = command.map.model_dump(mode='json')
+        width, height = state['map']['width'], state['map']['height']
+        # A smaller map clips the fog (revealed and hidden areas) and unpins elements instead of refusing the GM's resize.
+        state['fog'] = clip_fog(state.get('fog'), width, height)
+        state['elements'] = [dict(e, x=None, y=None) if e.get('x') is not None and (e['x'] >= width or e['y'] >= height) else e
+            for e in state.get('elements', [])]
+    elif action == 'fog':
+        # NAS fog painter: replaces only the always-hidden areas; lot 1's enabled/revealed stay as they are.
+        if role != 'gm':
+            raise TableError(403)
+        state['fog'] = dict(normalize_fog(state.get('fog')), hidden=[rect.model_dump(mode='json') for rect in command.fog])
     elif action == 'create':
         state['tokens'].append(Token.model_validate(payload | {'id': 'token/' + str(uuid4())}).model_dump(mode='json'))
     else:

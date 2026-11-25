@@ -37,6 +37,12 @@ class Hub:
                 self.token, self.expires = data['access_token'], monotonic() + max(0, data['expires_in'] - 15)
             return self.token
 
+    def forget_without(self, campaign):
+        """Une campagne créée après l'émission du jeton n'y figure pas : le prochain appel en redemande un."""
+        from rpg_table.auth import unverified_campaigns
+        if self.token and campaign not in unverified_campaigns(self.token):
+            self.token, self.expires = None, 0
+
     async def request(self, method, path, rid, *, params=None, json=None):
         try:
             token = await self.service_token(rid)
@@ -67,6 +73,8 @@ class Hub:
 
     async def authorize(self, actor, session_id, rid, *, permission='state', gm=False, running=True):
         scope(actor, permission)
+        if actor.get('token_use') == 'tv':
+            return await self.authorize_tv(actor, session_id, rid, permission=permission, gm=gm, running=running)
         context = await self.request('GET', f'/api/v1/sessions/{session_id}/context', rid, params={'limit': 200, 'offset': 0})
         try:
             campaign = context['campaign_ref']
@@ -106,6 +114,24 @@ class Hub:
             return AuthorizedContext(context | {'role': claimed}, actor)
         except (ValueError, TypeError, KeyError, AttributeError):
             raise TableError(503) from None
+
+    async def authorize_tv(self, actor, session_id, rid, *, permission, gm, running):
+        """TV appairée par le code de l'hôte : lecture seule de la vue publique de SA session, sans appartenance."""
+        if permission != 'read' or gm or actor.get('_tv_session') != session_id:
+            raise TableError(403)
+        context = await self.request('GET', f'/api/v1/sessions/{session_id}/context', rid, params={'limit': 200, 'offset': 0})
+        try:
+            campaign = context['campaign_ref']
+            if not campaign.startswith('campaign/') or context['session']['id'] != 'session/' + session_id:
+                raise ValueError()
+            if context['session']['state'] == 'closed':
+                raise TableError(404)
+            if running and context['session']['state'] != 'running':
+                raise TableError(409)
+        except (ValueError, TypeError, KeyError, AttributeError):
+            raise TableError(503) from None
+        await self.validate_local(actor)
+        return AuthorizedContext(context | {'role': 'player'}, actor)
 
     async def append(self, session_id, entry, rid):
         return await self.request('POST', f'/api/v1/sessions/{session_id}/journal', rid, json=entry)

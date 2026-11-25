@@ -18,7 +18,8 @@ Le premier message est `resume` sous5s, sinon fermeture1008 :
 {"v":1,"type":"resume","request_id":"<uuid>","payload":{"after_seq":0,"lang":"en"}}
 ```
 
-Langue en/fr, défaut en ; after_seq entier>=0. Le serveur vérifie
+Langue en/fr, défaut en ; after_seq entier>=0. `view:"tv"` (facultatif) demande la
+projection publique de l'écran commun, quel que soit le compte connecté ([modes](modes.md)). Le serveur vérifie
 l'autorisation puis envoie `session.ready`, un snapshot projeté `state.snapshot`
 et les événements visibles après after_seq. Sous verrou de table, il capture
 la borne S du snapshot ; rejoue les événements visibles <=S et >after_seq,
@@ -46,12 +47,16 @@ aussi à l'auteur et dédupliqué. Un ack perdu ne justifie pas un nouvel effet.
 |---|---|
 | ping | objet vide ; pong privé |
 | state.replace | opération/version, état complet validé ; state.updated |
-| chat.send | operation_id,text ; chat.message |
+| chat.send | operation_id,text,to? (privé : `gm`, ou sujet si MJ) ; chat.message |
 | token.move | operation_id,expected_version,token_id,x,y ; token.moved |
 | map.update | opération/version,asset_ref,grille ; map.updated |
 | token.create/update/delete | mêmes données REST ; token.created/updated/deleted |
 | roll.request | operation_id,expression,visibility,reason ; roll.result |
 | combat.start/next/end | opération/version,token_ids pour start ; combat.updated |
+| combat.end_turn | opération/version ; propriétaire du jeton actif ou MJ ; state.updated |
+| mode.set | opération/version,mode ; state.updated (change.type mode.set) |
+| fog.update / notes.update | opération/version, champs fournis ; state.updated |
+| element.create/update/delete | mêmes données REST, element_id pour update/delete ; state.updated |
 | action.submit/cancel | opération,text,character_ref / action_id ; action.queued/running/completed/failed/cancelled/uncertain |
 | narration.publish | opération,text ; narration.published |
 | consult.request | opération,kind,text ; consult.result privé MJ |

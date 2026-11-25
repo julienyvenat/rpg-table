@@ -4,6 +4,7 @@ Only the pre-existing scripted LLM/image providers are synthetic. No JWT is
 installed in a browser, no table/character association is seeded through SQL.
 """
 import json
+from urllib.parse import urlsplit
 from uuid import uuid4
 from time import monotonic, sleep
 
@@ -39,13 +40,10 @@ def test_real_sso_two_players_mobile_authority_replay_and_logout(tmp_path):
                 page = context.new_page(); pages[user] = page
                 page.clock.install()
                 page.on('pageerror', lambda error: failures.append(str(error)))
-                page.on('console', lambda message: failures.append(message.text) if message.type=='error' else None)
+                page.on('console', lambda message: failures.append(message.text+' ('+urlsplit(message.location.get('url','')).path+')') if message.type=='error' else None)
                 page.on('request', lambda request: requests.append((request.url,request.headers)))
                 page.goto(world.table_url+'/sessions/'+world.base.split('/')[-1])
-                page.get_by_role('button',name='Se connecter avec RPG Hub').click()
-                page.get_by_role('button',name='Continuer / Continue').click()
                 page.get_by_role('button',name='Rejoindre la session').click()
-                page.get_by_role('button',name='Continuer / Continue').click()
                 expect(page.get_by_role('heading',name='Authoritative table')).to_be_visible()
                 cookie = next(item for item in context.cookies() if item['name']=='rpg-table-dev-session')
                 assert cookie['httpOnly'] and cookie['sameSite']=='Lax' and '.' not in cookie['value']
@@ -82,15 +80,23 @@ def test_real_sso_two_players_mobile_authority_replay_and_logout(tmp_path):
             bob.get_by_label('Raison',exact=True).fill('Observer le chemin')
             bob.get_by_role('button',name='Lancer les dés',exact=True).click()
             expect(alice.get_by_text('Jet autoritaire',exact=True)).to_be_visible()
+            # Live rolls are revealed in the dice tray after a short suspense; the total comes from the table.
+            tray=alice.locator('.dice-tray')
+            expect(tray).to_contain_text('1d20+2',timeout=5000)
+            expect(alice.locator('.dice-tray.revealed')).to_contain_text('Observer le chemin',timeout=5000)
             gm.get_by_label('Récit officiel',exact=True).fill('La porte s’ouvre sur la vallée.')
             gm.get_by_role('button',name='Publier la narration').click()
-            expect(alice.get_by_text('La porte s’ouvre sur la vallée.',exact=True)).to_be_visible()
+            expect(alice.get_by_role('log',name='Fil de l’aventure').get_by_text('La porte s’ouvre sur la vallée.',exact=True)).to_be_visible()
+            # The same narration is staged like a visual novel, written out then complete.
+            stage=alice.get_by_role('region',name='Le récit')
+            expect(stage.get_by_text('Le Maître de jeu',exact=True)).to_be_visible()
+            expect(stage.locator('.dialogue .typed')).to_have_text('La porte s’ouvre sur la vallée.',timeout=10000)
             published=world.client.get(world.base+'/events',headers=world.gm).json()['items']
             assert next(event for event in published if event['type']=='narration.published')['payload']['lang']=='fr'
             gm.get_by_label('Narration réservée au MJ',exact=True).check()
             gm.get_by_label('Récit officiel',exact=True).fill('GM_SECRET_BROWSER')
             gm.get_by_role('button',name='Publier la narration').click()
-            expect(gm.get_by_text('GM_SECRET_BROWSER',exact=True)).to_be_visible()
+            expect(gm.get_by_role('log',name='Fil de l’aventure').get_by_text('GM_SECRET_BROWSER',exact=True)).to_be_visible()
             for page in (alice,bob):
                 assert 'GM_SECRET_BROWSER' not in page.content()
                 assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
@@ -158,7 +164,8 @@ def test_real_sso_two_players_mobile_authority_replay_and_logout(tmp_path):
             assert 'token' not in me and 'access_token' not in me
             old_cookie = next(item['value'] for item in contexts[1].cookies() if item['name']=='rpg-table-dev-session')
             alice.get_by_role('button',name='Déconnexion',exact=True).click()
-            expect(alice.get_by_role('heading',name='Votre table, votre aventure')).to_be_visible()
+            expect(alice.get_by_role('heading',name='Rejoindre votre table')).to_be_visible()
+            assert alice.url==world.table_url+'/auth/manual'
             stale = httpx.get(world.table_url+'/auth/me',cookies={'rpg-table-dev-session':old_cookie})
             assert stale.status_code==401
             browser.close()

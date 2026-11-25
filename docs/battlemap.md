@@ -70,3 +70,35 @@ Depuis06 : les commandes combat contrôlent phase, initiative et budgets
 rattachement characters14 et l'assignation hub corrigée13 ; aucun seed de campagne
 PJ n'est nécessaire. Les jetons existants persistent en cas d'absence du roster,
 sans conférer de droit de déplacement à un sujet non assigné actuellement.
+
+## Brouillard de guerre
+
+Deux outils MJ complémentaires partagent `state.fog = {enabled, revealed, hidden}`
+(détail du mode d'affichage dans [modes.md](modes.md)) :
+
+- `hidden` (peintre de la carte) : liste (100 au plus) de rectangles de cases
+  toujours cachés aux joueurs, `{x, y, w, h}`, contenus dans la carte. Commande MJ
+  seulement : `PUT /api/v1/sessions/{uuid}/fog` `{fog: [...]}` ou WS `fog.update`
+  avec une clé `fog`, plus `operation_id`, `expected_version` ; la liste est
+  complète (`[]` retire toutes les zones cachées). `enabled` et `revealed` ne
+  changent pas.
+- `enabled` / `revealed` (lot 1) : `PATCH /fog` ou WS `fog.update` sans clé `fog` ;
+  brouillard actif, tout ce qui n'est pas révélé est caché.
+
+Une case est visible des joueurs et de la TV si elle n'est dans aucune zone
+`hidden` et, brouillard actif, si elle est dans une zone `revealed`. Même
+autorité, rejeu idempotent et versionnement que les autres commandes de carte.
+Un changement de carte rogne les deux listes aux nouvelles dimensions.
+
+Projection joueur : tout pion PNJ/créature dont une case est cachée est retiré
+(et donc aussi de l'ordre d'initiative visible). Les personnages joueurs ne sont
+jamais cachés. Les rectangles eux-mêmes sont transmis pour dessiner le voile.
+L'image de la carte servie aux joueurs et à la TV est masquée côté serveur
+(cases cachées en noir) dès qu'il existe une zone cachée ou que le brouillard
+est actif.
+
+Migration : les états écrits par la version NAS (`fog` = liste) sont convertis
+en `{enabled: false, revealed: [], hidden: <liste>}` par le schéma 9, et lus de
+même s'il en reste. Une ancienne opération `PUT /state` sans brouillard garde
+son empreinte. Pas d'outil MCP pour les zones `hidden`, comme pour le reste de
+l'édition de carte.
