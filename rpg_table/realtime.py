@@ -33,6 +33,7 @@ class Resume(Strict):
 
 class Chat(Strict):
     operation_id: UUID
+    channel: Literal['adventure', 'ooc'] = 'adventure'
     text: str = Field(min_length=1, max_length=2000, strict=True)
     # Private recipient: 'gm' for every current GM, or a participant subject or character ref (GM only).
     to: str | None = Field(default=None, min_length=1, max_length=200, strict=True)
@@ -170,7 +171,9 @@ class Rooms:
                     to = (await self.hub.owners(context, session_id, rid)).get(to)
                 if to not in {p.get('user_id') for p in context.get('participants', [])}:
                     raise TableError(422)
-            event, created = self.store.chat(session_id, context['campaign_ref'], actor['sub'], str(body.operation_id), body.text, to=to)
+            participant = next((p for p in context.get('participants', []) if p.get('user_id') == actor['sub']), {})
+            event, created = self.store.chat(session_id, context['campaign_ref'], actor['sub'], str(body.operation_id), body.text, to=to,
+                channel=body.channel, author_role=context['role'], character_ref=participant.get('character_ref'))
             if created:
                 await self.broadcast(room, event)
         return {'operation_id': str(body.operation_id), 'event_id': event['event_id'], 'seq': event['seq'], 'journal_status': self.store.delivery_status(event['event_id'])}
@@ -511,7 +514,9 @@ class Rooms:
                         model = Start if command.type == 'combat.start' else Versioned
                         result = await self.combat(actor, session_id, model.model_validate(command.payload), rid, action=command.type)
                         await self.queue(peer, {'v': 1, 'type': 'ack', 'request_id': rid, 'payload': result})
-                    elif command.type in ('mode.set', 'fog.update', 'notes.update') or command.type.startswith('element.'):
+                    elif command.type in ('mode.set', 'notes.update') or command.type.startswith('element.') or (
+                            command.type == 'fog.update' and 'fog' not in command.payload):
+                        # fog.update carries either lot 1's {enabled, revealed} or the NAS painter's {fog: [hidden areas]}.
                         from rpg_table.table_modes import MODELS, element_ref
                         payload = dict(command.payload)
                         element_id = None
@@ -520,9 +525,9 @@ class Rooms:
                         result = await self.display(actor, session_id, MODELS[command.type].model_validate(payload), rid,
                             action=command.type, element_id=element_id)
                         await self.queue(peer, {'v': 1, 'type': 'ack', 'request_id': rid, 'payload': result})
-                    elif command.type.startswith(('map.', 'token.')):
-                        from rpg_table.battlemap import MapPatch, TokenCreate, TokenPatch, Versioned, Move
-                        action, model = {'map.update': ('map', MapPatch), 'token.create': ('create', TokenCreate),
+                    elif command.type.startswith(('map.', 'fog.', 'token.')):
+                        from rpg_table.battlemap import MapPatch, FogPatch, TokenCreate, TokenPatch, Versioned, Move
+                        action, model = {'map.update': ('map', MapPatch), 'fog.update': ('fog', FogPatch), 'token.create': ('create', TokenCreate),
                             'token.update': ('patch', TokenPatch), 'token.delete': ('delete', Versioned),
                             'token.move': ('move', Move)}[command.type]
                         payload = dict(command.payload)
@@ -548,7 +553,10 @@ class Rooms:
                     await self.queue(peer, {'v': 1, 'type': 'error', 'request_id': rid, 'payload': envelope(error, rid)})
         except (WebSocketDisconnect, RuntimeError):
             pass
-        except (asyncio.TimeoutError, ValidationError):
+        except asyncio.TimeoutError:
+            with suppress(RuntimeError):
+                await socket.close(code=1013)
+        except ValidationError:
             with suppress(RuntimeError):
                 await socket.close(code=1008)
         except TableError as error:

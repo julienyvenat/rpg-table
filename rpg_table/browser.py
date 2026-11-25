@@ -29,7 +29,7 @@ def digest(value):
 def canonical(value):
     if value == '/':
         return value
-    match = re.fullmatch(r'/sessions/([0-9a-f-]{36})(?:/tv)?', value or '')
+    match = re.fullmatch(r'/sessions/([0-9a-f-]{36})(?:/tv|/screen)?', value or '')
     try:
         if not match or str(UUID(match[1])) != match[1]:
             raise ValueError()
@@ -103,7 +103,7 @@ class Browser:
         if presence and destination == '/':
             raise TableError(422)
         browser, state, verifier = [secrets.token_urlsafe(32) for _ in range(3)]
-        session_ref = 'session/' + destination.split('/')[-1] if presence else None
+        session_ref = 'session/' + destination.split('/')[2] if presence else None
         with self.db() as db:
             db.execute('DELETE FROM browser_pending WHERE expires<=?', (time(),))
             db.execute('DELETE FROM browser_session WHERE expires<=?', (time(),))
@@ -225,6 +225,8 @@ class Browser:
                 raise TableError(429)
         lock = self.locks.setdefault(key, asyncio.Lock())
         async with lock:
+            # Another heartbeat may have held the lock past local logout/expiry.
+            await self.validate_actor(actor)
             with self.db() as db:
                 row = db.execute('SELECT * FROM browser_presence WHERE main_key=? AND session_ref=?',
                     (key[0], 'session/' + session_id)).fetchone()
@@ -235,14 +237,20 @@ class Browser:
             try:
                 value = await self.request('PUT', '/api/v1/sessions/' + session_id + '/presence', rid,
                     token=row['token'], body={'character_ref': row['character_ref']})
-            except TableError:
-                with self.db() as db:
-                    db.execute('DELETE FROM browser_presence WHERE main_key=? AND session_ref=?', (key[0], row['session_ref']))
+            except TableError as error:
+                # A transport outage is not a withdrawal of the user's grant.
+                # Keep its original expiry and heartbeat; still fail this request.
+                if error.status in (401, 403, 404, 409, 422):
+                    with self.db() as db:
+                        db.execute('DELETE FROM browser_presence WHERE main_key=? AND session_ref=? AND token=?',
+                                   (key[0], row['session_ref'], row['token']))
                 raise
             await self.validate_actor(actor)
             with self.db() as db:
-                db.execute('UPDATE browser_presence SET last_heartbeat=? WHERE main_key=? AND session_ref=?',
-                           (time(), key[0], row['session_ref']))
+                updated = db.execute('UPDATE browser_presence SET last_heartbeat=? WHERE main_key=? AND session_ref=? AND token=? AND expires>?',
+                           (time(), key[0], row['session_ref'], row['token'], time()))
+                if updated.rowcount != 1:
+                    raise TableError(401, code='presence_authorization_required')
             return {'status': 'present', 'expires_in': value.get('expires_in', 90)}
 
     tv_lifetime = 12 * 3600

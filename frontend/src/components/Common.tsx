@@ -1,8 +1,7 @@
 /** Small building blocks shared by the player, GM and TV screens. */
-import {useEffect,useRef,useState} from 'react';
-import {GameEvent,visibleGameEvents} from './GameEvent';
 import {MODES,label} from '../modes';
 import type {Character,Event,Mode,Snapshot,Token} from '../types';
+export {Feed} from './Feed';
 import type {Table} from '../hooks/useTable';
 import {messages} from '../hooks/useTable';
 
@@ -58,6 +57,7 @@ export function MiniMap({snapshot}:{snapshot:Snapshot}){
   return <svg className="minimap" viewBox={`0 0 ${width} ${height}`} role="img" aria-label="Position du groupe sur la carte">
     <rect width={width} height={height} className="ground"/>
     {snapshot.fog.enabled&&<><rect width={width} height={height} className="fogged"/>{snapshot.fog.revealed.map((r,i)=><rect key={i} x={r.x} y={r.y} width={r.w} height={r.h} className="ground"/>)}</>}
+    {(snapshot.fog.hidden||[]).map((r,i)=><rect key={'h'+i} x={r.x} y={r.y} width={r.w} height={r.h} className="fogged"/>)}
     {pcs.map(t=><circle key={t.id} cx={t.x+t.size/2} cy={t.y+t.size/2} r={Math.max(.6,t.size/2)} className="pc"/>)}
   </svg>;
 }
@@ -66,26 +66,3 @@ export const lastNarration=(events:Event[])=>{
   for(let i=events.length-1;i>=0;i--){const e=events[i];if(e.type==='narration.published')return e.payload.text as string;if(e.type==='agent.narration')return e.payload.data?.text as string;}
   return '';
 };
-
-/** Story feed and chat. Private messages (violet) go to the GM, or from the GM to one player. */
-export function Feed({table,title='Le fil de l’aventure',recipients=[],readonly=false}:{table:Table;title?:string;recipients?:{subject:string;label:string}[];readonly?:boolean}){
-  const {game,me,context}=table;
-  const [text,setText]=useState(''),[to,setTo]=useState('');
-  const gm=context?.role==='gm';
-  const list=useRef<HTMLDivElement|null>(null),input=useRef<HTMLTextAreaElement|null>(null);
-  const reply=gm?undefined:()=>{setTo('gm');input.current?.focus();};
-  const events=game.events.filter(e=>visibleGameEvents.has(e.type));
-  useEffect(()=>{list.current?.scrollTo({top:list.current.scrollHeight});},[events.length]);
-  const send=(event:React.FormEvent)=>{event.preventDefault();if(game.send('chat.send',{operation_id:crypto.randomUUID(),text,...(to?{to}:{})}))setText('');};
-  return <section className="panel story"><div className="section-title"><h2>{title}</h2><span>Messages et dés</span></div>
-    <div className="events" ref={list} aria-live="polite" aria-label={title}>{events.map(e=><GameEvent key={e.event_id||e.seq} event={e} subject={me!.subject} onReply={reply}/>)}{!events.length&&<p className="muted">Le premier chapitre reste à écrire.</p>}</div>
-    {!readonly&&<form onSubmit={send} className={to?'private-form':''}>
-      <label>{to?'🔒 Message privé':'Votre message'}<textarea ref={input} value={text} onChange={e=>setText(e.target.value)} maxLength={2000} required rows={2} placeholder={gm?'Parlez à la table…':'Que dites-vous ?'}/></label>
-      <div className="controls">
-        {gm?<label className="inline">Destinataire<select value={to} onChange={e=>setTo(e.target.value)}><option value="">Toute la table</option>{recipients.map(r=><option key={r.subject} value={r.subject}>{r.label} (privé)</option>)}</select></label>
-          :<label className="check private-toggle"><input type="checkbox" checked={to==='gm'} onChange={e=>setTo(e.target.checked?'gm':'')}/>Au MJ seulement</label>}
-        <button disabled={!game.connected||!text.trim()}>{to?'Envoyer en privé':'Envoyer'}</button>
-      </div>
-    </form>}
-  </section>;
-}

@@ -384,3 +384,63 @@ def test_concurrent_enqueue_global_limit_unique_order_and_private_pagination(bri
         assert total==19 and events[0]['seq']==2
         assert b.store.list_actions(b.session,'gm',limit=1)[1]==20
     asyncio.run(run())
+
+
+def test_late_media_events_are_recovered_once_and_only_for_current_gm(bridge):
+    b=bridge
+    async def run():
+        queued=await b.agents.enqueue(b.alice,b.session,command(b),'rid')
+        ident=queued['action_id'][7:]
+        turn=str(uuid4())
+        b.remote.frames=[frame(turn,1,'turn.completed')]
+        await b.agents.drain(b.session)
+        b.remote.frames.append(frame(turn,2,'media.failed',visibility='public',code='provider_unavailable'))
+        with pytest.raises(TableError) as error:
+            await b.agents.refresh_events(b.alice,b.session,ident,'rid')
+        assert error.value.status==403
+        await b.agents.refresh_events(b.gm,b.session,ident,'rid')
+        await b.agents.refresh_events(b.gm,b.session,ident,'rid')
+        assert b.remote.lookups[-1][2]==b.gm['sub']
+        with Session(b.store.engine) as db:
+            rows=db.exec(select(Activity).where(Activity.type=='agent.media.failed')).all()
+            assert len(rows)==1 and rows[0].visibility=='gm'
+        b.hub.revoked.add(b.gm['sub'])
+        before=len(b.remote.lookups)
+        with pytest.raises(TableError):await b.agents.refresh_events(b.gm,b.session,ident,'rid')
+        assert len(b.remote.lookups)==before
+    asyncio.run(run())
+
+
+def test_late_event_recovery_rechecks_gm_after_the_remote_await(bridge):
+    b=bridge
+    async def run():
+        queued=await b.agents.enqueue(b.alice,b.session,command(b),'rid')
+        ident=queued['action_id'][7:]
+        turn=str(uuid4())
+        b.remote.frames=[frame(turn,1,'turn.completed')]
+        await b.agents.drain(b.session)
+        original=b.remote.lookup_turn
+        async def revoked(*args):
+            b.hub.revoked.add(b.gm['sub'])
+            return await original(*args)
+        b.remote.lookup_turn=revoked
+        b.remote.frames.append(frame(turn,2,'media.failed',visibility='gm',code='no_model'))
+        with pytest.raises(TableError):await b.agents.refresh_events(b.gm,b.session,ident,'rid')
+        with Session(b.store.engine) as db:
+            assert db.exec(select(Activity).where(Activity.type=='agent.media.failed')).all()==[]
+    asyncio.run(run())
+
+
+def test_configured_long_turn_still_stops_at_actor_expiration(bridge):
+    b=bridge
+    async def exercise():
+        b.agents.turn_timeout=240
+        b.remote.wait=asyncio.Event()
+        b.remote.frames=[frame(str(uuid4()),1,'turn.started')]
+        b.alice['exp']=time()+.15
+        one=await b.agents.enqueue(b.alice,b.session,command(b),'rid')
+        action=b.store.claim_action(b.session)
+        await asyncio.wait_for(b.agents.execute(action),timeout=2)
+        assert b.remote.cancelled
+        assert b.store.get_action(b.session,one['action_id'][7:]).status in ('cancelled','uncertain')
+    asyncio.run(exercise())
