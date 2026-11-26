@@ -1,0 +1,223 @@
+"""Lot 9 (moteur de règles) : la table et rpg-rules, avec le vrai hub et un double HTTP de rpg-rules.
+
+Le double ne lance aucun dé et ne connaît aucune règle : il répond comme le contrat (roll_required, effects,
+gm_referral). Le parcours complet avec le vrai rpg-rules est dans test_rules_engine_real.py.
+"""
+import json
+from uuid import uuid4
+
+import httpx
+import pytest
+
+from rpg_table.errors import TableError
+from tests.support.real_hub import StateReferences
+from tests.test_battlemap import operation, owned
+from tests.test_rooms import auth, live, path  # noqa: F401 (fixture)
+from tests.test_state import body
+
+
+class Rules:
+    """rpg-rules double: records each request, answers by action kind."""
+
+    def __init__(self):
+        self.requests, self.down = [], False
+
+    def __call__(self, request):
+        if self.down:
+            raise httpx.ConnectError('down')
+        payload = json.loads(request.content)
+        self.requests.append(payload)
+        action, rolls = payload['action'], {r['id']: r for r in payload.get('rolls', [])}
+        envelope = {'contract_version': '1', 'catalog': {'version': '9.9.9', 'sha256': 'c' * 64}, 'request_digest': 'd' * 64,
+                    'action': {'kind': action['kind'], 'label': action.get('label')}}
+        kind = action['kind']
+        if kind == 'saving_throw':
+            rid = 'saving_throw:' + action['rollers'][0]
+            if rid not in rolls:
+                data = {'outcome': 'roll_required', 'rolls': [{'id': rid, 'creature': action['rollers'][0], 'test': 'saving_throw',
+                        'dice': {'count': 1, 'faces': 20, 'keep': 'single'}}]}
+            else:
+                data = {'outcome': 'effects', 'effects': [{'brick': 'outcome.d20_test', 'creature': action['rollers'][0],
+                        'dice': rolls[rid]['dice'], 'success': rolls[rid]['dice'][0] >= 10}]}
+        elif kind == 'apply_condition':
+            instance = {'id': action['condition'], 'instance': action['condition'], 'applied_at': payload['context']['clock_seconds'],
+                        'expires_at': payload['context']['clock_seconds'] + 6, 'end_triggers': [{'brick': 'end.rounds', 'count': 1}]}
+            data = {'outcome': 'effects', 'effects': [{'brick': 'effect.apply_condition', 'creature': action['target'], **instance}],
+                    'conditions': {action['target']: [instance]}}
+        elif kind == 'expire_conditions':
+            clock, effects, conditions = payload['context']['clock_seconds'], [], {}
+            for creature in payload['context']['creatures']:
+                kept = [c for c in creature['conditions'] if (c.get('expires_at') or clock + 1) > clock]
+                if len(kept) != len(creature['conditions']):
+                    effects += [{'brick': 'effect.remove_condition', 'creature': creature['id'], 'condition': c['id']}
+                                for c in creature['conditions'] if c not in kept]
+                    conditions[creature['id']] = kept
+            data = {'outcome': 'effects', 'effects': effects, 'conditions': conditions}
+        elif kind == 'condition_event':
+            data = {'outcome': 'effects', 'effects': [], 'conditions': {}}
+        elif kind == 'convert_duration':
+            units = {'round': 6, 'minute': 60, 'hour': 3600, 'short_rest': 3600}
+            duration = action['duration']
+            data = {'outcome': 'effects', 'effects': [{'brick': 'time.duration', 'seconds': duration['amount'] * units[duration['unit']]}]}
+        elif kind == 'recipe':
+            data = {'outcome': 'effects', 'effects': [{'brick': 'usage.consume', 'creature': action['user'], 'recipe': action['recipe'],
+                    'limit': {'kind': 'recharge', 'min': 5}}]}
+        else:
+            data = {'outcome': 'gm_referral', 'referral': {'reason': 'recipe_not_validated', 'rules': [
+                {'ref': 'recipe:spell/' + action.get('spell', 'x'), 'title': 'Untranslated', 'text_md': 'Rule text ' * 1000}]}}
+        return httpx.Response(200, json={'data': envelope | data, 'lang': 'en', 'license': 'CC-BY-4.0', 'attribution': 'SRD'})
+
+
+class Sources(StateReferences):
+    """Fixed-origin sources: the rules double, no sheet service (sheets unreachable), narrative NPCs."""
+
+    def __init__(self, rules):
+        self.origins = {'rules': 'https://rules.test', 'characters': 'https://characters.test'}
+        self.transports, self.transport = {'rules': httpx.MockTransport(rules)}, None
+
+    async def read(self, service, path, rid, *, params=None):
+        raise TableError(503)
+
+    async def npc(self, ref, context, rid, **kwargs):
+        raise TableError(422)
+
+    async def combat_mechanics(self, token, context, rid, *, owners=None):
+        return {'bonus': 1, 'walk_speed_ft': 30, 'provenance': {'edition_id': context['edition_id'],
+                'sources': {'license': 'CC-BY-4.0', 'attribution': 'SRD'}}}
+
+
+@pytest.fixture
+def table(live):
+    rules = Rules()
+    live.app.state.rooms.sources = Sources(rules)
+    command = body()
+    command['state']['tokens'][0]['source_ref'] = owned(live)
+    assert live.client.put(path(live, 'state'), headers=auth(live), json=command).status_code == 200
+    tokens = [t['id'] for t in command['state']['tokens']]
+    return live, rules, tokens
+
+
+def state(live, who='gm'):
+    return live.client.get(path(live, 'state'), headers=auth(live, who)).json()
+
+
+def resolve(live, action, who='gm', status=200, **extra):
+    response = live.client.post(path(live, 'resolve'), headers=auth(live, who),
+                                json=operation(state(live)['version']) | {'action': action} | extra)
+    assert response.status_code == status, response.text
+    return response.json()
+
+
+def test_server_dice_are_table_rolls_and_a_retry_never_rolls_again(table):
+    live, rules, (hero, dragon) = table
+    command = operation(state(live)['version']) | {'action': {'kind': 'saving_throw', 'ability': 'dex', 'dc': 10, 'rollers': [hero]}}
+    first = live.client.post(path(live, 'resolve'), headers=auth(live), json=command).json()
+    assert first['outcome'] == 'effects' and len(first['server_rolls']) == 1
+    rolled = first['server_rolls'][0]
+    sent = rules.requests[-1]
+    assert sent['rolls'] == [{'id': 'saving_throw:' + hero, 'dice': rolled['dice']}]
+    # Full context: positions, grid, phase and clock from the table; the sheet is unreachable here.
+    creatures = {c['id']: c for c in sent['context']['creatures']}
+    assert creatures[hero]['position'] == {'x': 2, 'y': 3} and creatures[dragon]['kind'] == 'npc'
+    assert sent['context']['phase'] == 'out_of_combat' and sent['context']['clock_seconds'] == 0
+    assert sent['context']['grid'] == {'distance_per_cell': 5, 'unit': 'ft'}
+    rolls = live.client.get(path(live, 'rolls'), headers=auth(live)).json()
+    assert [r['payload']['roll_id'] for r in rolls['items']] == [rolled['roll_id']]
+    count = len(rules.requests)
+    assert live.client.post(path(live, 'resolve'), headers=auth(live), json=command).json() == first
+    assert len(rules.requests) == count and live.client.get(path(live, 'rolls'), headers=auth(live)).json()['total'] == 1
+    changed = command | {'action': {**command['action'], 'dc': 15}}
+    assert live.client.post(path(live, 'resolve'), headers=auth(live), json=changed).status_code == 409
+
+
+def test_real_dice_round_trip(table):
+    live, rules, (hero, _) = table
+    asked = resolve(live, {'kind': 'saving_throw', 'ability': 'dex', 'dc': 10, 'rollers': [hero]}, dice='manual')
+    assert asked['outcome'] == 'roll_required' and asked['server_rolls'] == []
+    done = resolve(live, {'kind': 'saving_throw', 'ability': 'dex', 'dc': 10, 'rollers': [hero]}, dice='manual',
+                   rolls=[{'id': 'saving_throw:' + hero, 'dice': [17]}])
+    assert done['rules']['effects'][0]['success'] is True
+    assert live.client.get(path(live, 'rolls'), headers=auth(live)).json()['total'] == 0
+
+
+def test_players_resolve_only_their_character_with_what_they_see(table):
+    live, rules, (hero, dragon) = table
+    resolve(live, {'kind': 'saving_throw', 'ability': 'dex', 'dc': 10, 'rollers': [dragon], 'user': dragon}, who='alice', status=403)
+    resolve(live, {'kind': 'saving_throw', 'ability': 'dex', 'dc': 10, 'rollers': [hero], 'user': hero}, who='bob', status=403)
+    own = resolve(live, {'kind': 'saving_throw', 'ability': 'dex', 'dc': 10, 'rollers': [hero], 'user': hero}, who='alice')
+    assert own['outcome'] == 'effects'
+    assert {c['id'] for c in rules.requests[-1]['context']['creatures']} == {hero}  # the hidden dragon is never sent
+    assert 'GM_SECRET' not in json.dumps(rules.requests[-1])
+
+
+def test_conditions_are_stored_as_returned_and_expire_with_the_clock(table):
+    live, rules, (hero, dragon) = table
+    applied = resolve(live, {'kind': 'apply_condition', 'target': dragon, 'condition': 'condition/prone'})
+    assert applied['applied'] == [{'brick': 'conditions', 'creature': dragon}]
+    token = next(t for t in state(live)['tokens'] if t['id'] == dragon)
+    assert token['rules']['conditions'][0]['id'] == 'condition/prone' and token['rules']['conditions'][0]['expires_at'] == 6
+    response = live.client.post(path(live, 'clock'), headers=auth(live),
+                                json=operation(state(live)['version']) | {'duration': {'amount': 1, 'unit': 'hour'}})
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result['clock'] == {'seconds': 3600, 'visible': True} and result['ask_rest'] is True
+    assert result['expired'] == [{'brick': 'effect.remove_condition', 'creature': dragon, 'condition': 'condition/prone'}]
+    assert next(t for t in state(live)['tokens'] if t['id'] == dragon)['rules']['conditions'] == []
+    # The GM hides the clock: players get no time, the GM keeps it.
+    hide = live.client.post(path(live, 'clock'), headers=auth(live), json=operation(state(live)['version']) | {'visible': False})
+    assert hide.status_code == 200 and state(live, 'alice')['clock'] == {'seconds': None, 'visible': False}
+    assert state(live)['clock'] == {'seconds': 3600, 'visible': False}
+    assert live.client.post(path(live, 'clock'), headers=auth(live, 'alice'),
+                            json=operation(state(live)['version']) | {'seconds': 5}).status_code == 403
+
+
+def test_limited_uses_are_counted_by_the_table_and_hidden_from_players(table):
+    live, rules, (hero, dragon) = table
+    resolve(live, {'kind': 'recipe', 'recipe': 'monster/dragon/breath', 'user': dragon, 'targets': [hero]})
+    token = next(t for t in state(live)['tokens'] if t['id'] == dragon)
+    assert token['rules']['usages'] == {'monster/dragon/breath': {'used': 1, 'limit': {'kind': 'recharge', 'min': 5}}}
+    assert all('usages' not in (t.get('rules') or {}) for t in state(live, 'alice')['tokens'])
+
+
+def test_referrals_reach_the_gm_queue_only_in_play_and_never_block(table):
+    live, rules, (hero, _) = table
+    version = state(live)['version']
+    dry = resolve(live, {'kind': 'cast_spell', 'spell': 'wish', 'user': hero}, apply=False)
+    assert dry['outcome'] == 'gm_referral' and 'referral_id' not in dry
+    sent = resolve(live, {'kind': 'cast_spell', 'spell': 'wish', 'user': hero, 'label': 'Souhait'})
+    assert sent['outcome'] == 'gm_referral' and state(live)['version'] == version
+    listed = live.client.get(path(live, 'referrals'), headers=auth(live)).json()
+    assert listed['total'] == 1 and listed['items'][0]['id'] == sent['referral_id']
+    assert listed['items'][0]['label'] == 'Souhait' and listed['items'][0]['subject'] == 'wish'
+    assert len(listed['items'][0]['referral']['rules'][0]['text_md']) == 4000  # bounded rule text
+    assert live.client.get(path(live, 'referrals'), headers=auth(live, 'alice')).status_code == 403
+    ident = sent['referral_id'].removeprefix('referral/')
+    decision = {'operation_id': str(uuid4()), 'decision': 'Le souhait échoue.'}
+    decided = live.client.post(path(live, f'referrals/{ident}/decision'), headers=auth(live), json=decision)
+    assert decided.status_code == 200 and decided.json()['status'] == 'decided'
+    assert live.client.post(path(live, f'referrals/{ident}/decision'), headers=auth(live), json=decision).json() == decided.json()
+    other = decision | {'operation_id': str(uuid4())}
+    assert live.client.post(path(live, f'referrals/{ident}/decision'), headers=auth(live), json=other).status_code == 409
+    assert live.client.get(path(live, 'referrals'), headers=auth(live), params={'status': 'open'}).json()['total'] == 0
+    # rpg-rules unreachable: a referral, not an error (CDC §7).
+    rules.down = True
+    down = resolve(live, {'kind': 'saving_throw', 'ability': 'dex', 'dc': 10, 'rollers': [hero]})
+    assert down['rules']['referral']['reason'] == 'rules_unavailable'
+    assert live.client.get(path(live, 'referrals'), headers=auth(live), params={'status': 'open'}).json()['total'] == 1
+
+
+def test_round_advances_the_clock_and_ends_timed_conditions(table):
+    live, rules, (hero, dragon) = table
+    start = live.client.post(path(live, 'combat/start'), headers=auth(live), json=operation(state(live)['version']) | {'token_ids': [hero, dragon]})
+    assert start.status_code == 200, start.text
+    resolve(live, {'kind': 'apply_condition', 'target': dragon, 'condition': 'condition/frightened'})
+    assert state(live)['tokens'][1]['rules']['conditions']
+    for _ in range(2):
+        assert live.client.post(path(live, 'combat/next'), headers=auth(live), json=operation(state(live)['version'])).status_code == 200
+    current = state(live)
+    assert current['combat']['round'] == 2 and current['clock']['seconds'] == 6
+    assert current['tokens'][1]['rules']['conditions'] == []
+    events = [e['payload'].get('change', {}).get('type') for e in live.client.get(path(live, 'events'), headers=auth(live)).json()['items']]
+    assert 'rules.turn' in events and 'rules.applied' in events
+    kinds = [r['action']['kind'] for r in rules.requests]
+    assert 'condition_event' in kinds and 'expire_conditions' in kinds

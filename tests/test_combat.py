@@ -199,7 +199,7 @@ def test_v4_upgrade_preserves_map_tokens_and_old_state_operation(tmp_path):
     request=Update.model_validate(command)
     receipt,_=store.update_state(ident,campaign,'user/gm',request,{})
     legacy=request.model_dump(mode='json');legacy['state'].pop('combat',None)
-    for key in ('mode','fog','elements','notes','scene'):legacy['state'].pop(key)  # absent from pre-mode fingerprints
+    for key in ('mode','fog','elements','notes','scene','clock'):legacy['state'].pop(key)  # absent from pre-mode fingerprints
     expected_hash=hashlib.sha256(json.dumps(legacy,sort_keys=True,separators=(',',':')).encode()).hexdigest()
     with Session(store.engine) as db:
         old=db.exec(select(StateEvent)).one()

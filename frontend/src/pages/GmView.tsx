@@ -8,6 +8,7 @@ import {GameEvent} from '../components/GameEvent';
 import {InitiativeBar} from '../components/InitiativeBar';
 import {PresentationView} from '../components/PresentationView';
 import {PresentationConsole} from '../components/PresentationConsole';
+import {GameClock,RulesPanel} from '../components/RulesPanel';
 import {StoryStage} from '../components/StoryStage';
 import {Staging,FxSettings,useStaging} from '../components/Staging';
 import {useChoices} from '../hooks/useChoices';
@@ -41,7 +42,7 @@ export function GmView({table}:{table:Table}){
     <header className="bar gm-bar">
       {host&&<strong className="host-title">Console de l’hôte · lecture seule</strong>}
       <div className="mode-switch" role="group" aria-label={host?'Forcer le mode de la table':'Mode de la table'}>{ORDER.map(m=><button key={m} className={'mode-button '+m+(m===mode?' current':'')} aria-pressed={m===mode} title={host?'Forcer ce mode (le MJ IA garde la main ensuite)':undefined} onClick={()=>m!==mode&&send('mode.set',{mode:m})}>{host&&m!==mode?'Forcer : ':''}{MODES[m].label}</button>)}</div>
-      <ModePill mode={mode}/>
+      <ModePill mode={mode}/><GameClock table={table}/>
       <a className="quiet link" href={`/sessions/${session}/tv`} target="_blank" rel="noopener">Ouvrir l’écran TV</a>
       <a className="quiet link" href={`/sessions/${session}/screen`} target="_blank" rel="noopener">Écran de présentation</a>
       <FxSettings fx={staging.fx}/>
@@ -50,6 +51,7 @@ export function GmView({table}:{table:Table}){
     <main className="gm-main">
       <Notice table={table}/>
       {host?<HostPanel table={table}/>:<QuickBar table={table} players={players} send={send} audio={audio}/>}
+      <RulesPanel table={table} readonly={host}/>
       {mode==='narration'&&<div className="columns">
         <div className="column"><StoryStage events={game.events} scenes={table.publications.filter(item=>item.media?.kind==='scene').map(item=>({...item,payload:item.media}))} base={table.base} visual={staging.fx.visual} card={staging.sceneCard}/>
           <Notes snapshot={snapshot} send={send} readonly={host}/>{!host&&<Storyteller table={table}/>}

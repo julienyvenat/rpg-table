@@ -1,0 +1,100 @@
+# Moteur de règles à la table — lot 9
+
+Source : CDC « Moteur de règles exploitable par des routines » v1.0, validé le 25/11/2026 (RM-1 à RM-31).
+Le contrat appelé est celui de rpg-rules (`docs/resolution-contract.md` dans rpg-rules).
+
+## Principe
+
+La table ne connaît aucune règle de jeu. Pour chaque action, elle :
+
+1. construit le **contexte complet** (RM-2) depuis son état : phase (`combat` ou `out_of_combat`), round, tour
+   actif, horloge en secondes, grille de la carte, et une créature par jeton (position, emprise, états actifs,
+   concentration, PV des PNJ). Elle y ajoute l'extrait de fiche de chaque PJ, lu chez rpg-characters
+   (`GET /api/v1/characters/{id}/rules-context`), et le stat block SRD de chaque PNJ lié dans le codex
+   (`data.stat_block.base.ref`) ;
+2. appelle `POST {rules}/api/v1/editions/{édition}/resolve` ;
+3. pour une réponse `roll_required`, **lance elle-même** les dés demandés (tirage serveur enregistré comme tout
+   jet de la table, journalisé au hub) puis renvoie la même action avec les dés, jusqu'à quatre allers-retours
+   (RM-5). Avec `dice: "manual"`, elle renvoie la liste des jets au joueur, qui saisit ses vrais dés (`rolls`) ;
+4. applique les briques qui la concernent, puis transmet à rpg-characters la part de la fiche.
+
+rpg-rules ne lance jamais de dés et ne garde rien (RM-2, RM-3). Si rpg-rules est injoignable ou refuse la demande,
+la table produit un **renvoi au MJ** (`rules_unavailable`, `invalid_request`) : le tour n'est jamais bloqué (CDC §7).
+
+## Ce que la table applique
+
+| Brique reçue | Effet à la table |
+| --- | --- |
+| `conditions` de la réponse | Liste complète des instances d'états de chaque créature modifiée, recopiée telle quelle sur le jeton (`token.rules.conditions`) |
+| `outcome.damage`, `outcome.healing` | PNJ : PV du jeton (`token.rules.hit_points`) ; PJ : transmis à la fiche |
+| `resource.spend`, `item.consume` | Transmis à la fiche (emplacement de sort ou de pacte, objet consommé) |
+| `usage.consume`, `usage.recharge` | Compteur d'usages limités du jeton (`token.rules.usages`, RM-19) |
+| `spell.cast` (concentration), `effect.breaks_concentration` | Concentration du lanceur |
+| `gm_referral` avec `referral.cast.effects` | La ressource du sort est quand même dépensée ; l'effet est tranché par le MJ |
+
+Les autres briques sont informatives (jets, zone, aperçu) ou listées dans `unapplied` pour le MJ.
+Les PV des PNJ partent du stat block (ou de la surcharge du codex) au premier dégât. Les joueurs voient les états
+de tous les jetons visibles et les PV de leurs personnages ; les compteurs et les PV des PNJ restent au MJ.
+
+La consommation d'un objet n'est envoyée à la fiche qu'avec `confirm_consumption: true` dans l'action : c'est la
+confirmation du joueur demandée par rpg-rules (`spell.confirmation`, RM-16).
+
+## Horloge et temps (RM-21 à RM-23)
+
+- `state.clock = {seconds, visible}` : horloge unique en secondes de jeu, visible par défaut ; le MJ peut la
+  cacher, les joueurs reçoivent alors `seconds: null`.
+- `POST /clock` (MJ) : `seconds`, `duration {amount, unit}` (convertie par rpg-rules), `activity {…}` (estimée
+  par rpg-rules ; une estimation non validée revient en renvoi au MJ, sans avancer), `rest` (`short`/`long`)
+  et `visible`. Après l'avance, rpg-rules dit quels états ont expiré (`expire_conditions`) ; ils sont retirés et
+  listés dans `expired`. `ask_rest: true` signale une ellipse d'au moins un repos court hors combat : l'interface
+  propose alors le repos (décision de Julien du 24/11).
+- Au changement de tour (`combat/next`, `combat/end-turn`), la table avance l'horloge d'un round (durée publiée par
+  le paquet de règles), signale `turn_end`/`turn_start` à rpg-rules (sauvegardes répétées lancées par la table),
+  puis retire les états expirés. Cet enchaînement produit l'événement d'état `rules.turn` et n'échoue jamais le tour.
+
+## Renvois au MJ et console de l'hôte (RM-3, RM-11, RM-31)
+
+Chaque renvoi pendant la partie (hors `apply: false`) est enregistré : raison, libellé, sort ou recette,
+texte de la règle (borné à 4 000 caractères par règle), version du catalogue. Le MJ le tranche ; la décision
+est enregistrée et diffusée (`rules.referral`, visibilité MJ). La **console de l'hôte** (partie avec MJ IA) liste
+ces renvois en lecture seule, pour savoir quelles règles restent à traduire. La vue MJ y ajoute la décision.
+
+## API
+
+| Route | Rôle | Corps |
+| --- | --- | --- |
+| `POST /resolve` | MJ ; joueur pour une action dont `user` est son PJ visible | `operation_id`, `expected_version`, `action` (contrat rpg-rules), `rolls`, `dice` (`server`/`manual`), `apply`, `visibility`, `catalog_version`, `lang` |
+| `GET /referrals` | MJ et hôte | `status` (`open`/`decided`/`dismissed`), `limit`, `offset` |
+| `POST /referrals/{uuid}/decision` | MJ | `operation_id`, `decision`, `status` (`decided`/`dismissed`) |
+| `POST /clock` | MJ | voir « Horloge » |
+
+Réponse de `/resolve` : `outcome`, `rules` (réponse complète de rpg-rules, avec `catalog.version`), `server_rolls`,
+`applied`, `unapplied`, `sheets` (état de la mise à jour de chaque fiche), `version`, `resolution_id` et, pour un
+renvoi, `referral_id`. Une même opération rejouée rend la même réponse sans relancer de dé ni réappliquer.
+Pour un joueur, le contexte ne contient que les jetons qui lui sont visibles.
+
+Outils MCP équivalents : `resolve_rules`, `list_referrals`, `decide_referral`, `advance_clock`.
+
+## Déploiement
+
+- `TABLE_RULES_ORIGIN` : origine de rpg-rules (déjà présente).
+- Délégation du service `table` au hub : ajouter `characters:state` à l'audience `rpg-characters`
+  (`register-service-client table --grants`) pour que la table retire emplacements et objets consommés.
+- Migration de base automatique en version 11 (tables `rulesresolution` et `rulesreferral`).
+
+## Limites connues
+
+- Les règles maison (lot 8, rpg-codex) ne sont pas encore transmises : `house_rules` est vide.
+- La projection d'initiative de rpg-characters couvre les niveaux 1–2 : un PJ de plus haut niveau joue ses sorts
+  hors combat ou par le MJ, sans entrer dans l'ordre d'initiative.
+
+## Vérification
+
+- `tests/test_rules_engine_real.py` : session de bout en bout avec les vrais services et un MJ humain : Boule de
+  feu au niveau 4 (dés de la table) puis au niveau 3 (vrais dés), emplacements retirés de la fiche, épuisement par
+  niveaux, état à durée expiré au round suivant, sort non traduit renvoyé au MJ puis tranché, rpg-rules arrêté.
+- `tests/test_rules_engine.py` : double HTTP de rpg-rules (contexte, idempotence, droits des joueurs, horloge cachée,
+  compteurs, renvois, fin des états au round).
+- `tests/test_rules_browser.py` : console de l'hôte en lecture seule, décision du MJ, horloge et repos, horloge cachée
+  côté joueur. Capture : `docs/proofs/lot9/host-console-referrals.png`.
+- Le MJ IA factice est vérifié dans rpg-gm-agents (`tests/test_rules_engine_real.py`).
