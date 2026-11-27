@@ -130,9 +130,10 @@ def attach_browser(app, browser):
             response = page('<main class="welcome tv-pair"><h1>Connecter la télé</h1><p class="tv-code" aria-label="Code de la télé">' + code
                 + '</p><figure class="tv-qr">' + buffer.getvalue().decode() + '</figure><p>Sur le téléphone de l’hôte : scannez ce code ou saisissez <strong>'
                 + code + '</strong> dans le salon d’attente.</p><p class="muted small" role="status">Cet écran s’ouvrira tout seul sur la partie.</p></main>',
-                '<meta http-equiv="refresh" content="3"><style>body{background:#06090b}.tv-pair{text-align:center;max-width:900px}'
-                '.tv-code{font:700 clamp(4rem,16vw,10rem)/1 ui-monospace,monospace;letter-spacing:.2em;color:#f2e3c6;margin:.5rem 0}'
-                '.tv-qr{margin:1rem auto;width:min(40vh,320px)}.tv-qr svg{width:100%;height:auto;display:block;border-radius:8px}</style>')
+                '<meta http-equiv="refresh" content="3"><style>:root,body{background:#06090b}.tv-pair{text-align:center;max-width:900px;margin:3vh auto}'
+                '.tv-pair .tv-code{font:700 clamp(4rem,min(16vw,22vh),10rem)/1 ui-monospace,monospace;letter-spacing:.2em;color:#f2e3c6;margin:.5rem 0}'
+                '.tv-qr{margin:1rem auto;width:min(34vh,320px)}.tv-qr svg{width:100%;height:auto;display:block;border-radius:8px}'
+                '.tv-pair p{font-size:clamp(1rem,2.2vw,1.5rem)}</style>')
         cookie(response, browser.tv_cookie, value, browser.tv_lifetime)
         return response
 
