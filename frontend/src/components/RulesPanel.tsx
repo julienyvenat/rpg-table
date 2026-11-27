@@ -96,9 +96,9 @@ const ELLIPSES:[string,{amount:number;unit:string}][]=[['10 minutes',{amount:10,
 export function TimePanel({table}:{table:Table}){
   const snapshot=table.game.snapshot!;
   const clock=useClock(table);
-  const [amount,setAmount]=useState(2),[unit,setUnit]=useState('hour'),[before,setBefore]=useState<number|null>(null);
-  const run=async(body:Record<string,unknown>)=>{const start=snapshot.clock?.seconds??0;if(await clock.advance(body))setBefore(start);};
+  const [amount,setAmount]=useState(2),[unit,setUnit]=useState('hour'),[span,setSpan]=useState<[number,number]|null>(null);
   const now=snapshot.clock?.seconds??0;
+  const run=async(body:Record<string,unknown>)=>{const result=await clock.advance(body);if(result?.clock)setSpan([now,result.clock.seconds]);};
   return <section className="panel time-panel" aria-label="Repos et ellipse">
     <div className="section-title"><h2>Le temps passe</h2><span>{clockText(now)}</span></div>
     <h3>Ellipse</h3>
@@ -112,7 +112,7 @@ export function TimePanel({table}:{table:Table}){
     <RestQuestion clock={clock}/>
     {clock.referral&&<p role="alert">Le moteur de règles ne connaît pas cette durée : avancez l’horloge à la main.</p>}
     {clock.expired!==null&&!clock.referral&&<div className="time-result" role="status">
-      {before!==null&&<p className="small">{clockText(before)} → <strong>{clockText(now)}</strong></p>}
+      {span&&<p className="small">{clockText(span[0])} → <strong>{clockText(span[1])}</strong></p>}
       {clock.expired.length?<><p className="small">États expirés :</p><ul className="list">{clock.expired.map((e,i)=><li key={i}><span>{e}</span></li>)}</ul></>:<p className="muted small">Aucun état n’a expiré.</p>}
     </div>}
     <p className="muted small">Commerce : il passe par l’inventaire et la bourse de la fiche de chaque joueur.</p>
