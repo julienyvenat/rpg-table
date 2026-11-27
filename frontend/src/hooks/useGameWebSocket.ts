@@ -6,7 +6,7 @@ export function withDisplayDefaults(state:any):Snapshot{
   const fog=Array.isArray(state?.fog)?{enabled:false,revealed:[],hidden:state.fog}:{enabled:false,revealed:[],hidden:[],...(state?.fog||{})};
   return {mode:'narration',elements:[],scene:{title:''},...state,fog};
 }
-/** onExpire (1008 close) resolves whether the socket may reconnect: a transient outage keeps the presence. */
+/** onExpire (1008 close, or 4401 when the host detaches a TV) resolves whether the socket may reconnect: a transient outage keeps the presence. */
 export function useGameWebSocket(session:string,enabled:boolean,onExpire:()=>boolean|void|Promise<boolean|void>,lang:'en'|'fr'='fr',view:'default'|'tv'='default',subject?:string){
   const [online,setOnline]=useState<string[]>([]);
   const identity=useRef('');
@@ -41,7 +41,7 @@ export function useGameWebSocket(session:string,enabled:boolean,onExpire:()=>boo
         }catch{setError('invalid_message');}
       };
       ws.onerror=()=>{};
-      ws.onclose=event=>{if(stopped||socket.current!==ws)return;setConnected(false);if(heartbeat)clearInterval(heartbeat);if(document.visibilityState!=='visible')return;const schedule=()=>{if(stopped)return;retry=setTimeout(connect,backoff);backoff=Math.min(backoff*2,10000);};if(event.code===1008){void Promise.resolve(expire.current()).then(allowed=>{if(allowed)schedule();}).catch(schedule);return;}schedule();};
+      ws.onclose=event=>{if(stopped||socket.current!==ws)return;setConnected(false);if(heartbeat)clearInterval(heartbeat);if(document.visibilityState!=='visible')return;const schedule=()=>{if(stopped)return;retry=setTimeout(connect,backoff);backoff=Math.min(backoff*2,10000);};if(event.code===1008||event.code===4401){void Promise.resolve(expire.current()).then(allowed=>{if(allowed)schedule();}).catch(schedule);return;}schedule();};
     };
     const visibility=()=>{if(document.visibilityState==='visible'){if(!socket.current||socket.current.readyState>WebSocket.OPEN)connect();}else{if(retry)clearTimeout(retry);socket.current?.close();}};
     document.addEventListener('visibilitychange',visibility);connect();

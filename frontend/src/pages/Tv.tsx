@@ -9,6 +9,10 @@ import type {Table} from '../hooks/useTable';
 
 export function Tv(){
   const table=useTable('tv');
+  // Télé détachée par l'hôte (P-5) : socket fermée en 4401 ou 401 en REST ; retour sur /tv, qui affiche un nouveau code.
+  const paired=useRef(false);
+  if(table.context?.tv)paired.current=true;
+  useEffect(()=>{if(table.expired&&(paired.current||!table.me))location.replace('/tv');},[table.expired,table.me]);
   return <Gate table={table}><TvScreen table={table}/></Gate>;
 }
 

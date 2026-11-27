@@ -1,40 +1,29 @@
-"""Préparation idempotente d'une table (« prépare-toi », OT-1 à OT-3) et code d'appairage de la TV.
+"""Préparation idempotente d'une table (« prépare-toi », OT-1 à OT-3).
 
 Un seul point fait tout ce qui manque, dans l'ordre : la salle, puis (MJ IA, session en cours, au moins un
 personnage présent) la session gm-agents, puis le roster des retardataires. Chaque étape déjà faite est sautée ;
 rappeler le point n'a donc aucun effet de bord. Le hub l'appelle au nom de l'hôte ; la table le rappelle seule à la
 connexion d'un joueur tant que la préparation n'est pas finie, en réutilisant l'hôte mémorisé (jamais le joueur).
 """
-import secrets
 from time import time
 from typing import Literal
 from uuid import UUID, uuid5, NAMESPACE_URL
 
 from sqlalchemy import Column, JSON
-from sqlmodel import SQLModel, Field, Session, select
+from sqlmodel import SQLModel, Field, Session
 
 from rpg_table.actions import AgentLink
 from rpg_table.errors import TableError
 from rpg_table.hub import AuthorizedContext
 from rpg_table.schemas import Strict
 
-# Sans 0/O ni 1/I/L : le code se lit sur un téléphone et se tape à la télécommande.
-ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'
-CODE_LENGTH = 6
-
-
-def normalize_code(value):
-    code = ''.join(ch for ch in str(value or '').upper() if ch.isalnum())
-    if len(code) != CODE_LENGTH or any(ch not in ALPHABET for ch in code):
-        raise TableError(422)
-    return code
-
-
 class TablePreparation(SQLModel, table=True):
     session_id: str = Field(primary_key=True)
     campaign_ref: str
     host_sub: str
     lang: str = 'fr'
+    # Hérité du lot 3 (la télé saisissait ce code) : colonne gardée sans migration, jamais exposée.
+    # P-5 : c'est la télé qui affiche un code (rpg_table.browser) ; les nouvelles lignes y mettent l'identifiant de session.
     tv_code: str = Field(unique=True, index=True)
     status: str = 'pending'
     ai_gm: str = 'waiting_start'
@@ -52,7 +41,7 @@ class PrepareCommand(Strict):
 
 def view(row, table_ready, gm_type, tv_url):
     return {'session_id': row.session_id, 'status': row.status, 'table_ready': table_ready, 'gm_type': gm_type,
-        'ai_gm': row.ai_gm, 'error_code': row.error_code, 'tv_code': row.tv_code, 'tv_url': tv_url,
+        'ai_gm': row.ai_gm, 'error_code': row.error_code, 'tv_url': tv_url,
         'roster': list(row.roster), 'updated_at': row.updated_at}
 
 
@@ -66,12 +55,8 @@ class Preparation:
         with self.store.lock, Session(self.store.engine) as db:
             return db.get(TablePreparation, session)
 
-    def by_code(self, code):
-        with self.store.lock, Session(self.store.engine) as db:
-            return db.exec(select(TablePreparation).where(TablePreparation.tv_code == code)).first()
-
     def reserve(self, session, campaign, host, lang):
-        """Crée l'enregistrement (et son code TV) ou mémorise le dernier hôte qui a demandé la préparation."""
+        """Crée l'enregistrement ou mémorise le dernier hôte qui a demandé la préparation."""
         with self.store.lock, Session(self.store.engine) as db:
             self.store.transaction(db)
             row = db.get(TablePreparation, session)
@@ -80,12 +65,8 @@ class Preparation:
                     raise TableError(409)
                 row.host_sub, row.lang = host, lang
             else:
-                while True:
-                    code = ''.join(secrets.choice(ALPHABET) for _ in range(CODE_LENGTH))
-                    if not db.exec(select(TablePreparation).where(TablePreparation.tv_code == code)).first():
-                        break
                 row = TablePreparation(session_id=session, campaign_ref=campaign, host_sub=host, lang=lang,
-                    tv_code=code, updated_at=time())
+                    tv_code=session, updated_at=time())
             db.add(row); db.commit(); db.refresh(row)
             return row
 
