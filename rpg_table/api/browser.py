@@ -14,6 +14,7 @@ from rpg_table.browser import canonical, digest
 from rpg_table.errors import TableError, request_id
 from rpg_table.schemas import Strict
 
+
 class TvPairing(Strict):
     """Code affiché par la télé, saisi par l'hôte (casse, espaces et tirets indifférents)."""
     code: str = Field(min_length=1, max_length=16)
