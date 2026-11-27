@@ -44,6 +44,6 @@ Images et voix en jeu, publication MJ et consentement : [docs/media.md](docs/med
 
 Contrats REST et MCP HTTP/stdio : [docs/api-mcp.md](docs/api-mcp.md).
 
-Modes narration/exploration/combat, écrans joueur/TV/MJ, brouillard et visibilité : [docs/modes.md](docs/modes.md).
+Modes narration/exploration/combat, écrans joueur/TV/MJ, rattachement de la télé par code, brouillard et visibilité : [docs/modes.md](docs/modes.md).
 
 Pause, reprise et fin de session, sauvegarde/restauration : [docs/session-lifecycle.md](docs/session-lifecycle.md).

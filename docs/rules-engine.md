@@ -87,6 +87,10 @@ Outils MCP équivalents : `resolve_rules`, `list_referrals`, `decide_referral`, 
 - Les règles maison (lot 8, rpg-codex) ne sont pas encore transmises : `house_rules` est vide.
 - La projection d'initiative de rpg-characters couvre les niveaux 1–2 : un PJ de plus haut niveau joue ses sorts
   hors combat ou par le MJ, sans entrer dans l'ordre d'initiative.
+- Univers sans système de règles (R-4 : édition inconnue de rpg-rules, fiche `sheet_mode: "text"` sans `derived`) :
+  la table se prépare et se joue (chat, dés, carte, horloge en secondes, groupe sans PV calculés) ; `POST /resolve`
+  et les durées en unités de règles deviennent des renvois au MJ (`rules_unavailable`), `POST /combat/start` refuse
+  en 422 `insufficient_data` (pas d'initiative sans mécanique).
 
 ## Vérification
 
@@ -95,6 +99,7 @@ Outils MCP équivalents : `resolve_rules`, `list_referrals`, `decide_referral`, 
   niveaux, état à durée expiré au round suivant, sort non traduit renvoyé au MJ puis tranché, rpg-rules arrêté.
 - `tests/test_rules_engine.py` : double HTTP de rpg-rules (contexte, idempotence, droits des joueurs, horloge cachée,
   compteurs, renvois, fin des états au round).
+- `tests/test_text_sheet_universe.py` : édition inconnue et fiche texte seule, préparation et jeu (R-4).
 - `tests/test_rules_browser.py` : console de l'hôte en lecture seule, décision du MJ, horloge et repos, horloge cachée
   côté joueur. Capture : `docs/proofs/lot9/host-console-referrals.png`.
 - Le MJ IA factice est vérifié dans rpg-gm-agents (`tests/test_rules_engine_real.py`).
