@@ -38,6 +38,7 @@ class ElementCreate(Versioned):
     x: StrictInt | None = Field(default=None, ge=0)
     y: StrictInt | None = Field(default=None, ge=0)
     visibility: Literal['public', 'gm'] = 'gm'
+    visited: StrictBool = False
 
 
 class ElementPatch(Versioned):
@@ -45,6 +46,7 @@ class ElementPatch(Versioned):
     label: Name | None = None
     detail: str | None = Field(default=None, max_length=1000, strict=True)
     visibility: Literal['public', 'gm'] | None = None
+    visited: StrictBool | None = None
 
     @model_validator(mode='after')
     def not_empty(self):

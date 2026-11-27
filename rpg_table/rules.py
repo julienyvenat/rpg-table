@@ -594,6 +594,12 @@ class Resolver:
                 if type(seconds) is not int:
                     # Not convertible or not validated: the GM states the seconds (referral returned).
                     return {'outcome': 'gm_referral', 'rules': estimate, 'version': current['version'], 'clock': state['clock']}
+            elif command.rest and seconds is None:
+                # PI-9: a rest alone is a GM action that takes its rules length (short_rest/long_rest);
+                # `seconds: 0` records a rest within time that has already passed (after an ellipse).
+                seconds = await self.gateway.seconds(edition, command.rest + '_rest', rid)
+                if seconds is None:
+                    return {'outcome': 'gm_referral', 'rules': None, 'version': current['version'], 'clock': state['clock']}
             result = {'outcome': 'effects', 'estimate': estimate, 'expired': [], 'ended': []}
             if command.visible is not None:
                 state['clock']['visible'] = command.visible

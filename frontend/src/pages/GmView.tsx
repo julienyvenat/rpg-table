@@ -8,7 +8,7 @@ import {GameEvent} from '../components/GameEvent';
 import {InitiativeBar} from '../components/InitiativeBar';
 import {PresentationView} from '../components/PresentationView';
 import {PresentationConsole} from '../components/PresentationConsole';
-import {GameClock,RulesPanel} from '../components/RulesPanel';
+import {GameClock,RulesPanel,TimePanel} from '../components/RulesPanel';
 import {StoryStage} from '../components/StoryStage';
 import {Staging,FxSettings,useStaging} from '../components/Staging';
 import {useChoices} from '../hooks/useChoices';
@@ -42,7 +42,7 @@ export function GmView({table}:{table:Table}){
     <header className="bar gm-bar">
       {host&&<strong className="host-title">Console de l’hôte · lecture seule</strong>}
       <div className="mode-switch" role="group" aria-label={host?'Forcer le mode de la table':'Mode de la table'}>{ORDER.map(m=><button key={m} className={'mode-button '+m+(m===mode?' current':'')} aria-pressed={m===mode} title={host?'Forcer ce mode (le MJ IA garde la main ensuite)':undefined} onClick={()=>m!==mode&&send('mode.set',{mode:m})}>{host&&m!==mode?'Forcer : ':''}{MODES[m].label}</button>)}</div>
-      <ModePill mode={mode}/><GameClock table={table}/>
+      <ModePill mode={mode}/><GameClock table={table} gm/>
       <a className="quiet link" href={`/sessions/${session}/tv`} target="_blank" rel="noopener">Ouvrir l’écran TV</a>
       <a className="quiet link" href={`/sessions/${session}/screen`} target="_blank" rel="noopener">Écran de présentation</a>
       <FxSettings fx={staging.fx}/>
@@ -51,16 +51,17 @@ export function GmView({table}:{table:Table}){
     <main className="gm-main">
       <Notice table={table}/>
       {host?<HostPanel table={table}/>:<QuickBar table={table} players={players} send={send} audio={audio}/>}
-      <RulesPanel table={table} readonly={host}/>
+      <RulesPanel table={table} readonly={host} steps={mode!=='narration'}/>
       {mode==='narration'&&<div className="columns">
-        <div className="column"><StoryStage events={game.events} scenes={table.publications.filter(item=>item.media?.kind==='scene').map(item=>({...item,payload:item.media}))} base={table.base} visual={staging.fx.visual} card={staging.sceneCard}/>
-          <Notes snapshot={snapshot} send={send} readonly={host}/>{!host&&<Storyteller table={table}/>}
+        <div className="column"><Notes snapshot={snapshot} send={send} readonly={host}/><Prepared/>
+          <StoryStage events={game.events} scenes={table.publications.filter(item=>item.media?.kind==='scene').map(item=>({...item,payload:item.media}))} base={table.base} visual={staging.fx.visual} card={staging.sceneCard}/>
+          {!host&&<Storyteller table={table}/>}
           <PresentationView session={session}/>{!host&&<PresentationConsole session={session} csrf={me!.csrf_token} npcs={choices.choices}/>}</div>
-        <div className="column"><section className="panel"><h2>État des joueurs</h2><PartyBar table={table}/></section>{feed}</div>
+        <div className="column"><section className="panel"><h2>État des joueurs</h2><PartyBar table={table}/></section><Memory/>{!host&&<TimePanel table={table}/>}{feed}</div>
       </div>}
       {mode==='exploration'&&<div className="columns">
         <div className="column">{map}{!host&&<Fog snapshot={snapshot} send={send}/>}</div>
-        <div className="column"><Elements snapshot={snapshot} send={send} readonly={host}/>{!host&&<><Tokens table={table} choices={choices}/><Publish table={table}/></>}{feed}</div>
+        <div className="column"><Elements snapshot={snapshot} send={send} readonly={host}/><Places snapshot={snapshot} send={send} readonly={host}/>{!host&&<><Tokens table={table} choices={choices}/><Publish table={table}/></>}{feed}</div>
       </div>}
       {mode==='combat'&&<div className="columns">
         <div className="column">{map}</div>
@@ -81,22 +82,31 @@ function QuickBar({table,players,send,audio}:{table:Table;players:{subject:strin
   const [target,setTarget]=useState(''),[to,setTo]=useState(''),[text,setText]=useState('');
   const reveal=()=>{const item=hidden.find(h=>h.id===target)||hidden[0];if(!item)return;
     if(item.kind==='element')send('element.update',{element_id:item.id,visibility:'public'});else send('token.update',{token_id:item.id.slice(6),visibility:'public'});setTarget('');};
+  const [expression,setExpression]=useState('1d20'),[reason,setReason]=useState('');
   const whisper=(e:React.FormEvent)=>{e.preventDefault();const recipient=to||players[0]?.subject;if(recipient&&table.game.send('chat.send',{operation_id:op(),text,to:recipient}))setText('');};
+  // MJ-7: hidden roll, drawn by the server and shown to the GM only (the full hidden-roll flow comes with the "Jets cachés" CDC).
+  const roll=(e:React.FormEvent)=>{e.preventDefault();if(table.game.send('roll.request',{operation_id:op(),expression,reason,visibility:'gm',lang:table.lang}))setReason('');};
   return <section className="panel quickbar" aria-label="Actions rapides du MJ">
     <form className="private-form" onSubmit={whisper}><label>🔒 Message privé<select value={to} onChange={e=>setTo(e.target.value)}>{players.map(p=><option key={p.subject} value={p.subject}>{p.label}{audio.has(p.subject)?' · 🎧 lu à l’oreille':' · texte seul'}</option>)}</select></label><label>Texte<input value={text} maxLength={2000} required onChange={e=>setText(e.target.value)}/></label><button disabled={!players.length||!text.trim()}>Envoyer</button></form>
     <div className="reveal"><label>Élément caché<select value={target} onChange={e=>setTarget(e.target.value)}>{hidden.length?hidden.map(h=><option key={h.id} value={h.id}>{h.name} ({h.kind==='token'?'pion':'élément'})</option>):<option value="">Rien de caché</option>}</select></label><button className="secondary" disabled={!hidden.length} onClick={reveal}>Révéler</button></div>
+    <form className="hidden-roll" onSubmit={roll}><label>🎲 Jet caché<input value={expression} maxLength={128} required onChange={e=>setExpression(e.target.value)}/></label><label>Raison<input value={reason} maxLength={200} placeholder="Perception passive…" onChange={e=>setReason(e.target.value)}/></label><button className="secondary">Lancer en secret</button></form>
   </section>;
 }
 
 function Notes({snapshot,send,readonly=false}:{snapshot:Snapshot;send:(type:string,payload:Record<string,unknown>)=>boolean;readonly?:boolean}){
-  const notes=snapshot.notes||{scenario:'',next_step:'',goal:''};
+  const notes={scenario:'',next_step:'',goal:'',current_scene:'',off_script:false,...snapshot.notes};
   const [draft,setDraft]=useState({...notes,title:snapshot.scene.title});
-  useEffect(()=>{setDraft({...notes,title:snapshot.scene.title});},[snapshot.notes?.scenario,snapshot.notes?.next_step,snapshot.notes?.goal,snapshot.scene.title]);
+  useEffect(()=>{setDraft({...notes,title:snapshot.scene.title});},[snapshot.notes?.scenario,snapshot.notes?.next_step,snapshot.notes?.goal,snapshot.notes?.current_scene,snapshot.scene.title]);
+  // PS-18: the human GM declares "hors scénario" in one click; suggestions of unused elements come with the scenario preparation.
+  const title=<div className="section-title"><h2>Scénario</h2><span>Privé MJ</span>
+    {!readonly&&<button className={'off-script '+(notes.off_script?'on':'secondary')} aria-pressed={notes.off_script} onClick={()=>send('notes.update',{notes:{...notes,off_script:!notes.off_script}})}>{notes.off_script?'Retour au scénario':'Hors scénario'}</button>}</div>;
+  const offScript=notes.off_script&&<p className="advice off-script-note" role="status"><strong>Hors scénario</strong> · les joueurs sont sortis du scénario prévu. Les suggestions d’éléments inutilisés arriveront avec la préparation du scénario.</p>;
   const field=(key:keyof typeof draft)=>(e:React.ChangeEvent<HTMLInputElement|HTMLTextAreaElement>)=>setDraft({...draft,[key]:e.target.value});
-  if(readonly)return <section className="panel"><div className="section-title"><h2>Scénario</h2><span>Privé MJ</span></div>
-    <dl className="notes"><dt>Lieu affiché</dt><dd>{snapshot.scene.title||'—'}</dd><dt>Scénario</dt><dd>{notes.scenario||'—'}</dd><dt>Prochaine étape</dt><dd>{notes.next_step||'—'}</dd><dt>But du groupe</dt><dd>{notes.goal||'—'}</dd></dl></section>;
-  return <section className="panel"><div className="section-title"><h2>Scénario</h2><span>Privé MJ</span></div>
-    <form onSubmit={e=>{e.preventDefault();send('notes.update',{notes:{scenario:draft.scenario,next_step:draft.next_step,goal:draft.goal},scene:{title:draft.title}});}}>
+  if(readonly)return <section className="panel">{title}{offScript}
+    <dl className="notes"><dt>Lieu affiché</dt><dd>{snapshot.scene.title||'—'}</dd><dt>Scène en cours</dt><dd>{notes.current_scene||'—'}</dd><dt>Scénario</dt><dd>{notes.scenario||'—'}</dd><dt>Prochaine étape</dt><dd>{notes.next_step||'—'}</dd><dt>But du groupe</dt><dd>{notes.goal||'—'}</dd></dl></section>;
+  return <section className="panel">{title}{offScript}
+    <form onSubmit={e=>{e.preventDefault();send('notes.update',{notes:{scenario:draft.scenario,next_step:draft.next_step,goal:draft.goal,current_scene:draft.current_scene,off_script:notes.off_script},scene:{title:draft.title}});}}>
+      <label>Scène en cours<input value={draft.current_scene} maxLength={2000} onChange={field('current_scene')}/></label>
       <label>Lieu affiché à la table<input value={draft.title} maxLength={200} onChange={field('title')}/></label>
       <label>Scénario<textarea rows={4} maxLength={4000} value={draft.scenario} onChange={field('scenario')}/></label>
       <label>Prochaine étape<textarea rows={2} maxLength={2000} value={draft.next_step} onChange={field('next_step')}/></label>
@@ -142,14 +152,44 @@ const KINDS:[Element['kind'],string][]=[['clue','Indice'],['item','Objet'],['tra
 function Elements({snapshot,send,readonly=false}:{snapshot:Snapshot;send:(type:string,payload:Record<string,unknown>)=>boolean;readonly?:boolean}){
   const [kind,setKind]=useState<Element['kind']>('clue'),[name,setName]=useState(''),[detail,setDetail]=useState(''),[x,setX]=useState(''),[y,setY]=useState('');
   const create=(e:React.FormEvent)=>{e.preventDefault();const placed=x!==''&&y!=='';if(send('element.create',{kind,label:{fr:name},detail,visibility:'gm',...(placed?{x:Number(x),y:Number(y)}:{})})){setName('');setDetail('');}};
+  const zones=snapshot.fog.hidden||[];
+  const order=[...snapshot.elements].sort((a,b)=>Number(b.kind==='trap')-Number(a.kind==='trap'));
   return <section className="panel"><h2>Éléments cachés</h2>
-    {snapshot.elements.length?<ul className="list">{snapshot.elements.map(e=><li key={e.id} className={e.visibility==='gm'?'hidden':''}><span>{label(e.label)} <small>{KINDS.find(k=>k[0]===e.kind)?.[1]}{e.x!=null?` · ${e.x},${e.y}`:''}{e.visibility==='gm'?' · caché':' · révélé'}</small></span>
+    {order.length?<ul className="list">{order.map(e=><li key={e.id} className={e.visibility==='gm'?'hidden':''}><span>{label(e.label)} <small>{KINDS.find(k=>k[0]===e.kind)?.[1]}{e.x!=null?` · ${e.x},${e.y}`:''}{e.visibility==='gm'?' · caché':' · révélé'}</small></span>
       {!readonly&&<span className="row"><button className="secondary small" onClick={()=>send('element.update',{element_id:e.id,visibility:e.visibility==='gm'?'public':'gm'})}>{e.visibility==='gm'?'Révéler':'Recacher'}</button><button className="quiet small" aria-label={'Supprimer '+label(e.label)} onClick={()=>send('element.delete',{element_id:e.id})}>✕</button></span>}</li>)}</ul>:<p className="muted">Aucun élément préparé.</p>}
     {!readonly&&<form onSubmit={create}><div className="fields"><label>Type<select value={kind} onChange={e=>setKind(e.target.value as Element['kind'])}>{KINDS.map(([k,n])=><option key={k} value={k}>{n}</option>)}</select></label><label>Nom<input required maxLength={200} value={name} onChange={e=>setName(e.target.value)}/></label></div>
       <label>Détail révélé aux joueurs<input maxLength={1000} value={detail} onChange={e=>setDetail(e.target.value)}/></label>
       <div className="fields"><label>Colonne (option)<input type="number" min={0} max={snapshot.map.width-1} value={x} onChange={e=>setX(e.target.value)}/></label><label>Ligne (option)<input type="number" min={0} max={snapshot.map.height-1} value={y} onChange={e=>setY(e.target.value)}/></label></div>
       <button className="secondary">Ajouter (caché)</button></form>}
+    <h3>Zones cachées</h3>
+    {zones.length?<ul className="list">{zones.map((r,i)=><li key={i} className="hidden"><span>Zone cachée <small>{r.x},{r.y} · {r.w}×{r.h}</small></span>
+      {!readonly&&<button className="secondary small" onClick={()=>send('fog.update',{fog:zones.filter((_,j)=>j!==i)})}>Révéler</button>}</li>)}</ul>
+      :<p className="muted small">Aucune zone cachée. Sur la carte, « Cacher une zone » en trace une.</p>}
   </section>;
+}
+
+/** MJ-7: places the party has not visited yet (GM bookkeeping, never sent to players). */
+function Places({snapshot,send,readonly=false}:{snapshot:Snapshot;send:(type:string,payload:Record<string,unknown>)=>boolean;readonly?:boolean}){
+  const places=snapshot.elements.filter(e=>e.kind==='place');
+  const left=places.filter(e=>!e.visited);
+  return <section className="panel"><div className="section-title"><h2>Lieux non visités</h2><span>{places.length?`${places.length-left.length} / ${places.length} visités`:''}</span></div>
+    {left.length?<ul className="list">{left.map(e=><li key={e.id} className={e.visibility==='gm'?'hidden':''}><span>{label(e.label)} <small>{e.x!=null?`${e.x},${e.y} · `:''}{e.visibility==='gm'?'caché':'révélé'}</small></span>
+      {!readonly&&<span className="row">{e.visibility==='gm'&&<button className="secondary small" onClick={()=>send('element.update',{element_id:e.id,visibility:'public'})}>Révéler</button>}<button className="quiet small" onClick={()=>send('element.update',{element_id:e.id,visited:true})}>Visité</button></span>}</li>)}</ul>
+      :<p className="muted small">{places.length?'Le groupe a visité tous les lieux préparés.':'Aucun lieu préparé : ajoutez un élément de type « Lieu ».'}</p>}
+  </section>;
+}
+
+/** MJ-6 attachment point: prepared scene content (narration, image, music, NPC lines) arrives with the scenario preparation. */
+function Prepared(){
+  return <section className="panel prepared" aria-label="Contenu préparé"><div className="section-title"><h2>Contenu préparé de la scène</h2><span>À déclencher</span></div>
+    <p className="muted small">Aucun contenu préparé pour cette scène. La préparation du scénario (narration, image, musique, répliques des PNJ) n’est pas encore branchée à la table.</p></section>;
+}
+
+/** MJ-6 attachment point: campaign memory (open leads, missed places) is filled by the campaign memory service. */
+function Memory(){
+  return <section className="panel memory" aria-label="Mémoire de campagne"><div className="section-title"><h2>Mémoire de campagne</h2><span>Privé MJ</span></div>
+    <h3>Pistes ouvertes</h3><p className="muted small">Aucune piste enregistrée.</p>
+    <h3>Lieux ratés</h3><p className="muted small">Aucun lieu raté enregistré.</p></section>;
 }
 
 function Tokens({table,choices}:{table:Table;choices:ReturnType<typeof useChoices>}){

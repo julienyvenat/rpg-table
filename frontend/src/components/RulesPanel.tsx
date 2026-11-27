@@ -2,7 +2,7 @@
  *  Nothing here knows a game system: labels and texts come from rpg-rules through the table. */
 import {useCallback,useEffect,useState} from 'react';
 import {api} from '../api';
-import {label} from '../modes';
+import {label,pretty} from '../modes';
 import type {Table} from '../hooks/useTable';
 
 type Referral={id:string;seq:number;status:'open'|'decided'|'dismissed';reason:string;label:string|null;subject:string|null;action_kind:string;
@@ -22,40 +22,52 @@ export function clockText(seconds:number|null|undefined){
   return `Jour ${day} · ${pad(Math.floor(rest/3600))}:${pad(Math.floor(rest%3600/60))}:${pad(rest%60)}`;
 }
 
-export function GameClock({table}:{table:Table}){
+/** Players only see a visible clock; the GM always keeps it at the top of the view (MJ-8). */
+export function GameClock({table,gm=false}:{table:Table;gm?:boolean}){
   const clock=table.game.snapshot?.clock;
-  if(!clock||!clock.visible)return null;
-  return <span className="game-clock" title="Horloge de jeu">🕰 {clockText(clock.seconds)}</span>;
+  if(!clock||!clock.visible&&!gm)return null;
+  return <span className="game-clock" title="Horloge de jeu">🕰 {clockText(clock.seconds)}{gm&&!clock.visible?' · cachée aux joueurs':''}</span>;
 }
 
-export function RulesPanel({table,readonly=false}:{table:Table;readonly?:boolean}){
+/** One clock command at a time: ellipse, rest or round; keeps what the rules engine answered (expired states, rest question). */
+export function useClock(table:Table){
+  const {game}=table;
+  const [ask,setAsk]=useState(false),[expired,setExpired]=useState<string[]|null>(null),[referral,setReferral]=useState(false);
+  const names=Object.fromEntries((game.snapshot?.tokens||[]).map(t=>[t.id,label(t.name)]));
+  const advance=async(body:Record<string,unknown>)=>{
+    const result=await table.mutate('/clock',{expected_version:game.snapshot!.version,lang:table.lang,...body});
+    if(!result)return null;
+    setReferral(result.outcome==='gm_referral');
+    setAsk(Boolean(result.ask_rest));
+    setExpired([...(result.expired||[]),...(result.ended||[])].map((e:any)=>`${names[e.creature]||'?'} : ${pretty(String(e.condition||''))}`));
+    return result;
+  };
+  return {advance,ask,dismiss:()=>setAsk(false),expired,referral};
+}
+
+export function RulesPanel({table,readonly=false,steps=true}:{table:Table;readonly?:boolean;steps?:boolean}){
   const {game,base}=table;
   const snapshot=game.snapshot!;
-  const [items,setItems]=useState<Referral[]>([]),[drafts,setDrafts]=useState<Record<string,string>>({}),[rest,setRest]=useState(false),[expired,setExpired]=useState<string[]>([]);
+  const [items,setItems]=useState<Referral[]>([]),[drafts,setDrafts]=useState<Record<string,string>>({});
+  const clock=useClock(table);
   const load=useCallback(()=>api(base+'/referrals?limit=50').then(value=>setItems(Array.isArray(value?.items)?value.items:[])).catch(()=>{}),[base]);
   const last=game.events.at(-1);
   useEffect(()=>{load();},[load]);
   useEffect(()=>{if(last?.type==='rules.referral')load();},[last,load]);
-  const clock=async(body:Record<string,unknown>)=>{
-    const result=await table.mutate('/clock',{expected_version:game.snapshot!.version,lang:table.lang,...body});
-    if(result){setRest(Boolean(result.ask_rest));setExpired((result.expired||[]).map((e:any)=>`${names[e.creature]||'?'} : ${e.condition}`));}
-  };
   const decide=async(item:Referral,status:'decided'|'dismissed')=>{
     if(await table.mutate(`/referrals/${item.id.replace('referral/','')}/decision`,{decision:drafts[item.id]||(status==='dismissed'?'Ignoré':'Tranché'),status}))load();
   };
-  const names=Object.fromEntries(snapshot.tokens.map(t=>[t.id,label(t.name)]));
   const conditions=snapshot.tokens.flatMap(t=>(t.rules?.conditions||[]).map((c:any)=>({token:label(t.name),id:c.id as string,level:c.level as number|null})));
   const open=items.filter(i=>i.status==='open');
   return <section className="panel rules-panel" aria-label="Règles">
     <div className="section-title"><h2>Règles</h2><span>{clockText(snapshot.clock?.seconds)}{snapshot.clock&&!snapshot.clock.visible?' · cachée aux joueurs':''}</span></div>
     {!readonly&&<div className="controls clock-controls">
-      {[['+1 round',{duration:{amount:1,unit:'round'}}],['+1 min',{duration:{amount:1,unit:'minute'}}],['+10 min',{duration:{amount:10,unit:'minute'}}],['+1 h',{duration:{amount:1,unit:'hour'}}],['+8 h',{duration:{amount:8,unit:'hour'}}]].map(([text,body])=>
-        <button key={text as string} className="quiet" disabled={table.busy} onClick={()=>clock(body as Record<string,unknown>)}>{text as string}</button>)}
-      <button className="quiet" disabled={table.busy} onClick={()=>clock({visible:!snapshot.clock?.visible})}>{snapshot.clock?.visible?'Cacher l’horloge':'Montrer l’horloge'}</button>
+      {steps&&[['+1 round',{duration:{amount:1,unit:'round'}}],['+1 min',{duration:{amount:1,unit:'minute'}}],['+10 min',{duration:{amount:10,unit:'minute'}}]].map(([text,body])=>
+        <button key={text as string} className="quiet" disabled={table.busy} onClick={()=>clock.advance(body as Record<string,unknown>)}>{text as string}</button>)}
+      <button className="quiet" disabled={table.busy} onClick={()=>clock.advance({visible:!snapshot.clock?.visible})}>{snapshot.clock?.visible?'Cacher l’horloge':'Montrer l’horloge'}</button>
     </div>}
-    {rest&&!readonly&&<aside className="advice"><strong>Du temps a passé : proposer un repos ?</strong>
-      <div className="controls"><button onClick={()=>{setRest(false);clock({rest:'short'});}}>Repos court</button><button onClick={()=>{setRest(false);clock({rest:'long'});}}>Repos long</button><button className="quiet" onClick={()=>setRest(false)}>Non</button></div></aside>}
-    {expired.length>0&&<p className="muted small">États terminés : {expired.join(', ')}</p>}
+    {!readonly&&<RestQuestion clock={clock}/>}
+    {clock.expired!==null&&clock.expired.length>0&&<p className="muted small">États terminés : {clock.expired.join(', ')}</p>}
     {conditions.length>0&&<><h3>États actifs</h3><ul className="list">{conditions.map((c,i)=><li key={i}><span>{c.token}</span><small>{c.id.replace('condition/','')}{c.level?` (niveau ${c.level})`:''}</small></li>)}</ul></>}
     <h3>Renvoyé au MJ {open.length>0&&<b className="badge">{open.length}</b>}</h3>
     {items.length===0?<p className="muted small">Aucun effet renvoyé au MJ pour l’instant.</p>:
@@ -67,5 +79,42 @@ export function RulesPanel({table,readonly=false}:{table:Table;readonly?:boolean
         <button disabled={table.busy} onClick={()=>decide(item,'decided')}>Tranché</button><button className="quiet" disabled={table.busy} onClick={()=>decide(item,'dismissed')}>Ignorer</button></div>}
     </li>)}</ul>}
     {readonly&&<p className="muted small">Ces effets n’ont pas de règle traduite ou n’ont pu être résolus : ils restent à traduire avant les prochaines parties.</p>}
+  </section>;
+}
+
+/** « À l'ellipse, question sur le repos » (décision du 24/11): the rest is taken within the time already passed. */
+function RestQuestion({clock}:{clock:ReturnType<typeof useClock>}){
+  if(!clock.ask)return null;
+  return <aside className="advice" role="status"><strong>Du temps a passé : proposer un repos ?</strong>
+    <div className="controls"><button onClick={()=>{clock.dismiss();clock.advance({rest:'short',seconds:0});}}>Repos court</button><button onClick={()=>{clock.dismiss();clock.advance({rest:'long',seconds:0});}}>Repos long</button><button className="quiet" onClick={clock.dismiss}>Non</button></div></aside>;
+}
+
+const ELLIPSES:[string,{amount:number;unit:string}][]=[['10 minutes',{amount:10,unit:'minute'}],['1 heure',{amount:1,unit:'hour'}],['8 heures',{amount:8,unit:'hour'}],['1 jour',{amount:1,unit:'day'}]];
+
+/** PI-9: no extra mode. In narration the GM jumps time (ellipse) or lets the party rest; the clock moves through
+ *  rpg-rules, which ends the expired states, and the view lists them. */
+export function TimePanel({table}:{table:Table}){
+  const snapshot=table.game.snapshot!;
+  const clock=useClock(table);
+  const [amount,setAmount]=useState(2),[unit,setUnit]=useState('hour'),[before,setBefore]=useState<number|null>(null);
+  const run=async(body:Record<string,unknown>)=>{const start=snapshot.clock?.seconds??0;if(await clock.advance(body))setBefore(start);};
+  const now=snapshot.clock?.seconds??0;
+  return <section className="panel time-panel" aria-label="Repos et ellipse">
+    <div className="section-title"><h2>Le temps passe</h2><span>{clockText(now)}</span></div>
+    <h3>Ellipse</h3>
+    <div className="controls clock-controls">{ELLIPSES.map(([text,duration])=><button key={text} className="secondary" disabled={table.busy} onClick={()=>run({duration})}>+ {text}</button>)}</div>
+    <form className="fields ellipse-form" onSubmit={e=>{e.preventDefault();run({duration:{amount,unit}});}}>
+      <label>Durée<input type="number" min={1} max={999} required value={amount} onChange={e=>setAmount(Number(e.target.value))}/></label>
+      <label>Unité<select value={unit} onChange={e=>setUnit(e.target.value)}><option value="minute">minutes</option><option value="hour">heures</option><option value="day">jours</option></select></label>
+      <button className="secondary" disabled={table.busy}>Faire l’ellipse</button></form>
+    <h3>Repos</h3>
+    <div className="controls"><button disabled={table.busy} onClick={()=>run({rest:'short'})}>Repos court</button><button disabled={table.busy} onClick={()=>run({rest:'long'})}>Repos long</button></div>
+    <RestQuestion clock={clock}/>
+    {clock.referral&&<p role="alert">Le moteur de règles ne connaît pas cette durée : avancez l’horloge à la main.</p>}
+    {clock.expired!==null&&!clock.referral&&<div className="time-result" role="status">
+      {before!==null&&<p className="small">{clockText(before)} → <strong>{clockText(now)}</strong></p>}
+      {clock.expired.length?<><p className="small">États expirés :</p><ul className="list">{clock.expired.map((e,i)=><li key={i}><span>{e}</span></li>)}</ul></>:<p className="muted small">Aucun état n’a expiré.</p>}
+    </div>}
+    <p className="muted small">Commerce : il passe par l’inventaire et la bourse de la fiche de chaque joueur.</p>
   </section>;
 }

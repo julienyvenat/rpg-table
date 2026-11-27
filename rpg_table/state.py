@@ -141,6 +141,8 @@ class Element(Strict):
     x: StrictInt | None = Field(default=None, ge=0)
     y: StrictInt | None = Field(default=None, ge=0)
     visibility: Literal['public', 'gm'] = 'gm'
+    # MJ-7: GM bookkeeping for places ("lieux non visités"); never sent to players.
+    visited: StrictBool = False
 
     @field_validator('id')
     @classmethod
@@ -155,6 +157,9 @@ class Notes(Strict):
     scenario: str = Field(default='', max_length=4000, strict=True)
     next_step: str = Field(default='', max_length=2000, strict=True)
     goal: str = Field(default='', max_length=2000, strict=True)
+    # MJ-6: the scene being played, and the GM's one-click "hors scénario" declaration (PS-18).
+    current_scene: str = Field(default='', max_length=2000, strict=True)
+    off_script: StrictBool = False
 
 
 class Scene(Strict):
@@ -273,7 +278,8 @@ def project_state(state: dict, role: str):
         # Player characters stay visible; other public tokens must also be outside the fog.
         result['tokens'] = [token for token in result.get('tokens', [])
             if token['visibility'] == 'public' and not fogged(token, fog)]
-        result['elements'] = [element for element in result['elements'] if element['visibility'] == 'public']
+        result['elements'] = [{k: v for k, v in element.items() if k != 'visited'}
+            for element in result['elements'] if element['visibility'] == 'public']
         result.pop('notes', None)
         if not result['clock']['visible']:
             result['clock'] = {'seconds': None, 'visible': False}
