@@ -63,7 +63,7 @@ class Browser:
         self.login_cookie = 'rpg-table-dev-login' if settings.development else '__Host-rpg-login'
         # Télé (P-5) : cookie opaque ; elle affiche un code, l'hôte la rattache à SA session (lecture seule, vue publique).
         self.tv_cookie = 'rpg-table-dev-tv' if settings.development else '__Host-rpg-tv'
-        self.pair_attempts, self.tv_failures = {}, {}
+        self.pair_attempts, self.tv_failures = {}, {}  # créations de télé par adresse ; échecs de code par clé
         database = make_url(settings.database_url)
         self.temporary = None
         if os.environ.get('TABLE_BROWSER_DATA_DIR'):
@@ -88,7 +88,9 @@ class Browser:
             db.execute('CREATE TABLE IF NOT EXISTS browser_presence (main_key TEXT NOT NULL, session_ref TEXT NOT NULL, token TEXT NOT NULL, subject TEXT NOT NULL, character_ref TEXT, expires REAL NOT NULL, last_heartbeat REAL NOT NULL DEFAULT 0, PRIMARY KEY(main_key,session_ref))')
             # P-5 remplace l'appairage inverse du lot 3 (browser_tv) : une télé en attente (session_id NULL) porte un code.
             db.execute('DROP TABLE IF EXISTS browser_tv')
-            db.execute('CREATE TABLE IF NOT EXISTS browser_tv_device (key TEXT PRIMARY KEY, code TEXT UNIQUE, session_id TEXT, pairing_id TEXT UNIQUE, paired_at REAL, last_seen REAL, expires REAL NOT NULL)')
+            db.execute('CREATE TABLE IF NOT EXISTS browser_tv_device (key TEXT PRIMARY KEY, code TEXT UNIQUE, session_id TEXT, pairing_id TEXT UNIQUE, paired_at REAL, last_seen REAL, expires REAL NOT NULL, code_at REAL)')
+            if 'code_at' not in {row['name'] for row in db.execute('PRAGMA table_info(browser_tv_device)')}:
+                db.execute('ALTER TABLE browser_tv_device ADD COLUMN code_at REAL')
         self.locks = {}
 
     @contextmanager
@@ -273,9 +275,12 @@ class Browser:
 
     tv_lifetime = 12 * 3600
     tv_code_lifetime = 600
+    max_pending_tvs = 1000
+    # Échecs de code tolérés par minute : par session, par hôte (sujet) et pour tout le processus.
+    tv_failure_limits = {'session': 10, 'host': 10, 'all': 100}
 
     def pair_allowed(self, client):
-        """Au plus 10 nouvelles télés par minute et par adresse : la table des codes en attente reste bornée."""
+        """Au plus 10 nouvelles télés par minute et par adresse (adresse réelle du client : voir docs/modes.md)."""
         now = time()
         if len(self.pair_attempts) > 4096:
             self.pair_attempts = {k: v for k, v in self.pair_attempts.items() if v and v[-1] > now - 60}
@@ -294,7 +299,9 @@ class Browser:
 
     def tv_device(self, cookie, client):
         """GET /tv : la télé rattachée ou en attente de ce cookie ; sinon une nouvelle, avec un code unique.
-        Un code en attente vit 10 minutes, prolongées à chaque rafraîchissement de la page."""
+        Une télé en attente vit 10 minutes, prolongées à chaque rafraîchissement ; son code, lui, change toutes les
+        10 minutes même si la page reste ouverte. Au-delà de max_pending_tvs, les télés en attente les moins récemment
+        rafraîchies sont oubliées (jamais une télé rattachée)."""
         now = time()
         with self.db() as db:
             db.execute('DELETE FROM browser_tv_device WHERE expires<=?', (now,))
@@ -303,13 +310,16 @@ class Browser:
                 return cookie, dict(row)
             if row is None:
                 self.pair_allowed(client)
-                if db.execute('SELECT COUNT(*) FROM browser_tv_device').fetchone()[0] >= 1000:
-                    raise TableError(503)
+                pending = db.execute('SELECT COUNT(*) FROM browser_tv_device WHERE session_id IS NULL').fetchone()[0]
+                if pending >= self.max_pending_tvs:
+                    db.execute('DELETE FROM browser_tv_device WHERE key IN (SELECT key FROM browser_tv_device WHERE session_id IS NULL '
+                               'ORDER BY expires LIMIT ?)', (pending - self.max_pending_tvs + 1,))
                 cookie = secrets.token_urlsafe(32)
-                db.execute('INSERT INTO browser_tv_device (key, code, expires) VALUES (?,?,?)',
-                           (digest(cookie), self.fresh_code(db), now + self.tv_code_lifetime))
-            elif not row['code']:
-                db.execute('UPDATE browser_tv_device SET code=? WHERE key=?', (self.fresh_code(db), row['key']))
+                db.execute('INSERT INTO browser_tv_device (key, code, code_at, expires) VALUES (?,?,?,?)',
+                           (digest(cookie), self.fresh_code(db), now, now + self.tv_code_lifetime))
+            elif not row['code'] or (row['code_at'] or 0) <= now - self.tv_code_lifetime:
+                db.execute('UPDATE browser_tv_device SET code=NULL WHERE key=?', (row['key'],))
+                db.execute('UPDATE browser_tv_device SET code=?, code_at=? WHERE key=?', (self.fresh_code(db), now, row['key']))
             db.execute('UPDATE browser_tv_device SET expires=? WHERE key=?', (now + self.tv_code_lifetime, digest(cookie)))
             return cookie, dict(db.execute('SELECT * FROM browser_tv_device WHERE key=?', (digest(cookie),)).fetchone())
 
@@ -317,24 +327,28 @@ class Browser:
     def pairing_view(row):
         return {'id': row['pairing_id'], 'paired_at': iso(row['paired_at']), 'last_seen_at': iso(row['last_seen'])}
 
-    def attach_tv(self, session_id, value):
-        """L'hôte saisit le code affiché par la télé ; 10 échecs par minute et par session, puis 429."""
+    def attach_tv(self, session_id, value, host='?'):
+        """L'hôte saisit le code affiché par la télé. Échecs bornés par minute par session, par hôte et en tout
+        (tv_failure_limits), puis 429 même pour le bon code : 31⁴ codes ne se devinent pas en une heure."""
         now = time()
-        if len(self.tv_failures) > 4096:
+        if len(self.tv_failures) > 8192:
             self.tv_failures = {k: v for k, v in self.tv_failures.items() if v and v[-1] > now - 60}
-        failures = [t for t in self.tv_failures.get(session_id, []) if t > now - 60]
-        self.tv_failures[session_id] = failures
-        if len(failures) >= 10:
+        keys = {('session', session_id): self.tv_failure_limits['session'], ('host', host): self.tv_failure_limits['host'],
+                ('all',): self.tv_failure_limits['all']}
+        recent = {key: [t for t in self.tv_failures.get(key, []) if t > now - 60] for key in keys}
+        self.tv_failures.update(recent)
+        if any(len(recent[key]) >= limit for key, limit in keys.items()):
             raise TableError(429)
         code = normalize_code(value)
         with self.db() as db:
-            row = db.execute('SELECT * FROM browser_tv_device WHERE code=? AND session_id IS NULL AND expires>?',
-                             (code, now)).fetchone() if code else None
+            row = db.execute('SELECT * FROM browser_tv_device WHERE code=? AND session_id IS NULL AND expires>? AND code_at>?',
+                             (code, now, now - self.tv_code_lifetime)).fetchone() if code else None
             if row is not None:
                 db.execute('UPDATE browser_tv_device SET code=NULL, session_id=?, pairing_id=?, paired_at=?, last_seen=NULL, expires=? WHERE key=?',
                            (session_id, str(uuid4()), now, now + self.tv_lifetime, row['key']))
                 return self.pairing_view(db.execute('SELECT * FROM browser_tv_device WHERE key=?', (row['key'],)).fetchone())
-        self.tv_failures[session_id] = failures + [now]
+        for key in keys:
+            self.tv_failures[key] = recent[key] + [now]
         raise TableError(404, code='tv_code_unknown')
 
     def tv_pairings(self, session_id):
@@ -343,14 +357,21 @@ class Browser:
                               (session_id, time())).fetchall()
         return [self.pairing_view(row) for row in rows]
 
+    def release_tv(self, key, db=None):
+        """Remet une télé en attente (même cookie) ; /tv lui donnera un nouveau code."""
+        if db is None:
+            with self.db() as db:
+                return self.release_tv(key, db)
+        db.execute('UPDATE browser_tv_device SET code=NULL, session_id=NULL, pairing_id=NULL, paired_at=NULL, last_seen=NULL, expires=? WHERE key=?',
+                   (time() + self.tv_code_lifetime, key))
+
     def detach_tv(self, session_id, pairing_id):
         """Révocation immédiate : la télé redevient en attente (même cookie, nouveau code sur /tv). Rend sa clé."""
         with self.db() as db:
             row = db.execute('SELECT key FROM browser_tv_device WHERE session_id=? AND pairing_id=?', (session_id, pairing_id)).fetchone()
             if row is None:
                 raise TableError(404)
-            db.execute('UPDATE browser_tv_device SET code=NULL, session_id=NULL, pairing_id=NULL, paired_at=NULL, last_seen=NULL, expires=? WHERE key=?',
-                       (time() + self.tv_code_lifetime, row['key']))
+            self.release_tv(row['key'], db)
         return row['key']
 
     def tv_principal(self, cookie):

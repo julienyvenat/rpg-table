@@ -117,7 +117,19 @@ def attach_browser(app, browser):
     @app.get('/tv', include_in_schema=False)
     async def tv_pairing(request: Request):
         """P-5 : la télé affiche un code (et son QR) ; l'hôte la rattache depuis son salon. Aucun compte sur la télé."""
-        value, row = browser.tv_device(request.cookies.get(browser.tv_cookie), request.client.host if request.client else 'unknown')
+        client = request.client.host if request.client else 'unknown'
+        value, row = browser.tv_device(request.cookies.get(browser.tv_cookie), client)
+        if row['session_id']:
+            # Partie close : la télé redevient en attente avec un nouveau code (une panne du hub ne détache rien).
+            try:
+                context = await app.state.hub.request('GET', f'/api/v1/sessions/{row["session_id"]}/context', request_id(),
+                                                      params={'limit': 200, 'offset': 0})
+                closed = context['session']['state'] == 'closed'
+            except (TableError, KeyError, TypeError):
+                closed = False
+            if closed:
+                browser.release_tv(digest(value))
+                value, row = browser.tv_device(value, client)
         if row['session_id']:
             response = RedirectResponse('/sessions/' + row['session_id'] + '/tv', 303, headers=HEADERS)
         else:
@@ -140,6 +152,8 @@ def attach_browser(app, browser):
 
     async def host(ident, request, permission):
         """Même autorisation que « prépare-toi » : l'hôte (utilisateur MJ) de la session, partie démarrée ou non."""
+        if request.query_params:
+            raise TableError(422)
         actor = await browser.actor(request)
         if actor.get('token_use') != 'user':
             raise TableError(403)
@@ -150,7 +164,7 @@ def attach_browser(app, browser):
     async def tv_attach(ident: UUID, body: TvPairing, request: Request):
         actor = await host(ident, request, 'write')
         app.state.rooms.rate(actor['sub'])
-        return browser.attach_tv(str(ident), body.code)
+        return browser.attach_tv(str(ident), body.code, actor['sub'])
 
     @app.get('/api/v1/sessions/{ident}/tv-pairings')
     async def tv_list(ident: UUID, request: Request):

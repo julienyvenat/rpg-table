@@ -322,7 +322,7 @@ def test_tv_shows_a_code_then_only_reads_the_public_view_of_its_session(tv_app):
         assert client.get('/auth/me').status_code == 401
         assert client.get(f'/api/v1/sessions/{session}/state').status_code == 401
         assert client.get('/sessions/' + session + '/tv', follow_redirects=False).headers['location'] == '/tv'
-        assert browser.attach_tv(session, code.lower())['id']
+        assert browser.attach_tv(session, code.lower(), 'user/host')['id']
         result = client.get('/tv', follow_redirects=False)
         assert result.status_code == 303 and result.headers['location'] == '/sessions/' + session + '/tv'
         assert client.get('/sessions/' + session + '/tv').status_code == 200
@@ -358,24 +358,100 @@ def test_tv_code_unknown_expired_and_brute_force(tv_app, monkeypatch):
         wrong = next(c * 4 for c in ALPHABET if c * 4 != code)
         for value in (wrong, 'nope', ''):
             with pytest.raises(TableError) as error:
-                browser.attach_tv(session, value)
+                browser.attach_tv(session, value, 'user/host')
             assert (error.value.status, error.value.code) == (404, 'tv_code_unknown')
         # Code expiré : 10 minutes sans rafraîchissement de la page.
         now = time.time()
         monkeypatch.setattr('rpg_table.browser.time', lambda: now + browser.tv_code_lifetime + 1)
         with pytest.raises(TableError) as error:
-            browser.attach_tv(session, code)
+            browser.attach_tv(session, code, 'user/host')
         assert error.value.code == 'tv_code_unknown'
         monkeypatch.setattr('rpg_table.browser.time', time.time)
         fresh = shown_code(client.get('/tv'))
         # 10 échecs par minute et par session, puis 429 même pour le bon code ; une autre session n'est pas gênée.
         for _ in range(9):  # l'échec du code expiré compte aussi (les plus anciens ont « vieilli » d'une minute)
             with pytest.raises(TableError):
-                browser.attach_tv(session, wrong)
+                browser.attach_tv(session, wrong, 'user/host')
         with pytest.raises(TableError) as error:
-            browser.attach_tv(session, fresh)
+            browser.attach_tv(session, fresh, 'user/host')
         assert error.value.status == 429
-        assert browser.attach_tv(str(uuid.uuid4()), fresh)['id']
+        assert browser.attach_tv(str(uuid.uuid4()), fresh, 'user/other-host')['id']
+
+
+def test_code_guessing_is_also_bounded_per_host_and_globally(tv_app):
+    app, origin, session, context = tv_app
+    browser = app.state.browser
+    with TestClient(app, base_url=origin) as client:
+        code = shown_code(client.get('/tv'))
+        wrong = next(c * 4 for c in ALPHABET if c * 4 != code)
+        # Un même hôte qui change de session à chaque essai reste borné à 10 échecs par minute.
+        for _ in range(10):
+            with pytest.raises(TableError) as error:
+                browser.attach_tv(str(uuid.uuid4()), wrong, 'user/greedy')
+            assert error.value.status == 404
+        with pytest.raises(TableError) as error:
+            browser.attach_tv(str(uuid.uuid4()), code, 'user/greedy')
+        assert error.value.status == 429
+        # Beaucoup d'hôtes et de sessions : 100 échecs par minute pour tout le service.
+        for index in range(90):
+            with pytest.raises(TableError) as error:
+                browser.attach_tv(str(uuid.uuid4()), wrong, f'user/{index % 9}')
+            assert error.value.status == 404
+        with pytest.raises(TableError) as error:
+            browser.attach_tv(session, code, 'user/honest')
+        assert error.value.status == 429
+
+
+def test_tv_code_rotates_every_ten_minutes_even_while_refreshed(tv_app, monkeypatch):
+    app, origin, session, context = tv_app
+    browser = app.state.browser
+    start = time.time()
+    with TestClient(app, base_url=origin) as client:
+        code = shown_code(client.get('/tv'))
+        monkeypatch.setattr('rpg_table.browser.time', lambda: start + 300)
+        assert shown_code(client.get('/tv')) == code  # rafraîchie : la télé vit, même code
+        monkeypatch.setattr('rpg_table.browser.time', lambda: start + browser.tv_code_lifetime + 1)
+        rotated = shown_code(client.get('/tv'))
+        assert rotated != code
+        with pytest.raises(TableError) as error:
+            browser.attach_tv(session, code, 'user/host')
+        assert error.value.code == 'tv_code_unknown'
+        assert browser.attach_tv(session, rotated, 'user/host')['id']
+
+
+def test_pending_tvs_are_evicted_oldest_first_never_attached_ones(tv_app, monkeypatch):
+    app, origin, session, context = tv_app
+    browser = app.state.browser
+    monkeypatch.setattr(browser, 'max_pending_tvs', 3)
+    attached = TestClient(app, base_url=origin)  # second navigateur, sans relancer le cycle de vie de l'app
+    with TestClient(app, base_url=origin) as client:
+        assert browser.attach_tv(session, shown_code(attached.get('/tv')), 'user/host')['id']
+        codes = []
+        for _ in range(5):
+            client.cookies.clear()
+            response = client.get('/tv')
+            assert response.status_code == 200  # jamais 503 : la plus ancienne en attente laisse sa place
+            codes.append(shown_code(response))
+        with browser.db() as db:
+            rows = db.execute('SELECT code, session_id FROM browser_tv_device').fetchall()
+        assert sorted(r['code'] for r in rows if r['session_id'] is None) == sorted(codes[-3:])
+        assert [r['session_id'] for r in rows if r['session_id']] == [session]
+        assert attached.get('/tv', follow_redirects=False).headers['location'] == f'/sessions/{session}/tv'
+
+
+def test_closed_session_sends_the_tv_back_to_a_new_code(tv_app):
+    app, origin, session, context = tv_app
+    browser = app.state.browser
+    with TestClient(app, base_url=origin) as client:
+        code = shown_code(client.get('/tv'))
+        browser.attach_tv(session, code, 'user/host')
+        assert client.get('/tv', follow_redirects=False).status_code == 303
+        context['session']['state'] = 'closed'
+        assert client.get(f'/api/v1/sessions/{session}/browser-context').status_code == 404  # le front revient sur /tv
+        page = client.get('/tv', follow_redirects=False)
+        assert page.status_code == 200 and shown_code(page) != code
+        assert browser.tv_pairings(session) == []
+        assert client.get(f'/api/v1/sessions/{session}/state').status_code == 401
 
 
 def test_new_tvs_are_bounded_per_address(tv_app):

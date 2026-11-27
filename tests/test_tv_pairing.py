@@ -188,3 +188,52 @@ def test_paired_tv_gets_only_the_public_projection_over_rest_websocket_and_mcp(l
         result = response.json()['result']
         assert result['isError'] and result['structuredContent']['error']['code'] == 'unauthorized'
         assert not [s for s in SECRETS if s in response.text]
+
+
+def test_tv_routes_refuse_query_parameters(live):
+    tv = Tv(live)
+    assert live.client.post(pairings(live) + '?x=1', headers=auth(live), json={'code': tv.code}).status_code == 422
+    assert live.client.get(pairings(live) + '?limit=5', headers=auth(live)).status_code == 422
+    created = attach(live, tv.code).json()
+    assert live.client.delete(pairings(live, suffix='/' + created['id']) + '?force=1', headers=auth(live)).status_code == 422
+    assert live.client.get(pairings(live), headers=auth(live)).json()['items'][0]['id'] == created['id']
+
+
+def test_tv_lists_only_public_media_and_cannot_fetch_the_gm_one(live):
+    import httpx
+    from rpg_table.sources import Sources
+    assets = {}
+
+    def asset(kind):
+        ident = str(uuid4())
+        assets[ident] = {'id': 'asset/' + ident, 'type': 'scene', 'mime': 'image/png', 'size_bytes': 4,
+            'campaign_ref': live.campaign.id, 'universe_ref': 'codex:universe/aria', 'url': '/api/v1/assets/' + ident + '/file',
+            'revealed': kind == 'public', 'provenance': {'license': 'CC0', 'prompt': kind.upper() + '_PROMPT'}}
+        return ident
+
+    def remote(request):
+        ident = request.url.path.split('/')[4]
+        if request.url.path.endswith('/file'):
+            return httpx.Response(200, content=b'data', headers={'content-type': 'image/png'})
+        return httpx.Response(200, json=assets[ident])
+    sources = Sources(live.settings, transport=httpx.MockTransport(remote))
+
+    async def token(*args, **kwargs):
+        return 'UNIT_MACHINE_TOKEN'
+    sources._token = token
+    live.app.state.media_events.sources = sources
+    public, secret = asset('public'), asset('gm')
+    for ident, visibility in ((public, 'public'), (secret, 'gm')):
+        published = live.client.post(path(live, 'media'), headers=auth(live), json={'operation_id': str(uuid4()),
+            'asset_ref': 'media:asset/' + ident, 'kind': 'scene', 'visibility': visibility})
+        assert published.status_code == 200, published.text
+    assert live.client.get(path(live, 'media'), headers=auth(live)).json()['total'] == 2
+    tv = Tv(live)
+    assert attach(live, tv.code).status_code == 201
+    listed = tv.get('media?view=tv')
+    assert listed.status_code == 200 and listed.json()['total'] == 1
+    assert [item['media']['asset_ref'] for item in listed.json()['items']] == ['media:asset/' + public]
+    assert secret not in listed.text and 'GM_PROMPT' not in listed.text
+    assert tv.get(f'media/{public}/file?view=tv').content == b'data'
+    for suffix in (f'media/{secret}/file?view=tv', f'media/{secret}/file'):
+        assert tv.get(suffix).status_code == 404

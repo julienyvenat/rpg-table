@@ -12,7 +12,12 @@ export function Tv(){
   // Télé détachée par l'hôte (P-5) : socket fermée en 4401 ou 401 en REST ; retour sur /tv, qui affiche un nouveau code.
   const paired=useRef(false);
   if(table.context?.tv)paired.current=true;
-  useEffect(()=>{if(table.expired&&(paired.current||!table.me))location.replace('/tv');},[table.expired,table.me]);
+  // Partie close : la session répond 404 à la télé, qui revient aussi sur /tv.
+  const gone=table.expired||table.error==='not_found';
+  useEffect(()=>{if(gone&&(paired.current||!table.me))location.replace('/tv');},[gone,table.me]);
+  // Sans WebSocket (salon d'attente, coupure), la télé revérifie son rattachement toutes les 3 s.
+  const {context,game,refresh}=table;
+  useEffect(()=>{if(!context?.tv||game.connected)return;const timer=setInterval(()=>{refresh().catch(err=>{if((err as {status?:number}).status===404)location.replace('/tv');});},3000);return()=>clearInterval(timer);},[context?.tv,game.connected,refresh]);
   return <Gate table={table}><TvScreen table={table}/></Gate>;
 }
 

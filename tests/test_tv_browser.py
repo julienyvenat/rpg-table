@@ -60,7 +60,7 @@ def table(tmp_path):
         sleep(.02)
     assert server.started
     host = httpx.Client(base_url=origin + f'/api/v1/sessions/{session}', headers={'Authorization': 'Bearer host-token'}, trust_env=False)
-    yield SimpleNamespace(origin=origin, session=session, host=host)
+    yield SimpleNamespace(origin=origin, session=session, host=host, context=context)
     host.close()
     server.should_exit = True
     thread.join(10)
@@ -108,3 +108,19 @@ def test_tv_page_shows_code_and_qr_follows_attach_and_detach(table, browser):
     assert len(fresh) == 4 and fresh != code and page.locator('.tv-qr svg').is_visible()
     shot(page, 'tv-detached')
     assert not errors, errors
+
+
+def test_waiting_tv_goes_back_to_a_new_code_when_the_game_is_closed(table, browser):
+    table.context['session']['state'] = 'open'  # salon d'attente : pas encore de WebSocket
+    page = browser.new_page(viewport={'width': 1280, 'height': 720})
+    page.goto(table.origin + '/tv')
+    code = page.locator('.tv-code').inner_text()
+    assert table.host.post('/tv-pairings', json={'code': code}).status_code == 201
+    page.wait_for_url(f'{table.origin}/sessions/{table.session}/tv', timeout=15000)
+    page.get_by_text('La partie va commencer').wait_for(timeout=15000)
+    table.context['session']['state'] = 'closed'
+    # Sans WebSocket, la télé revérifie toutes les 3 s : 404 sur sa session, retour sur /tv avec un nouveau code.
+    page.wait_for_url(table.origin + '/tv', timeout=10000)
+    fresh = page.locator('.tv-code').inner_text()
+    assert len(fresh) == 4 and fresh != code
+    assert table.host.get('/tv-pairings').json() == {'items': []}

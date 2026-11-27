@@ -62,20 +62,31 @@ La télé n'a pas de compte : elle affiche un code, l'hôte la rattache depuis s
   **en attente**, avec un code de 4 caractères (`ABCDEFGHJKMNPQRSTUVWXYZ23456789`,
   unique parmi les télés en attente, valable 10 min prolongées à chaque affichage), le
   code en grand, un QR SVG (segno) vers `{TABLE_HUB_ORIGIN}/tv/{code}` et
-  `<meta http-equiv="refresh" content="3">` (sans JavaScript) jusqu'au rattachement.
-  Au plus 10 nouvelles télés par minute et par adresse (429), 1000 en tout (503).
+  `<meta http-equiv="refresh" content="3">` (sans JavaScript) jusqu'au rattachement. Le code
+  change toutes les 10 min même si la page reste ouverte (la page affiche le nouveau).
+  Au plus 10 nouvelles télés par minute et par adresse (429). Au-delà de 1000 télés en
+  attente, les moins récemment rafraîchies sont oubliées ; une télé rattachée ne l'est jamais.
+  La limite par adresse suppose l'adresse réelle du client : `rpg_table.cli serve` lance
+  uvicorn avec les en-têtes de proxy, qui ne sont crus que depuis `FORWARDED_ALLOW_IPS`
+  (défaut 127.0.0.1). Derrière Traefik (`compose.traefik.yaml`), mettre l'IP ou le
+  sous-réseau de Traefik dans `TABLE_FORWARDED_ALLOW_IPS`, sinon toutes les télés partagent
+  l'adresse de Traefik et donc la même limite.
+- Partie close (état hub `closed`) : `/tv` remet la télé en attente avec un nouveau code ; le
+  front de la télé traite un 404 sur sa session comme une fin et revient sur `/tv`.
 - Hôte = utilisateur MJ de la session (autorisation de `POST /prepare`, partie démarrée
   ou non) ; joueur 403, non-membre 404, télé 403 :
 
 | Route | Corps / réponse |
 |---|---|
-| `POST /api/v1/sessions/{id}/tv-pairings` | `{"code": "4f7k"}` (casse, espaces, tirets indifférents) → 201 `{id, paired_at, last_seen_at}` ; code inconnu, déjà utilisé ou expiré : 404 `tv_code_unknown` ; 10 échecs par minute et par session : 429 |
+| `POST /api/v1/sessions/{id}/tv-pairings` | `{"code": "4f7k"}` (casse, espaces, tirets indifférents) → 201 `{id, paired_at, last_seen_at}` ; code inconnu, déjà utilisé ou expiré : 404 `tv_code_unknown` ; au-delà de 10 échecs par minute pour la session ou pour l'hôte, ou de 100 pour tout le service : 429 (même pour le bon code) |
 | `GET /api/v1/sessions/{id}/tv-pairings` | `{"items": [{id, paired_at, last_seen_at}]}` (dates ISO UTC, `last_seen_at` null avant la première lecture) |
 | `DELETE /api/v1/sessions/{id}/tv-pairings/{id}` | 204 ; 404 si inconnu dans cette session |
 
 Le détachement révoque tout de suite : WebSockets de la télé fermées en 4401, REST en
 401 ; le même cookie redevient « en attente » et `/tv` affiche un **nouveau** code. Le
-front de la télé (`Tv.tsx`) revient alors sur `/tv`. Rattachée, la télé garde les
+front de la télé (`Tv.tsx`) revient alors sur `/tv` ; sans WebSocket (avant le début de la
+partie), il revérifie son rattachement toutes les 3 s. Les routes `tv-pairings` refusent
+tout paramètre de requête (422). Rattachée, la télé garde les
 garanties du lot 3 (`authorize_tv`) : lecture seule de SA session, vue publique
 (`view=tv`, rôle joueur sans sujet), y compris pour `GET /media` ; aucune identité de
 télé n'est acceptée par MCP. Les télés vivent dans la base privée du navigateur
