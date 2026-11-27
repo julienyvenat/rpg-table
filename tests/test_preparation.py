@@ -1,4 +1,4 @@
-"""« Prépare-toi » (lot 3, OT-1 à OT-3) face au VRAI service gm-agents en mémoire, et appairage de la TV par code.
+"""« Prépare-toi » (lot 3, OT-1 à OT-3) face au VRAI service gm-agents en mémoire, et télé rattachée par code (P-5).
 
 Côté gm-agents : app FastAPI, `TableBridge` et receipts réels (fournisseur `fake`), reliés par un transport ASGI.
 Remplacés : le hub (contexte de session et appartenance, modifiables pour simuler un retardataire), la lecture de
@@ -18,7 +18,8 @@ from rpg_table.agents import Agents
 from rpg_table.auth import scope
 from rpg_table.errors import TableError
 from rpg_table.hub import AuthorizedContext
-from rpg_table.preparation import Preparation, PrepareCommand, normalize_code, ALPHABET
+from rpg_table.browser import ALPHABET, normalize_code
+from rpg_table.preparation import Preparation, PrepareCommand
 from rpg_table.realtime import Rooms
 from rpg_table.store import Store
 
@@ -162,14 +163,13 @@ def creations(w):
     return [c for c in w.transport.calls if c == ('POST', '/api/v1/sessions')]
 
 
-def test_prepare_in_lobby_creates_room_and_tv_code_then_waits_for_start(world):
+def test_prepare_in_lobby_creates_room_then_waits_for_start(world):
     result = prepare(world)
     assert result['table_ready'] and result['status'] == 'pending' and result['ai_gm'] == 'waiting_start'
-    assert len(result['tv_code']) == 6 and set(result['tv_code']) <= set(ALPHABET)
-    assert result['tv_url'] == 'http://table.test/tv' and not world.transport.calls
+    # P-5 : plus de code à saisir sur la télé ; le salon donne seulement l'adresse à ouvrir sur elle.
+    assert 'tv_code' not in result and result['tv_url'] == 'http://table.test/tv' and not world.transport.calls
     world.state['session']['state'] = 'running'
     assert prepare(world)['ai_gm'] == 'waiting_players'  # P-4 : il faut au moins un joueur prêt
-    assert prepare(world)['tv_code'] == result['tv_code']  # le code reste stable
     assert not world.transport.calls
 
 
@@ -182,7 +182,7 @@ def test_prepare_is_idempotent_and_only_redoes_what_is_missing(world):
     assert link.status == 'ready' and len(creations(world)) == 1
     for _ in range(3):
         again = prepare(world)
-        assert again['status'] == 'ready' and again['tv_code'] == first['tv_code']
+        assert again['status'] == 'ready' and again['roster'] == first['roster']
     assert len(creations(world)) == 1  # jamais de seconde session MJ
     assert world.store.agent_link(world.table).gm_session_id == link.gm_session_id
 
@@ -269,18 +269,17 @@ def test_human_gm_table_needs_no_ai(world):
     assert result['status'] == 'ready' and result['ai_gm'] == 'not_needed' and not world.transport.calls
 
 
-@pytest.mark.parametrize('raw,expected', [('abc-234', 'ABC234'), (' k7m 9pq ', 'K7M9PQ')])
+@pytest.mark.parametrize('raw,expected', [('4f7k', '4F7K'), (' k7 m9 ', 'K7M9'), ('ab-c2', 'ABC2')])
 def test_code_normalization(raw, expected):
     assert normalize_code(raw) == expected
 
 
-@pytest.mark.parametrize('raw', ['', 'ABC23', 'ABC2345', 'ABCD10', None])
+@pytest.mark.parametrize('raw', ['', 'ABC', 'ABC23', 'AB10', 'ABCO', None])
 def test_code_rejects_ambiguous_or_wrong_length(raw):
-    with pytest.raises(TableError):
-        normalize_code(raw)
+    assert normalize_code(raw) is None
 
 
-# ---- appairage de la TV (P-3), au niveau HTTP ----
+# ---- télé rattachée par l'hôte (P-5), au niveau HTTP ; l'API hôte est dans test_tv_pairing.py ----
 
 @pytest.fixture
 def tv_app(tmp_path):
@@ -297,41 +296,52 @@ def tv_app(tmp_path):
     async def request(method, path, rid, *, params=None, json=None):
         return deepcopy(context)
     app.state.hub.request = request
-    preparation = app.state.preparation
-    preparation.reserve(session, CAMPAIGN, 'user/' + str(uuid.uuid4()), 'fr')
+    app.state.preparation.reserve(session, CAMPAIGN, 'user/' + str(uuid.uuid4()), 'fr')
     app.state.store.create(session, CAMPAIGN)
-    return app, origin, session, context, preparation.get(session).tv_code
+    return app, origin, session, context
 
 
-def pair(client, browser, origin, code):
-    client.get('/tv')
-    nonce = client.cookies.get(browser.login_cookie)
-    return client.post('/tv/pair', data={'csrf_token': browser.csrf(nonce), 'code': code},
-        headers={'Origin': origin}, follow_redirects=False)
+def shown_code(page):
+    import re
+    found = re.search(r'class="tv-code"[^>]*>([A-Z0-9]{4})<', page.text)
+    assert found, page.text
+    return found[1]
 
 
-def test_tv_pairs_with_code_and_only_reads_the_public_view_of_its_session(tv_app):
-    app, origin, session, context, code = tv_app
+def test_tv_shows_a_code_then_only_reads_the_public_view_of_its_session(tv_app):
+    app, origin, session, context = tv_app
     browser = app.state.browser
     with TestClient(app, base_url=origin) as client:
         assert client.get('/sessions/' + session + '/tv', follow_redirects=False).headers['location'].startswith('/auth/login')
-        result = pair(client, browser, origin, code.lower())
+        page = client.get('/tv')
+        code = shown_code(page)
+        assert set(code) <= set(ALPHABET) and 'httponly' in page.headers['set-cookie'].lower()
+        assert '<svg' in page.text and 'http-equiv="refresh"' in page.text and 'saisissez <strong>' + code in page.text
+        assert shown_code(client.get('/tv')) == code  # rafraîchissement : même télé, même code
+        # En attente : aucune lecture possible.
+        assert client.get('/auth/me').status_code == 401
+        assert client.get(f'/api/v1/sessions/{session}/state').status_code == 401
+        assert client.get('/sessions/' + session + '/tv', follow_redirects=False).headers['location'] == '/tv'
+        assert browser.attach_tv(session, code.lower())['id']
+        result = client.get('/tv', follow_redirects=False)
         assert result.status_code == 303 and result.headers['location'] == '/sessions/' + session + '/tv'
-        assert 'httponly' in result.headers['set-cookie'].lower()
         assert client.get('/sessions/' + session + '/tv').status_code == 200
         me = client.get('/auth/me').json()
         assert me['tv'] is True and me['subject'].startswith('tv/')
         ctx = client.get(f'/api/v1/sessions/{session}/browser-context').json()
         assert ctx['tv'] and ctx['presence_ready'] and ctx['table_ready'] and ctx['role'] == 'player'
         assert client.get(f'/api/v1/sessions/{session}/state').status_code == 200
+        assert browser.tv_pairings(session)[0]['last_seen_at'] is not None
         assert client.post(f'/api/v1/sessions/{session}/heartbeat', json={},
             headers={'Origin': origin, 'X-CSRF-Token': me['csrf_token']}).json()['status'] == 'present'
-        # Lecture seule : aucune écriture, aucun point MJ, aucune autre session.
+        # Lecture seule : aucune écriture, aucun point MJ ni hôte, aucune autre session.
         headers = {'Origin': origin, 'X-CSRF-Token': me['csrf_token']}
         assert client.post(f'/api/v1/sessions/{session}/chat', json={'operation_id': str(uuid.uuid4()), 'text': 'x'},
             headers=headers).status_code == 403
         assert client.post(f'/api/v1/sessions/{session}/prepare', json={}, headers=headers).status_code == 403
         assert client.get(f'/api/v1/sessions/{session}/prepare').status_code == 403
+        assert client.get(f'/api/v1/sessions/{session}/tv-pairings').status_code == 403
+        assert client.post(f'/api/v1/sessions/{session}/tv-pairings', json={'code': 'ABCD'}, headers=headers).status_code == 403
         other = str(uuid.uuid4())
         assert client.get(f'/api/v1/sessions/{other}/state').status_code == 403
         assert client.get('/sessions/' + other + '/tv', follow_redirects=False).status_code == 303
@@ -340,17 +350,39 @@ def test_tv_pairs_with_code_and_only_reads_the_public_view_of_its_session(tv_app
         assert client.get(f'/api/v1/sessions/{session}/state').status_code == 404
 
 
-def test_tv_pairing_rejects_wrong_code_csrf_and_brute_force(tv_app):
-    app, origin, session, context, code = tv_app
+def test_tv_code_unknown_expired_and_brute_force(tv_app, monkeypatch):
+    app, origin, session, context = tv_app
     browser = app.state.browser
     with TestClient(app, base_url=origin) as client:
-        wrong = 'A' * 6 if code != 'A' * 6 else 'B' * 6
-        result = pair(client, browser, origin, wrong)
-        assert result.status_code == 303 and result.headers['location'] == '/tv?error=1'
-        assert browser.tv_cookie not in client.cookies
-        client.get('/tv')
-        assert client.post('/tv/pair', data={'csrf_token': 'x' * 64, 'code': code},
-            headers={'Origin': origin}).status_code == 403
-        statuses = [pair(client, browser, origin, wrong).status_code for _ in range(12)]
-        assert 429 in statuses
-        assert pair(client, browser, origin, code).status_code == 429  # même le bon code attend une minute
+        code = shown_code(client.get('/tv'))
+        wrong = next(c * 4 for c in ALPHABET if c * 4 != code)
+        for value in (wrong, 'nope', ''):
+            with pytest.raises(TableError) as error:
+                browser.attach_tv(session, value)
+            assert (error.value.status, error.value.code) == (404, 'tv_code_unknown')
+        # Code expiré : 10 minutes sans rafraîchissement de la page.
+        now = time.time()
+        monkeypatch.setattr('rpg_table.browser.time', lambda: now + browser.tv_code_lifetime + 1)
+        with pytest.raises(TableError) as error:
+            browser.attach_tv(session, code)
+        assert error.value.code == 'tv_code_unknown'
+        monkeypatch.setattr('rpg_table.browser.time', time.time)
+        fresh = shown_code(client.get('/tv'))
+        # 10 échecs par minute et par session, puis 429 même pour le bon code ; une autre session n'est pas gênée.
+        for _ in range(9):  # l'échec du code expiré compte aussi (les plus anciens ont « vieilli » d'une minute)
+            with pytest.raises(TableError):
+                browser.attach_tv(session, wrong)
+        with pytest.raises(TableError) as error:
+            browser.attach_tv(session, fresh)
+        assert error.value.status == 429
+        assert browser.attach_tv(str(uuid.uuid4()), fresh)['id']
+
+
+def test_new_tvs_are_bounded_per_address(tv_app):
+    app, origin, session, context = tv_app
+    with TestClient(app, base_url=origin) as client:
+        statuses = []
+        for _ in range(12):
+            client.cookies.clear()
+            statuses.append(client.get('/tv').status_code)
+        assert statuses[:10] == [200] * 10 and statuses[-1] == 429

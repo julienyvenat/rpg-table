@@ -46,7 +46,8 @@ class MediaEvents:
         return self.rooms.rooms.setdefault(session,Room())
 
     async def context(self,actor,session,rid,*,gm=False):
-        if actor['token_use']!='user': raise TableError(403)
+        # Une télé rattachée (P-5) lit les publications publiques (rôle joueur imposé par authorize_tv), sans plus.
+        if actor['token_use']!='user' and (actor['token_use']!='tv' or gm): raise TableError(403)
         context=await self.hub.authorize(actor,session,rid,permission='write' if gm else 'read',
             gm=gm,running=gm)
         self.store.snapshot(session,context['campaign_ref'],role=context['role'])
