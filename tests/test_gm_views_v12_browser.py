@@ -98,7 +98,7 @@ def test_gm_narration_and_exploration_views_follow_the_validated_mockups(server,
     top_bar_ok(page, 'Exploration')
     assert page.locator('rpg-battlemap .token', has_text='Espion caché').count() == 1
     places = page.locator('section', has=page.get_by_role('heading', name='Lieux non visités'))
-    assert places.locator('li').count() == 1 and places.get_by_text('1 / 2 visités').count() == 1
+    assert places.locator('ul.list').first.locator('li').count() == 1 and places.get_by_text('1 / 2 visités').count() == 1
     places.locator('li', has_text='Tour du guet').get_by_role('button', name='Visité').click()
     visit = table.command('element.update')['payload']
     assert visit['visited'] is True and visit['element_id'].endswith('e3') and visit['expected_version'] == 6

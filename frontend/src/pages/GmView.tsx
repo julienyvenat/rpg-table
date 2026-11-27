@@ -176,6 +176,8 @@ function Places({snapshot,send,readonly=false}:{snapshot:Snapshot;send:(type:str
     {left.length?<ul className="list">{left.map(e=><li key={e.id} className={e.visibility==='gm'?'hidden':''}><span>{label(e.label)} <small>{e.x!=null?`${e.x},${e.y} · `:''}{e.visibility==='gm'?'caché':'révélé'}</small></span>
       {!readonly&&<span className="row">{e.visibility==='gm'&&<button className="secondary small" onClick={()=>send('element.update',{element_id:e.id,visibility:'public'})}>Révéler</button>}<button className="quiet small" onClick={()=>send('element.update',{element_id:e.id,visited:true})}>Visité</button></span>}</li>)}</ul>
       :<p className="muted small">{places.length?'Le groupe a visité tous les lieux préparés.':'Aucun lieu préparé : ajoutez un élément de type « Lieu ».'}</p>}
+    {!readonly&&places.length>left.length&&<details><summary className="small">Lieux visités</summary><ul className="list">{places.filter(e=>e.visited).map(e=><li key={e.id}><span>{label(e.label)}</span>
+      <button className="quiet small" onClick={()=>send('element.update',{element_id:e.id,visited:false})}>Pas visité</button></li>)}</ul></details>}
   </section>;
 }
 

@@ -126,7 +126,7 @@ def test_gm_view_fields_and_hidden_elements_never_reach_players_or_tv(table):
         resume(alice); tv_resume(tv)
         secrets(live)
         for socket in (alice, tv):
-            for _ in range(5):
+            for _ in range(6):  # notes, three elements, visited, hidden zone
                 event = until(socket, 'state.updated')
                 text = json.dumps(event)
                 assert SCENE not in text and PLACE not in text and TRAP not in text and 'off_script' not in text and 'visited' not in text
@@ -177,3 +177,20 @@ def test_mcp_gives_the_ai_gm_the_omniscient_view_and_players_the_filtered_one(ta
     refused = tool(live, 'alice', 'advance_clock', {'session_id': live.session_id, 'operation_id': str(uuid4()),
                                                    'expected_version': state(live)['version'], 'rest': 'long'})
     assert refused.get('isError')
+
+
+def test_partial_notes_keep_the_scene_and_a_hidden_clock_hides_the_rest_length(table):
+    live, _, _ = table
+    secrets(live)
+    legacy = live.client.patch(path(live, 'notes'), headers=auth(live), json=operation(state(live)['version'])
+                               | {'notes': {'scenario': 'S2', 'next_step': 'N2', 'goal': 'G2'}})
+    assert legacy.status_code == 200, legacy.text
+    assert state(live)['notes'] == {'scenario': 'S2', 'next_step': 'N2', 'goal': 'G2', 'current_scene': SCENE, 'off_script': True}
+    clock(live, visible=False)
+    with ws(live, 'alice') as alice, ws(live) as gm:
+        last = state(live)['last_seq']
+        resume(alice, last); resume(gm, last)
+        clock(live, rest='long')
+        change = until(alice, 'state.updated')['payload']['change']
+        assert change == {'type': 'clock.advanced', 'visible': False}
+        assert until(gm, 'state.updated')['payload']['change']['seconds'] == 28800

@@ -62,7 +62,7 @@ export function RulesPanel({table,readonly=false,steps=true}:{table:Table;readon
   return <section className="panel rules-panel" aria-label="Règles">
     <div className="section-title"><h2>Règles</h2><span>{clockText(snapshot.clock?.seconds)}{snapshot.clock&&!snapshot.clock.visible?' · cachée aux joueurs':''}</span></div>
     {!readonly&&<div className="controls clock-controls">
-      {steps&&[['+1 round',{duration:{amount:1,unit:'round'}}],['+1 min',{duration:{amount:1,unit:'minute'}}],['+10 min',{duration:{amount:10,unit:'minute'}}]].map(([text,body])=>
+      {steps&&[['+1 round',{duration:{amount:1,unit:'round'}}],['+1 min',{duration:{amount:1,unit:'minute'}}],['+10 min',{duration:{amount:10,unit:'minute'}}],['+1 h',{duration:{amount:1,unit:'hour'}}],['+8 h',{duration:{amount:8,unit:'hour'}}]].map(([text,body])=>
         <button key={text as string} className="quiet" disabled={table.busy} onClick={()=>clock.advance(body as Record<string,unknown>)}>{text as string}</button>)}
       <button className="quiet" disabled={table.busy} onClick={()=>clock.advance({visible:!snapshot.clock?.visible})}>{snapshot.clock?.visible?'Cacher l’horloge':'Montrer l’horloge'}</button>
     </div>}

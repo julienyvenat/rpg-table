@@ -93,7 +93,11 @@ def change_display(state, action, command, element_id=None):
         state['elements'] = state['elements'] + [Element.model_validate(
             payload | {'id': 'element/' + str(uuid4())}).model_dump(mode='json')]
     elif action == 'notes.update':
-        state.update(payload)
+        # Only the fields sent change: a caller unaware of the v1.2 fields keeps the scene and off-script flag.
+        if 'notes' in payload:
+            state['notes'] = dict(state.get('notes') or {}, **payload['notes'])
+        if 'scene' in payload:
+            state['scene'] = payload['scene']
     elif action in ('element.update', 'element.delete'):
         element = next((e for e in state['elements'] if e['id'] == element_id), None)
         if element is None:

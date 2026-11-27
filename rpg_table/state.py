@@ -323,6 +323,9 @@ def project_event(event: dict, role: str, subject: str | None = None):
     result = deepcopy(event)
     if event.get('type') == 'state.updated':
         result['payload']['state'] = project_state(event['payload']['state'], role)
+        change = result['payload'].get('change')
+        if role != 'gm' and isinstance(change, dict) and change.get('type') == 'clock.advanced' and not change.get('visible', True):
+            change.pop('seconds', None)  # a hidden clock hides how much time passed (rest, ellipse)
     elif role != 'gm' and event.get('type') == 'agent.effect.applied':
         data = result['payload']['data']
         result['payload']['data'] = {key: value for key, value in data.items() if key in ('effect_id', 'kind', 'target')}
