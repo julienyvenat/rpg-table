@@ -34,7 +34,8 @@ la table produit un **renvoi au MJ** (`rules_unavailable`, `invalid_request`) : 
 
 Les autres briques sont informatives (jets, zone, aperçu) ou listées dans `unapplied` pour le MJ.
 Les PV des PNJ partent du stat block (ou de la surcharge du codex) au premier dégât. Les joueurs voient les états
-de tous les jetons visibles et les PV de leurs personnages ; les compteurs et les PV des PNJ restent au MJ.
+connus ou révélés des jetons visibles (`docs/conditions.md`) et les PV de leurs personnages ; les compteurs et les PV
+des PNJ restent au MJ.
 
 La consommation d'un objet n'est envoyée à la fiche qu'avec `confirm_consumption: true` dans l'action : c'est la
 confirmation du joueur demandée par rpg-rules (`spell.confirmation`, RM-16).
@@ -78,6 +79,8 @@ renvoi, `referral_id`. Une même opération rejouée rend la même réponse sans
 Pour un joueur, le contexte ne contient que les jetons qui lui sont visibles.
 
 Outils MCP équivalents : `resolve_rules`, `list_referrals`, `decide_referral`, `advance_clock`.
+
+Pose, visibilité et révélation des états sur les jetons : voir [conditions.md](conditions.md).
 
 ## Déploiement
 

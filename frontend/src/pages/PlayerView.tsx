@@ -1,6 +1,9 @@
 /** Phone-first player screen (390 px): no big map, one mode at a time, chosen by the GM. */
 import {useEffect,useRef,useState} from 'react';
+import type {ReactNode} from 'react';
 import {GameClock} from '../components/RulesPanel';
+import {ConditionList,PoseCondition,useConditionCatalog} from '../components/Conditions';
+import type {Catalog} from '../components/Conditions';
 import {Feed,HpBar,Initiative,ModePill,Notice} from '../components/Common';
 import {api} from '../api';
 import {useAiControl} from '../components/HostConsole';
@@ -45,6 +48,7 @@ export function PlayerView({table}:{table:Table}){
   const spells=(mine?.detail?.spells||[]).map(s=>s.replace(/^rules:/,'')).filter(s=>s.startsWith('spell/'));
   const control=useAiControl(table);
   const rolls=useHiddenRolls(table);
+  const catalog=useConditionCatalog(table);
   const nameOf=(subject:string)=>subject===me!.subject?'vous':party?.characters.find(c=>c.owner_sub===subject)?.name||choices.names[context!.participants.find(p=>p.subject===subject)?.character_ref||'']||'un joueur';
   const act=async(text:string)=>{
     // With an AI GM the action is resolved by the agents (retry-safe, never replayed); with a human GM it is a message they answer.
@@ -76,21 +80,23 @@ export function PlayerView({table}:{table:Table}){
       {tab==='recit'&&<><StoryStage events={game.events} scenes={table.publications.filter(item=>item.media?.kind==='scene').map(item=>({...item,payload:item.media}))} base={table.base} visual={staging.fx.visual} card={staging.sceneCard}/>
         <PresentationView session={table.session}/>
         <Feed table={table} title={mode==='narration'?'Échanger avec le MJ':'Récit'} names={choices.names} action={ai}/></>}
-      {tab==='fiche'&&<Sheet character={mine}/>}
+      {tab==='fiche'&&<Sheet character={mine} conditions={<ConditionList token={own} snapshot={snapshot} catalog={catalog} empty="Aucun état."/>}/>}
       {tab==='inventaire'&&<Inventory character={mine}/>}
       {(tab==='lore'||tab==='decouvertes')&&<Discoveries snapshot={snapshot}/>}
       {tab==='actions'&&<QuickActions act={act} busy={table.busy||(context!.gm_type==='ai'&&Boolean(context!.character_ref)&&context!.agents_ready&&ai.disabled)}/>}
-      {tab==='combat'&&<CombatSheet table={table} character={mine} act={act}/>}
+      {tab==='combat'&&<CombatSheet table={table} character={mine} act={act} catalog={catalog}/>}
+      {(tab==='combat'||tab==='actions')&&own&&<PoseCondition table={table} catalog={catalog} gm={false} source={own.id}/>}
       {(tab==='actions'||tab==='combat')&&own&&<section className="panel"><h2>Zone d’effet</h2><p className="muted small">Placez le gabarit de votre sort au doigt : la télé le montre en direct.</p><button className="secondary" onClick={()=>setView('zone')}>Placer une zone</button></section>}
     </main>
     <nav className="tabs" aria-label="Sections">{TABS[mode].map(([key,name])=><button key={key} className={tab===key?'current':''} aria-current={tab===key?'page':undefined} onClick={()=>setTab(key)}>{name}</button>)}</nav>
   </div>;
 }
 
-function Sheet({character}:{character?:Character}){
+function Sheet({character,conditions}:{character?:Character;conditions?:ReactNode}){
   if(!character)return <section className="panel"><p className="muted">Votre fiche se charge…</p></section>;
   const d=character.detail;
   return <section className="panel"><h2>{character.name}</h2><HpBar character={character}/>
+    <h3>États</h3>{conditions}
     <dl className="stats-grid"><div><dt>CA</dt><dd>{character.ac??'—'}</dd></div><div><dt>Niveau</dt><dd>{character.level??'—'}</dd></div><div><dt>Vitesse</dt><dd>{character.speed_ft?`${character.speed_ft} ft`:'—'}</dd></div><div><dt>Initiative</dt><dd>{d?.initiative_bonus!=null?(d.initiative_bonus>=0?'+':'')+d.initiative_bonus:'—'}</dd></div></dl>
     {d&&<Resources detail={d}/>}
   </section>;
@@ -120,7 +126,7 @@ function QuickActions({act,busy}:{act:(text:string)=>Promise<boolean>|boolean;bu
   </section>;
 }
 
-function CombatSheet({table,character,act}:{table:Table;character?:Character;act:(text:string)=>Promise<boolean>|boolean}){
+function CombatSheet({table,character,act,catalog}:{table:Table;character?:Character;act:(text:string)=>Promise<boolean>|boolean;catalog:Catalog}){
   const snapshot=table.game.snapshot!,combat=snapshot.combat;
   const own=snapshot.tokens.find(t=>t.source_ref===character?.ref||t.owner_sub===table.me!.subject&&t.source_ref.startsWith('characters:'));
   const active=Boolean(combat&&own&&combat.active_token_id===own.id);
@@ -133,11 +139,12 @@ function CombatSheet({table,character,act}:{table:Table;character?:Character;act
     {combat&&<InitiativeBar snapshot={snapshot} subject={table.me!.subject} lang={table.lang} session={table.session}/>}
     <section className={'panel turn-state'+(active?' active':'')}><h2>{active?'C’est votre tour':combat?'En attente de votre tour':'Combat en préparation'}</h2>
       {character&&<HpBar character={character}/>}
+      <ConditionList token={own} snapshot={snapshot} catalog={catalog}/>
       <dl className="stats-grid"><div><dt>CA</dt><dd>{character?.ac??'—'}</dd></div><div><dt>Déplacement</dt><dd>{entry?`${active?Math.max(0,entry.walk_speed_ft-combat!.moved_ft):entry.walk_speed_ft} / ${entry.walk_speed_ft} ft`:character?.speed_ft?`${character.speed_ft} ft`:'—'}</dd></div></dl>
       {character?.detail&&<Resources detail={character.detail}/>}
     </section>
     <section className="panel"><h2>Attaques et sorts</h2>
-      <fieldset className="targets"><legend>Cible</legend>{targets.length?targets.map(t=><label key={t.id} className={'target'+(target===t.id?' chosen':'')}><input type="radio" name="target" value={t.id} checked={target===t.id} onChange={()=>setTarget(t.id)}/>{label(t.name)}</label>):<p className="muted">Aucun ennemi visible.</p>}</fieldset>
+      <fieldset className="targets"><legend>Cible</legend>{targets.length?targets.map(t=><label key={t.id} className={'target'+(target===t.id?' chosen':'')}><input type="radio" name="target" value={t.id} checked={target===t.id} onChange={()=>setTarget(t.id)}/>{label(t.name)}<ConditionList token={t} snapshot={snapshot} catalog={catalog}/></label>):<p className="muted">Aucun ennemi visible.</p>}</fieldset>
       <label>Action<select value={attack} onChange={e=>setAttack(e.target.value)}>{attacks.map(a=><option key={a}>{a}</option>)}</select></label>
       <p className="muted small">Les dégâts sont calculés par le MJ à partir de votre fiche.</p>
       <div className="controls"><button disabled={!active||!chosen||table.busy} onClick={()=>act(`${attack} contre ${label(chosen!.name)}.`)}>Attaquer</button>

@@ -1,0 +1,79 @@
+# États sur les jetons — lots 1 et 2
+
+Source : CDC « États sur les jetons » v1.0, validé le 27/11/2026 (ET-0 à ET-3, ET-10 à ET-14). Le contrat appelé est
+celui de rpg-rules (`docs/resolution-contract.md`, « États » et « Catalogue des états »). Les lots 3 (effets sur les
+jets, vrais dés), 4 (durées, notifications) et 5 (outils du MJ IA côté rpg-gm-agents) suivent.
+
+## Principe (ET-0, ET-2)
+
+La table ne connaît aucun état. Pour poser un état, elle envoie `apply_condition` à rpg-rules avec le contexte complet
+(lot 9, `docs/rules-engine.md`). rpg-rules applique la sauvegarde de la cible, les immunités de la créature et de son
+stat block, le cumul et les états inclus. La table lance le dé demandé, ou transmet le vrai dé du joueur, puis recopie
+les instances renvoyées. Noms, textes, effets, caractéristiques de sauvegarde et durée du round viennent du catalogue
+de rpg-rules (`GET …/resolution/conditions`). La table le garde 5 minutes en cache : une définition changée dans les
+règles change la table sans redémarrage.
+
+## Données (CDC §9)
+
+`token.rules.conditions` garde les instances telles que rpg-rules les renvoie. `token.rules.condition_meta` est indexé
+par instance (`instance`, ou `id#source` pour une pose manuelle pas encore vue par rpg-rules) et n'est jamais envoyé à
+rpg-rules :
+
+| Champ | Rôle |
+| --- | --- |
+| `condition`, `source` | État et créature source |
+| `visibility` | `known` (posé par un joueur ou annoncé par le MJ), `hidden` (MJ seul), `revealed` |
+| `posed_by` | `player`, `gm`, ou `rules` (état apparu pendant une routine) |
+| `round`, `clock` | Round et horloge de la pose |
+| `manual` | Posé par le MJ sans rpg-rules (jamais envoyé aux joueurs) |
+
+Une nouvelle instance hérite de son état parent (états inclus) ou de l'instance dont elle persiste. Sinon, elle reprend
+l'entrée d'une instance disparue de même état et même source (pose manuelle reconnue par rpg-rules, durée remplacée).
+À défaut, elle prend la pose de l'action en cours. Un état qui apparaît pendant une routine sans pose (round, horloge,
+repos) reste caché jusqu'à ce que le MJ le révèle. La fin d'un état est tracée par le journal (`rules.applied`,
+`rules.turn`, `conditions.changed`).
+
+## Visibilité (ET-10 à ET-12, CDC §7)
+
+- Un joueur pose toujours un état connu. Le MJ choisit : une résolution publique (`visibility: public`) annonce l'état,
+  une résolution MJ (`visibility: gm`) le cache. Le jet de sauvegarde d'une pose cachée est lui aussi caché.
+- La projection joueur et TV (REST, WebSocket, journal, MCP) retire les instances cachées et leurs méta-données. Le
+  changement `rules.turn` ne cite pas la fin d'un état caché.
+- La réponse de rpg-rules rendue à un joueur est expurgée : pas d'instance cachée, et un état caché cité comme source
+  d'avantage ou de désavantage devient `hidden`. Le mode du jet reste, sa cause cachée non.
+- Le MJ et la console de l'hôte voient tout.
+
+## API
+
+| Route | Rôle | Corps |
+| --- | --- | --- |
+| `GET /conditions/catalog?lang=` | Tout participant | — ; réponse `available`, `conditions` (`id`, `name`, `text_md`, `executable`, `effects`, `end_triggers`), `abilities`, `round_seconds` |
+| `POST /conditions` | MJ ; joueur avec `source` = son personnage visible | `operation_id`, `expected_version`, `target`, `condition`, `source`, `level`, `save {ability, dc}`, `end_triggers`, `label`, `visibility` (`known`/`hidden`, MJ), `dice`, `rolls`, `manual` (MJ), `lang` |
+| `POST /conditions/reveal` | MJ | `operation_id`, `expected_version`, `token_id`, `instance` |
+| `POST /conditions/remove` | MJ | idem, `manual` pour retirer sans rpg-rules |
+
+`POST /conditions` répond comme `/resolve` (`outcome`, `rules`, `server_rolls`, `applied`…) ; une sauvegarde réussie
+porte la note `saved`, une immunité la brique `effect.condition_immunity`. Si rpg-rules ne répond pas, la pose devient
+un renvoi au MJ (`rules_unavailable`) et le tour continue. Le MJ décide alors avec `manual: true` : l'état est écrit
+au minimum du contrat (`id`, `source`, horloge, round), et rpg-rules le reconnaîtra au prochain appel.
+
+Outils MCP : `list_conditions`, `pose_condition`, `reveal_condition`, `remove_condition` (mêmes droits, même autorité).
+
+## Interface
+
+- Carte (MJ, TV) : une pastille par état sur le jeton, en pointillés si l'état est caché. Au toucher, le détail
+  donne le nom, l'effet, la durée ou les rounds restants et la source. Le MJ peut aussi révéler ou retirer l'état.
+- Fiche du joueur et onglet Combat : la liste de ses états, avec le même détail au toucher, et les états connus des
+  cibles.
+- « Poser un état » : MJ (cible, état, source, sauvegarde, caché) et joueur (depuis son personnage). Quand rpg-rules
+  est injoignable, le MJ peut poser sans les règles.
+
+## Vérification
+
+- `tests/test_conditions_tokens.py` : double de rpg-rules qui lit les définitions d'états (sauvegarde réussie ou ratée,
+  droits des joueurs, filtrage par rôle en REST, WebSocket et journal, réponse expurgée, cumul, définition changée,
+  repli manuel, outils MCP).
+- `tests/test_conditions_tokens_real.py` : vrais services, sauvegarde du stat block, immunité, état caché puis révélé,
+  état inclus qui persiste.
+- `tests/test_conditions_browser.py` : pastilles et détail au toucher, révélation, formulaire de pose (MJ et joueur),
+  états sur la fiche. Captures : `docs/proofs/etats/`.
