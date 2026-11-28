@@ -7,8 +7,8 @@ MJ IA, les commandes, la relève et les réglages. L'hôte est un MJ humain de l
 et la TV n'ont aucun accès à ces routes (403, 404 hors campagne).
 
 Il n'y a qu'**un seul journal** et **un seul jeu de commandes**, quel que soit le MJ IA. Le MJ
-IA interne et, plus tard, Claude MJ (YVE-71) sont reconnus par `console.ai_actor`, que
-YVE-71 étendra.
+IA interne et Claude MJ (YVE-71, voir [claude-gm.md](claude-gm.md)) sont reconnus par
+`console.ai_actor`. L'hôte choisit lequel mène avec `POST console/ai/driver`.
 
 ## Journal du MJ IA (H-4)
 
@@ -24,6 +24,7 @@ d'abord. Le journal ne copie rien : il relit les écritures déjà durables de l
 | `rules` | `RulesResolution` du MJ IA | Issue et effets appliqués par le moteur de règles |
 | `referral` | `RulesReferral` | Effets renvoyés au MJ (RM-31), avec leur statut |
 | `command` | `Activity` `console.*`, `StateEvent` `console.undo`, mode forcé | Interventions de l'hôte |
+| `turn`, `roll`, `command` | `narration.published` du MJ IA, `HiddenRoll` du MJ IA, `ai.tool`, `ai.summary`, `ai.alert`, `narration.retracted` | Claude MJ (YVE-71) : narrations (retirables par `entry_id: narration/…`), jets demandés, lectures, résumé, alerte |
 
 Chaque entrée porte les champs suivants : `id`, `at`, `actor` (`ai`, `host` ou `player`),
 `summary` (en français), `hidden`, `undone`, `undoable` et `undo_target`. L'interface relit
@@ -38,6 +39,7 @@ consultations privées d'un MJ humain n'y figurent pas.
 | `POST console/ai/suspend` `{operation_id, reason?}` | Le MJ IA est suspendu. Ses écritures sont refusées (409 `ai_gm_suspended`) en REST, en MCP et en WebSocket. Ses lectures restent permises. Le tour en cours reçoit une demande d'annulation. Les actions en file attendent la reprise. |
 | `POST console/ai/take-over` | Suspension, plus `controller = human`. Les outils MJ reviennent sur la tablette de l'hôte, y compris la narration (`/narrations`). Les joueurs s'adressent à l'hôte : `POST /actions` renvoie 409 `human_gm_control`, et l'interface envoie l'action comme message. |
 | `POST console/ai/resume` | gm-agents est repris d'abord (un échec donne 503 et rien ne change), puis la table. La file repart. |
+| `POST console/ai/driver` `{operation_id, driver: internal\|claude, operator?}` | Choisir le MJ IA qui mène : l'interne, ou le Claude d'un MJ de la campagne (YVE-71). |
 | `POST console/undo` `{operation_id, entry_id, expected_version}` | `action/…` : annule un tour du MJ IA en file ou en cours (annulation persistante habituelle). `state/…` : rétablit l'état qui précédait le **dernier** changement du MJ IA. Code 409 `undo_superseded` si un changement plus récent existe, 409 `undo_unavailable` pour un changement de l'hôte ou des effets des règles (les fiches vivent dans rpg-characters). |
 | `POST /mode` | Forcer un mode : inchangé (lot 5), permis à l'hôte même pendant une suspension. |
 | `POST /prepare` | « Réessayer » le lancement (OT-4) : le point idempotent « prépare-toi ». |

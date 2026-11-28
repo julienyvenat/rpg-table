@@ -107,3 +107,13 @@ le flag strict override_speed (MJ uniquement). Voir [combat](combat.md) pour les
 initiatives, budgets, reçus et données masquées lorsque l'actif est secret.
 
 Pont MJ IA implémenté, statuts et réconciliation : [agents.md](agents.md).
+
+## Claude comme MJ IA (YVE-71)
+
+- `console.driver` (public) : `{suspended, controller, driver, operator}`, le MJ IA qui mène.
+- `ai.status` (public, non persisté) : `{thinking, unresponsive}`, pour « Le MJ réfléchit… » et « Le MJ ne répond plus ».
+- `narration.retracted` (public) : `{event_id}`. L'hôte a retiré une narration du MJ IA ; les écrans la masquent et ne la
+  lisent plus. Au rejeu, la narration d'origine porte `payload.retracted: true`.
+- `ai.alert`, `ai.tool`, `ai.summary` (réservés au MJ) : alerte de silence, lecture de Claude, résumé de session.
+
+Voir [claude-gm.md](claude-gm.md).
