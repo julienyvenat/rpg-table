@@ -289,6 +289,10 @@ def project_state(state: dict, role: str):
                 # Players see conditions; counters and creature hit points stay with the GM.
                 token['rules'] = {key: value for key, value in rules.items() if key not in ('usages', 'hit_points')
                     or key == 'hit_points' and token['source_ref'].startswith('characters:')}
+                if not result['clock']['visible'] and token['rules'].get('conditions'):
+                    # An absolute expiry would reveal the hidden clock and the state's duration.
+                    token['rules']['conditions'] = [{k: v for k, v in condition.items() if k != 'expires_at'}
+                        for condition in token['rules']['conditions']]
         if result.get('combat'):
             visible = {t['id'] for t in result['tokens']}
             result['combat']['order'] = [entry for entry in result['combat']['order'] if entry['token_id'] in visible]
