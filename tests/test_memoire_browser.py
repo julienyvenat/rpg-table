@@ -69,8 +69,8 @@ def test_memoire_du_mj_a_390_px(server, browser):
     assert panel.get_by_text('Séance ' + SESSION[:8]).count() >= 1
     # Filtre par type : relayé au serveur.
     panel.get_by_role('button', name='PNJ et attitude').click()
-    panel.get_by_text('Maëlle').wait_for()
-    assert panel.get_by_text('La crypte sous l’église').count() == 0 and memory.queries[-1]['kind'] == 'npc'
+    panel.get_by_text('La crypte sous l’église').wait_for(state='detached')
+    assert panel.get_by_text('Maëlle').count() == 1 and memory.queries[-1]['kind'] == 'npc'
     panel.get_by_role('button', name='Tout').click()
     panel.get_by_text('La crypte sous l’église').wait_for()
     # Clore puis retirer, sans interrompre la partie.
