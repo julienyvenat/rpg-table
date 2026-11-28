@@ -351,3 +351,25 @@ def test_a_version_11_database_gains_the_console_tables(tmp_path):
         assert connection.execute(text('SELECT version FROM table_schema_version')).scalar() == 12
         assert {'consolestate', 'consolereceipt'} <= set(inspect(connection).get_table_names())
     upgraded.engine.dispose()
+
+
+def test_prepare_from_the_hub_seeds_the_settings_once(console, monkeypatch):
+    live = console
+
+    async def unavailable(*args, **kwargs):
+        raise TableError(503)  # gm-agents is not part of this stack: the preparation reports it, settings still land
+    monkeypatch.setattr(live.app.state.agents.client, 'request', unavailable)
+
+    def prepare(settings):
+        response = live.client.post(path(live, 'prepare'), headers=auth(live), json={'lang': 'fr', 'settings': settings})
+        assert response.status_code == 200, response.text
+    prepare({'return_delay_minutes': 30, 'assistance_all': False})
+    assert call(live, 'GET', '/settings')['return_delay_minutes'] == 30
+    call(live, 'PATCH', '/settings', return_delay_minutes=40)
+    # « Réessayer » resends the launch settings: the host's console changes win.
+    prepare({'return_delay_minutes': 30, 'assistance_all': False})
+    settings = call(live, 'GET', '/settings')
+    assert settings['return_delay_minutes'] == 40 and settings['assistance']['all'] is False
+    bad = live.client.post(path(live, 'prepare'), headers=auth(live), json={'lang': 'fr', 'settings': {'return_delay_minutes': 1}})
+    assert bad.status_code == 422
+    assert live.client.post(path(live, 'prepare'), headers=auth(live, 'alice'), json={'lang': 'fr'}).status_code == 403
