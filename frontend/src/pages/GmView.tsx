@@ -5,6 +5,7 @@ import {BattleMap} from '../components/BattleMap';
 import type {MapElement} from '../components/BattleMap';
 import {Feed,Initiative,ModePill,Notice,PartyBar} from '../components/Common';
 import {HostConsole,useAiControl} from '../components/HostConsole';
+import {CampaignMemory} from '../components/CampaignMemory';
 import {GameEvent} from '../components/GameEvent';
 import {GmHiddenRolls} from '../components/HiddenRolls';
 import {InitiativeBar} from '../components/InitiativeBar';
@@ -64,6 +65,7 @@ export function GmView({table}:{table:Table}){
     <main className="gm-main">
       <Notice table={table}/>
       {aiTable&&<HostConsole table={table} players={players} members={members}/>}
+      <CampaignMemory table={table}/>
       {!host&&<QuickBar table={table} players={players} send={send} audio={audio}/>}
       <GmHiddenRolls table={table} rolls={rolls} players={players} host={host}/>
       <RulesPanel table={table} readonly={host} steps={mode!=='narration'}/>
@@ -72,7 +74,7 @@ export function GmView({table}:{table:Table}){
           <StoryStage events={game.events} scenes={table.publications.filter(item=>item.media?.kind==='scene').map(item=>({...item,payload:item.media}))} base={table.base} visual={staging.fx.visual} card={staging.sceneCard}/>
           {!host&&<Storyteller table={table} takenOver={aiTable}/>}
           <PresentationView session={session}/>{!host&&<PresentationConsole session={session} csrf={me!.csrf_token} npcs={choices.choices}/>}</div>
-        <div className="column"><section className="panel"><h2>État des joueurs</h2><PartyBar table={table}/></section><Memory/>{!host&&<TimePanel table={table}/>}{feed}</div>
+        <div className="column"><section className="panel"><h2>État des joueurs</h2><PartyBar table={table}/></section>{!host&&<TimePanel table={table}/>}{feed}</div>
       </div>}
       {mode==='exploration'&&<div className="columns">
         <div className="column">{map}<GmZones table={table} readonly={host}/>{!host&&<Fog snapshot={snapshot} send={send}/>}</div>
@@ -205,12 +207,6 @@ function Prepared(){
 }
 
 /** MJ-6 attachment point: campaign memory (open leads, missed places) is filled by the campaign memory service. */
-function Memory(){
-  return <section className="panel memory" aria-label="Mémoire de campagne"><div className="section-title"><h2>Mémoire de campagne</h2><span>Privé MJ</span></div>
-    <h3>Pistes ouvertes</h3><p className="muted small">Aucune piste enregistrée.</p>
-    <h3>Lieux ratés</h3><p className="muted small">Aucun lieu raté enregistré.</p></section>;
-}
-
 function Tokens({table,choices}:{table:Table;choices:ReturnType<typeof useChoices>}){
   const snapshot=table.game.snapshot!,context=table.context!;
   const [source,setSource]=useState(''),[name,setName]=useState(''),[x,setX]=useState(1),[y,setY]=useState(1),[secret,setSecret]=useState(true);

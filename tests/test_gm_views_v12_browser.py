@@ -65,8 +65,9 @@ def test_gm_narration_and_exploration_views_follow_the_validated_mockups(server,
     assert page.get_by_label('Scène en cours').input_value() == 'Acte 2 · La salle des urnes'
     assert page.get_by_label('Prochaine étape').input_value() == 'La salle des urnes'
     page.get_by_role('region', name='Contenu préparé').get_by_text('Aucun contenu préparé').wait_for()
-    memory = page.get_by_role('region', name='Mémoire de campagne')
-    memory.get_by_text('Pistes ouvertes').wait_for(); memory.get_by_text('Lieux ratés').wait_for()
+    # La mémoire est désormais le volet repliable du lot 3 (tests/test_memoire_browser.py).
+    memory = page.locator('details.memory')
+    memory.get_by_text('Mémoire de campagne').wait_for(); memory.get_by_text('Privé MJ').wait_for()
     page.locator('.hp', has_text='Lyra').first.wait_for()
     page.get_by_role('button', name='Hors scénario').click()
     notes = table.command('notes.update')['payload']['notes']

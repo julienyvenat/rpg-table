@@ -196,3 +196,11 @@ button.warn{background:var(--combat-bg);color:#1c130b}
 .status-tag.rolled{border-color:var(--gold);color:var(--gold)}.status-tag.revealed{border-color:var(--exploration);color:var(--exploration)}
 .status-tag.cancelled{border-color:var(--combat);color:var(--combat)}.hidden-roll-entry.cancelled .hidden-roll-detail{text-decoration:line-through;opacity:.75}
 .cancel-form{margin-top:.4rem;padding:.6rem;border:1px dashed var(--combat);border-radius:10px}
+
+/* Mémoire de campagne (MC-5) : volet repliable de la vue MJ, lisible à 390 px. */
+.memory>summary{cursor:pointer;list-style:none}.memory-filters{align-items:flex-end}.memory-filters label{min-width:0}.memory-form{display:grid;gap:.5rem;margin:.6rem 0}
+.memory-form textarea{width:100%;box-sizing:border-box}.memory-list{padding:0;margin:.6rem 0;list-style:none}
+.memory-entry{display:flex;gap:.6rem;align-items:flex-start;justify-content:space-between;padding:.5rem 0;border-top:1px solid #24393f}
+.memory-entry .memory-text{flex:1;min-width:0;overflow-wrap:anywhere;display:flex;flex-direction:column}.memory-entry small{color:var(--muted)}
+.memory-entry.removed{opacity:.6;text-decoration:line-through}.memory-entry.closed strong{color:var(--muted)}.memory-corrected{color:var(--gold)}
+@media (max-width:600px){.memory-entry{flex-direction:column}.memory-entry .row{flex-wrap:wrap}}
