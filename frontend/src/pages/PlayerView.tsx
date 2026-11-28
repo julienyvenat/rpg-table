@@ -5,11 +5,13 @@ import {Feed,HpBar,Initiative,ModePill,Notice} from '../components/Common';
 import {api} from '../api';
 import {useAiControl} from '../components/HostConsole';
 import {InitiativeBar} from '../components/InitiativeBar';
+import {TableRolls} from '../components/HiddenRolls';
 import {PresentationView} from '../components/PresentationView';
 import {StoryStage} from '../components/StoryStage';
 import {Staging,FxSettings,useStaging} from '../components/Staging';
 import {useAiAction} from '../hooks/useAiAction';
 import {useChoices} from '../hooks/useChoices';
+import {useHiddenRolls} from '../hooks/useHiddenRolls';
 import {useVoice} from '../hooks/useVoice';
 import {label,op,pretty} from '../modes';
 import type {Table} from '../hooks/useTable';
@@ -37,6 +39,8 @@ export function PlayerView({table}:{table:Table}){
   const staging=useStaging(table,choices.names);
   const ai=useAiAction(table);
   const control=useAiControl(table);
+  const rolls=useHiddenRolls(table);
+  const nameOf=(subject:string)=>subject===me!.subject?'vous':party?.characters.find(c=>c.owner_sub===subject)?.name||choices.names[context!.participants.find(p=>p.subject===subject)?.character_ref||'']||'un joueur';
   const act=async(text:string)=>{
     // With an AI GM the action is resolved by the agents (retry-safe, never replayed); with a human GM it is a message they answer.
     // When the host took over (H-5), the action becomes a message to them as well.
@@ -52,6 +56,7 @@ export function PlayerView({table}:{table:Table}){
     <main className="player-main">
       <Notice table={table}/>
       {context!.gm_type==='ai'&&(control.suspended||control.controller==='human')&&<p className="ai-banner" role="status">{control.controller==='human'?'L’hôte mène la partie : vos actions lui sont adressées.':'Le MJ IA est en pause. Vos actions attendent sa reprise.'}</p>}
+      <TableRolls table={table} rolls={rolls} nameOf={nameOf}/>
       {audio.enabled===null&&<section className="panel private audio-ask" aria-label="Audio privé">
         <h2>🎧 Avez-vous un audio privé ?</h2>
         <p>Oreillette, casque ou jeu à distance : les messages privés du MJ vous seront lus à l’oreille. Sinon, ils restent en texte, visibles par vous seul.</p>

@@ -18,7 +18,7 @@ def add_missing_columns(connection, tables):
             connection.exec_driver_sql(f'ALTER TABLE {table.name} ADD COLUMN {name} {kind}')
 
 
-def upgrade(engine, initial_tables, state_tables, roll_table, activity_tables=(), preparation_tables=(), chat_tables=(), lifecycle_tables=(), rules_tables=(), console_tables=()):
+def upgrade(engine, initial_tables, state_tables, roll_table, activity_tables=(), preparation_tables=(), chat_tables=(), lifecycle_tables=(), rules_tables=(), hidden_roll_tables=(), console_tables=()):
     with engine.begin() as connection:
         if engine.dialect.name == 'sqlite':
             connection.exec_driver_sql('BEGIN IMMEDIATE')
@@ -111,7 +111,12 @@ def upgrade(engine, initial_tables, state_tables, roll_table, activity_tables=()
                 table.create(connection, checkfirst=True)
             connection.execute(VERSION.update().where(VERSION.c.id == 1).values(version=11))
         if version < 12:
+            # Hidden rolls (CDC Jets cachés, lots 1-3): additive tables.
+            for table in hidden_roll_tables:
+                table.create(connection, checkfirst=True)
+            connection.execute(VERSION.update().where(VERSION.c.id == 1).values(version=12))
+        if version < 13:
             # Console de l'hôte (H-4 à H-7) : contrôle du MJ IA, relève, réglages et reçus ; tables additives.
             for table in console_tables:
                 table.create(connection, checkfirst=True)
-            connection.execute(VERSION.update().where(VERSION.c.id == 1).values(version=12))
+            connection.execute(VERSION.update().where(VERSION.c.id == 1).values(version=13))

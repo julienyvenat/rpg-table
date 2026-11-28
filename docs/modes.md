@@ -48,7 +48,8 @@ leurs commandes `combat.*`. Le MJ passe en mode combat puis lance l'initiative.
   repos, ellipse ou commerce : le commerce passe par l'inventaire et la bourse de la fiche.
 - **Exploration** : carte entière sans brouillard ; éléments cachés (pièges d'abord) et zones cachées, chacun
   révélable ; lieux non visités (éléments `place` avec `visited: false`, bouton « Visité ») ; actions rapides :
-  révéler, message privé, jet caché (`roll.request` en `visibility: gm`, vu du MJ seul).
+  révéler, message privé, jet secret (voir [hidden-rolls.md](hidden-rolls.md)). Dans les trois modes, le panneau
+  « Jets cachés » gère jets secrets, jets demandés à difficulté cachée, révélation et annulation.
 
 ## Visibilité côté serveur
 

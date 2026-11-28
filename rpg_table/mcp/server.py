@@ -22,6 +22,14 @@ def result(payload, failed=False):
         structured_content=payload, is_error=failed)
 
 
+def roll_ref(value):
+    """hidden-roll/<uuid> or <uuid>; anything else becomes a path the REST route rejects (422)."""
+    try:
+        return str(UUID(value.removeprefix('hidden-roll/')))
+    except ValueError:
+        return 'invalid'
+
+
 STRICT_TOOLS = ('roll', 'get_table_state', 'move_token', 'start_combat', 'next_turn', 'end_combat',
     'set_mode', 'get_party', 'reveal_element')
 
@@ -88,6 +96,59 @@ def create_mcp(app_getter=None, *, transport='http') -> MCPServer:
         if entered is not None:
             body['entered'] = entered
         return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/rolls', body=body)
+
+    @server.tool(description=('Jet caché (CDC Jets cachés). kind=secret : jet secret du MJ, tiré par la table ; les joueurs '
+        'voient seulement « Le MJ lance les dés… », le MJ et la console de l’hôte voient tout. kind=requested : demander '
+        'un jet à un joueur (target = characters:character/<uuid> ou sujet) contre une difficulté cachée (difficulty) ; '
+        'la table verra le dé et le total, jamais la difficulté ni l’issue. label = type de jet montré au joueur, reason '
+        '= note MJ jamais révélée, rule_ref = règle citée (MJ IA). MJ courant + table:write ; operation_id stable.'))
+    async def hidden_roll(session_id: UUID, operation_id: UUID, kind: Literal['secret', 'requested'],
+                          expression: Annotated[str, Field(min_length=1, max_length=128, strict=True)], ctx: Context,
+                          difficulty: Annotated[int, Field(ge=0, le=1000, strict=True)] | None = None,
+                          label: Annotated[str, Field(max_length=120, strict=True)] = '',
+                          reason: Annotated[str, Field(max_length=200, strict=True)] = '',
+                          rule_ref: Annotated[str, Field(min_length=1, max_length=200, strict=True)] | None = None,
+                          target: Annotated[str, Field(min_length=1, max_length=200, strict=True)] | None = None,
+                          lang: Literal['en', 'fr'] = 'en') -> CallToolResult:
+        body = {'operation_id': str(operation_id), 'kind': kind, 'expression': expression, 'label': label,
+            'reason': reason, 'lang': lang}
+        for key, value in (('difficulty', difficulty), ('rule_ref', rule_ref), ('target', target)):
+            if value is not None:
+                body[key] = value
+        return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/hidden-rolls', body=body)
+
+    @server.tool(description=('Lister les jets cachés de la session. Le MJ voit tout (dé, bonus, total, difficulté, issue, '
+        'raison, statut requested/rolled/resolved/revealed/cancelled) ; un joueur ne voit que ce que la table peut voir. '
+        'table:read ; sans écriture.'))
+    async def list_hidden_rolls(session_id: UUID, ctx: Context,
+                                status: Literal['requested', 'rolled', 'resolved', 'revealed', 'cancelled'] | None = None) -> CallToolResult:
+        return await call(ctx, 'GET', f'/api/v1/sessions/{session_id}/hidden-rolls', params={'status': status} if status else None)
+
+    @server.tool(description=('Joueur : lancer le jet demandé par le MJ (hidden_roll_id). Le serveur tire le dé ; la réponse '
+        'donne le dé et le total, jamais la difficulté ni l’issue. table:state, joueur visé seulement ; operation_id stable.'))
+    async def roll_hidden_request(session_id: UUID, hidden_roll_id: Annotated[str, Field(min_length=1, max_length=64)],
+                                  operation_id: UUID, ctx: Context) -> CallToolResult:
+        return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/hidden-rolls/{roll_ref(hidden_roll_id)}/roll',
+            body={'operation_id': str(operation_id)})
+
+    @server.tool(description=('Gérer un jet caché (MJ courant + table:write ; operation_id stable). action=resolve : l’issue '
+        'a été narrée, le rappel « en attente de la décision du MJ » disparaît chez le joueur. action=reveal : révéler à toute '
+        'la table résultat, difficulté et issue. action=cancel : annuler un jet erroné ; il est refait aussitôt (jet secret '
+        'retiré par la table, ou nouvelle demande au joueur), en gardant ses réglages sauf expression/difficulty/label '
+        'corrigés ; le jet annulé reste dans le journal MJ.'))
+    async def manage_hidden_roll(session_id: UUID, hidden_roll_id: Annotated[str, Field(min_length=1, max_length=64)],
+                                 operation_id: UUID, action: Literal['resolve', 'reveal', 'cancel'], ctx: Context,
+                                 reason: Annotated[str, Field(max_length=200, strict=True)] = '',
+                                 expression: Annotated[str, Field(min_length=1, max_length=128, strict=True)] | None = None,
+                                 difficulty: Annotated[int, Field(ge=0, le=1000, strict=True)] | None = None,
+                                 label: Annotated[str, Field(max_length=120, strict=True)] | None = None) -> CallToolResult:
+        body = {'operation_id': str(operation_id)}
+        if action == 'cancel':
+            body['reason'] = reason
+            for key, value in (('expression', expression), ('difficulty', difficulty), ('label', label)):
+                if value is not None:
+                    body[key] = value
+        return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/hidden-rolls/{roll_ref(hidden_roll_id)}/{action}', body=body)
 
     @server.tool(description='Lire l’état de table visible et ses références hub/campagne/univers/édition vérifiées. table:read, membre courant ; sans écriture. Utiliser pour lier une session gm-agents à sa véritable table.')
     async def get_table_state(session_id: UUID, ctx: Context, lang: Literal['en', 'fr'] = 'en') -> CallToolResult:

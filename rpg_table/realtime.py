@@ -19,7 +19,7 @@ DISPLAY_FIELDS = ('mode', 'fog', 'elements', 'notes', 'scene', 'clock')
 
 class Command(Strict):
     v: StrictInt = Field(ge=1, le=1)
-    type: Literal['resume', 'ping', 'chat.send', 'state.replace', 'roll.request', 'map.update', 'token.create', 'token.update', 'token.delete', 'token.move', 'combat.start', 'combat.next', 'combat.end', 'combat.end_turn', 'mode.set', 'fog.update', 'element.create', 'element.update', 'element.delete', 'notes.update', 'action.submit', 'action.cancel', 'narration.publish', 'consult.request']
+    type: Literal['resume', 'ping', 'chat.send', 'state.replace', 'roll.request', 'map.update', 'token.create', 'token.update', 'token.delete', 'token.move', 'combat.start', 'combat.next', 'combat.end', 'combat.end_turn', 'mode.set', 'fog.update', 'element.create', 'element.update', 'element.delete', 'notes.update', 'action.submit', 'action.cancel', 'narration.publish', 'consult.request', 'hidden_roll.create', 'hidden_roll.roll', 'hidden_roll.resolve', 'hidden_roll.reveal', 'hidden_roll.cancel']
     request_id: UUID
     payload: dict
 
@@ -123,7 +123,9 @@ class Rooms:
 
     async def broadcast(self, room, event):
         for peer in tuple(room.peers):
-            if event.get('type') == 'roll.result' and event['payload']['visibility'] == 'gm' and peer.role != 'gm':
+            if event.get('type') == 'roll.result' and event['payload']['visibility'] == 'gm' and (peer.role != 'gm' or peer.view == 'tv'):
+                # JC-3 / IA-4: the table only learns that the GM is rolling, never the roll itself.
+                await self.queue(peer, {'v': 1, 'type': 'gm.rolling', 'payload': {}})
                 continue
             await self.queue(peer, event)
 
@@ -537,6 +539,10 @@ class Rooms:
                 await self.queue(peer, {'v': 1, 'type': 'session.ready', 'request_id': str(command.request_id),
                     'payload': {'session_id': session_id, 'role': context['role'], 'lang': resume.lang, 'view': resume.view}})
                 await self.queue(peer, {'v': 1, 'type': 'state.snapshot', 'payload': snapshot})
+                # Requests still awaiting a die survive a reconnection (JC-9); projected per audience by the sender.
+                hidden = self.store.hidden_recent(session_id)
+                if hidden:
+                    await self.queue(peer, {'v': 1, 'type': 'hidden_rolls.snapshot', 'payload': {'items': hidden}})
                 after = resume.after_seq
                 while after < snapshot['last_seq']:
                     events, _ = self.store.messages(session_id, after, limit=50, role=audience, subject=subject)
@@ -566,6 +572,12 @@ class Rooms:
                     elif command.type == 'roll.request':
                         from rpg_table.dice import RollCommand
                         result = await self.roll(actor, session_id, RollCommand.model_validate(command.payload), rid, check_rate=False)
+                        await self.queue(peer, {'v': 1, 'type': 'ack', 'request_id': rid, 'payload': result})
+                    elif command.type.startswith('hidden_roll.'):
+                        # The shared TV is a public screen: it never drives a hidden roll, nor gets the GM's reply.
+                        if peer.view == 'tv':
+                            raise TableError(403)
+                        result = await self.hidden.command(actor, session_id, command.type, command.payload, rid)
                         await self.queue(peer, {'v': 1, 'type': 'ack', 'request_id': rid, 'payload': result})
                     elif command.type in ('narration.publish', 'consult.request'):
                         from rpg_table.human import Narration, Consultation
