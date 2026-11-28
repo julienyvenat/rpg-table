@@ -371,7 +371,7 @@ def hidden_ref(value):
 
 def host_only(actor, context, step):
     """IA-5: with an AI GM, the human host (user token, gm role) may only reveal; the AI GM keeps every action."""
-    if context.get('gm_type') == 'ai' and actor.get('token_use') != 'service' and step != 'reveal':
+    if context['gm_type'] == 'ai' and actor.get('token_use') != 'service' and step != 'reveal':
         raise TableError(409, code='human_gm_required')
 
 
