@@ -6,26 +6,42 @@ import {GameEvent} from './GameEvent';
 import {messages} from '../hooks/useTable';
 import type {Table} from '../hooks/useTable';
 
-export type AiControl={suspended:boolean;controller:'ai'|'human'};
+/** driver : MJ IA qui mène (l'interne, ou le Claude d'un MJ de la campagne, YVE-71) ; thinking/unresponsive : indicateur public. */
+export type AiControl={suspended:boolean;controller:'ai'|'human';driver?:'internal'|'claude';operator?:string|null;thinking?:boolean;unresponsive?:boolean};
 type ReliefEntry={kind:'ai'|'claude'|'human';subject:string|null};
 type Pending={to:ReliefEntry;announced_by:string;announced_at:string;chosen:boolean}|null;
-type ConsoleState={revision:number;ai:AiControl&{updated_by:string|null;updated_at:string|null;reason:string|null};
+type ConsoleState={revision:number;ai:AiControl&{updated_by:string|null;updated_at:string|null;reason:string|null;claude:{operator_sub:string;since:string}|null};
   relief:{order:ReliefEntry[];pending:Pending};settings:{return_delay_minutes:number;assistance:{all:boolean;players:Record<string,boolean>}};agents_ready:boolean};
 type Entry={id:string;at:string;actor:'ai'|'host'|'player';kind:string;type:string;summary:string;hidden:boolean;undone:boolean;undoable:boolean;undo_target:string|null};
 
-const CONTROL_EVENTS=['console.suspended','console.resumed','console.taken_over'];
-const JOURNAL_EVENTS=/^(state\.updated|roll\.result|chat\.message|agent\.|action\.|console\.|rules\.)/;
+const CONTROL_EVENTS=['console.suspended','console.resumed','console.taken_over','console.driver'];
+const JOURNAL_EVENTS=/^(state\.updated|roll\.result|chat\.message|agent\.|action\.|console\.|rules\.|narration\.|ai\.|hidden_roll\.)/;
 
-/** H-5 : état public du MJ IA (en pause, ou l'hôte a repris la main), connu de tous les écrans. */
+/** H-5 : état public du MJ IA (en pause, ou l'hôte a repris la main, et quel MJ IA mène), connu de tous les écrans. */
 export function useAiControl(table:Table):AiControl{
   const initial=(table.context as any)?.ai_control as AiControl|undefined;
-  const last=[...table.game.events].reverse().find(e=>CONTROL_EVENTS.includes(e.type));
-  return last?{suspended:Boolean(last.payload.suspended),controller:last.payload.controller==='human'?'human':'ai'}:initial||{suspended:false,controller:'ai'};
+  const events=table.game.events;
+  const last=[...events].reverse().find(e=>CONTROL_EVENTS.includes(e.type));
+  const base:AiControl=last?{suspended:Boolean(last.payload.suspended),controller:last.payload.controller==='human'?'human':'ai',
+    driver:last.payload.driver==='claude'?'claude':'internal',operator:last.payload.operator??null}:initial||{suspended:false,controller:'ai'};
+  // CM-14/CM-15 : « Le MJ réfléchit… » et « ne répond plus », poussés par la table pendant que Claude mène.
+  const status=[...events].reverse().find(e=>e.type==='ai.status');
+  return {...base,thinking:status?Boolean(status.payload.thinking):Boolean(initial?.thinking),
+    unresponsive:status?Boolean(status.payload.unresponsive):Boolean(initial?.unresponsive)};
+}
+
+/** Indicateur public quand Claude mène la partie : il réfléchit, ou il ne répond plus (l'hôte est prévenu). */
+export function AiIndicator({control}:{control:AiControl}){
+  if(control.driver!=='claude'||control.suspended||control.controller==='human')return null;
+  if(control.unresponsive)return <p className="ai-thinking ko" role="status">Le MJ ne répond plus. L’hôte est prévenu : la partie continue.</p>;
+  if(control.thinking)return <p className="ai-thinking" role="status"><span className="thinking-dots" aria-hidden="true"><i/><i/><i/></span>Le MJ réfléchit…</p>;
+  return null;
 }
 
 export const consoleMessages:Record<string,string>={ai_gm_suspended:'Le MJ IA est suspendu.',human_gm_control:'L’hôte a repris la main : adressez-vous à lui dans le récit.',
   undo_superseded:'Un changement plus récent a eu lieu : cette action ne peut plus être annulée.',undo_unavailable:'Cette action ne peut pas être annulée depuis la console.',
-  relief_not_pending:'Aucun changement de MJ n’est annoncé.',relief_order_empty:'Définissez d’abord un ordre de relève.',human_gm_session:'Cette partie est menée par un MJ humain.'};
+  relief_not_pending:'Aucun changement de MJ n’est annoncé.',relief_order_empty:'Définissez d’abord un ordre de relève.',human_gm_session:'Cette partie est menée par un MJ humain.',
+  claude_operator_not_gm:'Seul le Claude d’un MJ de la campagne peut mener la partie.',claude_not_designated:'Ce Claude n’est pas le MJ IA choisi pour cette partie.'};
 
 export function useHostConsole(table:Table){
   const {base,me,game}=table;
@@ -52,24 +68,40 @@ export function HostConsole({table,players,members}:{table:Table;players:{subjec
   const {context}=table;
   const problem=hc.error&&(consoleMessages[hc.error]||messages[hc.error]||'Cette commande est momentanément indisponible.');
   const ready=context!.table_ready&&context!.agents_ready;
-  const status=control.controller==='human'?'L’hôte mène la partie':control.suspended?'MJ IA suspendu':ready?'MJ IA actif':'Lancement incomplet';
+  const claude=control.driver==='claude';
+  const who=(sub?:string|null)=>members.find(m=>m.subject===sub)?.label||'un MJ';
+  const status=control.controller==='human'?'L’hôte mène la partie':control.suspended?'MJ IA suspendu'
+    :claude?(control.unresponsive?`Claude de ${who(control.operator)} ne répond plus`:control.thinking?`Claude de ${who(control.operator)} réfléchit`:`Claude de ${who(control.operator)} attend la table`)
+    :ready?'MJ IA actif':'Lancement incomplet';
+  const [driver,setDriver]=useState('');
   const retry=async()=>{hc.setError('');if(await table.mutate('/prepare',{lang:table.lang}))await table.refresh().catch(()=>{});hc.load();};
   const [reason,setReason]=useState('');
   // H-3 : derniers échecs du MJ IA et dernière activité, lus dans le flux en direct.
   const problems=table.game.events.filter(e=>['agent.error','action.failed'].includes(e.type)).slice(-3);
   const lastActivity=[...table.game.events].reverse().find(e=>e.type.startsWith('agent.')||e.type.startsWith('action.'));
   return <section className="panel host-console" aria-label="Console de l’hôte">
-    <div className="section-title"><h2>Console de l’hôte</h2><span className={'ai-status '+(control.controller==='human'?'human':control.suspended?'paused':ready?'ok':'ko')}>{status}</span></div>
+    <div className="section-title"><h2>Console de l’hôte</h2><span className={'ai-status '+(control.controller==='human'?'human':control.suspended?'paused':claude?(control.unresponsive?'ko':'ok'):ready?'ok':'ko')}>{status}</span></div>
     {problem&&<p className="alert" role="alert">{problem}</p>}
+    {claude&&control.unresponsive&&!control.suspended&&<p className="alert" role="alert">Claude ne répond plus (limite d’usage, conversation fermée ou réseau) : reprenez la main, ou confiez la partie à un autre MJ IA. Rien n’est perdu : l’action en cours lui reste en attente.</p>}
     <div className="host-grid">
       <div className="host-block" aria-label="Commandes">
         <h3>Commandes</h3>
         <ul className="list status">
           <li><span>Table prête</span><b className={context!.table_ready?'ok':'ko'}>{context!.table_ready?'Oui':'Non'}</b></li>
-          <li><span>MJ IA branché</span><b className={context!.agents_ready?'ok':'ko'}>{context!.agents_ready?'Oui':context!.agents_pending?'Liaison en cours':'Non'}</b></li>
+          <li><span>MJ IA branché</span><b className={context!.agents_ready||claude?'ok':'ko'}>{claude?'Claude (connecteur du membre)':context!.agents_ready?'Oui':context!.agents_pending?'Liaison en cours':'Non'}</b></li>
           <li><span>Dernière activité</span><small>{lastActivity?time(String(lastActivity.created_at||'')):'—'}</small></li>
         </ul>
         {control.suspended&&hc.state?.ai.reason&&<p className="muted small">Motif : {hc.state.ai.reason}</p>}
+        <div className="controls driver" role="group" aria-label="Choix du MJ IA">
+          <label className="inline">MJ IA qui mène<select aria-label="MJ IA qui mène" value={driver} onChange={e=>setDriver(e.target.value)}>
+            <option value="">{claude?`Claude de ${who(control.operator)}`:'MJ IA interne'} (actuel)</option>
+            {claude&&<option value="internal">MJ IA interne</option>}
+            {members.filter(m=>m.role==='gm'&&!(claude&&m.subject===control.operator)).map(m=><option key={m.subject} value={m.subject}>Claude de {m.label}</option>)}</select></label>
+          <button className="secondary small" disabled={hc.busy||!driver} onClick={async()=>{
+            const body=driver==='internal'?{driver:'internal'}:{driver:'claude',operator:driver};
+            if(await hc.send('/ai/driver',body))setDriver('');}}>Confier la partie</button>
+        </div>
+        {claude&&<p className="muted small">Le Claude de ce membre mène la partie avec son abonnement : il attend les actions par son connecteur. Les joueurs en sont informés.</p>}
         <div className="controls stack">
           {!control.suspended&&<><label>Motif (facultatif)<input value={reason} maxLength={200} onChange={e=>setReason(e.target.value)} placeholder="Le MJ IA tourne en rond…"/></label>
             <button className="warn" disabled={hc.busy} onClick={async()=>{if(await hc.send('/ai/suspend',reason.trim()?{reason:reason.trim()}:{}))setReason('');}}>⏸ Suspendre le MJ IA</button></>}
@@ -81,7 +113,7 @@ export function HostConsole({table,players,members}:{table:Table;players:{subjec
         {problems.length>0&&<><h3>Derniers blocages</h3><div className="events">{problems.map(e=><GameEvent key={e.event_id||e.seq} event={e} subject={table.me!.subject} host/>)}</div></>}
         <p className="muted small">Forcer un mode : boutons en haut de l’écran. Le MJ IA garde la main ensuite, sauf s’il est suspendu.</p>
       </div>
-      <Journal entries={hc.journal} busy={hc.busy} undo={entry=>{if(window.confirm('Annuler cette action du MJ IA ?\n'+entry.summary))hc.send('/undo',{entry_id:entry.undo_target,expected_version:table.game.snapshot!.version});}}/>
+      <Journal entries={hc.journal} busy={hc.busy} undo={entry=>{if(window.confirm((entry.undo_target?.startsWith('narration/')?'Retirer cette narration des écrans ?\n':'Annuler cette action du MJ IA ?\n')+entry.summary))hc.send('/undo',{entry_id:entry.undo_target,expected_version:table.game.snapshot!.version});}}/>
       <Relief state={hc.state} busy={hc.busy} members={members} send={hc.send}/>
       <Settings state={hc.state} busy={hc.busy} players={players} send={hc.send}/>
     </div>

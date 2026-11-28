@@ -4,7 +4,7 @@ import {api} from '../api';
 import {BattleMap} from '../components/BattleMap';
 import type {MapElement} from '../components/BattleMap';
 import {Feed,Initiative,ModePill,Notice,PartyBar} from '../components/Common';
-import {HostConsole,useAiControl} from '../components/HostConsole';
+import {AiIndicator,HostConsole,useAiControl} from '../components/HostConsole';
 import {GmHiddenRolls} from '../components/HiddenRolls';
 import {InitiativeBar} from '../components/InitiativeBar';
 import {PresentationView} from '../components/PresentationView';
@@ -57,6 +57,7 @@ export function GmView({table}:{table:Table}){
     </header>
     <main className="gm-main">
       <Notice table={table}/>
+      {aiTable&&<AiIndicator control={control}/>}
       {aiTable&&<HostConsole table={table} players={players} members={members}/>}
       {!host&&<QuickBar table={table} players={players} send={send} audio={audio}/>}
       <GmHiddenRolls table={table} rolls={rolls} players={players} host={host}/>

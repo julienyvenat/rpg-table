@@ -11,6 +11,7 @@ const TIMEOUT=5000;
 /** The GM lines this screen may voice; the server re-checks every request. */
 export function speakable(event:Event,view:'default'|'tv',subject:string,gms:Set<string>){
   const p=event.payload||{};
+  if(p.retracted)return '';
   if(view==='tv'){
     if(event.type==='narration.published'&&event.visibility!=='gm')return p.text as string;
     if(event.type==='agent.narration'&&event.visibility!=='gm')return p.data?.text as string;

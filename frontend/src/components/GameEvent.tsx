@@ -12,6 +12,8 @@ export const visibleGameEvents=new Set(['action.queued','chat.message','narratio
 export function GameEvent({event,subject,onReply,host=false}:{event:Event;subject:string;onReply?:()=>void;host?:boolean}){
   const payload=event.payload,data=payload.data||{};
   let body=text(payload.text)||text(payload.message)||text(payload.result?.narrative);
+  if(event.type==='narration.published'&&payload.retracted)body='Narration retirée par l’hôte.';
+  else if(event.type==='narration.published'&&typeof payload.speaker==='string'&&payload.speaker)body=`${payload.speaker} : ${body}`;
   if(event.type==='roll.result')body=`${text(payload.expression)} → ${payload.total}${payload.reason?' · '+text(payload.reason):''}`;
   if(event.type==='agent.error')body='Le MJ IA ne peut pas répondre pour le moment. Votre message et la table sont conservés.';
   if(event.type==='action.failed')body='Le tour a été interrompu. Vérifiez son état avant de réessayer.';

@@ -3,7 +3,7 @@ import {useEffect,useRef,useState} from 'react';
 import {GameClock} from '../components/RulesPanel';
 import {Feed,HpBar,Initiative,ModePill,Notice} from '../components/Common';
 import {api} from '../api';
-import {useAiControl} from '../components/HostConsole';
+import {AiIndicator,useAiControl} from '../components/HostConsole';
 import {InitiativeBar} from '../components/InitiativeBar';
 import {TableRolls} from '../components/HiddenRolls';
 import {PresentationView} from '../components/PresentationView';
@@ -44,7 +44,8 @@ export function PlayerView({table}:{table:Table}){
   const act=async(text:string)=>{
     // With an AI GM the action is resolved by the agents (retry-safe, never replayed); with a human GM it is a message they answer.
     // When the host took over (H-5), the action becomes a message to them as well.
-    if(context!.gm_type==='ai'&&context!.character_ref&&context!.agents_ready&&control.controller!=='human')return ai.submit(text);
+    // Claude MJ (YVE-71) prend les actions par son outil d'attente : il n'a pas besoin du lien au MJ IA interne.
+    if(context!.gm_type==='ai'&&context!.character_ref&&(context!.agents_ready||control.driver==='claude')&&control.controller!=='human')return ai.submit(text);
     return game.send('chat.send',{operation_id:op(),text});
   };
   return <div className={'screen player mode-'+mode+(staging.fx.visual?' fx':'')+(snapshot.phase==='combat'?' in-combat':'')}>
@@ -56,6 +57,8 @@ export function PlayerView({table}:{table:Table}){
     <main className="player-main">
       <Notice table={table}/>
       {context!.gm_type==='ai'&&(control.suspended||control.controller==='human')&&<p className="ai-banner" role="status">{control.controller==='human'?'L’hôte mène la partie : vos actions lui sont adressées.':'Le MJ IA est en pause. Vos actions attendent sa reprise.'}</p>}
+      {context!.gm_type==='ai'&&control.driver==='claude'&&<p className="muted small claude-info">Le MJ de cette partie est le Claude d’un MJ de la table : vos actions et votre fiche passent par son compte Claude.</p>}
+      <AiIndicator control={control}/>
       <TableRolls table={table} rolls={rolls} nameOf={nameOf}/>
       {audio.enabled===null&&<section className="panel private audio-ask" aria-label="Audio privé">
         <h2>🎧 Avez-vous un audio privé ?</h2>
