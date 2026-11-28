@@ -465,6 +465,12 @@ def secrets(*states):
     return keys, hidden_ids - shown_ids
 
 
+def secret_roll(roll, keys):
+    """A roll whose id names a hidden instance (repeat save `repeat_save:<creature>:<instance>`) stays with the GM."""
+    rid = str(roll.get('id') or '')
+    return any(key in rid for key in keys)
+
+
 def redact(data, keys, ids):
     """A player's copy of a rules answer: no hidden instance, and a hidden condition named only as `hidden`.
 
@@ -477,7 +483,8 @@ def redact(data, keys, ids):
         return isinstance(item, dict) and (item.get('instance') in keys or item.get('parent') in keys
             or isinstance(item.get('id'), str) and 'instance' in item and condition_key(item) in keys
             or item.get('brick', '').endswith('_condition') and item.get('condition') in ids and 'instance' not in item
-            or isinstance(item.get('code'), str) and item.get('condition') in ids)
+            or isinstance(item.get('code'), str) and item.get('condition') in ids
+            or item.get('ref') in ids)
 
     def walk(value, key=None):
         if isinstance(value, dict):
@@ -551,7 +558,7 @@ class Resolver:
             from rpg_table.dice import RollCommand
             entered = []
             for roll, expression in zip(data['rolls'], expressions):
-                visibility = visibility_of(roll.get('creature')) if visibility_of else command.visibility
+                visibility = visibility_of(roll) if visibility_of else command.visibility
                 receipt = RollCommand(operation_id=uuid5(command.operation_id, f'{step_prefix}{step}:{roll["id"]}'),
                     expression=expression, visibility=visibility,
                     reason=((request['action'].get('label') or request['action']['kind']) + ' · ' + roll['id'])[:200],
@@ -574,6 +581,12 @@ class Resolver:
             if row.command_hash != command_hash:
                 raise TableError(409)
             return deepcopy(row.result)
+
+    def receipt(self, session_id, actor_sub, operation):
+        with self.store.lock, Session(self.store.engine) as db:
+            row = db.exec(select(RulesResolution).where(RulesResolution.session_id == session_id,
+                RulesResolution.actor_sub == actor_sub, RulesResolution.operation_id == operation)).first()
+            return None if row is None else deepcopy(row.result)
 
     def record(self, session_id, actor_sub, operation, command_hash, result, data, action, *, queue=True):
         """Persist the resolution and, for a referral in play (not a dry run), the GM's queue entry (RM-31)."""
@@ -627,6 +640,9 @@ class Resolver:
                         or owners.get(mine['source_ref']) != actor['sub']):
                     raise TableError(403)
                 visible = {t['id'] for t in project_state(current, 'player')['tokens']}
+                if command.action['kind'] == 'apply_condition' and (command.visibility == 'gm'
+                        or command.action.get('level') is not None or command.action.get('end_triggers')):
+                    raise TableError(403)  # a player's condition is known; level and duration are the GM's call
             state = {k: v for k, v in current.items() if k in State.model_fields}
             rules_context, sheets = await self.context(state, context, rid, command.lang, visible=visible)
             request = {'contract_version': '1', 'context': rules_context, 'action': deepcopy(command.action),
@@ -634,8 +650,10 @@ class Resolver:
             if command.catalog_version:
                 request['catalog_version'] = command.catalog_version
             hidden = {t['id'] for t in state['tokens'] if t['visibility'] == 'gm'}
+            secret_keys, _ = secrets(current)
             data, request, roll_events, server_rolls = await self.run(state, context, request, command, actor, session_id, rid,
-                visibility_of=lambda creature: 'gm' if command.visibility == 'gm' or creature in hidden else 'public')
+                visibility_of=lambda roll: 'gm' if command.visibility == 'gm' or roll.get('creature') in hidden
+                or secret_roll(roll, secret_keys) else 'public')
             result = {'outcome': data['outcome'], 'rules': data, 'server_rolls': server_rolls, 'applied': [], 'unapplied': [],
                       'sheets': {}, 'version': current['version']}
             state_event = None
@@ -665,7 +683,7 @@ class Resolver:
                         state_event, created = self.store.update_state(session_id, context['campaign_ref'], actor['sub'], command, owners,
                             action='rules.resolve', transform=lambda _: State.model_validate(clean(candidate)),
                             change={'type': 'rules.applied', 'outcome': data['outcome'], 'action_kind': command.action['kind'],
-                                    'applied': applied[:50]})
+                                    'applied': applied[:50], **({'hidden': True} if gm and command.visibility == 'gm' else {})})
                     except Exception as error:
                         if isinstance(error, TableError):
                             raise
@@ -673,7 +691,10 @@ class Resolver:
                     result['version'] = state_event['payload']['version']
             if not gm:
                 after = self.store.snapshot(session_id, context['campaign_ref'], role='gm') if state_event else current
-                result = redact(result, *secrets(current, after))
+                keys, ids = secrets(current, after)
+                asked = command.action.get('condition')
+                # What the player sent is theirs: hiding it would tell them the target carries it in secret.
+                result = redact(result, keys, ids - {asked, 'condition/' + str(asked)})
             result, referral = self.record(session_id, actor['sub'], operation, command_hash, result, data, command.action,
                                            queue=command.apply)
             for event in roll_events:
@@ -725,6 +746,9 @@ class Resolver:
             meta = (token.get('rules') or {}).get('condition_meta') or {}
             if command.instance not in meta:
                 raise TableError(404)
+            record = next((c for c in token['rules']['conditions'] if condition_key(c) == command.instance), {})
+            if record.get('parent') and (meta.get(record['parent']) or {}).get('visibility') == 'hidden':
+                raise TableError(409)  # revealing an included condition would name its hidden parent: reveal the parent
             children = {condition_key(c) for c in token['rules']['conditions'] if c.get('parent') == command.instance}
             for key in {command.instance} | children:
                 if key in meta and meta[key]['visibility'] == 'hidden':
@@ -748,6 +772,9 @@ class Resolver:
             return await self.manual(actor, session_id, command, rid, 'condition.remove', change)
         from rpg_table.state import condition_key
         context = await self.rooms.hub.authorize(actor, session_id, rid, permission='write', gm=True)
+        previous = self.receipt(session_id, actor['sub'], str(command.operation_id))
+        if previous is not None:
+            return previous  # a retried removal: the instance is already gone, the answer is the stored one
         current = self.store.snapshot(session_id, context['campaign_ref'], role='gm')
         token = next((t for t in current['tokens'] if t['id'] == command.token_id), None)
         record = next((c for c in ((token or {}).get('rules') or {}).get('conditions', []) if condition_key(c) == command.instance), None)
@@ -774,7 +801,12 @@ class Resolver:
         token['rules'] = token.get('rules') or {'conditions': [], 'hit_points': None, 'usages': {}, 'concentrating_on': None}
         rules = token['rules']
         key = condition_key(record)
-        rules['conditions'] = [c for c in rules['conditions'] if condition_key(c) != key] + [record]
+        # Same condition already there: the manual record replaces it, so rpg-rules never sees two records of one
+        # instance when it comes back (the instance key depends on stacking, which only the rules know).
+        replaced = {condition_key(c) for c in rules['conditions'] if c['id'] == command.condition and not c.get('parent')}
+        replaced |= {condition_key(c) for c in rules['conditions'] if c.get('parent') in replaced}
+        rules['conditions'] = [c for c in rules['conditions'] if condition_key(c) not in replaced] + [record]
+        rules['condition_meta'] = {k: v for k, v in rules.get('condition_meta', {}).items() if k not in replaced}
         rules.setdefault('condition_meta', {})[key] = {'condition': command.condition, 'source': command.source,
             'visibility': command.visibility, 'posed_by': 'gm', 'round': record.get('applied_round'),
             'clock': record['applied_at'], 'manual': True}
@@ -939,6 +971,7 @@ class Resolver:
             command = RulesCommand(operation_id=uuid5(UUID(operation), 'turn'), expected_version=current['version'],
                                    action={'kind': 'condition_event'})
             hidden = {t['id'] for t in state['tokens'] if t['visibility'] == 'gm'}
+            secret_keys, _ = secrets(current)
             ended, referrals = [], []
             events = [{'type': 'turn_end', 'creature': previous['active_token_id']},
                       {'type': 'turn_start', 'creature': combat['active_token_id']}]
@@ -948,7 +981,8 @@ class Resolver:
                 rules_context, sheets = await self.context(state, context, rid, 'en')
                 data, _, rolls, _ = await self.run(state, context, {'context': rules_context,
                     'action': {'kind': 'condition_event', 'event': event}}, command, actor, session_id, rid,
-                    step_prefix=f'turn{index}:', visibility_of=lambda c: 'gm' if c in hidden else 'public')
+                    step_prefix=f'turn{index}:', visibility_of=lambda roll: 'gm' if roll.get('creature') in hidden
+                    or secret_roll(roll, secret_keys) else 'public')
                 for roll in rolls:
                     await rooms.broadcast(room, roll)
                 apply_response(state, data, sheets)

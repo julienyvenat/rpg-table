@@ -35,12 +35,20 @@ repos) reste caché jusqu'à ce que le MJ le révèle. La fin d'un état est tra
 
 ## Visibilité (ET-10 à ET-12, CDC §7)
 
-- Un joueur pose toujours un état connu. Le MJ choisit : une résolution publique (`visibility: public`) annonce l'état,
-  une résolution MJ (`visibility: gm`) le cache. Le jet de sauvegarde d'une pose cachée est lui aussi caché.
+- Un joueur pose toujours un état connu, sans niveau ni durée imposés (403) : ce réglage revient au MJ. Le MJ
+  choisit : une résolution publique (`visibility: public`) annonce l'état, une résolution MJ (`visibility: gm`) le
+  cache. Le jet de sauvegarde d'une pose cachée est lui aussi caché, comme les sauvegardes répétées d'un état caché
+  (`repeat_save:<créature>:<instance>`), et le changement d'état d'une résolution cachée n'arrive aux joueurs que
+  sous la forme `{type}`.
+- Un état inclus dans un état caché reste caché, et ne se révèle pas seul (409) : sa clé nomme son parent. On révèle
+  le parent, ses états inclus suivent. Quand l'horloge est cachée, l'heure de pose (`clock`) n'est pas envoyée.
 - La projection joueur et TV (REST, WebSocket, journal, MCP) retire les instances cachées et leurs méta-données. Le
   changement `rules.turn` ne cite pas la fin d'un état caché.
-- La réponse de rpg-rules rendue à un joueur est expurgée : pas d'instance cachée, et un état caché cité comme source
-  d'avantage ou de désavantage devient `hidden`. Le mode du jet reste, sa cause cachée non.
+- La réponse de rpg-rules rendue à un joueur est expurgée : pas d'instance cachée, ni de texte de règle d'un état
+  caché, et un état caché cité comme source d'avantage ou de désavantage devient `hidden`. Le mode du jet reste, sa
+  cause cachée non. L'état que le joueur a lui-même demandé n'est jamais expurgé.
+- Risque accepté : quand un état caché change un jet public (désavantage, échec d'office), le joueur voit le mode du
+  jet, pas sa cause.
 - Le MJ et la console de l'hôte voient tout.
 
 ## API
@@ -55,7 +63,10 @@ repos) reste caché jusqu'à ce que le MJ le révèle. La fin d'un état est tra
 `POST /conditions` répond comme `/resolve` (`outcome`, `rules`, `server_rolls`, `applied`…) ; une sauvegarde réussie
 porte la note `saved`, une immunité la brique `effect.condition_immunity`. Si rpg-rules ne répond pas, la pose devient
 un renvoi au MJ (`rules_unavailable`) et le tour continue. Le MJ décide alors avec `manual: true` : l'état est écrit
-au minimum du contrat (`id`, `source`, horloge, round), et rpg-rules le reconnaîtra au prochain appel.
+au minimum du contrat (`id`, `source`, horloge, round), et rpg-rules le reconnaîtra au prochain appel. Une pose
+manuelle remplace l'état de même identifiant déjà posé sur le jeton : la clé d'instance dépend du cumul, que seules
+les règles connaissent, et deux enregistrements de la même instance bloqueraient les appels suivants. Un retrait
+rejoué avec le même `operation_id` rend le reçu enregistré.
 
 Outils MCP : `list_conditions`, `pose_condition`, `reveal_condition`, `remove_condition` (mêmes droits, même autorité).
 

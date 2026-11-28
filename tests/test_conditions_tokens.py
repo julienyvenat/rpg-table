@@ -22,7 +22,7 @@ class StateRules(Rules):
         super().__init__()
         self.definitions = {'condition/restrained': {'includes': []}, 'condition/poisoned': {'includes': []},
                             'condition/unconscious': {'includes': ['condition/prone']}, 'condition/prone': {'includes': []},
-                            'condition/invisible': {'includes': []}}
+                            'condition/invisible': {'includes': []}, 'condition/paralyzed': {'includes': [], 'repeat_save': True}}
         self.catalog_calls = 0
 
     def __call__(self, request):
@@ -37,6 +37,8 @@ class StateRules(Rules):
                                                       'abilities': [{'id': 'dex', 'name': 'Dexterity'}]}})
         payload = json.loads(request.content) if request.content else {}
         action = payload.get('action') or {}
+        if not self.down and action.get('kind') == 'condition_event':
+            return self.event(payload)
         if self.down or action.get('kind') not in ('apply_condition', 'remove_condition', 'attack_roll'):
             return super().__call__(request)
         self.requests.append(payload)
@@ -53,7 +55,11 @@ class StateRules(Rules):
             return httpx.Response(200, json={'data': envelope | data})
         target, cid, source = action['target'], action['condition'], action.get('source')
         current = list(creatures[target]['conditions'])
-        if cid not in self.definitions:
+        unknown = [c['id'] for c in current if c['id'] not in self.definitions]
+        if unknown:
+            data = {'outcome': 'gm_referral', 'referral': {'reason': 'condition_not_encoded', 'conditions': unknown,
+                    'rules': [{'ref': c, 'title': c.split('/')[-1].upper(), 'text_md': 'Text of ' + c.split('/')[-1].upper()} for c in unknown]}}
+        elif cid not in self.definitions:
             data = {'outcome': 'gm_referral', 'referral': {'reason': 'condition_not_encoded', 'conditions': [cid], 'rules': []}}
         elif action['kind'] == 'remove_condition':
             gone = [c['instance'] for c in current if c['id'] == cid and c.get('source') == source and not c.get('parent')]
@@ -83,6 +89,29 @@ class StateRules(Rules):
                         and not (c['id'] == cid and c.get('source') == source and 'instance' not in c)]
                 effects += [{'brick': 'effect.apply_condition', 'creature': target, 'condition': a['id'], **a} for a in added]
                 data = {'outcome': 'effects', 'effects': effects, 'conditions': {target: kept + added}}
+        return httpx.Response(200, json={'data': envelope | data})
+
+
+    def event(self, payload):
+        """Repeat saves (RM-8): a condition whose definition says so ends on a save at the end of its owner's turn."""
+        self.requests.append(payload)
+        action, rolls = payload['action'], {r['id']: r for r in payload.get('rolls', [])}
+        envelope = {'contract_version': '1', 'catalog': {'version': '9.9.9', 'sha256': 'c' * 64}, 'request_digest': 'd' * 64,
+                    'action': {'kind': 'condition_event', 'label': None}}
+        event, pending, effects, conditions = action['event'], [], [], {}
+        for creature in payload['context']['creatures']:
+            for c in creature['conditions']:
+                if not (self.definitions.get(c['id']) or {}).get('repeat_save') or event != {'type': 'turn_end', 'creature': creature['id']}:
+                    continue
+                rid = f"repeat_save:{creature['id']}:{c['instance']}"
+                if rid not in rolls:
+                    pending.append({'id': rid, 'creature': creature['id'], 'test': 'saving_throw', 'dice': {'count': 1, 'faces': 20, 'keep': 'single'}})
+                else:
+                    effects.append({'brick': 'outcome.d20_test', 'creature': creature['id'], 'roll_id': rid, 'success': True})
+                    effects.append({'brick': 'effect.remove_condition', 'creature': creature['id'], 'condition': c['id'], 'instance': c['instance']})
+                    conditions[creature['id']] = [x for x in creature['conditions'] if x is not c]
+        data = ({'outcome': 'roll_required', 'rolls': pending} if pending
+                else {'outcome': 'effects', 'effects': effects, 'conditions': conditions})
         return httpx.Response(200, json={'data': envelope | data})
 
 
@@ -242,3 +271,60 @@ def test_mcp_tools_pose_and_reveal_through_the_same_authority(table):
     assert not shown.get('isError') and ids(live, goblin, 'alice') == ['condition/poisoned']
     listed = tool(live, 'alice', 'list_conditions', {'session_id': live.session_id, 'lang': 'fr'})
     assert not listed.get('isError') and listed['structuredContent']['available'] is True
+
+
+def test_review_fixes_keep_hidden_conditions_with_the_gm(table):
+    """Revue indépendante : jets de sauvegarde répétés, changements d'état, états inclus, renvois, retries."""
+    live, rules, (hero, dragon, goblin) = table
+    # A hidden paralysis ending on a repeat save: the table's roll and the state change stay with the GM.
+    pose(live, target=goblin, condition='condition/paralyzed', source=dragon, visibility='hidden')
+    start = live.client.post(path(live, 'combat/start'), headers=auth(live), json=operation(state(live)['version']) | {'token_ids': [hero, goblin]})
+    assert start.status_code == 200, start.text
+    for _ in range(3):
+        if not ids(live, goblin):
+            break
+        assert live.client.post(path(live, 'combat/next'), headers=auth(live), json=operation(state(live)['version'])).status_code == 200
+    assert ids(live, goblin) == []
+    gm_rolls = live.client.get(path(live, 'rolls'), headers=auth(live)).json()
+    assert 'paralyzed' in json.dumps(gm_rolls)
+    for who in ('alice', 'bob'):
+        seen = json.dumps(live.client.get(path(live, 'rolls'), headers=auth(live, who)).json())
+        seen += json.dumps(live.client.get(path(live, 'events'), headers=auth(live, who)).json())
+        assert 'paralyzed' not in seen and '"action_kind": "apply_condition"' not in seen
+    # An included condition under a hidden parent cannot be revealed alone (its key names the parent).
+    pose(live, target=goblin, condition='condition/unconscious', source=dragon, visibility='hidden')
+    change(live, 'reveal', token_id=goblin, instance=f'condition/unconscious@{dragon}>condition/prone', status=409)
+    # The player's own request is not redacted, even if the target secretly carries the same condition.
+    pose(live, target=goblin, condition='condition/poisoned', source=dragon, visibility='hidden')
+    saved = pose(live, 'alice', target=goblin, condition='condition/poisoned', source=hero, save={'ability': 'dex', 'dc': 1})
+    assert saved['rules']['notes'] == [{'code': 'saved', 'creature': goblin, 'condition': 'condition/poisoned'}]
+    # A retried removal answers with its receipt.
+    removal = operation(state(live)['version']) | {'token_id': goblin, 'instance': 'condition/poisoned@' + dragon}
+    first = live.client.post(path(live, 'conditions/remove'), headers=auth(live), json=removal)
+    assert first.status_code == 200, first.text
+    assert live.client.post(path(live, 'conditions/remove'), headers=auth(live), json=removal).json() == first.json()
+
+
+def test_referral_texts_and_manual_collisions(table):
+    live, rules, (hero, dragon, goblin) = table
+    rules.down = True
+    pose(live, target=goblin, condition='condition/cursed', manual=True, visibility='hidden')
+    pose(live, target=hero, condition='condition/prone', manual=True)
+    rules.down = False
+    # rpg-rules cannot execute the hidden condition: its name and text never reach the player.
+    answer = live.client.post(path(live, 'conditions'), headers=auth(live, 'alice'),
+                              json=operation(state(live)['version']) | {'target': goblin, 'condition': 'condition/prone', 'source': hero})
+    assert answer.status_code == 200 and answer.json()['outcome'] == 'gm_referral'
+    assert 'CURSED' not in answer.text and 'cursed' not in answer.text
+    # A manual pose of a condition already there replaces it: one record, so rpg-rules never sees a duplicate.
+    pose(live, target=goblin, condition='condition/prone', source=hero)
+    rules.down = True
+    pose(live, target=goblin, condition='condition/prone', manual=True)
+    assert ids(live, goblin).count('condition/prone') == 1
+
+
+def test_players_cannot_hide_nor_tune_their_conditions(table):
+    live, rules, (hero, dragon, goblin) = table
+    pose(live, 'alice', target=goblin, condition='condition/prone', source=hero, visibility='hidden', status=403)
+    pose(live, 'alice', target=goblin, condition='condition/prone', source=hero, level=6, status=403)
+    pose(live, 'alice', target=goblin, condition='condition/prone', source=hero, end_triggers=[{'brick': 'end.rounds', 'count': 99}], status=403)

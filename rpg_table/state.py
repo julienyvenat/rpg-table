@@ -326,8 +326,11 @@ def project_state(state: dict, role: str):
                     or key == 'hit_points' and token['source_ref'].startswith('characters:')}
                 # Hidden conditions never leave the server before a reveal (CDC États §7, ET-11).
                 secret = hidden_instances(token)
+                # An included condition names its parent in its key: it stays as secret as the parent.
+                secret |= {condition_key(c) for c in token['rules'].get('conditions', []) if c.get('parent') in secret}
                 token['rules']['conditions'] = [c for c in token['rules'].get('conditions', []) if condition_key(c) not in secret]
-                token['rules']['condition_meta'] = {key: {k: v for k, v in meta.items() if k != 'manual'}
+                private = {'manual'} | (set() if result['clock']['visible'] else {'clock'})  # a pose time would date a hidden clock
+                token['rules']['condition_meta'] = {key: {k: v for k, v in meta.items() if k not in private}
                     for key, meta in (token['rules'].get('condition_meta') or {}).items() if key not in secret}
                 if not result['clock']['visible'] and token['rules'].get('conditions'):
                     # An absolute expiry would reveal the hidden clock and the state's duration.
@@ -396,7 +399,7 @@ def project_event(event: dict, role: str, subject: str | None = None):
             # The end of a hidden condition is as secret as the condition itself.
             change['ended'] = [{k: v for k, v in e.items() if k != 'hidden'} for e in change['ended']
                                if isinstance(e, dict) and not e.get('hidden')]
-        if role != 'gm' and isinstance(change, dict) and change.get('type') in ('conditions.revealed', 'conditions.changed') and change.get('hidden'):
+        if role != 'gm' and isinstance(change, dict) and change.get('type') in ('conditions.revealed', 'conditions.changed', 'rules.applied') and change.get('hidden'):
             result['payload']['change'] = {'type': change['type']}
     elif role != 'gm' and event.get('type') == 'agent.effect.applied':
         data = result['payload']['data']
