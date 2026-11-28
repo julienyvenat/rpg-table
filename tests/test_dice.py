@@ -74,7 +74,8 @@ def test_secret_roll_absent_from_player_live_replay_pages_and_totals(live):
         assert live.client.post(path(live, 'rolls'), headers=auth(live), json=secret).status_code == 200
         public = command()
         assert live.client.post(path(live, 'rolls'), headers=auth(live), json=public).status_code == 200
-        # A secret event must never be present even before the next public event.
+        # A secret event must never be present even before the next public event: only the bare indicator (JC-3).
+        assert alice.receive_json() == {'v': 1, 'type': 'gm.rolling', 'payload': {}}
         event = alice.receive_json()
         assert event['type'] == 'roll.result' and event['payload']['reason'] == 'Attack'
     for suffix in ('rolls', 'events'):

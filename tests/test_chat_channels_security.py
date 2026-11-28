@@ -102,5 +102,5 @@ def test_legacy_upgrade_preserves_messages_and_retries(tmp_path):
     assert upgraded.chat_history(sid,'ooc')['items']==[]
     retried,created=upgraded.chat(sid,campaign,'user/legacy',op,'Old text')
     assert not created and retried['event_id']==event['event_id']
-    with upgraded.engine.connect() as c:assert c.execute(text('SELECT version FROM table_schema_version')).scalar()==11
+    with upgraded.engine.connect() as c:assert c.execute(text('SELECT version FROM table_schema_version')).scalar()==12
     upgraded.engine.dispose()
