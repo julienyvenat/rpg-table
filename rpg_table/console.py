@@ -315,9 +315,11 @@ class Console:
             return type_, {'suspended': data['ai']['suspended'], 'controller': data['ai']['controller']}, 'public'
         response, activity = self.apply(session, context['campaign_ref'], actor['sub'], 'ai.' + action, command, change, event)
         await self.broadcast(session, activity)
+        synced = bool(link and link.status == 'ready')
         if action != 'resume':
-            await self.stop_turns(actor, session, command, rid, link)
-        return response
+            synced = await self.stop_turns(actor, session, command, rid, link)
+        # La table fait foi (garde et file) ; gm-agents est prévenu en plus, l'hôte voit s'il l'a été.
+        return response | {'agents_synced': synced}
 
     async def stop_turns(self, actor, session, command, rid, link):
         """Suspendre arrête le tour en cours (annulation demandée) ; les actions en file attendent la reprise."""
@@ -331,10 +333,14 @@ class Console:
             operation = uuid5(NAMESPACE_URL, f'rpg-table:console-stop:{session}:{command.operation_id}:{row.id}')
             with suppress(TableError):
                 await agents.cancel(actor, session, row.id, ActionOperation(operation_id=operation), rid)
-        if link and link.status == 'ready':
-            with suppress(TableError):
-                await agents.client.request('POST', f'/sessions/{link.gm_session_id}/suspend', rid,
-                    body={'subject_sub': actor['sub'], 'operation_id': agents.control_operation('ai-suspend', session, actor['sub'], command.operation_id)})
+        if not link or link.status != 'ready':
+            return False
+        try:
+            await agents.client.request('POST', f'/sessions/{link.gm_session_id}/suspend', rid,
+                body={'subject_sub': actor['sub'], 'operation_id': agents.control_operation('ai-suspend', session, actor['sub'], command.operation_id)})
+            return True
+        except TableError:
+            return False
 
     async def undo(self, actor, session, command, rid):
         """« Annuler une action » : un tour du MJ IA en file ou en cours est annulé ; son dernier changement de la table est
