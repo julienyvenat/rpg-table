@@ -391,6 +391,10 @@ def test_cancelled_secret_roll_is_redrawn_and_disappears_for_players(live, monke
     assert [item['hidden_roll_id'] for item in items] == [cancelled['redo']['hidden_roll_id']]
     with Session(live.app.state.store.engine) as db:
         assert [row.visibility for row in db.exec(select(RollRecord)).all()] == ['gm', 'gm']
+    # Once revealed, the redo still does not point to the cancelled secret roll.
+    assert step(live, cancelled['redo']['hidden_roll_id'], 'reveal').status_code == 200
+    revealed = live.client.get(path(live, 'hidden-rolls'), headers=auth(live, 'alice')).json()['items']
+    assert revealed[0]['status'] == 'revealed' and 'replaces' not in revealed[0] and 'replaced_by' not in revealed[0]
 
 
 def test_unknown_or_foreign_hidden_roll_ids(live):
@@ -416,3 +420,69 @@ def test_tv_listing_is_public_even_with_the_gm_account(live):
     gm = live.client.get(path(live, 'hidden-rolls'), headers=auth(live)).json()
     assert gm['items'][0]['difficulty'] == 14 and gm['items'][1]['reason'] == 'GM_SECRET_TRAP'
     assert live.client.get(path(live, 'hidden-rolls') + '?view=wall', headers=auth(live)).status_code == 422
+
+
+def ai_gm(live):
+    """The campaign switches to an AI GM: the human GM account becomes the host."""
+    from rpg_hub.core.campaigns import Campaign
+    with Session(live.accounts.engine) as db:
+        campaign = db.get(Campaign, live.campaign.id)
+        campaign.gm_type = 'ai'
+        db.add(campaign); db.commit()
+    assert live.client.get(path(live, 'state'), headers=auth(live)).json()['gm_type'] == 'ai'
+
+
+def test_host_of_an_ai_gm_may_only_reveal_on_every_channel(live):
+    """IA-5 on the server: REST, WebSocket and MCP refuse create / resolve / cancel to the host, reveal is allowed."""
+    rolled = live.client.post(path(live, 'hidden-rolls'), headers=auth(live), json=secret()).json()
+    asked = live.client.post(path(live, 'hidden-rolls'), headers=auth(live), json=requested(live)).json()
+    assert step(live, asked['hidden_roll_id'], 'roll', 'alice').status_code == 200
+    ai_gm(live)
+    for body in (secret(), requested(live)):
+        refused = live.client.post(path(live, 'hidden-rolls'), headers=auth(live), json=body)
+        assert refused.status_code == 409 and refused.json()['error']['code'] == 'human_gm_required'
+    for name in ('resolve', 'cancel'):
+        assert step(live, asked['hidden_roll_id'], name).status_code == 409
+    with live.client.websocket_connect(path(live), headers=auth(live), subprotocols=['rpg-table.v1']) as host:
+        resume(host)
+        rid = str(uuid4())
+        host.send_json({'v': 1, 'type': 'hidden_roll.create', 'request_id': rid, 'payload': secret()})
+        error = until(host, 'error')
+        assert error['request_id'] == rid and error['payload']['error']['code'] == 'human_gm_required'
+    for action in ('resolve', 'cancel'):
+        refused = mcp(live, 'manage_hidden_roll', {'session_id': live.session_id, 'hidden_roll_id': asked['hidden_roll_id'],
+            'operation_id': str(uuid4()), 'action': action})
+        assert refused['isError'] and refused['structuredContent']['error']['code'] == 'human_gm_required'
+    assert mcp(live, 'hidden_roll', {'session_id': live.session_id} | secret())['isError']
+    assert step(live, asked['hidden_roll_id'], 'reveal').json()['status'] == 'revealed'
+    revealed = mcp(live, 'manage_hidden_roll', {'session_id': live.session_id, 'hidden_roll_id': rolled['hidden_roll_id'],
+        'operation_id': str(uuid4()), 'action': 'reveal'})
+    assert revealed['structuredContent']['status'] == 'revealed'
+    assert live.client.get(path(live, 'hidden-rolls'), headers=auth(live)).json()['total'] == 2
+
+
+def test_open_requests_survive_any_number_of_closed_rolls(live):
+    """JC-9: the reconnection list keeps every open roll, then the newest closed ones."""
+    asked = live.client.post(path(live, 'hidden-rolls'), headers=auth(live), json=requested(live)).json()
+    for _ in range(4):
+        made = live.client.post(path(live, 'hidden-rolls'), headers=auth(live), json=secret()).json()
+        assert step(live, made['hidden_roll_id'], 'reveal').status_code == 200
+    recent = live.client.get(path(live, 'hidden-rolls') + '?recent=true&limit=2', headers=auth(live, 'alice')).json()
+    assert [item['hidden_roll_id'] for item in recent['items']][0] == asked['hidden_roll_id'] and recent['total'] == 3
+    no_leak(recent['items'][0])
+    gm = live.client.get(path(live, 'hidden-rolls') + '?recent=true&limit=2', headers=auth(live)).json()
+    assert gm['total'] == 3 and gm['items'][0]['difficulty'] == 15
+    assert live.app.state.store.hidden_recent(live.session_id, 1)[0]['hidden_roll_id'] == asked['hidden_roll_id']
+    assert live.client.get(path(live, 'hidden-rolls') + '?recent=true&offset=1', headers=auth(live)).status_code == 422
+
+
+def test_tv_socket_never_drives_a_hidden_roll(live):
+    with live.client.websocket_connect(path(live), headers=auth(live), subprotocols=['rpg-table.v1']) as tv:
+        tv.send_json({'v': 1, 'type': 'resume', 'request_id': str(uuid4()), 'payload': {'after_seq': 0, 'view': 'tv'}})
+        assert until(tv, 'session.ready')['payload']['view'] == 'tv'
+        rid = str(uuid4())
+        tv.send_json({'v': 1, 'type': 'hidden_roll.create', 'request_id': rid, 'payload': secret()})
+        error = until(tv, 'error')
+        assert error['request_id'] == rid
+        no_leak(error)
+    assert live.client.get(path(live, 'hidden-rolls'), headers=auth(live)).json()['total'] == 0

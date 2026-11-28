@@ -24,7 +24,7 @@ export function useHiddenRolls(table:Table,tv=false){
   const seen=useRef(new WeakSet<object>());
   const merge=(items:HiddenRoll[])=>setRolls(old=>{const next={...old};for(const item of items){const known=next[item.hidden_roll_id];if(!known||known.updated_at<=item.updated_at)next[item.hidden_roll_id]=item;}return next;});
   useEffect(()=>{if(!game.connected)return;let active=true;
-    api(base+'/hidden-rolls?limit=200'+(tv?'&view=tv':'')).then(page=>{if(active&&Array.isArray(page?.items))merge(page.items);}).catch(()=>{});
+    api(base+'/hidden-rolls?recent=true&limit=200'+(tv?'&view=tv':'')).then(page=>{if(active&&Array.isArray(page?.items))merge(page.items);}).catch(()=>{});
     return()=>{active=false;};
   },[game.connected,base,tv]);
   useEffect(()=>{

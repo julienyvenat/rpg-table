@@ -17,7 +17,9 @@ annulation avec jet à refaire. Le jet de groupe (lot 4) et les outils du MJ IA 
   (`replaces` / `replaced_by`). Un jet secret est retiré aussitôt. Un jet demandé redevient une demande au joueur.
   Un jet secret annulé disparaît pour les joueurs.
 - La TV est un public de joueurs, même ouverte avec le compte du MJ : `GET /hidden-rolls?view=tv` et le WebSocket
-  `view: tv` envoient la projection publique.
+  `view: tv` envoient la projection publique. Un WebSocket `view: tv` ne peut envoyer aucune commande `hidden_roll.*` (403).
+- Avec un MJ IA, l'hôte (compte humain qui a le rôle MJ) peut seulement révéler. Le serveur lui refuse la création,
+  l'issue narrée et l'annulation (`409 human_gm_required`), sur REST, MCP et WebSocket (IA-5).
 
 ## Statuts
 
@@ -34,7 +36,11 @@ naît `rolled`.
 | `POST /hidden-rolls/{id}/resolve` | `hidden_roll.resolve` | `manage_hidden_roll` (`action=resolve`) | MJ |
 | `POST /hidden-rolls/{id}/reveal` | `hidden_roll.reveal` | `manage_hidden_roll` (`action=reveal`) | MJ, hôte d'un MJ IA |
 | `POST /hidden-rolls/{id}/cancel` | `hidden_roll.cancel` | `manage_hidden_roll` (`action=cancel`) | MJ |
-| `GET /hidden-rolls[?status=&view=tv]` | `hidden_rolls.snapshot` à la reprise | `list_hidden_rolls` | Tous, projeté |
+| `GET /hidden-rolls[?status=&view=tv&recent=true]` | `hidden_rolls.snapshot` à la reprise | `list_hidden_rolls` | Tous, projeté |
+
+`recent=true` (sans `status` ni `offset`) et `hidden_rolls.snapshot` renvoient tous les jets ouverts (`requested`,
+`rolled`, `resolved`) puis les `limit` jets clos les plus récents : une demande en attente n'est jamais coupée par la
+pagination.
 
 Chaque commande porte un `operation_id` stable : une relance renvoie le même reçu, jamais un nouveau dé.
 Événements : `hidden_roll.updated` (vue projetée), `roll.result` (dé public d'un jet demandé), `gm.rolling`

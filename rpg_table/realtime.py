@@ -540,7 +540,7 @@ class Rooms:
                     'payload': {'session_id': session_id, 'role': context['role'], 'lang': resume.lang, 'view': resume.view}})
                 await self.queue(peer, {'v': 1, 'type': 'state.snapshot', 'payload': snapshot})
                 # Requests still awaiting a die survive a reconnection (JC-9); projected per audience by the sender.
-                hidden, _ = self.store.hidden_rolls(session_id)
+                hidden = self.store.hidden_recent(session_id)
                 if hidden:
                     await self.queue(peer, {'v': 1, 'type': 'hidden_rolls.snapshot', 'payload': {'items': hidden}})
                 after = resume.after_seq
@@ -574,6 +574,9 @@ class Rooms:
                         result = await self.roll(actor, session_id, RollCommand.model_validate(command.payload), rid, check_rate=False)
                         await self.queue(peer, {'v': 1, 'type': 'ack', 'request_id': rid, 'payload': result})
                     elif command.type.startswith('hidden_roll.'):
+                        # The shared TV is a public screen: it never drives a hidden roll, nor gets the GM's reply.
+                        if peer.view == 'tv':
+                            raise TableError(403)
                         result = await self.hidden.command(actor, session_id, command.type, command.payload, rid)
                         await self.queue(peer, {'v': 1, 'type': 'ack', 'request_id': rid, 'payload': result})
                     elif command.type in ('narration.publish', 'consult.request'):
