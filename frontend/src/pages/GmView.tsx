@@ -5,6 +5,7 @@ import {BattleMap} from '../components/BattleMap';
 import type {MapElement} from '../components/BattleMap';
 import {Feed,Initiative,ModePill,Notice,PartyBar} from '../components/Common';
 import {GameEvent} from '../components/GameEvent';
+import {GmHiddenRolls} from '../components/HiddenRolls';
 import {InitiativeBar} from '../components/InitiativeBar';
 import {PresentationView} from '../components/PresentationView';
 import {PresentationConsole} from '../components/PresentationConsole';
@@ -12,6 +13,7 @@ import {GameClock,RulesPanel,TimePanel} from '../components/RulesPanel';
 import {StoryStage} from '../components/StoryStage';
 import {Staging,FxSettings,useStaging} from '../components/Staging';
 import {useChoices} from '../hooks/useChoices';
+import {useHiddenRolls} from '../hooks/useHiddenRolls';
 import type {Choice} from '../hooks/useChoices';
 import {MODES,ORDER,label,op} from '../modes';
 import type {Table} from '../hooks/useTable';
@@ -32,6 +34,7 @@ export function GmView({table}:{table:Table}){
   const mapHandle=useRef<MapElement|null>(null);
   const staging=useStaging(table,choices.names,mapHandle);
   const players=context!.participants.filter(p=>p.role!=='gm').map((p,i)=>({subject:p.subject,label:table.party?.characters.find(c=>c.owner_sub===p.subject)?.name||choices.names[p.character_ref||'']||`Joueur ${i+1}`}));
+  const rolls=useHiddenRolls(table);
   const combat=snapshot.phase==='combat';
   const map=<section className="panel map-panel"><div className="section-title"><h2>Carte complète</h2><span className={'phase-tag '+(combat?'combat':'')}>{combat?'⚔ Combat · ':''}Vue MJ · tout est visible</span></div>
     {snapshot.combat&&<InitiativeBar snapshot={snapshot} subject={me!.subject} lang={table.lang} session={session}/>}
@@ -51,6 +54,7 @@ export function GmView({table}:{table:Table}){
     <main className="gm-main">
       <Notice table={table}/>
       {host?<HostPanel table={table}/>:<QuickBar table={table} players={players} send={send} audio={audio}/>}
+      <GmHiddenRolls table={table} rolls={rolls} players={players} host={host}/>
       <RulesPanel table={table} readonly={host} steps={mode!=='narration'}/>
       {mode==='narration'&&<div className="columns">
         <div className="column"><Notes snapshot={snapshot} send={send} readonly={host}/><Prepared/>
@@ -84,8 +88,8 @@ function QuickBar({table,players,send,audio}:{table:Table;players:{subject:strin
     if(item.kind==='element')send('element.update',{element_id:item.id,visibility:'public'});else send('token.update',{token_id:item.id.slice(6),visibility:'public'});setTarget('');};
   const [expression,setExpression]=useState('1d20'),[reason,setReason]=useState('');
   const whisper=(e:React.FormEvent)=>{e.preventDefault();const recipient=to||players[0]?.subject;if(recipient&&table.game.send('chat.send',{operation_id:op(),text,to:recipient}))setText('');};
-  // MJ-7: hidden roll, drawn by the server and shown to the GM only (the full hidden-roll flow comes with the "Jets cachés" CDC).
-  const roll=(e:React.FormEvent)=>{e.preventDefault();if(table.game.send('roll.request',{operation_id:op(),expression,reason,visibility:'gm',lang:table.lang}))setReason('');};
+  // MJ-7: secret roll drawn by the server; the table only sees « Le MJ lance les dés… » (JC-1).
+  const roll=(e:React.FormEvent)=>{e.preventDefault();if(table.game.send('hidden_roll.create',{operation_id:op(),kind:'secret',expression,reason,lang:table.lang}))setReason('');};
   return <section className="panel quickbar" aria-label="Actions rapides du MJ">
     <form className="private-form" onSubmit={whisper}><label>🔒 Message privé<select value={to} onChange={e=>setTo(e.target.value)}>{players.map(p=><option key={p.subject} value={p.subject}>{p.label}{audio.has(p.subject)?' · 🎧 lu à l’oreille':' · texte seul'}</option>)}</select></label><label>Texte<input value={text} maxLength={2000} required onChange={e=>setText(e.target.value)}/></label><button disabled={!players.length||!text.trim()}>Envoyer</button></form>
     <div className="reveal"><label>Élément caché<select value={target} onChange={e=>setTarget(e.target.value)}>{hidden.length?hidden.map(h=><option key={h.id} value={h.id}>{h.name} ({h.kind==='token'?'pion':'élément'})</option>):<option value="">Rien de caché</option>}</select></label><button className="secondary" disabled={!hidden.length} onClick={reveal}>Révéler</button></div>
@@ -221,7 +225,10 @@ function Publish({table}:{table:Table}){
 
 function Dice({table}:{table:Table}){
   const [expression,setExpression]=useState('1d20'),[reason,setReason]=useState(''),[secret,setSecret]=useState(true);
-  return <section className="panel"><h2>Dés</h2><form onSubmit={e=>{e.preventDefault();table.game.send('roll.request',{operation_id:op(),expression,reason,visibility:secret?'gm':'public',lang:table.lang});}}>
+  return <section className="panel"><h2>Dés</h2><form onSubmit={e=>{e.preventDefault();
+    // JC-7: the public roll stays; a secret one goes through the hidden-roll journal (JC-1, JC-6).
+    if(secret)table.game.send('hidden_roll.create',{operation_id:op(),kind:'secret',expression,reason,lang:table.lang});
+    else table.game.send('roll.request',{operation_id:op(),expression,reason,visibility:'public',lang:table.lang});}}>
     <div className="fields"><label>Dé courant<select value={['1d4','1d6','1d8','1d10','1d12','1d20','1d100'].includes(expression)?expression:''} onChange={e=>{if(e.target.value)setExpression(e.target.value);}}><option value="">Expression personnalisée</option>{[4,6,8,10,12,20,100].map(sides=><option key={sides} value={'1d'+sides}>Dé à {sides} faces</option>)}</select></label><label>Expression<input value={expression} maxLength={128} required onChange={e=>setExpression(e.target.value)}/></label><label>Raison<input value={reason} maxLength={200} onChange={e=>setReason(e.target.value)}/></label></div>
     <label className="check"><input type="checkbox" checked={secret} onChange={e=>setSecret(e.target.checked)}/>Jet secret</label><button className="secondary">Lancer</button></form></section>;
 }
