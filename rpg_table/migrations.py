@@ -3,7 +3,7 @@ from sqlalchemy import Column, Integer, MetaData, Table, inspect, select
 
 SCHEMA = MetaData()
 VERSION = Table('table_schema_version', SCHEMA, Column('id', Integer, primary_key=True), Column('version', Integer, nullable=False))
-LATEST = 12
+LATEST = 13
 # Columns added after their table's creation version; absent in legacy schemas until migrated.
 ADDED = {'chatevent': {'recipient'}}
 
