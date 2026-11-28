@@ -142,3 +142,10 @@ button.small{min-height:44px;padding:.3rem .7rem}
 .game-clock{font-variant-numeric:tabular-nums;color:var(--gold);white-space:nowrap}.rules-panel h3{margin:.8rem 0 .3rem}.clock-controls{flex-wrap:wrap}
 .referrals{list-style:none;margin:0;padding:0;display:grid;gap:.6rem}.referral{border-left:3px solid var(--gold);padding:.3rem .6rem}.referral.decided,.referral.dismissed{opacity:.7;border-color:var(--exploration)}
 .referral .rule-text{white-space:pre-wrap;max-height:12rem;overflow:auto;font-size:.9em}.referral .controls{display:flex;gap:.4rem;align-items:center}.referral input{flex:1}.badge{background:var(--combat);color:#fff;border-radius:1rem;padding:0 .5rem;font-size:.8em}
+/* Refonte v1.2 : vues MJ en narration et en exploration (MJ-6 à MJ-8, PI-9). */
+.section-title .off-script{margin-left:auto}.off-script.on{background:var(--gold);color:#1a0d03}
+.off-script-note{margin:.4rem 0 .8rem}
+.quickbar .hidden-roll{grid-column:1/-1;display:flex;gap:.6rem;align-items:end}
+.time-panel .ellipse-form{display:grid;grid-template-columns:1fr 1fr auto;gap:.6rem;align-items:end;margin-top:.6rem}
+.time-result{margin-top:.6rem}
+@media(max-width:900px){.quickbar .hidden-roll{flex-wrap:wrap}.time-panel .ellipse-form{grid-template-columns:1fr 1fr}}

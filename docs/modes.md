@@ -35,12 +35,28 @@ leurs commandes `combat.*`. Le MJ passe en mode combat puis lance l'initiative.
   Exploration : carte complète, brouillard, éléments cachés, pions, image/ambiance.
   Combat : carte, initiative avec statistiques PNJ, PV, dés secrets.
 
+### Vue MJ v1.2 (MJ-6 à MJ-8, PI-9)
+
+- **En haut, dans les trois modes** : bouton de changement de mode et horloge de jeu, toujours affichée au
+  MJ (avec « cachée aux joueurs » quand il l'a masquée).
+- **Narration** : scénario avec la scène en cours (`notes.current_scene`) et la prochaine étape ; bouton
+  « Hors scénario » (`notes.off_script`, déclaré d'un clic, PS-18) ; emplacement « Contenu préparé de la scène »
+  (vide tant que la préparation du scénario n'est pas branchée) ; état des joueurs ; emplacement « Mémoire de
+  campagne » (pistes ouvertes, lieux ratés, vide tant que la mémoire n'est pas branchée) ; panneau « Le temps
+  passe » : ellipse (10 min, 1 h, 8 h, 1 jour ou durée libre) et repos court ou long, qui avancent l'horloge par
+  le moteur de règles et listent les états expirés (voir [rules-engine.md](rules-engine.md)). Pas de mode
+  repos, ellipse ou commerce : le commerce passe par l'inventaire et la bourse de la fiche.
+- **Exploration** : carte entière sans brouillard ; éléments cachés (pièges d'abord) et zones cachées, chacun
+  révélable ; lieux non visités (éléments `place` avec `visited: false`, bouton « Visité ») ; actions rapides :
+  révéler, message privé, jet caché (`roll.request` en `visibility: gm`, vu du MJ seul).
+
 ## Visibilité côté serveur
 
 Le serveur projette l'état pour chaque destinataire à l'envoi, au snapshot et au
 rejeu ; le client joueur ou TV ne reçoit jamais :
 
-- les notes MJ (`notes` : scénario, prochaine étape, but) ;
+- les notes MJ (`notes` : scénario, prochaine étape, but, scène en cours, hors scénario) ;
+- le suivi des lieux visités (`visited`), retiré même des éléments révélés ;
 - les éléments `visibility: gm` (indices, objets, pièges, passages… non révélés) ;
 - les pions `gm`, ni, quand le brouillard est actif, les pions non-PJ situés hors des
   zones révélées (ils disparaissent aussi de l'ordre d'initiative projeté) ;
@@ -61,9 +77,9 @@ Toutes exigent `table:write`, le MJ courant, `operation_id` stable et
 | `POST /mode` | `mode.set` | `mode` |
 | `PATCH /fog` | `fog.update` | `enabled?`, `revealed?` (liste complète de rectangles `{x,y,w,h}`, 256 max, dans la carte) |
 | `PUT /fog` | `fog.update` avec `fog` | `fog` : liste complète des zones toujours cachées (100 max), voir [battlemap.md](battlemap.md#brouillard-de-guerre) |
-| `PATCH /notes` | `notes.update` | `notes?` `{scenario,next_step,goal}`, `scene?` `{title}` |
-| `POST /elements` | `element.create` | `kind` clue/item/trap/door/place/note, `label{fr,en}`, `detail?`, `x?,y?`, `visibility` (défaut `gm`) |
-| `PATCH /elements/{uuid}` | `element.update` | `kind?`, `label?`, `detail?`, `visibility?` |
+| `PATCH /notes` | `notes.update` | `notes?` `{scenario,next_step,goal,current_scene,off_script}` (objet complet), `scene?` `{title}` |
+| `POST /elements` | `element.create` | `kind` clue/item/trap/door/place/note, `label{fr,en}`, `detail?`, `x?,y?`, `visibility` (défaut `gm`), `visited?` |
+| `PATCH /elements/{uuid}` | `element.update` | `kind?`, `label?`, `detail?`, `visibility?`, `visited?` |
 | `DELETE /elements/{uuid}` | `element.delete` | — |
 
 `PUT /state` conserve mode, brouillard, éléments, notes et scène s'ils sont omis.

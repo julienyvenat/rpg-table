@@ -191,7 +191,8 @@ def create_mcp(app_getter=None, *, transport='http') -> MCPServer:
 
     @server.tool(description=('Avancer l’horloge de jeu (secondes) : seconds, ou duration {amount, unit} convertie par rpg-rules, '
         'ou activity {type, …} estimée par rpg-rules (voyage, fouille…). Les états expirés sont retirés et listés ; '
-        'ask_rest=true propose un repos après une ellipse. rest short/long signale un repos, visible montre ou cache '
+        'ask_rest=true propose un repos après une ellipse. rest short/long seul est un repos qui avance l’horloge de sa durée '
+        '(rpg-rules) ; avec seconds=0, repos pris pendant le temps déjà écoulé. visible montre ou cache '
         'l’horloge aux joueurs. MJ courant + table:write ; expected_version et operation_id stables.'))
     async def advance_clock(session_id: UUID, operation_id: UUID,
                             expected_version: Annotated[int, Field(ge=1, strict=True)], ctx: Context,
