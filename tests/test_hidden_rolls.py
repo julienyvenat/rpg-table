@@ -403,3 +403,16 @@ def test_unknown_or_foreign_hidden_roll_ids(live):
     url = path(live, 'hidden-rolls/' + created['hidden_roll_id'].removeprefix('hidden-roll/') + '/reveal', live.other_id)
     assert live.client.post(url, headers=auth(live), json={'operation_id': str(uuid4())}).status_code == 404
     assert live.client.get(path(live, 'hidden-rolls') + '?seed=1', headers=auth(live)).status_code == 422
+
+
+def test_tv_listing_is_public_even_with_the_gm_account(live):
+    """The shared TV is often opened with the GM's account: its REST list is the players' projection."""
+    assert live.client.post(path(live, 'hidden-rolls'), headers=auth(live), json=secret()).status_code == 200
+    assert live.client.post(path(live, 'hidden-rolls'), headers=auth(live), json=requested(live)).status_code == 200
+    tv = live.client.get(path(live, 'hidden-rolls') + '?view=tv', headers=auth(live))
+    assert tv.status_code == 200 and tv.json()['total'] == 2
+    no_leak(tv.json())
+    assert set(tv.json()['items'][0]) == set(PUBLIC_SECRET)
+    gm = live.client.get(path(live, 'hidden-rolls'), headers=auth(live)).json()
+    assert gm['items'][0]['difficulty'] == 14 and gm['items'][1]['reason'] == 'GM_SECRET_TRAP'
+    assert live.client.get(path(live, 'hidden-rolls') + '?view=wall', headers=auth(live)).status_code == 422
