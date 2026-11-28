@@ -72,7 +72,7 @@ def login(page, context, world, user):
     assert response.status == 200, response.text()
     page.goto(world.table_url+'/sessions/'+world.base.split('/')[-1])
     page.get_by_role('button',name='Rejoindre la session').click()
-    expect(page.get_by_role('heading',name='Authoritative table')).to_be_visible()
+    expect(page.get_by_role('heading',name='Le décor attend votre groupe',exact=True)).to_be_visible()
 
 
 def test_gm_stage_player_screen_audio_consent_and_revocation(tmp_path):
@@ -102,7 +102,7 @@ def test_gm_stage_player_screen_audio_consent_and_revocation(tmp_path):
             player_context.on('request',lambda request:requests.append((request.url,request.headers)))
             try:
                 login(gm,gm_context,world,'admin'); login(player,player_context,world,'alice')
-                gm.get_by_role('button',name='Ouvrir la table',exact=True).click()
+                gm.get_by_role('button',name='Préparer la table',exact=True).click()
                 expect(gm.get_by_role('heading',name='Diffusion aux joueurs')).to_be_visible(timeout=15000)
                 gm.get_by_label('Narration réservée au MJ',exact=True).check()
                 gm.get_by_label('Récit officiel',exact=True).fill('GM_ONLY_STAGE_SECRET')

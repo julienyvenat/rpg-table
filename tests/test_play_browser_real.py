@@ -44,14 +44,14 @@ def test_real_sso_two_players_mobile_authority_replay_and_logout(tmp_path):
                 page.on('request', lambda request: requests.append((request.url,request.headers)))
                 page.goto(world.table_url+'/sessions/'+world.base.split('/')[-1])
                 page.get_by_role('button',name='Rejoindre la session').click()
-                expect(page.get_by_role('heading',name='Authoritative table')).to_be_visible()
+                expect(page.get_by_role('heading',name='Le décor attend votre groupe',exact=True)).to_be_visible()
                 cookie = next(item for item in context.cookies() if item['name']=='rpg-table-dev-session')
                 assert cookie['httpOnly'] and cookie['sameSite']=='Lax' and '.' not in cookie['value']
                 assert page.evaluate('Object.keys(localStorage).length+Object.keys(sessionStorage).length') == 0
             gm, alice, bob = (pages[name] for name in ('admin','alice','bob'))
             # A player's GET has not implicitly initialized any table.
             assert world.client.get(world.base+'/state',headers=world.gm).status_code == 404
-            gm.get_by_role('button',name='Ouvrir la table',exact=True).click()
+            gm.get_by_role('button',name='Préparer la table',exact=True).click()
             for page in pages.values():
                 expect(page.get_by_text('En direct',exact=True)).to_be_visible(timeout=15000)
             gm.get_by_label('Personnage ou créature').select_option(world.ref)
@@ -100,7 +100,7 @@ def test_real_sso_two_players_mobile_authority_replay_and_logout(tmp_path):
             for page in (alice,bob):
                 assert 'GM_SECRET_BROWSER' not in page.content()
                 assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
-            gm.get_by_role('button',name='Relier les agents à la table').click()
+            gm.get_by_role('button',name='Relier les agents pour les conseils').click()
             expect(gm.get_by_role('button',name='Demander un conseil privé')).to_be_enabled(timeout=15000)
             world.llm(op='consult_script',kind='narrator')
             gm.get_by_label('Votre question privée',exact=True).fill('Que se cache-t-il dans la cave ?')

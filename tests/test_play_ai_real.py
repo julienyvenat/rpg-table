@@ -49,7 +49,7 @@ def test_real_browser_ai_action_two_recipients_effect_journal_and_replay(tmp_pat
                 page.on('websocket', lambda socket, who=user: socket.on('framereceived', lambda payload: receive_frame(who, payload)))
                 page.goto(world.table_url + '/sessions/' + world.base.split('/')[-1])
                 page.get_by_role('button', name='Rejoindre la session').click()
-                expect(page.get_by_role('heading', name='Authoritative table')).to_be_visible()
+                expect(page.get_by_role('heading', name='Le décor attend votre groupe',exact=True)).to_be_visible()
                 cookie = next(item for item in context.cookies() if item['name'] == 'rpg-table-dev-session')
                 assert cookie['httpOnly'] and cookie['sameSite'] == 'Lax' and '.' not in cookie['value']
                 assert page.evaluate('Object.keys(localStorage).length+Object.keys(sessionStorage).length') == 0
@@ -57,11 +57,11 @@ def test_real_browser_ai_action_two_recipients_effect_journal_and_replay(tmp_pat
                 page.get_by_role('combobox', name='Langue du récit', exact=True).select_option('en')
             gm, alice = pages['admin'], pages['alice']
             assert world.client.get(world.base + '/state', headers=world.gm).status_code == 404
-            gm.get_by_role('button', name='Ouvrir la table', exact=True).click()
+            gm.get_by_role('button', name='Préparer la table', exact=True).click()
             for page in pages.values():
                 expect(page.get_by_text('En direct', exact=True)).to_be_visible(timeout=15000)
             with gm.expect_response(lambda response: response.url.endswith('/agent-session') and response.request.method == 'POST') as binding:
-                gm.get_by_role('button', name='Relier les agents à la table').click()
+                gm.get_by_role('button', name='Relier les agents pour les conseils').click()
             assert binding.value.status in (200, 201), binding.value.text()
             assert binding.value.request.post_data_json['lang'] == 'en'
             # A new context read makes the explicit binding available immediately,
