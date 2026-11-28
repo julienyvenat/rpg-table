@@ -159,6 +159,8 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
 
     from rpg_table.console import attach_console
     attach_console(app, rooms, actor, query, console)
+    from rpg_table.hidden_rolls import attach_hidden_rolls
+    attach_hidden_rolls(app, rooms, actor, query)
 
     @app.get('/healthz', include_in_schema=False)
     def healthz():

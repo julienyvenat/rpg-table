@@ -166,3 +166,21 @@ button.warn{background:var(--combat-bg);color:#1c130b}
 .relief-order li .row{display:flex;gap:.3rem}
 .assistance li select{width:auto;max-width:60%}
 .ai-banner{border:1px solid var(--gold);border-radius:8px;padding:.6rem .8rem;color:var(--gold);margin:.4rem 0}
+/* Hidden rolls (CDC « Jets cachés »): the table indicator, the player's request and reminder, the GM log. */
+.table-rolls{display:grid;gap:.5rem;margin:.6rem 0}.table-rolls p{margin:0}
+.gm-rolling{display:flex;gap:.6rem;align-items:center;padding:.7rem 1rem;border:2px solid var(--gold);border-radius:12px;background:#2b2516;color:var(--gold);font-weight:600}
+.gm-rolling .die-icon{display:inline-block;animation:die-wobble .8s ease-in-out infinite}
+@keyframes die-wobble{0%,100%{transform:rotate(-12deg)}50%{transform:rotate(12deg)}}
+@media(prefers-reduced-motion:reduce){.gm-rolling .die-icon{animation:none}}
+.roll-request{display:grid;grid-template-columns:1fr auto;gap:.2rem .8rem;align-items:center;padding:.8rem 1rem;border:2px solid var(--mode);border-radius:12px;background:var(--panel)}
+.roll-request small{color:var(--muted)}.roll-request button{grid-row:1/span 2;grid-column:2;min-height:44px}
+.roll-pending,.roll-waiting,.roll-revealed{display:flex;flex-wrap:wrap;gap:.3rem .8rem;padding:.6rem 1rem;border:1px solid var(--line);border-radius:12px;background:var(--panel)}
+.roll-pending span,.roll-waiting{color:var(--muted)}.roll-revealed strong{color:var(--gold)}
+.tv-rolls{position:fixed;left:50%;bottom:7.5rem;transform:translateX(-50%);z-index:20;min-width:min(640px,90vw);font-size:1.3rem}
+.gm-hidden-rolls .kind-switch{display:flex;flex-wrap:wrap;gap:.4rem 1.2rem}
+.hidden-roll-log li{display:block}.hidden-roll-head{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center}
+.hidden-roll-detail{margin:.2rem 0}.hidden-roll-detail b.ok{color:var(--exploration)}.hidden-roll-detail b.ko{color:var(--combat)}
+.status-tag{font-size:.8rem;padding:.05rem .5rem;border-radius:999px;border:1px solid var(--line);color:var(--muted)}
+.status-tag.rolled{border-color:var(--gold);color:var(--gold)}.status-tag.revealed{border-color:var(--exploration);color:var(--exploration)}
+.status-tag.cancelled{border-color:var(--combat);color:var(--combat)}.hidden-roll-entry.cancelled .hidden-roll-detail{text-decoration:line-through;opacity:.75}
+.cancel-form{margin-top:.4rem;padding:.6rem;border:1px dashed var(--combat);border-radius:10px}

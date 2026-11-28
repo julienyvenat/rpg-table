@@ -14,6 +14,7 @@ import pytest
 from sqlalchemy import text
 from sqlmodel import Session, select
 
+from rpg_table.migrations import LATEST
 from rpg_table.actions import ActionCommand
 from rpg_table.api.app import create_app
 from rpg_table.config import Settings
@@ -393,7 +394,7 @@ def test_unit_migration_6_to_latest_adds_tables_and_keeps_data(tmp_path):
     first.engine.dispose()
     upgraded = Store(location)
     with upgraded.engine.begin() as connection:
-        assert connection.execute(text('SELECT version FROM table_schema_version')).scalar() == 12
+        assert connection.execute(text('SELECT version FROM table_schema_version')).scalar() == LATEST
         names = {row[0] for row in connection.execute(text("SELECT name FROM sqlite_master WHERE type='table'"))}
     assert {'sessionlifecycle', 'sessionsnapshot'} <= names
     assert upgraded.messages('s1')[0][0]['payload']['text'] == 'avant migration'

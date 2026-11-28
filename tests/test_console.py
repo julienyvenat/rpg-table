@@ -12,6 +12,7 @@ from uuid import uuid4
 import pytest
 from sqlmodel import Session
 
+from rpg_table.migrations import LATEST
 from rpg_table.console import Console
 from rpg_table.errors import TableError
 from tests.test_battlemap import operation
@@ -365,7 +366,7 @@ def test_a_version_11_database_gains_the_console_tables(tmp_path):
     store.engine.dispose()
     upgraded = Store(url)
     with upgraded.engine.connect() as connection:
-        assert connection.execute(text('SELECT version FROM table_schema_version')).scalar() == 12
+        assert connection.execute(text('SELECT version FROM table_schema_version')).scalar() == LATEST
         assert {'consolestate', 'consolereceipt'} <= set(inspect(connection).get_table_names())
     upgraded.engine.dispose()
 
