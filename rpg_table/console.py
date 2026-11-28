@@ -1,0 +1,732 @@
+"""Console de l'hôte (H-4 à H-7) : journal du MJ IA, commandes, relève et réglages de la partie.
+
+Un seul journal et un seul jeu de commandes, quel que soit le MJ IA : l'interne (gm-agents, jeton de service) et, plus
+tard, Claude MJ (YVE-71) passent par `ai_actor`. Le journal ne copie rien : il relit les écritures déjà durables de la
+table (états, jets, messages privés, tours, résolutions et renvois au MJ) et y ajoute les commandes de l'hôte.
+
+La suspension est appliquée côté serveur, à un seul endroit : toute écriture d'un MJ IA passe par `Hub.authorize`,
+qui appelle `Console.gate`. Les tours en file attendent la reprise (`ActionStore.claim_action`).
+"""
+from copy import deepcopy
+from datetime import datetime, timezone
+from time import time
+from typing import Literal
+from uuid import UUID, uuid4, uuid5, NAMESPACE_URL
+
+from pydantic import Field as InputField, StrictBool, StrictInt, model_validator
+from sqlalchemy import Column, JSON
+from sqlmodel import SQLModel, Field, Session, select
+
+from rpg_table.errors import TableError
+from rpg_table.schemas import Strict
+
+RETURN_DELAY_DEFAULT = 15  # PS-16 : « de l'ordre de 15 à 20 minutes de jeu »
+RETURN_DELAY_RANGE = (5, 120)
+RELIEF_MAX = 6
+
+
+class ConsoleState(SQLModel, table=True):
+    """Contrôle du MJ IA, ordre de relève et réglages de la partie ; aucune ligne = valeurs par défaut."""
+    session_id: str = Field(primary_key=True)
+    data: dict = Field(sa_column=Column(JSON, nullable=False))
+    revision: int = 0
+
+
+class ConsoleReceipt(SQLModel, table=True):
+    """Reçu idempotent d'une commande de la console : même opération, même réponse."""
+    session_id: str = Field(primary_key=True)
+    actor_sub: str = Field(primary_key=True)
+    operation_id: str = Field(primary_key=True)
+    command_hash: str
+    response: dict = Field(sa_column=Column(JSON, nullable=False))
+
+
+def default_data():
+    return {'ai': {'suspended': False, 'controller': 'ai', 'updated_by': None, 'updated_at': None, 'reason': None},
+        'relief': {'order': [], 'pending': None},
+        'settings': {'return_delay_minutes': RETURN_DELAY_DEFAULT, 'assistance': {'all': True, 'players': {}},
+            'seeded': False}}
+
+
+def now():
+    return datetime.now(timezone.utc).isoformat().replace('+00:00', 'Z')
+
+
+def ai_actor(actor):
+    """Le MJ IA interne agit avec le jeton de service de gm-agents ; Claude MJ s'ajoutera ici (YVE-71)."""
+    return isinstance(actor, dict) and actor.get('token_use') == 'service'
+
+
+def ai_subject(sub):
+    return isinstance(sub, str) and sub.startswith('service/')
+
+
+# ---- commandes ----
+
+class Operation(Strict):
+    operation_id: UUID
+
+
+class Suspend(Operation):
+    reason: str | None = InputField(default=None, max_length=200, strict=True)
+
+
+class Undo(Operation):
+    entry_id: str = InputField(pattern=r'^(state|action)/[0-9a-f-]{36}$')
+    expected_version: StrictInt = InputField(ge=1)
+
+
+class ReliefEntry(Strict):
+    """Un MJ de relève : MJ IA interne, Claude d'un membre ou MJ humain (CM-21)."""
+    kind: Literal['ai', 'claude', 'human']
+    subject: str | None = InputField(default=None, min_length=1, max_length=200, strict=True)
+
+    @model_validator(mode='after')
+    def checked(self):
+        if (self.kind == 'ai') != (self.subject is None):
+            raise ValueError('A member is required for Claude and human GMs, never for the internal AI GM')
+        return self
+
+
+class ReliefOrder(Operation):
+    order: list[ReliefEntry] = InputField(max_length=RELIEF_MAX)
+
+
+class ReliefAnnounce(Operation):
+    to: ReliefEntry | None = None
+
+
+class ReliefDecision(Operation):
+    decision: Literal['cancel', 'choose']
+    to: ReliefEntry | None = None
+
+    @model_validator(mode='after')
+    def checked(self):
+        if (self.decision == 'choose') != (self.to is not None):
+            raise ValueError('Choose names the new GM; cancel names nobody')
+        return self
+
+
+class SettingsUpdate(Operation):
+    return_delay_minutes: StrictInt | None = InputField(default=None, ge=RETURN_DELAY_RANGE[0], le=RETURN_DELAY_RANGE[1])
+    assistance_all: StrictBool | None = None
+    # Exception par joueur (sujet du compte) : true / false, ou null pour revenir au réglage de tous.
+    assistance_players: dict[str, StrictBool | None] | None = InputField(default=None, max_length=24)
+
+
+class SeedSettings(Strict):
+    """Réglages choisis à la création de la partie dans le hub, appliqués une seule fois (PS-17, CM-24)."""
+    return_delay_minutes: StrictInt = InputField(default=RETURN_DELAY_DEFAULT, ge=RETURN_DELAY_RANGE[0], le=RETURN_DELAY_RANGE[1])
+    assistance_all: StrictBool = True
+
+
+def digest(kind, command):
+    from rpg_table.action_store import digest as hashed
+    return hashed({'kind': kind, 'body': command.model_dump(mode='json')})
+
+
+# ---- vues ----
+
+def entry_label(entry):
+    return {'ai': 'MJ IA interne', 'claude': 'Claude', 'human': 'MJ humain'}[entry['kind']]
+
+
+def settings_view(data):
+    settings = data['settings']
+    return {'return_delay_minutes': settings['return_delay_minutes'],
+        'assistance': {'all': settings['assistance']['all'], 'players': dict(settings['assistance']['players'])}}
+
+
+def console_view(row_data, revision, *, link_ready=False):
+    data = row_data
+    return {'revision': revision, 'ai': {k: data['ai'][k] for k in ('suspended', 'controller', 'updated_by', 'updated_at', 'reason')},
+        'relief': deepcopy(data['relief']), 'settings': settings_view(data), 'agents_ready': link_ready}
+
+
+def assistance_enabled(data, subject):
+    """CM-24 : réglage du joueur s'il existe, sinon celui de tous."""
+    assistance = data['settings']['assistance']
+    return assistance['players'].get(subject, assistance['all'])
+
+
+MODE_NAMES = {'narration': 'Narration', 'exploration': 'Exploration', 'combat': 'Combat'}
+STATE_LABELS = {'mode.set': 'Mode', 'notes.update': 'Notes du scénario', 'fog.update': 'Brouillard', 'element.create': 'Élément ajouté',
+    'element.update': 'Élément modifié', 'element.delete': 'Élément supprimé', 'token.move': 'Pion déplacé',
+    'combat.start': 'Combat lancé', 'combat.next': 'Tour suivant', 'combat.end': 'Combat terminé',
+    'combat.end_turn': 'Fin de tour', 'clock.advanced': 'Horloge avancée', 'rules.applied': 'Effets des règles appliqués',
+    'rules.turn': 'Fin d’états en début de tour', 'console.undo': 'Action annulée par l’hôte',
+    'session.pause': 'Partie en pause', 'session.resume': 'Partie reprise', 'session.end': 'Partie terminée'}
+TURN_LABELS = {'agent.turn.started': 'Tour du MJ IA commencé', 'agent.intent': 'Intention comprise', 'agent.rule.cited': 'Règle citée',
+    'agent.effect.proposed': 'Effet proposé', 'agent.effect.applied': 'Effet appliqué', 'agent.effect.rejected': 'Effet refusé',
+    'agent.resolution.warning': 'Avertissement de résolution', 'agent.resolution.refused': 'Résolution refusée',
+    'agent.narration': 'Narration', 'agent.error': 'Erreur du MJ IA', 'agent.turn.completed': 'Tour du MJ IA terminé',
+    'agent.turn.cancelled': 'Tour du MJ IA annulé', 'action.queued': 'Action de joueur en file',
+    'action.running': 'Le MJ IA traite l’action', 'action.completed': 'Action traitée', 'action.failed': 'Action en échec',
+    'action.cancelled': 'Action annulée', 'action.cancel_requested': 'Annulation demandée', 'action.uncertain': 'Résultat à vérifier'}
+COMMAND_LABELS = {'console.suspended': 'MJ IA suspendu', 'console.resumed': 'MJ IA repris', 'console.taken_over': 'L’hôte reprend la main',
+    'console.relief': 'Ordre de relève modifié', 'console.relief_announced': 'Changement de MJ annoncé',
+    'console.relief_cancelled': 'Changement de MJ annulé', 'console.relief_chosen': 'Autre MJ choisi pour la relève',
+    'console.settings': 'Réglages de la partie modifiés'}
+# A state change whose effects also live outside the table (character sheets) cannot be undone from here.
+NOT_UNDOABLE = {'rules.applied', 'console.undo', 'session.pause', 'session.resume', 'session.end'}
+
+
+def short(text, size=160):
+    text = str(text or '').strip()
+    return text if len(text) <= size else text[:size - 1] + '…'
+
+
+def actor_kind(sub, ai_subjects):
+    return 'ai' if ai_subject(sub) or sub in ai_subjects else 'human'
+
+
+class Console:
+    def __init__(self, rooms):
+        self.rooms, self.store, self.hub = rooms, rooms.store, rooms.hub
+
+    # ---- persistance ----
+    def read(self, db, session):
+        row = db.get(ConsoleState, session)
+        return (deepcopy(row.data), row.revision) if row else (default_data(), 0)
+
+    def data(self, session):
+        with self.store.lock, Session(self.store.engine) as db:
+            return self.read(db, session)[0]
+
+    def suspended(self, db, session):
+        row = db.get(ConsoleState, session)
+        return bool(row and row.data['ai']['suspended'])
+
+    def gate(self, actor, session, permission):
+        """Écriture d'un MJ IA suspendu ou dont l'hôte a repris la main : 409 avec un code stable."""
+        if permission == 'read' or not ai_actor(actor):
+            return
+        with self.store.lock, Session(self.store.engine) as db:
+            if self.suspended(db, session):
+                raise TableError(409, code='ai_gm_suspended')
+
+    def apply(self, session, campaign, actor_sub, kind, command, change, event=None):
+        """Applique `change(data)` et l'activité du journal dans une seule transaction, une fois par opération."""
+        from rpg_table.store import RoomRecord
+        operation = str(command.operation_id)
+        hashed = digest(kind, command)
+        with self.store.lock, Session(self.store.engine) as db:
+            self.store.transaction(db)
+            room = db.get(RoomRecord, session)
+            if room is None or room.campaign_ref != campaign:
+                raise TableError(404)
+            old = db.get(ConsoleReceipt, (session, actor_sub, operation))
+            if old:
+                if old.command_hash != hashed:
+                    raise TableError(409)
+                return old.response, None
+            if self.store.any_operation_used(db, session, actor_sub, operation):
+                raise TableError(409)
+            data, revision = self.read(db, session)
+            data = change(data)
+            row = db.get(ConsoleState, session) or ConsoleState(session_id=session, data=data)
+            row.data, row.revision = data, revision + 1
+            response = console_view(data, row.revision) | {'operation_id': operation}
+            activity = None
+            if event:
+                type_, payload, visibility = event(data)
+                activity = self.store._activity(db, room, actor_sub, type_, payload, visibility)
+            db.add_all([row, ConsoleReceipt(session_id=session, actor_sub=actor_sub, operation_id=operation,
+                command_hash=hashed, response=response)])
+            db.commit()
+            from rpg_table.actions import activity_view
+            return response, activity_view(activity) if activity else None
+
+    def replay(self, session, actor_sub, kind, command):
+        """Reçu d'une commande déjà appliquée (même opération, même contenu), sans rien rejouer ; 409 si l'opération
+        a servi à autre chose. None : commande nouvelle."""
+        operation = str(command.operation_id)
+        with self.store.lock, Session(self.store.engine) as db:
+            old = db.get(ConsoleReceipt, (session, actor_sub, operation))
+            if old:
+                if old.command_hash != digest(kind, command):
+                    raise TableError(409)
+                return old.response
+            if self.store.any_operation_used(db, session, actor_sub, operation):
+                raise TableError(409)
+        return None
+
+    def amend(self, session, actor_sub, command, extra):
+        """Complète le reçu avec le résultat des effets de bord (gm-agents prévenu ou non), rendu tel quel au rejeu."""
+        with self.store.lock, Session(self.store.engine) as db:
+            self.store.transaction(db)
+            row = db.get(ConsoleReceipt, (session, actor_sub, str(command.operation_id)))
+            row.response = row.response | extra
+            db.add(row); db.commit()
+            return row.response
+
+    def seed(self, session, settings):
+        """Réglages du hub à la création (PS-17, CM-24) : posés une fois, jamais par-dessus ceux de la console."""
+        with self.store.lock, Session(self.store.engine) as db:
+            self.store.transaction(db)
+            data, revision = self.read(db, session)
+            if data['settings']['seeded']:
+                return False
+            data['settings'].update(return_delay_minutes=settings.return_delay_minutes, seeded=True)
+            data['settings']['assistance']['all'] = settings.assistance_all
+            row = db.get(ConsoleState, session) or ConsoleState(session_id=session, data=data)
+            row.data, row.revision = data, revision + 1
+            db.add(row); db.commit()
+            return True
+
+    # ---- autorité ----
+    async def host(self, actor, session, rid, *, write=False):
+        """H-1 : console réservée à l'hôte, c'est-à-dire un MJ humain de la campagne (jamais un MJ IA, un joueur ou la TV)."""
+        if actor.get('token_use') != 'user':
+            raise TableError(403)
+        context = await self.hub.authorize(actor, session, rid, permission='write' if write else 'read', gm=True, running=False)
+        self.store.snapshot(session, context['campaign_ref'], role='gm')
+        return context
+
+    def link_ready(self, session):
+        link = self.store.agent_link(session)
+        return bool(link and link.status == 'ready')
+
+    async def view(self, actor, session, rid):
+        await self.host(actor, session, rid)
+        data, revision = self.state(session)
+        return console_view(data, revision, link_ready=self.link_ready(session))
+
+    def state(self, session):
+        with self.store.lock, Session(self.store.engine) as db:
+            return self.read(db, session)
+
+    async def settings(self, actor, session, rid):
+        """Réglages lus par le MJ (humain ou IA) : délai de retour au scénario et aide du joueur (consommés par YVE-79, YVE-72)."""
+        context = await self.hub.authorize(actor, session, rid, permission='read', gm=True, running=False)
+        self.store.snapshot(session, context['campaign_ref'], role='gm')
+        data = self.data(session)
+        players = [p['user_id'] for p in context.get('participants', []) if p.get('role') == 'player' and p.get('user_id')]
+        return settings_view(data) | {'effective': {sub: assistance_enabled(data, sub) for sub in players}}
+
+    # ---- commandes du MJ IA (H-5) ----
+    async def broadcast(self, session, event):
+        if event:
+            from rpg_table.realtime import Room
+            await self.rooms.broadcast(self.rooms.rooms.setdefault(session, Room()), event)
+
+    async def ai_command(self, actor, session, command, rid, *, action):
+        context = await self.host(actor, session, rid, write=True)
+        if context['gm_type'] != 'ai':
+            raise TableError(409, code='human_gm_session')
+        agents = self.rooms.agents
+        link = self.store.agent_link(session)
+        old = self.replay(session, actor['sub'], 'ai.' + action, command)
+        if old is not None:
+            return old  # a retried command never cancels turns nor calls gm-agents again
+        if action == 'resume' and link and link.status == 'ready':
+            # Reprise : gm-agents d'abord, sinon un tour serait refusé juste après la reprise annoncée.
+            await agents.client.request('POST', f'/sessions/{link.gm_session_id}/resume', rid,
+                body={'subject_sub': actor['sub'], 'operation_id': agents.control_operation('ai-resume', session, actor['sub'], command.operation_id)})
+            context = await self.host(actor, session, rid, write=True)
+        stamp = now()
+
+        def change(data):
+            ai = data['ai']
+            if action == 'resume':
+                # resumed_at : les actions restées en file pendant la pause ne comptent leur attente qu'à partir d'ici.
+                ai.update(suspended=False, controller='ai', reason=None, resumed_at=time())
+            else:
+                ai.update(suspended=True, controller='human' if action == 'take_over' else ai['controller'],
+                    reason=getattr(command, 'reason', None))
+            ai.update(updated_by=actor['sub'], updated_at=stamp)
+            return data
+
+        type_ = {'suspend': 'console.suspended', 'resume': 'console.resumed', 'take_over': 'console.taken_over'}[action]
+        def event(data):
+            # Public : les joueurs voient que le MJ IA est en pause ou que l'hôte a repris la main, rien d'autre.
+            return type_, {'suspended': data['ai']['suspended'], 'controller': data['ai']['controller']}, 'public'
+        response, activity = self.apply(session, context['campaign_ref'], actor['sub'], 'ai.' + action, command, change, event)
+        await self.broadcast(session, activity)
+        synced = bool(link and link.status == 'ready')
+        if action != 'resume':
+            synced = await self.stop_turns(actor, session, command, rid, link)
+        # La table fait foi (garde et file) ; gm-agents est prévenu en plus, l'hôte voit s'il l'a été.
+        return self.amend(session, actor['sub'], command, {'agents_synced': synced})
+
+    async def stop_turns(self, actor, session, command, rid, link):
+        """Suspendre arrête le tour en cours (annulation demandée) ; les actions en file attendent la reprise."""
+        from contextlib import suppress
+        from rpg_table.actions import AgentAction, Operation as ActionOperation
+        agents = self.rooms.agents
+        with self.store.lock, Session(self.store.engine) as db:
+            running = db.exec(select(AgentAction).where(AgentAction.session_id == session, AgentAction.kind == 'action',
+                AgentAction.status.in_(['running', 'uncertain']), AgentAction.cancel_requested == False)).all()  # noqa: E712
+        for row in running:
+            operation = uuid5(NAMESPACE_URL, f'rpg-table:console-stop:{session}:{command.operation_id}:{row.id}')
+            with suppress(TableError):
+                await agents.cancel(actor, session, row.id, ActionOperation(operation_id=operation), rid)
+        if not link or link.status != 'ready':
+            return False
+        try:
+            await agents.client.request('POST', f'/sessions/{link.gm_session_id}/suspend', rid,
+                body={'subject_sub': actor['sub'], 'operation_id': agents.control_operation('ai-suspend', session, actor['sub'], command.operation_id)})
+            return True
+        except TableError:
+            return False
+
+    async def undo(self, actor, session, command, rid):
+        """« Annuler une action » : un tour du MJ IA en file ou en cours est annulé ; son dernier changement de la table est
+        défait en rétablissant l'état précédent. Rien n'est défait par-dessus un changement plus récent."""
+        context = await self.host(actor, session, rid, write=True)
+        kind, ident = command.entry_id.split('/')
+        if kind == 'action':
+            from rpg_table.actions import Operation as ActionOperation
+            action = self.store.get_action(session, ident)
+            if action.kind != 'action':
+                raise TableError(409, code='undo_unavailable')
+            if action.status not in ('queued', 'running', 'uncertain'):
+                raise TableError(409, code='undo_unavailable')
+            return await self.rooms.agents.cancel(actor, session, ident, ActionOperation(operation_id=command.operation_id), rid)
+        return await self.undo_state(actor, session, context, ident, command, rid)
+
+    async def undo_state(self, actor, session, context, ident, command, rid):
+        from rpg_table.realtime import Room
+        from rpg_table.state import State
+        from rpg_table.store import StateEvent
+        room = self.rooms.rooms.setdefault(session, Room())
+        async with room.lock:
+            old = self.store.state_operation(session, context['campaign_ref'], actor['sub'], command, action='console.undo')
+            if old:
+                return receipt(old)
+            with self.store.lock, Session(self.store.engine) as db:
+                target = db.get(StateEvent, ident)
+                if target is None or target.session_id != session:
+                    raise TableError(404)
+                change = (target.payload.get('change') or {}).get('type')
+                if not ai_subject(target.actor_sub) or change in NOT_UNDOABLE:
+                    raise TableError(409, code='undo_unavailable')
+                later = db.exec(select(StateEvent).where(StateEvent.session_id == session, StateEvent.seq > target.seq)).first()
+                if later is not None:
+                    raise TableError(409, code='undo_superseded')
+                previous = db.exec(select(StateEvent).where(StateEvent.session_id == session, StateEvent.seq < target.seq)
+                    .order_by(StateEvent.seq.desc())).first()
+                source = deepcopy(previous.payload['state']) if previous else State().model_dump(mode='json')
+            for token in source['tokens']:
+                token.pop('owner_sub', None)
+            restored = State.model_validate(source)
+            context = await self.host(actor, session, rid, write=True)
+            owners = await self.hub.owners(context, session, rid)
+            event, created = self.store.update_state(session, context['campaign_ref'], actor['sub'], command, owners,
+                action='console.undo', transform=lambda state: restored,
+                change={'type': 'console.undo', 'undone': 'state/' + ident, 'undone_change': change})
+            if created:
+                await self.rooms.broadcast(room, event)
+        return receipt(event)
+
+    # ---- relève (H-6) ----
+    async def members(self, context, session, rid):
+        page, offset, result = context, 0, {}
+        while True:
+            for p in page['participants']:
+                if p.get('user_id'):
+                    result[p['user_id']] = p.get('role')
+            offset += len(page['participants'])
+            if offset >= page['total'] or not page['participants']:
+                return result
+            page = await self.hub.request('GET', f'/api/v1/sessions/{session}/context', rid, params={'limit': 200, 'offset': offset})
+
+    async def check_entries(self, context, session, entries, rid):
+        members = await self.members(context, session, rid)
+        seen = set()
+        for entry in entries:
+            key = (entry.kind, entry.subject)
+            if key in seen:
+                raise TableError(422)
+            seen.add(key)
+            if entry.subject is not None and entry.subject not in members:
+                raise TableError(422)
+
+    async def relief_order(self, actor, session, command, rid):
+        context = await self.host(actor, session, rid, write=True)
+        await self.check_entries(context, session, command.order, rid)
+        order = [entry.model_dump(mode='json') for entry in command.order]
+
+        def change(data):
+            data['relief']['order'] = order
+            pending = data['relief']['pending']
+            if pending and pending['to'] not in order and not pending.get('chosen'):
+                data['relief']['pending'] = None
+            return data
+        response, activity = self.apply(session, context['campaign_ref'], actor['sub'], 'relief.order', command, change,
+            lambda data: ('console.relief', {'order': order}, 'gm'))
+        await self.broadcast(session, activity)
+        return response
+
+    async def relief_announce(self, actor, session, command, rid):
+        """Point d'appui de la relève automatique (YVE-72) : le MJ suivant est annoncé ; l'hôte peut annuler ou choisir."""
+        if ai_actor(actor):
+            # Écriture du MJ IA : la garde s'applique (un MJ IA suspendu n'annonce rien).
+            context = await self.hub.authorize(actor, session, rid, permission='write', gm=True, running=False)
+            self.store.snapshot(session, context['campaign_ref'], role='gm')
+        else:
+            context = await self.host(actor, session, rid, write=True)
+        if command.to is not None:
+            await self.check_entries(context, session, [command.to], rid)
+        stamp = now()
+
+        def change(data):
+            if data['relief']['pending'] is not None:
+                # Une relève déjà annoncée (et peut-être redirigée par l'hôte) n'est jamais écrasée par une nouvelle annonce.
+                raise TableError(409, code='relief_pending')
+            target = command.to.model_dump(mode='json') if command.to else (data['relief']['order'] or [None])[0]
+            if target is None:
+                raise TableError(409, code='relief_order_empty')
+            data['relief']['pending'] = {'to': target, 'announced_by': actor['sub'], 'announced_at': stamp, 'chosen': False}
+            return data
+        response, activity = self.apply(session, context['campaign_ref'], actor['sub'], 'relief.announce', command, change,
+            lambda data: ('console.relief_announced', {'pending': data['relief']['pending']}, 'gm'))
+        await self.broadcast(session, activity)
+        return response
+
+    async def relief_decision(self, actor, session, command, rid):
+        context = await self.host(actor, session, rid, write=True)
+        if command.to is not None:
+            await self.check_entries(context, session, [command.to], rid)
+        stamp = now()
+
+        def change(data):
+            pending = data['relief']['pending']
+            if pending is None:
+                raise TableError(409, code='relief_not_pending')
+            if command.decision == 'cancel':
+                data['relief']['pending'] = None
+            else:
+                data['relief']['pending'] = pending | {'to': command.to.model_dump(mode='json'), 'chosen': True,
+                    'chosen_by': actor['sub'], 'chosen_at': stamp}
+            return data
+        kind = 'console.relief_cancelled' if command.decision == 'cancel' else 'console.relief_chosen'
+        response, activity = self.apply(session, context['campaign_ref'], actor['sub'], 'relief.decision', command, change,
+            lambda data: (kind, {'pending': data['relief']['pending']}, 'gm'))
+        await self.broadcast(session, activity)
+        return response
+
+    # ---- réglages (H-7) ----
+    async def update_settings(self, actor, session, command, rid):
+        context = await self.host(actor, session, rid, write=True)
+        players = command.assistance_players or {}
+        if players:
+            members = await self.members(context, session, rid)
+            if any(members.get(sub) != 'player' for sub in players):
+                raise TableError(422)
+        if command.return_delay_minutes is None and command.assistance_all is None and not players:
+            raise TableError(422)
+
+        def change(data):
+            settings = data['settings']
+            if command.return_delay_minutes is not None:
+                settings['return_delay_minutes'] = command.return_delay_minutes
+            if command.assistance_all is not None:
+                settings['assistance']['all'] = command.assistance_all
+            for sub, value in players.items():
+                if value is None:
+                    settings['assistance']['players'].pop(sub, None)
+                else:
+                    settings['assistance']['players'][sub] = value
+            settings['seeded'] = True
+            return data
+        response, activity = self.apply(session, context['campaign_ref'], actor['sub'], 'settings', command, change,
+            lambda data: ('console.settings', {'settings': settings_view(data)}, 'gm'))
+        await self.broadcast(session, activity)
+        return response
+
+    # ---- journal (H-4) ----
+    async def journal(self, actor, session, rid, limit=50):
+        await self.host(actor, session, rid)
+        return {'items': self.entries(session, limit), 'limit': limit}
+
+    def entries(self, session, limit=50):
+        from rpg_table.actions import Activity, AgentAction
+        from rpg_table.rules import RulesReferral, RulesResolution
+        from rpg_table.store import StateEvent, RollRecord, ChatEvent
+        items = []
+        with self.store.lock, Session(self.store.engine) as db:
+            states = db.exec(select(StateEvent).where(StateEvent.session_id == session)
+                .order_by(StateEvent.seq.desc()).limit(limit * 3)).all()
+            latest = states[0].id if states else None
+            undone = set()
+            for row in states:
+                change = row.payload.get('change') or {}
+                if change.get('type') == 'console.undo':
+                    undone.add(change.get('undone'))
+            for row in states:
+                change = row.payload.get('change') or {}
+                type_ = change.get('type')
+                ai = ai_subject(row.actor_sub)
+                # Les changements du MJ IA, et les interventions de l'hôte sur ces changements (mode forcé, annulation).
+                if not ai and type_ not in ('mode.set', 'console.undo'):
+                    continue
+                summary = STATE_LABELS.get(type_, 'État de la table modifié')
+                if type_ == 'mode.set':
+                    summary = f"Mode : {MODE_NAMES.get(change.get('mode'), change.get('mode'))}" + ('' if ai else ' (forcé par l’hôte)')
+                elif type_ == 'clock.advanced':
+                    summary += f" de {change.get('seconds', 0)} s"
+                ident = 'state/' + row.id
+                undoable = ai and row.id == latest and type_ not in NOT_UNDOABLE and ident not in undone
+                items.append({'id': ident, 'seq': row.seq, 'at': row.created_at, 'actor_sub': row.actor_sub,
+                    'actor': 'ai' if ai else 'host', 'kind': 'command' if type_ == 'console.undo' else 'state',
+                    'type': type_ or 'state.updated', 'summary': summary, 'hidden': False, 'detail': {'change': change},
+                    'undone': ident in undone, 'undo_target': ident if undoable else None,
+                    'undoable': undoable})
+            rolls = db.exec(select(RollRecord).where(RollRecord.session_id == session)
+                .order_by(RollRecord.seq.desc()).limit(limit)).all()
+            for row in rolls:
+                if not ai_subject(row.actor_sub) and row.visibility != 'gm':
+                    continue
+                hidden = row.visibility == 'gm'
+                reason = short(row.payload.get('reason') or '', 80)
+                items.append({'id': 'roll/' + row.id, 'seq': row.seq, 'at': row.created_at, 'actor_sub': row.actor_sub,
+                    'actor': actor_kind(row.actor_sub, ()), 'kind': 'roll', 'type': 'roll.hidden' if hidden else 'roll.public',
+                    'summary': ('Jet caché' if hidden else 'Jet') + f" {row.payload.get('expression', '')} = {row.payload.get('total')}"
+                        + (f' · {reason}' if reason else ''),
+                    'hidden': hidden, 'detail': {k: row.payload.get(k) for k in ('expression', 'total', 'rolls', 'reason', 'visibility')},
+                    'undone': False, 'undoable': False, 'undo_target': None})
+            chats = db.exec(select(ChatEvent).where(ChatEvent.session_id == session)
+                .order_by(ChatEvent.seq.desc()).limit(limit * 2)).all()
+            for row in chats:
+                if not ai_subject(row.actor_sub):
+                    continue
+                items.append({'id': 'chat/' + row.id, 'seq': row.seq, 'at': row.created_at, 'actor_sub': row.actor_sub,
+                    'actor': 'ai', 'kind': 'message', 'type': 'chat.private' if row.recipient else 'chat.public',
+                    'summary': ('Message privé : ' if row.recipient else 'Message : ') + short(row.text),
+                    'hidden': bool(row.recipient), 'detail': {'to': row.recipient, 'text': short(row.text, 2000)},
+                    'undone': False, 'undoable': False, 'undo_target': None})
+            activities = db.exec(select(Activity).where(Activity.session_id == session)
+                .order_by(Activity.seq.desc()).limit(limit * 3)).all()
+            actions = {}
+            for row in activities:
+                if not row.type.startswith(('agent.', 'action.', 'console.')):
+                    continue
+                action_id = (row.payload.get('action_id') or '').removeprefix('action/') if isinstance(row.payload, dict) else ''
+                if action_id:
+                    if action_id not in actions:
+                        actions[action_id] = db.get(AgentAction, action_id)
+                    action = actions[action_id]
+                    if action is None or action.kind != 'action':
+                        continue  # consultations privées du MJ humain : hors du journal du MJ IA
+                command = row.type.startswith('console.')
+                summary = COMMAND_LABELS.get(row.type) if command else TURN_LABELS.get(row.type, row.type)
+                data = row.payload.get('data') if isinstance(row.payload.get('data'), dict) else {}
+                if row.type == 'agent.narration' and data.get('text'):
+                    summary += ' : ' + short(data['text'])
+                elif row.type.startswith('action.') and row.payload.get('text'):
+                    summary += ' : ' + short(row.payload['text'], 120)
+                elif row.type == 'agent.error':
+                    summary += f" ({data.get('code', 'erreur')})"
+                undoable = False
+                if row.type.startswith('action.') and action_id and actions.get(action_id) is not None:
+                    current = actions[action_id]
+                    undoable = row.type in ('action.queued', 'action.running') and current.status in ('queued', 'running', 'uncertain') \
+                        and not current.cancel_requested
+                items.append({'id': 'activity/' + row.id, 'seq': row.seq, 'undo_target': 'action/' + action_id if undoable else None,
+                    'at': row.created_at, 'actor_sub': row.actor_sub,
+                    'actor': 'host' if command else 'ai' if row.type.startswith('agent.') else 'player',
+                    'kind': 'command' if command else 'turn', 'type': row.type, 'summary': summary,
+                    'hidden': row.visibility == 'gm', 'detail': row.payload, 'undone': False, 'undoable': undoable})
+            resolutions = db.exec(select(RulesResolution).where(RulesResolution.session_id == session)
+                .order_by(RulesResolution.created_at.desc()).limit(limit)).all()
+            for row in resolutions:
+                if not ai_subject(row.actor_sub):
+                    continue
+                result = row.result if isinstance(row.result, dict) else {}
+                applied = result.get('applied') or []
+                items.append({'id': 'resolution/' + row.id, 'seq': None, 'at': row.created_at, 'actor_sub': row.actor_sub,
+                    'actor': 'ai', 'kind': 'rules', 'type': 'rules.resolved',
+                    'summary': f"Règles : {result.get('outcome', 'résolu')}" + (f' · {len(applied)} effet(s) appliqué(s)' if applied else ''),
+                    'hidden': False, 'detail': {k: result.get(k) for k in ('outcome', 'applied', 'unapplied', 'referral_id')},
+                    'undone': False, 'undoable': False, 'undo_target': None})
+            referrals = db.exec(select(RulesReferral).where(RulesReferral.session_id == session)
+                .order_by(RulesReferral.seq.desc()).limit(limit)).all()
+            for row in referrals:
+                status = {'open': 'à trancher', 'decided': 'tranché', 'dismissed': 'écarté'}.get(row.status, row.status)
+                items.append({'id': 'referral/' + row.id, 'seq': None, 'at': row.created_at, 'actor_sub': row.actor_sub,
+                    'actor': actor_kind(row.actor_sub, ()), 'kind': 'referral', 'type': 'rules.referral',
+                    'summary': f"Renvoyé au MJ : {row.label or row.action_kind} ({status})", 'hidden': True,
+                    'detail': {'reason': row.reason, 'status': row.status, 'decision': row.decision, 'subject': row.subject},
+                    'undone': False, 'undoable': False, 'undo_target': None})
+        items.sort(key=lambda item: (item['at'], item['seq'] or 0), reverse=True)
+        return items[:limit]
+
+
+def receipt(event):
+    return {'operation_id': event['payload']['operation_id'], 'event_id': event['event_id'],
+        'version': event['payload']['version'], 'seq': event['seq']}
+
+
+def attach_console(app, rooms, actor, query, console):
+    from fastapi import Query, Request
+
+    def path(ident):
+        return f'/api/v1/sessions/{{ident}}/console{ident}'
+
+    async def write(request, method, *args):
+        principal = await actor(request)
+        rooms.rate(principal['sub'])
+        return await method(principal, *args, request.state.request_id)
+
+    @app.get(path(''))
+    async def console_state(ident: UUID, request: Request):
+        query(request, set())
+        return await console.view(await actor(request), str(ident), request.state.request_id)
+
+    @app.get(path('/journal'))
+    async def console_journal(ident: UUID, request: Request, limit: int = Query(50, ge=1, le=200)):
+        """H-4 : chaque action du MJ IA, chaque jet caché et les effets renvoyés au MJ, du plus récent au plus ancien."""
+        query(request, {'limit'})
+        return await console.journal(await actor(request), str(ident), request.state.request_id, limit)
+
+    @app.post(path('/ai/suspend'))
+    async def console_suspend(ident: UUID, body: Suspend, request: Request):
+        query(request, set())
+        principal = await actor(request)
+        rooms.rate(principal['sub'])
+        return await console.ai_command(principal, str(ident), body, request.state.request_id, action='suspend')
+
+    @app.post(path('/ai/resume'))
+    async def console_resume(ident: UUID, body: Operation, request: Request):
+        query(request, set())
+        principal = await actor(request)
+        rooms.rate(principal['sub'])
+        return await console.ai_command(principal, str(ident), body, request.state.request_id, action='resume')
+
+    @app.post(path('/ai/take-over'))
+    async def console_take_over(ident: UUID, body: Operation, request: Request):
+        query(request, set())
+        principal = await actor(request)
+        rooms.rate(principal['sub'])
+        return await console.ai_command(principal, str(ident), body, request.state.request_id, action='take_over')
+
+    @app.post(path('/undo'))
+    async def console_undo(ident: UUID, body: Undo, request: Request):
+        query(request, set())
+        return await write(request, console.undo, str(ident), body)
+
+    @app.put(path('/relief'))
+    async def console_relief(ident: UUID, body: ReliefOrder, request: Request):
+        query(request, set())
+        return await write(request, console.relief_order, str(ident), body)
+
+    @app.post(path('/relief/announce'))
+    async def console_relief_announce(ident: UUID, body: ReliefAnnounce, request: Request):
+        query(request, set())
+        return await write(request, console.relief_announce, str(ident), body)
+
+    @app.post(path('/relief/decision'))
+    async def console_relief_decision(ident: UUID, body: ReliefDecision, request: Request):
+        query(request, set())
+        return await write(request, console.relief_decision, str(ident), body)
+
+    @app.get(path('/settings'))
+    async def console_settings(ident: UUID, request: Request):
+        query(request, set())
+        return await console.settings(await actor(request), str(ident), request.state.request_id)
+
+    @app.patch(path('/settings'))
+    async def console_settings_update(ident: UUID, body: SettingsUpdate, request: Request):
+        query(request, set())
+        return await write(request, console.update_settings, str(ident), body)

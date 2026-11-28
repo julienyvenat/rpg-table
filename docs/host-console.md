@@ -1,0 +1,120 @@
+# Console de l'hôte v1.2 (H-4 à H-7)
+
+Compléments du 27/11/2026 au lot 5 (H-1 à H-3, voir [voice.md](voice.md)). La console reste
+la vue MJ omnisciente en lecture seule de l'hôte. Elle ajoute quatre blocs : le journal du
+MJ IA, les commandes, la relève et les réglages. L'hôte est un MJ humain de la campagne
+(jeton `user`, rôle `gm` dans le hub). Le MJ IA (jeton de service de gm-agents), les joueurs
+et la TV n'ont aucun accès à ces routes (403, 404 hors campagne).
+
+Il n'y a qu'**un seul journal** et **un seul jeu de commandes**, quel que soit le MJ IA. Le MJ
+IA interne et, plus tard, Claude MJ (YVE-71) sont reconnus par `console.ai_actor`, que
+YVE-71 étendra.
+
+## Journal du MJ IA (H-4)
+
+`GET /api/v1/sessions/{id}/console/journal?limit=1..200` renvoie les entrées les plus récentes
+d'abord. Le journal ne copie rien : il relit les écritures déjà durables de la table.
+
+| `kind` | Source | Contenu |
+|---|---|---|
+| `state` | `StateEvent` du MJ IA | Changement de mode, notes, éléments, pions, combat, horloge, effets des règles |
+| `roll` | `RollRecord` du MJ IA, et tout jet caché | `hidden: true` pour un jet caché aux joueurs |
+| `message` | `ChatEvent` du MJ IA | Messages privés (`detail.to`) |
+| `turn` | `Activity` `agent.*` et `action.*` | Tour du MJ IA interne : intention, règle citée, effets, narration, erreurs, file des actions |
+| `rules` | `RulesResolution` du MJ IA | Issue et effets appliqués par le moteur de règles |
+| `referral` | `RulesReferral` | Effets renvoyés au MJ (RM-31), avec leur statut |
+| `command` | `Activity` `console.*`, `StateEvent` `console.undo`, mode forcé | Interventions de l'hôte |
+
+Chaque entrée porte les champs suivants : `id`, `at`, `actor` (`ai`, `host` ou `player`),
+`summary` (en français), `hidden`, `undone`, `undoable` et `undo_target`. L'interface relit
+le journal au plus deux fois par seconde, à chaque événement WebSocket qui l'alimente. Elle
+le filtre par « Actions du MJ IA », « Jets cachés », « Renvois au MJ » et « Commandes ». Les
+consultations privées d'un MJ humain n'y figurent pas.
+
+## Commandes (H-5)
+
+| Route | Effet |
+|---|---|
+| `POST console/ai/suspend` `{operation_id, reason?}` | Le MJ IA est suspendu. Ses écritures sont refusées (409 `ai_gm_suspended`) en REST, en MCP et en WebSocket. Ses lectures restent permises. Le tour en cours reçoit une demande d'annulation. Les actions en file attendent la reprise. |
+| `POST console/ai/take-over` | Suspension, plus `controller = human`. Les outils MJ reviennent sur la tablette de l'hôte, y compris la narration (`/narrations`). Les joueurs s'adressent à l'hôte : `POST /actions` renvoie 409 `human_gm_control`, et l'interface envoie l'action comme message. |
+| `POST console/ai/resume` | gm-agents est repris d'abord (un échec donne 503 et rien ne change), puis la table. La file repart. |
+| `POST console/undo` `{operation_id, entry_id, expected_version}` | `action/…` : annule un tour du MJ IA en file ou en cours (annulation persistante habituelle). `state/…` : rétablit l'état qui précédait le **dernier** changement du MJ IA. Code 409 `undo_superseded` si un changement plus récent existe, 409 `undo_unavailable` pour un changement de l'hôte ou des effets des règles (les fiches vivent dans rpg-characters). |
+| `POST /mode` | Forcer un mode : inchangé (lot 5), permis à l'hôte même pendant une suspension. |
+| `POST /prepare` | « Réessayer » le lancement (OT-4) : le point idempotent « prépare-toi ». |
+
+Seule la table fait foi : la garde est dans `Hub.authorize` (`hub.gate`) et la file dans
+`ActionStore.claim_action`. gm-agents est aussi prévenu (`POST /sessions/{id}/suspend` et
+`/resume`, identité de l'hôte déléguée) et refuse tout tour suspendu (`session_suspended`).
+La réponse indique `agents_synced`. Une commande rejouée avec la même `operation_id` rend son reçu
+sans rien refaire : aucune annulation de tour, aucun appel à gm-agents (qui garde lui aussi un reçu par
+opération). Les actions restées en file pendant la pause ne comptent leur délai d'attente qu'à partir de
+la reprise.
+
+Les joueurs reçoivent seulement un événement public `console.suspended`, `console.resumed`
+ou `console.taken_over`, dont le payload vaut `{suspended, controller}`, sans motif ni
+autre détail. Ils voient aussi `ai_control` dans `browser-context`. Leur écran affiche « Le
+MJ IA est en pause » ou « L'hôte mène la partie ».
+
+## Relève (H-6)
+
+`PUT console/relief` `{order: [{kind: ai|claude|human, subject?}]}` enregistre l'ordre de
+relève, de 6 entrées au plus. `ai` désigne le MJ IA interne, sans membre. `claude` et
+`human` désignent un membre de la session. Les doublons et les non-membres donnent 422.
+
+La bascule automatique (CM-21) est livrée par YVE-72. Ici, la table prévoit déjà les points
+suivants :
+
+- `POST console/relief/announce` `{to?}` : par défaut, annonce le premier de l'ordre comme MJ
+  suivant. Accessible au MJ IA (jeton de service `table:write`) ou à l'hôte.
+- `POST console/relief/decision` `{decision: cancel|choose, to?}` : l'hôte annule la relève
+  annoncée ou choisit quelqu'un d'autre. Sans relève en cours, la réponse est 409
+  `relief_not_pending`.
+
+Une relève déjà annoncée n'est jamais écrasée par une nouvelle annonce (409 `relief_pending`) : l'hôte l'annule
+ou la redirige d'abord. Un MJ IA suspendu n'annonce rien (409 `ai_gm_suspended`). Les événements de relève
+restent réservés au MJ (`visibility: gm`).
+
+## Réglages de la partie (H-7)
+
+| Réglage | Défaut | Consommé par |
+|---|---|---|
+| `return_delay_minutes` (5 à 120) | 15 | Retour au scénario du MJ IA (PS-16/17, YVE-79) |
+| `assistance.all` + `assistance.players{sub: bool}` | activée pour tous | Aide du joueur (CM-24, YVE-72) |
+
+Le hub envoie ces réglages, choisis au lancement, dans `POST /prepare` (`settings`). La table
+ne les applique qu'une fois : les changements faits ensuite dans la console l'emportent sur
+« Réessayer ».
+
+- `PATCH console/settings` : modification par l'hôte. Une valeur `null` dans
+  `assistance_players` revient au réglage de tous. Un sujet qui n'est pas joueur donne 422.
+- `GET console/settings` : lecture par le MJ (humain ou IA), avec `effective` par joueur.
+- Outil MCP `get_game_settings` : même lecture pour le MJ IA.
+
+## Données
+
+La migration de schéma 13 ajoute deux tables (la 12 est celle des jets cachés) :
+
+- `ConsoleState` : contrôle du MJ IA, relève et réglages ; une révision par commande ;
+- `ConsoleReceipt` : reçus idempotents par `(session, acteur, operation_id)`. Une
+  `operation_id` déjà utilisée par une autre commande de la table est refusée (409).
+
+## Vérification
+
+- `tests/test_console.py` (vrai hub, JWT réels) :
+  - droits par rôle ;
+  - suspension en REST, MCP et WebSocket ;
+  - idempotence ;
+  - journal (jets cachés, messages privés, mode forcé) ;
+  - annulation ;
+  - file suspendue puis reprise en main ;
+  - relève ;
+  - réglages ;
+  - narration après reprise en main ;
+  - migration 12 → 13.
+- `tests/test_console_fake_gm.py` : vrai gm-agents avec le faux fournisseur réactif. Suspension,
+  tour refusé par gm-agents, reprise, tour joué, journal complet.
+- `tests/test_console_browser.py` : parcours tablette et 390 px de l'hôte, plus l'indicateur
+  du joueur à 390 px. Captures : `docs/proofs/v12-console/`.
+
+La maquette validée (artefact Claude) n'a pas pu être lue depuis l'environnement de
+développement. La console suit le texte du CDC v1.2 et la charte des vues MJ existantes.

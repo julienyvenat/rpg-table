@@ -80,6 +80,10 @@ source, langues et informations légales sont conservées dans les sorties autor
 | `reveal_element` | `session_id`, `element_id` UUID, `operation_id`, `expected_version`, `visibility?` | write MJ |
 | `send_private_message` | `session_id`, `operation_id`, `to` (`characters:character/<uuid>` ou sujet), `text` (2000 max) | write MJ (service gm-agents accepté), voir [voice.md](voice.md) |
 | `list_private_messages` | `session_id`, `after_seq?` | read MJ |
+| `get_game_settings` | `session_id` | read MJ ; délai de retour au scénario et aide du joueur, voir [host-console.md](host-console.md) |
+
+Un MJ IA suspendu par l'hôte (console, H-5) reçoit `isError:true` avec le code `ai_gm_suspended` pour toute
+écriture ; ses lectures restent permises.
 
 Les booléens et nombres sont stricts. Les champs inconnus sont refusés ; les
 références et versions passent par les mêmes DTO et règles que REST. Le MCP ne

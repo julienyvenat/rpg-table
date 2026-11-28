@@ -149,6 +149,23 @@ button.small{min-height:44px;padding:.3rem .7rem}
 .time-panel .ellipse-form{display:grid;grid-template-columns:1fr 1fr auto;gap:.6rem;align-items:end;margin-top:.6rem}
 .time-result{margin-top:.6rem}
 @media(max-width:900px){.quickbar .hidden-roll{flex-wrap:wrap}.time-panel .ellipse-form{grid-template-columns:1fr 1fr}}
+/* Console de l'hôte (H-4 à H-7) */
+.host-console .ai-status{font-weight:650}.host-console .ai-status.ok{color:var(--exploration)}.host-console .ai-status.ko,.host-console .ai-status.paused{color:var(--combat)}.host-console .ai-status.human{color:var(--gold)}
+.host-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:1rem}
+.host-block{border:1px solid var(--line);border-radius:10px;padding:.8rem;min-width:0}.host-block h3{margin:.2rem 0 .6rem}
+.host-block .controls.stack{flex-direction:column;align-items:stretch}
+.host-console .alert{border:1px solid var(--combat);border-radius:8px;padding:.5rem .8rem;color:#ffd7b5}
+button.warn{background:var(--combat-bg);color:#1c130b}
+.chips[role=group]{display:flex;flex-wrap:wrap;gap:.4rem;margin:.4rem 0}.chip{min-height:44px;padding:.3rem .8rem;background:transparent;border-color:#53636a;color:#e4e9e8;font-weight:500}.chip.current{background:#28464f;border-color:var(--gold)}
+.journal-list{list-style:none;margin:0;padding:0;max-height:420px;overflow:auto}
+.journal-entry{display:flex;gap:.6rem;align-items:flex-start;padding:.45rem 0;border-top:1px solid #24393f}
+.journal-entry .journal-text{flex:1;min-width:0;overflow-wrap:anywhere}.journal-entry small{display:block;color:var(--muted)}
+.journal-entry.hidden .journal-text{color:var(--private)}.journal-entry.undone .journal-text{text-decoration:line-through;opacity:.7}
+.journal-icon{width:1.4rem;text-align:center}
+.relief-pending{border:1px solid var(--gold);border-radius:8px;padding:.6rem;margin-bottom:.6rem}
+.relief-order li .row{display:flex;gap:.3rem}
+.assistance li select{width:auto;max-width:60%}
+.ai-banner{border:1px solid var(--gold);border-radius:8px;padding:.6rem .8rem;color:var(--gold);margin:.4rem 0}
 /* Hidden rolls (CDC « Jets cachés »): the table indicator, the player's request and reminder, the GM log. */
 .table-rolls{display:grid;gap:.5rem;margin:.6rem 0}.table-rolls p{margin:0}
 .gm-rolling{display:flex;gap:.6rem;align-items:center;padding:.7rem 1rem;border:2px solid var(--gold);border-radius:12px;background:#2b2516;color:var(--gold);font-weight:600}

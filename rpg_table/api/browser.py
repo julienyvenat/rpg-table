@@ -235,6 +235,8 @@ def attach_browser(app, browser):
                 'name': value['session'].get('name') or 'Table de jeu', 'character_ref': own,
                 'presence_ready': actor.get('token_use') == 'tv' or browser.presence_ready(request.cookies[browser.cookie], str(ident)),
                 'tv': actor.get('token_use') == 'tv',
+                # H-5 : MJ IA en pause ou hôte aux commandes, connu de tous les écrans dès l'ouverture.
+                'ai_control': app.state.store.ai_control(str(ident)),
                 'participants': [{'subject': row['user_id'], 'role': row['role'], 'character_ref': row.get('character_ref')} for row in value['participants']]}
 
     @app.get('/api/v1/sessions/{ident}/form-choices')

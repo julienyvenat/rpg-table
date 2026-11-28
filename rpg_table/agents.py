@@ -187,6 +187,9 @@ class Agents:
             link = self.store.agent_link(session)
             if not link or link.status != 'ready':
                 raise TableError(409, code='agent_session_required')
+            if self.store.ai_control(session)['controller'] == 'human':
+                # L'hôte a repris la main en MJ humain (H-5) : les joueurs s'adressent à lui, plus au MJ IA.
+                raise TableError(409, code='human_gm_control')
             action, event = self.store.enqueue_action(session, context['campaign_ref'], actor, command)
             if event:
                 await self.rooms.broadcast(self.room(session), event)
@@ -297,7 +300,8 @@ class Agents:
         rid = request_id()
         # Every preflight failure occurs before a POST; the next queued action may safely proceed.
         try:
-            if time() - action.created_at > self.queue_timeout:
+            # Waiting while the host suspended the AI GM does not count against the queue (H-5).
+            if time() - max(action.created_at, self.store.ai_resumed_at(action.session_id)) > self.queue_timeout:
                 raise TableError(409, code='queue_timeout')
             _, name = await self.action_context(action.actor, action.session_id, action.payload, rid)
         except TableError as error:

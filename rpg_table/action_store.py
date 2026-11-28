@@ -18,8 +18,9 @@ def digest(value):
 
 class ActionStore:
     def new_operation_used(self, db, session_id, actor_sub, operation):
+        from rpg_table.console import ConsoleReceipt
         from rpg_table.hidden_rolls import HiddenRollOperation
-        for model in (AgentLink, AgentAction, Activity, AgentCancellation, AgentControl, HiddenRollOperation):
+        for model in (AgentLink, AgentAction, Activity, AgentCancellation, AgentControl, ConsoleReceipt, HiddenRollOperation):
             if db.exec(select(model).where(model.session_id == session_id,
                     model.actor_sub == actor_sub, model.operation_id == operation)).first():
                 return True
@@ -152,6 +153,9 @@ class ActionStore:
             # Paused or ended tables claim nothing: queued actions stay queued until resume (never after end).
             if self.lifecycle_status(db, session_id) != 'running':
                 return None
+            # H-5 : MJ IA suspendu (ou hôte aux commandes) : les actions restent en file jusqu'à la reprise.
+            if self.ai_suspended(db, session_id):
+                return None
             active = db.exec(select(AgentAction).where(AgentAction.session_id == session_id,
                 AgentAction.status.in_(['running', 'uncertain']))).first()
             if active:
@@ -166,7 +170,26 @@ class ActionStore:
     def pending_action_sessions(self):
         with self.lock, Session(self.engine) as db:
             ids = db.exec(select(AgentAction.session_id).where(AgentAction.status == 'queued').distinct()).all()
-            return [i for i in ids if self.lifecycle_status(db, i) == 'running']
+            return [i for i in ids if self.lifecycle_status(db, i) == 'running' and not self.ai_suspended(db, i)]
+
+    def ai_suspended(self, db, session_id):
+        from rpg_table.console import ConsoleState
+        row = db.get(ConsoleState, session_id)
+        return bool(row and row.data['ai']['suspended'])
+
+    def ai_resumed_at(self, session_id):
+        from rpg_table.console import ConsoleState
+        with self.lock, Session(self.engine) as db:
+            row = db.get(ConsoleState, session_id)
+            return float(row.data['ai'].get('resumed_at') or 0) if row else 0.0
+
+    def ai_control(self, session_id):
+        """Contrôle public du MJ IA : en pause ou non, et qui a la main (affiché aux joueurs)."""
+        from rpg_table.console import ConsoleState
+        with self.lock, Session(self.engine) as db:
+            row = db.get(ConsoleState, session_id)
+            ai = row.data['ai'] if row else {'suspended': False, 'controller': 'ai'}
+            return {'suspended': ai['suspended'], 'controller': ai['controller']}
 
     def recover_actions(self):
         with self.lock, Session(self.engine) as db:
