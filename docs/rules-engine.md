@@ -48,6 +48,10 @@ confirmation du joueur demandée par rpg-rules (`spell.confirmation`, RM-16).
   et `visible`. Après l'avance, rpg-rules dit quels états ont expiré (`expire_conditions`) ; ils sont retirés et
   listés dans `expired`. `ask_rest: true` signale une ellipse d'au moins un repos court hors combat : l'interface
   propose alors le repos (décision de Julien du 24/11).
+- Repos (PI-9, refonte v1.2) : `rest` seul est une action du MJ qui avance l'horloge de la durée publiée par le
+  paquet de règles (`short_rest`, `long_rest`), puis liste les états expirés (`expired`) et ceux que le repos
+  termine (`ended`). Avec `seconds: 0`, le repos est pris dans le temps déjà écoulé (réponse à `ask_rest`). Si le
+  paquet ne publie pas la durée, la réponse est un renvoi au MJ, sans avancer.
 - Au changement de tour (`combat/next`, `combat/end-turn`), la table avance l'horloge d'un round (durée publiée par
   le paquet de règles), signale `turn_end`/`turn_start` à rpg-rules (sauvegardes répétées lancées par la table),
   puis retire les états expirés. Cet enchaînement produit l'événement d'état `rules.turn` et n'échoue jamais le tour.

@@ -151,6 +151,8 @@ class Element(Strict):
     x: StrictInt | None = Field(default=None, ge=0)
     y: StrictInt | None = Field(default=None, ge=0)
     visibility: Literal['public', 'gm'] = 'gm'
+    # MJ-7: GM bookkeeping for places ("lieux non visités"); never sent to players.
+    visited: StrictBool = False
 
     @field_validator('id')
     @classmethod
@@ -165,6 +167,9 @@ class Notes(Strict):
     scenario: str = Field(default='', max_length=4000, strict=True)
     next_step: str = Field(default='', max_length=2000, strict=True)
     goal: str = Field(default='', max_length=2000, strict=True)
+    # MJ-6: the scene being played, and the GM's one-click "hors scénario" declaration (PS-18).
+    current_scene: str = Field(default='', max_length=2000, strict=True)
+    off_script: StrictBool = False
 
 
 class Scene(Strict):
@@ -283,7 +288,8 @@ def project_state(state: dict, role: str):
         # Player characters stay visible; other public tokens must also be outside the fog.
         result['tokens'] = [token for token in result.get('tokens', [])
             if token['visibility'] == 'public' and not fogged(token, fog)]
-        result['elements'] = [element for element in result['elements'] if element['visibility'] == 'public']
+        result['elements'] = [{k: v for k, v in element.items() if k != 'visited'}
+            for element in result['elements'] if element['visibility'] == 'public']
         result.pop('notes', None)
         if not result['clock']['visible']:
             result['clock'] = {'seconds': None, 'visible': False}
@@ -293,6 +299,10 @@ def project_state(state: dict, role: str):
                 # Players see conditions; counters and creature hit points stay with the GM.
                 token['rules'] = {key: value for key, value in rules.items() if key not in ('usages', 'hit_points')
                     or key == 'hit_points' and token['source_ref'].startswith('characters:')}
+                if not result['clock']['visible'] and token['rules'].get('conditions'):
+                    # An absolute expiry would reveal the hidden clock and the state's duration.
+                    token['rules']['conditions'] = [{k: v for k, v in condition.items() if k != 'expires_at'}
+                        for condition in token['rules']['conditions']]
         if result.get('combat'):
             visible = {t['id'] for t in result['tokens']}
             result['combat']['order'] = [entry for entry in result['combat']['order'] if entry['token_id'] in visible]
@@ -334,6 +344,8 @@ def project_event(event: dict, role: str, subject: str | None = None):
     if event.get('type') == 'state.updated':
         result['payload']['state'] = project_state(event['payload']['state'], role)
         change = result['payload'].get('change')
+        if role != 'gm' and isinstance(change, dict) and change.get('type') == 'clock.advanced' and not change.get('visible', True):
+            change.pop('seconds', None)  # a hidden clock hides how much time passed (rest, ellipse)
         if role != 'gm' and isinstance(change, dict):
             # Rules changes name creatures: a GM-only token is never named to players and the TV.
             visible = {t['id'] for t in result['payload']['state']['tokens']}

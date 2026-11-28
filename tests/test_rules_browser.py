@@ -63,15 +63,17 @@ def test_gm_decides_a_referral_and_hides_the_clock(server, browser):
     url, body = posted[0]
     assert url.endswith('/referrals/7c3f2a8e-6a51-4b0e-9a4f-1f0b9c2d4e11/decision')
     assert body['decision'] == 'Une clochette tinte.' and body['status'] == 'decided' and body['operation_id']
-    panel.get_by_role('button', name='+1 h').click()
-    panel.get_by_text('Du temps a passé : proposer un repos ?').wait_for()
+    # Refonte v1.2 (PI-9): in narration, ellipse and rest live in the « Le temps passe » panel.
+    time = page.get_by_role('region', name='Repos et ellipse')
+    time.get_by_role('button', name='+ 1 heure').click()
+    time.get_by_text('Du temps a passé : proposer un repos ?').wait_for()
     assert clocks[0]['duration'] == {'amount': 1, 'unit': 'hour'} and clocks[0]['expected_version'] == 5
-    panel.get_by_role('button', name='Repos long').click()
+    time.locator('aside').get_by_role('button', name='Repos long').click()
     for _ in range(40):
         if len(clocks) > 1:
             break
         page.wait_for_timeout(50)
-    assert clocks[1]['rest'] == 'long'
+    assert clocks[1]['rest'] == 'long' and clocks[1]['seconds'] == 0  # taken in the hour already passed
     panel.get_by_role('button', name='Cacher l’horloge').click()
     for _ in range(40):
         if len(clocks) > 2:

@@ -163,6 +163,16 @@ def state_command_hash(command, action=None, token_id=None):
                 fog.pop('hidden', None)
             if fog == {'enabled': False, 'revealed': []}:
                 request['state'].pop('fog')
+        # The v1.2 GM bookkeeping postdates stored fingerprints: drop it while it keeps its default.
+        notes = request['state'].get('notes')
+        if isinstance(notes, dict):
+            if notes.get('current_scene') == '':
+                notes.pop('current_scene')
+            if notes.get('off_script') is False:
+                notes.pop('off_script')
+        for element in request['state'].get('elements') or []:
+            if element.get('visited') is False:
+                element.pop('visited')
     if action:
         request.update(action=action, token_id=token_id)
     return hashlib.sha256(json.dumps(request, sort_keys=True, separators=(',', ':')).encode()).hexdigest()

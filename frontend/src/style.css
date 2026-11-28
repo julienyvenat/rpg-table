@@ -154,3 +154,10 @@ button.small{min-height:44px;padding:.3rem .7rem}
 .zones-panel h3{text-transform:none;letter-spacing:0;font-size:.95rem;color:var(--text)}
 .see-map{white-space:nowrap}
 .see-map-row{display:flex;justify-content:flex-end;margin-bottom:.4rem}
+/* Refonte v1.2 : vues MJ en narration et en exploration (MJ-6 à MJ-8, PI-9). */
+.section-title .off-script{margin-left:auto}.off-script.on{background:var(--gold);color:#1a0d03}
+.off-script-note{margin:.4rem 0 .8rem}
+.quickbar .hidden-roll{grid-column:1/-1;display:flex;gap:.6rem;align-items:end}
+.time-panel .ellipse-form{display:grid;grid-template-columns:1fr 1fr auto;gap:.6rem;align-items:end;margin-top:.6rem}
+.time-result{margin-top:.6rem}
+@media(max-width:900px){.quickbar .hidden-roll{flex-wrap:wrap}.time-panel .ellipse-form{grid-template-columns:1fr 1fr}}
