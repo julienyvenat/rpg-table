@@ -122,6 +122,9 @@ class Rooms:
                 await peer.socket.close(code=1013 if error.status in (429,503) else 1008)
 
     async def broadcast(self, room, event):
+        signal = getattr(room, 'claude_signal', None)
+        if signal is not None:
+            signal.set()  # réveille l'outil d'attente de Claude MJ (claude_gm.py)
         for peer in tuple(room.peers):
             if event.get('type') == 'roll.result' and event['payload']['visibility'] == 'gm' and (peer.role != 'gm' or peer.view == 'tv'):
                 # JC-3 / IA-4: the table only learns that the GM is rolling, never the roll itself.

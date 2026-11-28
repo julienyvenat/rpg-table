@@ -3,7 +3,7 @@ from sqlalchemy import Column, Integer, MetaData, Table, inspect, select
 
 SCHEMA = MetaData()
 VERSION = Table('table_schema_version', SCHEMA, Column('id', Integer, primary_key=True), Column('version', Integer, nullable=False))
-LATEST = 13
+LATEST = 14
 # Columns added after their table's creation version; absent in legacy schemas until migrated.
 ADDED = {'chatevent': {'recipient'}}
 
@@ -18,7 +18,7 @@ def add_missing_columns(connection, tables):
             connection.exec_driver_sql(f'ALTER TABLE {table.name} ADD COLUMN {name} {kind}')
 
 
-def upgrade(engine, initial_tables, state_tables, roll_table, activity_tables=(), preparation_tables=(), chat_tables=(), lifecycle_tables=(), rules_tables=(), hidden_roll_tables=(), console_tables=()):
+def upgrade(engine, initial_tables, state_tables, roll_table, activity_tables=(), preparation_tables=(), chat_tables=(), lifecycle_tables=(), rules_tables=(), hidden_roll_tables=(), console_tables=(), claude_tables=()):
     with engine.begin() as connection:
         if engine.dialect.name == 'sqlite':
             connection.exec_driver_sql('BEGIN IMMEDIATE')
@@ -121,3 +121,8 @@ def upgrade(engine, initial_tables, state_tables, roll_table, activity_tables=()
             for table in (*hidden_roll_tables, *console_tables):
                 table.create(connection, checkfirst=True)
             connection.execute(VERSION.update().where(VERSION.c.id == 1).values(version=13))
+        if version < 14:
+            # Claude comme MJ IA (YVE-71) : boucle d'attente de Claude et actions qui lui sont remises ; tables additives.
+            for table in claude_tables:
+                table.create(connection, checkfirst=True)
+            connection.execute(VERSION.update().where(VERSION.c.id == 1).values(version=14))

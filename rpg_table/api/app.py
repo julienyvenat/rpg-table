@@ -68,6 +68,8 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
     console = Console(rooms)
     rooms.console = preparation.console = console
     hub.gate = console.gate
+    from rpg_table.claude_gm import ClaudeGm
+    claude = rooms.claude = ClaudeGm(rooms, console)
     mcp = create_mcp(lambda: app)
     allowed_hosts = ['localhost', 'localhost:*', '127.0.0.1', '127.0.0.1:*', '[::1]', '[::1]:*']
     allowed_hosts.extend(h.strip() for h in os.environ.get('TABLE_ALLOWED_HOSTS', '').split(',') if h.strip())
@@ -79,6 +81,7 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
     async def lifespan(app):
         worker = asyncio.create_task(deliver_outbox(hub, store))
         agents.start()
+        claude.start()
         try:
             async with mcp_app.router.lifespan_context(mcp_app):
                 yield
@@ -87,6 +90,7 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
             with suppress(asyncio.CancelledError):
                 await worker
             await agents.close()
+            await claude.close()
             await rooms.close()
             store.engine.dispose()
 
@@ -98,6 +102,7 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
     app.state.browser, app.state.preparation = browser, preparation
     app.state.resolver = resolver
     app.state.console = console
+    app.state.claude = claude
 
     def response(error, rid, headers=None):
         return JSONResponse(envelope(error, rid), status_code=error.status, headers=headers)
@@ -159,6 +164,8 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
 
     from rpg_table.console import attach_console
     attach_console(app, rooms, actor, query, console)
+    from rpg_table.claude_gm import attach_claude
+    attach_claude(app, rooms, actor, query, claude)
     from rpg_table.hidden_rolls import attach_hidden_rolls
     attach_hidden_rolls(app, rooms, actor, query)
 
