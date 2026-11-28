@@ -6,6 +6,7 @@ les joueurs ne reçoivent que l'indicateur public « MJ IA en pause / l'hôte a 
 """
 import asyncio
 import json
+import time
 from uuid import uuid4
 
 import pytest
@@ -234,7 +235,9 @@ def test_queued_actions_wait_while_suspended_and_take_over_sends_players_to_the_
     async def stop():
         live.app.state.agents.dispatcher.cancel()  # the test drives the queue itself
     live.client.portal.call(stop)
-    call(live, 'POST', '/ai/suspend')
+    suspend = {'operation_id': str(uuid4())}
+    first = live.client.post(path(live, 'console/ai/suspend'), headers=auth(live), json=suspend).json()
+    assert first['agents_synced'] is True
     queued = queue(live, 'alice')
     assert queued.status_code == 202, queued.text
     assert store.pending_action_sessions() == [] and store.claim_action(live.session_id) is None
@@ -249,6 +252,10 @@ def test_queued_actions_wait_while_suspended_and_take_over_sends_players_to_the_
     assert store.pending_action_sessions() == [live.session_id]
     # gm-agents is told as well: it refuses turns while suspended (defence in depth), resumes before the table does.
     assert calls == [('POST', 'suspend', live.gm.id), ('POST', 'resume', live.gm.id)]
+    assert abs(store.ai_resumed_at(live.session_id) - time.time()) < 60  # queued actions wait from the resumption on
+    # A late retry of the first suspension returns its receipt and changes nothing (no gm-agents call either).
+    assert live.client.post(path(live, 'console/ai/suspend'), headers=auth(live), json=suspend).json() == first
+    assert call(live, 'GET', '')['ai']['suspended'] is False and len(calls) == 2
     claimed = store.claim_action(live.session_id)
     assert claimed.id == second.json()['action_id'].removeprefix('action/')
     store.update_action(claimed.id, status='completed')
@@ -286,8 +293,18 @@ def test_relief_order_is_set_by_the_host_and_a_pending_relief_can_be_cancelled_o
     assert call(live, 'GET', '')['relief']['pending'] is None
     call(live, 'POST', '/relief/decision', 'alice', 403, decision='cancel')
     call(live, 'POST', '/relief/announce', 'alice', 403)
+    # A pending relief, maybe redirected by the host, is never overwritten by a new announcement.
+    call(live, 'POST', '/relief/announce', 'ai')
+    call(live, 'POST', '/relief/decision', decision='choose', to={'kind': 'human', 'subject': live.gm.id})
+    assert call(live, 'POST', '/relief/announce', 'ai', 409)['error']['code'] == 'relief_pending'
+    assert call(live, 'GET', '')['relief']['pending']['to'] == {'kind': 'human', 'subject': live.gm.id}
+    call(live, 'POST', '/relief/decision', decision='cancel')
+    # A suspended AI GM announces nothing.
+    call(live, 'POST', '/ai/suspend')
+    assert call(live, 'POST', '/relief/announce', 'ai', 409)['error']['code'] == 'ai_gm_suspended'
+    call(live, 'POST', '/ai/resume')
     types = [item['type'] for item in journal(live)['items'] if item['kind'] == 'command']
-    assert types[:4] == ['console.relief_cancelled', 'console.relief_chosen', 'console.relief_announced', 'console.relief']
+    assert types[-4:] == ['console.relief_cancelled', 'console.relief_chosen', 'console.relief_announced', 'console.relief']
 
 
 def test_settings_from_the_hub_seed_once_then_the_host_and_the_ai_gm_read_them(console):

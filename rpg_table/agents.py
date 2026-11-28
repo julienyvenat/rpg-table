@@ -300,7 +300,8 @@ class Agents:
         rid = request_id()
         # Every preflight failure occurs before a POST; the next queued action may safely proceed.
         try:
-            if time() - action.created_at > self.queue_timeout:
+            # Waiting while the host suspended the AI GM does not count against the queue (H-5).
+            if time() - max(action.created_at, self.store.ai_resumed_at(action.session_id)) > self.queue_timeout:
                 raise TableError(409, code='queue_timeout')
             _, name = await self.action_context(action.actor, action.session_id, action.payload, rid)
         except TableError as error:

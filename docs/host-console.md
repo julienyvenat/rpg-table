@@ -45,7 +45,10 @@ consultations privées d'un MJ humain n'y figurent pas.
 Seule la table fait foi : la garde est dans `Hub.authorize` (`hub.gate`) et la file dans
 `ActionStore.claim_action`. gm-agents est aussi prévenu (`POST /sessions/{id}/suspend` et
 `/resume`, identité de l'hôte déléguée) et refuse tout tour suspendu (`session_suspended`).
-La réponse indique `agents_synced`.
+La réponse indique `agents_synced`. Une commande rejouée avec la même `operation_id` rend son reçu
+sans rien refaire : aucune annulation de tour, aucun appel à gm-agents (qui garde lui aussi un reçu par
+opération). Les actions restées en file pendant la pause ne comptent leur délai d'attente qu'à partir de
+la reprise.
 
 Les joueurs reçoivent seulement un événement public `console.suspended`, `console.resumed`
 ou `console.taken_over`, dont le payload vaut `{suspended, controller}`, sans motif ni
@@ -67,7 +70,9 @@ suivants :
   annoncée ou choisit quelqu'un d'autre. Sans relève en cours, la réponse est 409
   `relief_not_pending`.
 
-Les événements de relève restent réservés au MJ (`visibility: gm`).
+Une relève déjà annoncée n'est jamais écrasée par une nouvelle annonce (409 `relief_pending`) : l'hôte l'annule
+ou la redirige d'abord. Un MJ IA suspendu n'annonce rien (409 `ai_gm_suspended`). Les événements de relève
+restent réservés au MJ (`visibility: gm`).
 
 ## Réglages de la partie (H-7)
 

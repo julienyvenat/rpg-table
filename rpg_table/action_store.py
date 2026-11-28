@@ -176,6 +176,12 @@ class ActionStore:
         row = db.get(ConsoleState, session_id)
         return bool(row and row.data['ai']['suspended'])
 
+    def ai_resumed_at(self, session_id):
+        from rpg_table.console import ConsoleState
+        with self.lock, Session(self.engine) as db:
+            row = db.get(ConsoleState, session_id)
+            return float(row.data['ai'].get('resumed_at') or 0) if row else 0.0
+
     def ai_control(self, session_id):
         """Contrôle public du MJ IA : en pause ou non, et qui a la main (affiché aux joueurs)."""
         from rpg_table.console import ConsoleState

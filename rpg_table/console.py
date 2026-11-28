@@ -9,6 +9,7 @@ qui appelle `Console.gate`. Les tours en file attendent la reprise (`ActionStore
 """
 from copy import deepcopy
 from datetime import datetime, timezone
+from time import time
 from typing import Literal
 from uuid import UUID, uuid4, uuid5, NAMESPACE_URL
 
@@ -236,6 +237,29 @@ class Console:
             from rpg_table.actions import activity_view
             return response, activity_view(activity) if activity else None
 
+    def replay(self, session, actor_sub, kind, command):
+        """Reçu d'une commande déjà appliquée (même opération, même contenu), sans rien rejouer ; 409 si l'opération
+        a servi à autre chose. None : commande nouvelle."""
+        operation = str(command.operation_id)
+        with self.store.lock, Session(self.store.engine) as db:
+            old = db.get(ConsoleReceipt, (session, actor_sub, operation))
+            if old:
+                if old.command_hash != digest(kind, command):
+                    raise TableError(409)
+                return old.response
+            if self.store.any_operation_used(db, session, actor_sub, operation):
+                raise TableError(409)
+        return None
+
+    def amend(self, session, actor_sub, command, extra):
+        """Complète le reçu avec le résultat des effets de bord (gm-agents prévenu ou non), rendu tel quel au rejeu."""
+        with self.store.lock, Session(self.store.engine) as db:
+            self.store.transaction(db)
+            row = db.get(ConsoleReceipt, (session, actor_sub, str(command.operation_id)))
+            row.response = row.response | extra
+            db.add(row); db.commit()
+            return row.response
+
     def seed(self, session, settings):
         """Réglages du hub à la création (PS-17, CM-24) : posés une fois, jamais par-dessus ceux de la console."""
         with self.store.lock, Session(self.store.engine) as db:
@@ -292,6 +316,9 @@ class Console:
             raise TableError(409, code='human_gm_session')
         agents = self.rooms.agents
         link = self.store.agent_link(session)
+        old = self.replay(session, actor['sub'], 'ai.' + action, command)
+        if old is not None:
+            return old  # a retried command never cancels turns nor calls gm-agents again
         if action == 'resume' and link and link.status == 'ready':
             # Reprise : gm-agents d'abord, sinon un tour serait refusé juste après la reprise annoncée.
             await agents.client.request('POST', f'/sessions/{link.gm_session_id}/resume', rid,
@@ -302,7 +329,8 @@ class Console:
         def change(data):
             ai = data['ai']
             if action == 'resume':
-                ai.update(suspended=False, controller='ai', reason=None)
+                # resumed_at : les actions restées en file pendant la pause ne comptent leur attente qu'à partir d'ici.
+                ai.update(suspended=False, controller='ai', reason=None, resumed_at=time())
             else:
                 ai.update(suspended=True, controller='human' if action == 'take_over' else ai['controller'],
                     reason=getattr(command, 'reason', None))
@@ -319,7 +347,7 @@ class Console:
         if action != 'resume':
             synced = await self.stop_turns(actor, session, command, rid, link)
         # La table fait foi (garde et file) ; gm-agents est prévenu en plus, l'hôte voit s'il l'a été.
-        return response | {'agents_synced': synced}
+        return self.amend(session, actor['sub'], command, {'agents_synced': synced})
 
     async def stop_turns(self, actor, session, command, rid, link):
         """Suspendre arrête le tour en cours (annulation demandée) ; les actions en file attendent la reprise."""
@@ -433,9 +461,8 @@ class Console:
     async def relief_announce(self, actor, session, command, rid):
         """Point d'appui de la relève automatique (YVE-72) : le MJ suivant est annoncé ; l'hôte peut annuler ou choisir."""
         if ai_actor(actor):
-            context = await self.hub.authorize(actor, session, rid, permission='read', gm=True, running=False)
-            if 'table:write' not in actor['scope']:
-                raise TableError(403)
+            # Écriture du MJ IA : la garde s'applique (un MJ IA suspendu n'annonce rien).
+            context = await self.hub.authorize(actor, session, rid, permission='write', gm=True, running=False)
             self.store.snapshot(session, context['campaign_ref'], role='gm')
         else:
             context = await self.host(actor, session, rid, write=True)
@@ -444,6 +471,9 @@ class Console:
         stamp = now()
 
         def change(data):
+            if data['relief']['pending'] is not None:
+                # Une relève déjà annoncée (et peut-être redirigée par l'hôte) n'est jamais écrasée par une nouvelle annonce.
+                raise TableError(409, code='relief_pending')
             target = command.to.model_dump(mode='json') if command.to else (data['relief']['order'] or [None])[0]
             if target is None:
                 raise TableError(409, code='relief_order_empty')
