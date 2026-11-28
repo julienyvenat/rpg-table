@@ -436,10 +436,11 @@ class HiddenRolls:
         model = HiddenRollCancel if step == 'cancel' else HiddenRollStep
         return await self.step(actor, session_id, ident, step, model.model_validate(payload), rid)
 
-    async def listing(self, actor, session_id, rid, *, status=None, limit=200, offset=0):
+    async def listing(self, actor, session_id, rid, *, status=None, limit=200, offset=0, tv=False):
         context = await self.rooms.hub.authorize(actor, session_id, rid, permission='read', running=False)
         self.rooms.store.snapshot(session_id, context['campaign_ref'])
-        if context['role'] == 'gm':
+        # The shared TV is a public audience, even when opened with the GM's account.
+        if context['role'] == 'gm' and not tv:
             items, total = self.rooms.store.hidden_rolls(session_id, status=status, limit=limit, offset=offset)
         else:
             # Projection before pagination: players never count what they may not see.
@@ -454,10 +455,11 @@ def attach_hidden_rolls(app, rooms, actor, query):
 
     @app.get('/api/v1/sessions/{ident}/hidden-rolls')
     async def hidden_list(ident: UUID, request: Request, status: Literal[STATUSES] | None = None,
-                          limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0)):
-        query(request, {'status', 'limit', 'offset'})
+                          limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0),
+                          view: Literal['default', 'tv'] = 'default'):
+        query(request, {'status', 'limit', 'offset', 'view'})
         return await hidden.listing(await actor(request), str(ident), request.state.request_id,
-            status=status, limit=limit, offset=offset)
+            status=status, limit=limit, offset=offset, tv=view == 'tv')
 
     @app.post('/api/v1/sessions/{ident}/hidden-rolls')
     async def hidden_create(ident: UUID, body: HiddenRollCreate, request: Request):
