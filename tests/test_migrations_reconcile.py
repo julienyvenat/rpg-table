@@ -33,7 +33,7 @@ def test_nas_production_database_at_7_upgrades_without_losing_chat_or_fog(tmp_pa
         connection.execute(text('UPDATE table_schema_version SET version=7'))
     store.engine.dispose()
     upgraded = Store(location)
-    assert version(upgraded) == 13
+    assert version(upgraded) == 14
     names = set(inspect(upgraded.engine).get_table_names())
     assert {'chatdetails', 'tablepreparation'} <= names
     assert 'recipient' in {c['name'] for c in inspect(upgraded.engine).get_columns('chatevent')}
@@ -56,7 +56,7 @@ def test_lots_database_at_8_gains_nas_chat_channels(tmp_path):
         connection.execute(text('UPDATE table_schema_version SET version=8'))
     store.engine.dispose()
     upgraded = Store(location)
-    assert version(upgraded) == 13
+    assert version(upgraded) == 14
     assert 'chatdetails' in set(inspect(upgraded.engine).get_table_names())
     # Legacy private line: adventure channel, still visible only to its author, recipient and GMs.
     assert upgraded.chat_history(session, 'adventure', role='player', subject='user/bob')['items'] == []

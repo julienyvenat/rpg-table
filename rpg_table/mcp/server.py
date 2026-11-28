@@ -101,24 +101,29 @@ def create_mcp(app_getter=None, *, transport='http') -> MCPServer:
         'voient seulement « Le MJ lance les dés… », le MJ et la console de l’hôte voient tout. kind=requested : demander '
         'un jet à un joueur (target = characters:character/<uuid> ou sujet) contre une difficulté cachée (difficulty) ; '
         'la table verra le dé et le total, jamais la difficulté ni l’issue. label = type de jet montré au joueur, reason '
-        '= note MJ jamais révélée, rule_ref = règle citée (MJ IA). MJ courant + table:write ; operation_id stable.'))
-    async def hidden_roll(session_id: UUID, operation_id: UUID, kind: Literal['secret', 'requested'],
+        '= note MJ jamais révélée, rule_ref = règle citée (MJ IA). kind=group : jet de groupe (members = 2 à 12 '
+        '{target, expression?}) contre une difficulté cachée commune ; chaque joueur lance, la table voit chaque dé et '
+        'chaque total, jamais la difficulté ni les issues ; l’issue de groupe suit la règle de rpg-rules, citée dans '
+        'result.rule. MJ courant + table:write ; operation_id stable.'))
+    async def hidden_roll(session_id: UUID, operation_id: UUID, kind: Literal['secret', 'requested', 'group'],
                           expression: Annotated[str, Field(min_length=1, max_length=128, strict=True)], ctx: Context,
                           difficulty: Annotated[int, Field(ge=0, le=1000, strict=True)] | None = None,
                           label: Annotated[str, Field(max_length=120, strict=True)] = '',
                           reason: Annotated[str, Field(max_length=200, strict=True)] = '',
                           rule_ref: Annotated[str, Field(min_length=1, max_length=200, strict=True)] | None = None,
                           target: Annotated[str, Field(min_length=1, max_length=200, strict=True)] | None = None,
+                          members: Annotated[list[dict], Field(min_length=2, max_length=12)] | None = None,
                           lang: Literal['en', 'fr'] = 'en') -> CallToolResult:
         body = {'operation_id': str(operation_id), 'kind': kind, 'expression': expression, 'label': label,
             'reason': reason, 'lang': lang}
-        for key, value in (('difficulty', difficulty), ('rule_ref', rule_ref), ('target', target)):
+        for key, value in (('difficulty', difficulty), ('rule_ref', rule_ref), ('target', target), ('members', members)):
             if value is not None:
                 body[key] = value
         return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/hidden-rolls', body=body)
 
     @server.tool(description=('Lister les jets cachés de la session. Le MJ voit tout (dé, bonus, total, difficulté, issue, '
-        'raison, statut requested/rolled/resolved/revealed/cancelled) ; un joueur ne voit que ce que la table peut voir. '
+        'raison, statut requested/rolled/resolved/revealed/cancelled ; un jet de groupe et ses membres via group_id) ; '
+        'un joueur ne voit que ce que la table peut voir. '
         'table:read ; sans écriture.'))
     async def list_hidden_rolls(session_id: UUID, ctx: Context,
                                 status: Literal['requested', 'rolled', 'resolved', 'revealed', 'cancelled'] | None = None) -> CallToolResult:
@@ -133,7 +138,9 @@ def create_mcp(app_getter=None, *, transport='http') -> MCPServer:
 
     @server.tool(description=('Gérer un jet caché (MJ courant + table:write ; operation_id stable). action=resolve : l’issue '
         'a été narrée, le rappel « en attente de la décision du MJ » disparaît chez le joueur. action=reveal : révéler à toute '
-        'la table résultat, difficulté et issue. action=cancel : annuler un jet erroné ; il est refait aussitôt (jet secret '
+        'la table résultat, difficulté et issue. Sur un jet de groupe : resolve clôt aussi les demandes des membres (le MJ '
+        'peut avancer sans un joueur absent, l’issue est calculée sur ceux qui ont lancé), reveal révèle le groupe et les '
+        'jets de ses membres, cancel fait refaire tout le groupe. action=cancel : annuler un jet erroné ; il est refait aussitôt (jet secret '
         'retiré par la table, ou nouvelle demande au joueur), en gardant ses réglages sauf expression/difficulty/label '
         'corrigés ; le jet annulé reste dans le journal MJ.'))
     async def manage_hidden_roll(session_id: UUID, hidden_roll_id: Annotated[str, Field(min_length=1, max_length=64)],

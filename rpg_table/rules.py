@@ -196,6 +196,7 @@ class RulesGateway:
         self.monsters = {}
         self.units = {}
         self.catalogs = {}
+        self.group_rules = {}
 
     @property
     def sources(self):
@@ -269,6 +270,23 @@ class RulesGateway:
                  'end_triggers': [str(e.get('description') or e.get('brick'))[:300] for e in c.get('end_triggers') or [] if isinstance(e, dict)][:20]}
                 for c in items[:200] if isinstance(c, dict) and isinstance(c.get('id'), str)]}
         return self.catalogs[key][1]
+
+    async def group_rule(self, edition, lang, rid):
+        """Group success rule of the edition (resolution catalog `group_check`) with its citation; None if unknown."""
+        from rpg_table.hidden_rolls import group_rule
+        if not re.fullmatch(r'[a-z0-9]+(?:[_.-][a-z0-9]+)*', edition or ''):
+            return None
+        key = (edition, lang)
+        if key not in self.group_rules:
+            try:
+                body = await self.call('GET', f'/api/v1/editions/{edition}/resolution', rid, params={'lang': lang})
+                rule = group_rule(body.get('data') if isinstance(body.get('data'), dict) else None)
+            except (TableError, httpx.HTTPError, OSError, ValueError, TypeError, AttributeError):
+                return None  # rpg-rules unreachable: the GM decides the group outcome; asked again next time
+            if rule is None:
+                return None
+            self.group_rules[key] = rule
+        return deepcopy(self.group_rules[key])
 
     async def seconds(self, edition, unit, rid):
         """Length of a rules time unit (round, short_rest…) as published by the system package."""

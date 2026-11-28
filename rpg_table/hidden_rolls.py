@@ -1,10 +1,15 @@
-"""Hidden rolls (CDC « Jets cachés », lots 1-3): GM secret rolls, player rolls against a hidden difficulty,
-reveal and cancellation with a mandatory redo.
+"""Hidden rolls (CDC « Jets cachés », lots 1-4): GM secret rolls, player rolls against a hidden difficulty,
+group rolls, reveal and cancellation with a mandatory redo.
 
 Only this server knows a secret result and a difficulty (SEC-1): every event, REST reply and MCP result goes
 through `project_hidden_roll`, which keeps difficulty, outcome and the GM's reason off non-GM audiences until the
 GM reveals the roll. Dice are always drawn here (SEC-3). A player's requested roll is an ordinary public roll
 (the table sees die and total) linked to a GM-only hidden roll holding the difficulty and the outcome.
+
+A group roll (JC-10) is a `group` row holding the difficulty and the group outcome, and one requested roll per
+member pointing to it (`group_id`). The group success rule is read from rpg-rules when the GM asks for the roll
+(`rule.group_check` of the edition's resolution catalog) and kept with its citation; nothing about a game system is
+coded here. Without a usable rule the group outcome stays empty and the GM decides.
 """
 from datetime import datetime, timezone
 import hashlib
@@ -23,14 +28,21 @@ from rpg_table.schemas import Strict
 
 STATUSES = ('requested', 'rolled', 'resolved', 'revealed', 'cancelled')
 OPEN = ('requested', 'rolled', 'resolved')
+KINDS = ('secret', 'requested', 'group')
+MAX_MEMBERS = 12
 # What every member may see of a requested roll before its reveal: the request, the die and the total.
 PUBLIC_REQUESTED = ('hidden_roll_id', 'kind', 'status', 'label', 'expression', 'target_sub', 'character_ref',
-    'author_kind', 'roll_id', 'replaces', 'replaced_by', 'lang', 'created_at', 'updated_at', 'rolled_at')
+    'author_kind', 'roll_id', 'replaces', 'replaced_by', 'group_id', 'lang', 'created_at', 'updated_at', 'rolled_at')
 # A secret GM roll only shows that the GM is rolling (« Le MJ lance les dés… »).
 PUBLIC_SECRET = ('hidden_roll_id', 'kind', 'status', 'author_kind', 'created_at', 'updated_at')
 PUBLIC_RESULT = ('expression', 'dice', 'kept', 'modifier', 'total', 'mode', 'natural', 'crit')
 # The reason and the cited rule stay with the GM even after a reveal (JC-5 reveals result, difficulty, outcome).
 REVEALED = PUBLIC_REQUESTED + ('difficulty', 'outcome', 'revealed_at')
+# A group roll shows who is asked (each member's own request), never the count of successes before a reveal.
+PUBLIC_GROUP = ('hidden_roll_id', 'kind', 'status', 'label', 'expression', 'author_kind', 'replaces', 'replaced_by',
+    'lang', 'created_at', 'updated_at', 'rolled_at')
+# Revealed group: members counted, successes and the number required; the cited rule stays with the GM.
+GROUP_RESULT = ('members', 'successes', 'required')
 
 
 class HiddenRoll(SQLModel, table=True):
@@ -52,6 +64,8 @@ class HiddenRoll(SQLModel, table=True):
     outcome: str | None = None
     replaces: str | None = None
     replaced_by: str | None = None
+    # Member of a group roll (JC-10): the group row's id.
+    group_id: str | None = Column_(default=None, index=True)
     cancel_reason: str | None = None
     lang: str = 'en'
     created_at: str
@@ -74,9 +88,15 @@ class HiddenRollOperation(SQLModel, table=True):
     created_at: str
 
 
+class HiddenRollMember(Strict):
+    """One player of a group roll; the expression defaults to the group's (each sheet has its own bonus)."""
+    target: str = Field(min_length=1, max_length=200, strict=True)
+    expression: str | None = Field(default=None, min_length=1, max_length=128, strict=True)
+
+
 class HiddenRollCreate(Strict):
     operation_id: UUID
-    kind: Literal['secret', 'requested']
+    kind: Literal['secret', 'requested', 'group']
     expression: str = Field(min_length=1, max_length=128, strict=True)
     # Hidden difficulty: optional for a secret roll, required for a roll requested from a player.
     difficulty: int | None = Field(default=None, ge=0, le=1000, strict=True)
@@ -88,6 +108,8 @@ class HiddenRollCreate(Strict):
     rule_ref: str | None = Field(default=None, min_length=1, max_length=200, strict=True)
     # Requested roll: participant subject or characters:character/<uuid> reference.
     target: str | None = Field(default=None, min_length=1, max_length=200, strict=True)
+    # Group roll (JC-10): the players asked, same type of roll and hidden difficulty for all.
+    members: list[HiddenRollMember] | None = Field(default=None, min_length=2, max_length=MAX_MEMBERS)
     lang: Literal['en', 'fr'] = 'en'
 
     @model_validator(mode='after')
@@ -96,6 +118,13 @@ class HiddenRollCreate(Strict):
             raise ValueError('requested rolls need a target and a difficulty')
         if self.kind == 'secret' and self.target is not None:
             raise ValueError('secret rolls have no target')
+        if self.kind == 'group':
+            if self.members is None or self.difficulty is None or self.target is not None:
+                raise ValueError('group rolls need members and a difficulty, and no single target')
+            if len({member.target for member in self.members}) != len(self.members):
+                raise ValueError('a player appears twice in the group')
+        elif self.members is not None:
+            raise ValueError('only group rolls have members')
         return self
 
 
@@ -127,9 +156,10 @@ def hidden_view(row):
         'rule_ref': row.rule_ref, 'author_sub': row.author_sub, 'author_kind': row.author_kind,
         'target_sub': row.target_sub, 'character_ref': row.character_ref,
         'roll_id': 'roll/' + row.roll_id if row.roll_id else None, 'result': row.result,
-        'bonus': row.result['modifier'] if row.result else None, 'outcome': row.outcome,
+        'bonus': row.result.get('modifier') if row.result else None, 'outcome': row.outcome,
         'replaces': 'hidden-roll/' + row.replaces if row.replaces else None,
         'replaced_by': 'hidden-roll/' + row.replaced_by if row.replaced_by else None,
+        'group_id': 'hidden-roll/' + row.group_id if row.group_id else None,
         'cancel_reason': row.cancel_reason, 'lang': row.lang, 'created_at': row.created_at, 'updated_at': row.updated_at,
         'rolled_at': row.rolled_at, 'resolved_at': row.resolved_at, 'revealed_at': row.revealed_at,
         'cancelled_at': row.cancelled_at}
@@ -142,6 +172,12 @@ def project_hidden_roll(item, role):
     if item['kind'] == 'secret' and item['status'] != 'revealed':
         # A cancelled secret roll never existed for the players; its redo shows the indicator again.
         return None if item['status'] == 'cancelled' else {key: item[key] for key in PUBLIC_SECRET}
+    if item['kind'] == 'group':
+        revealed = item['status'] == 'revealed'
+        result = {key: item.get(key) for key in PUBLIC_GROUP + (('difficulty', 'outcome', 'revealed_at') if revealed else ())}
+        if revealed and (item.get('result') or {}).get('summary'):
+            result['result'] = {key: item['result']['summary'].get(key) for key in GROUP_RESULT}
+        return result
     keys = REVEALED if item['status'] == 'revealed' else PUBLIC_REQUESTED
     if item['kind'] == 'secret':
         # The revealed redo of a cancelled secret roll must not point to it.
@@ -158,19 +194,65 @@ def outcome_of(result, difficulty):
     return 'success' if result['total'] >= difficulty else 'failure'
 
 
+def group_rule(catalog):
+    """The group success rule of a rpg-rules resolution catalog, with its citation; None if absent or unknown."""
+    rule = (catalog or {}).get('group_check')
+    if not isinstance(rule, dict) or rule.get('rule') != 'at_least_fraction':
+        return None
+    numerator, denominator = rule.get('numerator'), rule.get('denominator')
+    if type(numerator) is not int or type(denominator) is not int or not 0 < numerator <= denominator:
+        return None
+    cited = ((catalog.get('rules') or {}).get('group_check') or {})
+    citation = {key: cited.get(key) for key in ('ref', 'title', 'source', 'section', 'attribution')
+        if isinstance(cited.get(key), str)}
+    version = catalog.get('version') if isinstance(catalog.get('version'), str) else None
+    return {'rule': 'at_least_fraction', 'numerator': numerator, 'denominator': denominator,
+        'ref': citation.get('ref') or 'rule:group_check', 'citation': citation, 'catalog_version': version}
+
+
+def group_outcome(rule, members):
+    """Members who rolled count; the rule from rpg-rules gives the successes required. None: the GM decides."""
+    rolled = [member for member in members if member.outcome is not None]
+    if rule is None or not rolled:
+        return None, {'members': len(rolled), 'successes': None, 'required': None}
+    successes = sum(member.outcome == 'success' for member in rolled)
+    required = -(-len(rolled) * rule['numerator'] // rule['denominator'])
+    return ('success' if successes >= required else 'failure'), {'members': len(rolled), 'successes': successes,
+        'required': required}
+
+
 TEXT = {
     'fr': {'secret': 'Jet secret du MJ', 'requested': 'Jet demandé', 'rolled': 'Jet à difficulté cachée',
         'revealed': 'Jet révélé', 'cancelled': 'Jet annulé, à refaire', 'success': 'réussite', 'failure': 'échec',
-        'dc': 'DD'},
+        'dc': 'DD', 'group': 'Jet de groupe', 'group_rolled': 'Jet de groupe lancé', 'resolved': 'Issue narrée',
+        'players': 'joueurs', 'successes': 'réussites', 'required': 'requis', 'no_rule': 'règle de groupe indisponible, le MJ tranche',
+        'skipped': 'sans jet'},
     'en': {'secret': 'GM secret roll', 'requested': 'Roll requested', 'rolled': 'Hidden difficulty roll',
         'revealed': 'Roll revealed', 'cancelled': 'Roll cancelled, to be redone', 'success': 'success',
-        'failure': 'failure', 'dc': 'DC'},
+        'failure': 'failure', 'dc': 'DC', 'group': 'Group roll', 'group_rolled': 'Group roll done', 'resolved': 'Outcome narrated',
+        'players': 'players', 'successes': 'successes', 'required': 'required', 'no_rule': 'no group rule, the GM decides',
+        'skipped': 'no roll'},
 }
 
 
-def journal_text(row, step):
+def journal_text(row, step, members=None):
     words = TEXT.get(row.lang, TEXT['en'])
     parts = [words[step] + (' · ' + row.label if row.label else '')]
+    if row.kind == 'group':
+        summary = (row.result or {}).get('summary')
+        if summary and summary['successes'] is not None:
+            parts.append(f"{summary['successes']}/{summary['members']} {words['successes']} "
+                f"({words['required']} {summary['required']})")
+        elif members is not None:
+            parts.append(f"{members} {words['players']}")
+        parts.append(f"{words['dc']} {row.difficulty}")
+        if row.outcome:
+            parts.append(words[row.outcome])
+        elif step == 'group_rolled' or (step == 'resolved' and not row.outcome):
+            parts.append(words['no_rule'] if not (row.result or {}).get('rule') else words['skipped'])
+        if step == 'cancelled' and row.cancel_reason:
+            parts.append(row.cancel_reason)
+        return ' · '.join(parts)
     if row.result:
         parts.append(f"{row.expression} = {row.result['total']}")
     elif step == 'requested':
@@ -225,11 +307,11 @@ class HiddenRollStore:
             raise TableError(409)
         return None
 
-    def hidden_journal(self, db, row, step, visibility, view=None):
+    def hidden_journal(self, db, row, step, visibility, view=None, members=None):
         from rpg_table.store import JournalDelivery
         ident = str(uuid4())
         db.add(JournalDelivery(event_id=ident, session_id=row.session_id, entry={'event_id': ident, 'type': 'roll',
-            'text': journal_text(row, step), 'visibility': visibility,
+            'text': journal_text(row, step, members), 'visibility': visibility,
             'data': {'hidden_roll': view or hidden_view(row), 'step': step, 'source_ref': 'table:table/' + row.session_id}}))
 
     def hidden_draw(self, db, room, row, actor_sub, operation, visibility):
@@ -267,8 +349,46 @@ class HiddenRollStore:
             raise TableError(404)
         return room
 
-    def hidden_create(self, session_id, campaign, actor_sub, command, *, author_kind, target_sub=None, character_ref=None):
-        """JC-1 / JC-2: a secret roll is drawn at once; a requested roll waits for its player."""
+    def hidden_members(self, db, group_id):
+        return db.exec(select(HiddenRoll).where(HiddenRoll.group_id == group_id)
+            .order_by(HiddenRoll.created_at, HiddenRoll.id)).all()
+
+    def hidden_settle(self, db, group, *, partial=False):
+        """Group outcome from its members (JC-10) once every active member rolled, or on demand (`partial`)."""
+        active = [member for member in self.hidden_members(db, group.id) if member.status != 'cancelled']
+        if not partial and any(member.result is None for member in active):
+            return False
+        rule = (group.result or {}).get('rule')
+        group.outcome, summary = group_outcome(rule, active)
+        group.result = {'rule': rule, 'summary': summary}
+        group.rolled_at = group.updated_at = now()
+        group.status = 'rolled'
+        self.hidden_journal(db, group, 'group_rolled', 'gm')
+        return True
+
+    def hidden_new_group(self, db, session_id, actor_sub, template, members, stamp, *, replaces=None):
+        """Group row and one request per member (target, character, expression), all with the group's difficulty."""
+        group = HiddenRoll(id=str(uuid4()), session_id=session_id, kind='group', status='requested',
+            expression=template['expression'], difficulty=template['difficulty'], label=template['label'],
+            reason=template['reason'], rule_ref=template['rule_ref'], author_sub=actor_sub,
+            author_kind=template['author_kind'], result={'rule': template['rule'], 'summary': None},
+            replaces=replaces, lang=template['lang'], created_at=stamp, updated_at=stamp)
+        rows = [group]
+        # Same timestamp for the whole group: ordered ids keep the members in the GM's order in every listing.
+        for ident, member in zip(sorted(str(uuid4()) for _ in members), members):
+            rows.append(HiddenRoll(id=ident, session_id=session_id, kind='requested', status='requested',
+                expression=member['expression'], difficulty=group.difficulty, label=group.label, reason=group.reason,
+                rule_ref=group.rule_ref, author_sub=actor_sub, author_kind=group.author_kind,
+                target_sub=member['target_sub'], character_ref=member['character_ref'], group_id=group.id,
+                replaces=member.get('replaces'), lang=group.lang, created_at=stamp, updated_at=stamp))
+        self.hidden_journal(db, group, 'group', 'gm', members=len(members))
+        for row in rows[1:]:
+            self.hidden_journal(db, row, 'requested', 'gm')
+        return rows
+
+    def hidden_create(self, session_id, campaign, actor_sub, command, *, author_kind, target_sub=None, character_ref=None,
+                      members=None, rule=None):
+        """JC-1 / JC-2 / JC-10: a secret roll is drawn at once; a requested or group roll waits for its players."""
         expression = parse(command.expression)
         request = command.model_dump(mode='json') | {'expression': expression.normalized, 'step': 'create'}
         operation = str(command.operation_id)
@@ -277,9 +397,21 @@ class HiddenRollStore:
             room = self.hidden_room(db, session_id, campaign)
             old = self.hidden_operation(db, session_id, actor_sub, operation, digest(request))
             if old:
-                return [hidden_view(db.get(HiddenRoll, old.hidden_roll_id))], [], False
+                row = db.get(HiddenRoll, old.hidden_roll_id)
+                return [hidden_view(row), *(hidden_view(m) for m in self.hidden_members(db, row.id))], [], False
             self.require_running(db, session_id)
             stamp = now()
+            if command.kind == 'group':
+                template = {'expression': expression.normalized, 'difficulty': command.difficulty, 'label': command.label,
+                    'reason': command.reason, 'rule_ref': command.rule_ref, 'author_kind': author_kind, 'rule': rule,
+                    'lang': command.lang}
+                for member in members:
+                    member['expression'] = parse(member['expression'] or command.expression).normalized
+                rows = self.hidden_new_group(db, session_id, actor_sub, template, members, stamp)
+                db.add_all([room, *rows, HiddenRollOperation(id=str(uuid4()), session_id=session_id, actor_sub=actor_sub,
+                    operation_id=operation, command_hash=digest(request), hidden_roll_id=rows[0].id, created_at=stamp)])
+                db.commit()
+                return [hidden_view(row) for row in rows], [], True
             row = HiddenRoll(id=str(uuid4()), session_id=session_id, kind=command.kind,
                 status='requested', expression=expression.normalized, difficulty=command.difficulty,
                 label=command.label, reason=command.reason, rule_ref=command.rule_ref, author_sub=actor_sub,
@@ -312,6 +444,7 @@ class HiddenRollStore:
                 if step == 'cancel' and row.replaced_by:
                     views.append(hidden_view(db.get(HiddenRoll, row.replaced_by)))
                 return views, [], False
+            group = db.get(HiddenRoll, row.group_id) if row.group_id else None
             self.require_running(db, session_id)
             stamp = now()
             rolls, changed = [], [row]
@@ -320,6 +453,12 @@ class HiddenRollStore:
                     raise TableError(409)
                 rolls.append(self.hidden_draw(db, room, row, actor_sub, operation, 'public'))
                 self.hidden_journal(db, row, 'rolled', 'gm')
+                if group is not None and group.status == 'requested':
+                    db.flush()
+                    if self.hidden_settle(db, group):
+                        changed.append(group)
+            elif row.kind == 'group':
+                changed += self.hidden_group_step(db, row, step, command, actor_sub, operation, stamp)
             elif step == 'resolve':
                 # The GM narrated the outcome (JC-9): the player's reminder goes away.
                 if row.status != 'rolled':
@@ -331,6 +470,9 @@ class HiddenRollStore:
                 row.status, row.revealed_at, row.updated_at = 'revealed', stamp, stamp
                 self.hidden_journal(db, row, 'revealed', 'public', project_hidden_roll(hidden_view(row), 'player'))
             elif step == 'cancel':
+                if group is not None and group.status not in ('requested', 'rolled', 'resolved'):
+                    # A closed group (revealed or cancelled) keeps its members as they were.
+                    raise TableError(409)
                 if row.status not in ('requested', 'rolled', 'resolved'):
                     raise TableError(409)
                 expression = parse(command.expression).normalized if command.expression else row.expression
@@ -339,8 +481,8 @@ class HiddenRollStore:
                     expression=expression, difficulty=difficulty,
                     label=row.label if command.label is None else command.label, reason=row.reason,
                     rule_ref=row.rule_ref, author_sub=actor_sub, author_kind=row.author_kind,
-                    target_sub=row.target_sub, character_ref=row.character_ref, replaces=row.id, lang=row.lang,
-                    created_at=stamp, updated_at=stamp)
+                    target_sub=row.target_sub, character_ref=row.character_ref, replaces=row.id, group_id=row.group_id,
+                    lang=row.lang, created_at=stamp, updated_at=stamp)
                 row.status, row.cancelled_at, row.updated_at = 'cancelled', stamp, stamp
                 row.cancel_reason, row.replaced_by = command.reason, redo.id
                 if redo.kind == 'secret':
@@ -352,6 +494,11 @@ class HiddenRollStore:
                 self.hidden_journal(db, row, 'cancelled', 'gm')
                 self.hidden_journal(db, redo, 'secret' if redo.kind == 'secret' else 'requested', 'gm')
                 changed.append(redo)
+                if group is not None and group.status != 'requested':
+                    # The member must roll again: the group waits for it, its outcome is computed anew.
+                    group.status, group.outcome, group.rolled_at, group.resolved_at = 'requested', None, None, None
+                    group.result, group.updated_at = {'rule': (group.result or {}).get('rule'), 'summary': None}, stamp
+                    changed.append(group)
             else:
                 raise TableError(400)
             db.add_all([room, *changed, HiddenRollOperation(id=str(uuid4()), session_id=session_id,
@@ -359,6 +506,63 @@ class HiddenRollStore:
                 created_at=stamp)])
             db.commit()
             return [hidden_view(item) for item in changed], rolls, True
+
+    def hidden_group_step(self, db, group, step, command, actor_sub, operation, stamp):
+        """resolve, reveal and cancel of a whole group roll; returns the other rows it changed."""
+        members = self.hidden_members(db, group.id)
+        active = [member for member in members if member.status != 'cancelled']
+        if step == 'roll':
+            raise TableError(409)
+        if step == 'resolve':
+            # The GM narrated the outcome to each player; the GM may go on without a player who has not rolled
+            # (CDC §11): the group is computed on those who rolled, the other requests are closed « sans jet ».
+            if group.status not in ('requested', 'rolled'):
+                raise TableError(409)
+            if group.status == 'requested':
+                self.hidden_settle(db, group, partial=True)
+            group.status, group.resolved_at, group.updated_at = 'resolved', stamp, stamp
+            self.hidden_journal(db, group, 'resolved', 'gm')
+            for member in active:
+                if member.status in ('requested', 'rolled'):
+                    member.status, member.resolved_at, member.updated_at = 'resolved', stamp, stamp
+            return [member for member in active if member.updated_at == stamp]
+        if step == 'reveal':
+            if group.status not in ('rolled', 'resolved'):
+                raise TableError(409)
+            group.status, group.revealed_at, group.updated_at = 'revealed', stamp, stamp
+            revealed = []
+            for member in active:
+                if member.result is not None and member.status in ('rolled', 'resolved'):
+                    member.status, member.revealed_at, member.updated_at = 'revealed', stamp, stamp
+                    revealed.append(member)
+            self.hidden_journal(db, group, 'revealed', 'public', project_hidden_roll(hidden_view(group), 'player'))
+            for member in revealed:
+                self.hidden_journal(db, member, 'revealed', 'public', project_hidden_roll(hidden_view(member), 'player'))
+            return revealed
+        if step == 'cancel':
+            # JC-8: the whole group must be redone; every member gets a new request, the cancelled rows stay in the
+            # GM journal. Corrections apply to every member.
+            if group.status not in ('requested', 'rolled', 'resolved'):
+                raise TableError(409)
+            template = {'expression': parse(command.expression).normalized if command.expression else group.expression,
+                'difficulty': command.difficulty if command.difficulty is not None else group.difficulty,
+                'label': group.label if command.label is None else command.label, 'reason': group.reason,
+                'rule_ref': group.rule_ref, 'author_kind': group.author_kind, 'rule': (group.result or {}).get('rule'),
+                'lang': group.lang}
+            redo_members = [{'target_sub': member.target_sub, 'character_ref': member.character_ref,
+                'expression': template['expression'] if command.expression else member.expression,
+                'replaces': member.id} for member in active]
+            rows = self.hidden_new_group(db, group.session_id, actor_sub, template, redo_members, stamp,
+                replaces=group.id)
+            group.status, group.cancelled_at, group.updated_at = 'cancelled', stamp, stamp
+            group.cancel_reason, group.replaced_by = command.reason, rows[0].id
+            self.hidden_journal(db, group, 'cancelled', 'gm')
+            for member, redo in zip(active, rows[1:]):
+                member.status, member.cancelled_at, member.updated_at = 'cancelled', stamp, stamp
+                member.cancel_reason, member.replaced_by = command.reason, redo.id
+            # The redo group first: the reply shows it as `redo`.
+            return [rows[0], *active, *rows[1:]]
+        raise TableError(400)
 
 
 def hidden_ref(value):
@@ -394,11 +598,36 @@ class HiddenRolls:
         for view in views:
             await self.rooms.broadcast(room, updated_event(view))
 
-    def reply(self, views, role):
+    def reply(self, views, role, *, redo=False):
         items = [item for item in (project_hidden_roll(view, role) for view in views) if item is not None]
         if not items:
             raise TableError(404)
-        return items[0] | ({'redo': items[1]} if len(items) > 1 else {})
+
+        def with_members(item):
+            # A group roll comes with its members' requests (JC-10: detail per player for the GM).
+            if item['kind'] != 'group':
+                return item
+            return item | {'members': [m for m in items if m.get('group_id') == item['hidden_roll_id']]}
+        result = with_members(items[0])
+        if redo and len(items) > 1:
+            result['redo'] = with_members(items[1])
+        return result
+
+    async def target_of(self, context, session_id, target, rid):
+        """Participant subject or characters:character/<uuid> of a player of this session; 422 otherwise."""
+        if target.startswith('characters:character/'):
+            target = (await self.rooms.hub.owners(context, session_id, rid)).get(target)
+        participant = next((p for p in context.get('participants', []) if p.get('user_id') == target
+            and p.get('role') == 'player'), None)
+        if participant is None:
+            raise TableError(422)
+        return target, participant.get('character_ref')
+
+    async def group_rule(self, context, lang, rid):
+        resolver = getattr(self.rooms, 'resolver', None)
+        if resolver is None:
+            return None
+        return await resolver.gateway.group_rule(context.get('edition_id'), lang, rid)
 
     async def create(self, actor, session_id, command, rid):
         from rpg_table.auth import scope
@@ -408,19 +637,22 @@ class HiddenRolls:
         async with room.lock:
             context = await self.rooms.hub.authorize(actor, session_id, rid, permission='write', gm=True)
             host_only(actor, context, 'create')
-            target_sub = character_ref = None
+            target_sub = character_ref = members = rule = None
             if command.kind == 'requested':
-                target = command.target
-                if target.startswith('characters:character/'):
-                    target = (await self.rooms.hub.owners(context, session_id, rid)).get(target)
-                participant = next((p for p in context.get('participants', []) if p.get('user_id') == target
-                    and p.get('role') == 'player'), None)
-                if participant is None:
+                target_sub, character_ref = await self.target_of(context, session_id, command.target, rid)
+            elif command.kind == 'group':
+                members = []
+                for member in command.members:
+                    sub, ref = await self.target_of(context, session_id, member.target, rid)
+                    members.append({'target_sub': sub, 'character_ref': ref, 'expression': member.expression})
+                if len({member['target_sub'] for member in members}) != len(members):
                     raise TableError(422)
-                target_sub, character_ref = target, participant.get('character_ref')
+                # The group success rule comes from rpg-rules, with its citation (JC-10); kept for this roll.
+                rule = await self.group_rule(context, command.lang, rid)
             author_kind = 'ai' if actor.get('token_use') == 'service' else 'human'
             views, rolls, created = self.rooms.store.hidden_create(session_id, context['campaign_ref'], actor['sub'],
-                command, author_kind=author_kind, target_sub=target_sub, character_ref=character_ref)
+                command, author_kind=author_kind, target_sub=target_sub, character_ref=character_ref, members=members,
+                rule=rule)
             if created:
                 await self.publish(session_id, views, rolls)
         return self.reply(views, 'gm')
@@ -445,7 +677,7 @@ class HiddenRolls:
                 ident, step, command, check=check)
             if created:
                 await self.publish(session_id, views, rolls)
-        return self.reply(views, context['role'])
+        return self.reply(views, context['role'], redo=step == 'cancel')
 
     async def command(self, actor, session_id, kind, payload, rid):
         """WebSocket commands hidden_roll.create|roll|resolve|reveal|cancel."""
