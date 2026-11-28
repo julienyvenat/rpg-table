@@ -82,9 +82,11 @@ class Human:
     def __init__(self, agents):
         self.agents, self.store, self.rooms = agents, agents.store, agents.rooms
 
-    async def context(self, actor, session, rid):
+    async def context(self, actor, session, rid, *, take_over=False):
         context = await self.agents.human(actor, session, rid, gm=True)
-        if context['gm_type'] != 'human':
+        # H-5 : l'hôte qui a repris la main en MJ humain narre lui-même (le MJ IA reste suspendu).
+        taken = take_over and context['gm_type'] == 'ai' and self.store.ai_control(session)['controller'] == 'human'
+        if context['gm_type'] != 'human' and not taken:
             raise TableError(409, code='human_gm_required')
         self.store.snapshot(session, context['campaign_ref'])
         return context
@@ -93,7 +95,7 @@ class Human:
         if not command.text.strip() or len(json.dumps(command.model_dump(mode='json'), ensure_ascii=False).encode()) > 57000:
             raise TableError(422)
         async with self.agents.room(session).lock:
-            context = await self.context(actor, session, rid)
+            context = await self.context(actor, session, rid, take_over=True)
             receipt, event = publish(self.store, session, context['campaign_ref'], actor['sub'], command)
             if event:
                 await self.rooms.broadcast(self.agents.room(session), event)

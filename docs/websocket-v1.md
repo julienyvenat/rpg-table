@@ -74,6 +74,11 @@ turn_id, upstream_seq, event et data validés ; la visibilité calculée serveur
 est filtrée à la livraison et au replay, y compris narration et médias différés.
 Une consultation MJ ne rejoint jamais l'historique joueur ni un broadcast brut.
 
+Console de l'hôte (v1.2, [host-console.md](host-console.md)) : `console.suspended`, `console.resumed` et
+`console.taken_over` sont publics, avec seulement `{suspended, controller}`. `console.relief*` et
+`console.settings` sont réservés au MJ. Une commande WebSocket d'un MJ IA suspendu reçoit `error` avec le code
+`ai_gm_suspended`.
+
 ## Erreurs et fin de connexion
 
 ```json

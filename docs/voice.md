@@ -79,16 +79,16 @@ chuchotements, saisie dans le fil.
 Actions (H-3) :
 - **Forcer un mode** : `mode.set`, dans les mêmes conditions que pour le MJ ; le MJ IA garde la main
   ensuite.
-- **« Réessayer la préparation »** : relance la liaison idempotente des agents
-  (`/agent-session` ou `/agent-session/reconcile`), puis relit l'état.
+- **« Réessayer le lancement de la partie »** : rappelle le point idempotent « prépare-toi »
+  (`POST /prepare`, OT-2/OT-4), puis relit l'état.
 
 La console affiche aussi « Table prête », « MJ IA branché » et les derniers blocages
 (`agent.error`, `action.failed`). Elle est réservée côté serveur : les joueurs n'ont jamais la
 projection MJ, et seul le MJ courant peut forcer un mode ou relancer la liaison.
 
 La lecture seule est une limite d'interface. Les droits du hub restent ceux d'un MJ, comme
-au lot 1. Le point « prépare-toi » du lot 3 (OT-2) remplacera la liaison seule quand il
-existera.
+au lot 1. Journal, commandes, relève et réglages de la v1.2 (H-4 à H-7) : voir
+[host-console.md](host-console.md).
 
 ## Vérification
 

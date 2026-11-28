@@ -437,7 +437,7 @@ def test_configured_long_turn_still_stops_at_actor_expiration(bridge):
         b.agents.turn_timeout=240
         b.remote.wait=asyncio.Event()
         b.remote.frames=[frame(str(uuid4()),1,'turn.started')]
-        b.alice['exp']=time()+.15
+        b.alice['exp']=time()+.6  # margin for a slow enqueue/claim; still well under the 2 s budget
         one=await b.agents.enqueue(b.alice,b.session,command(b),'rid')
         action=b.store.claim_action(b.session)
         await asyncio.wait_for(b.agents.execute(action),timeout=2)

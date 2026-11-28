@@ -17,6 +17,7 @@ from rpg_table.actions import AgentLink
 from rpg_table.errors import TableError
 from rpg_table.hub import AuthorizedContext
 from rpg_table.schemas import Strict
+from rpg_table.console import SeedSettings
 
 # Sans 0/O ni 1/I/L : le code se lit sur un téléphone et se tape à la télécommande.
 ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'
@@ -48,6 +49,8 @@ class PrepareCommand(Strict):
     lang: Literal['en', 'fr'] = 'fr'
     # Accepté pour l'interface (toute mutation en porte un) mais inutile : le point est idempotent par nature.
     operation_id: UUID | None = None
+    # Réglages choisis dans le hub à la création (H-7) ; appliqués une seule fois, la console garde ensuite la main.
+    settings: SeedSettings | None = None
 
 
 def view(row, table_ready, gm_type, tv_url):
@@ -60,6 +63,7 @@ class Preparation:
     def __init__(self, agents, tv_url):
         self.agents, self.tv_url = agents, tv_url
         self.hub, self.store, self.client = agents.hub, agents.store, agents.client
+        self.console = None
 
     # ---- persistance ----
     def get(self, session):
@@ -126,6 +130,9 @@ class Preparation:
         async with self.agents.room(session).lock:
             context = await self.hub.authorize(actor, session, rid, permission='write', gm=True, running=False)
             row = self.reserve(session, context['campaign_ref'], actor['sub'], command.lang)
+            self.store.create(session, context['campaign_ref'])
+            if command.settings is not None and self.console is not None:
+                self.console.seed(session, command.settings)
             return await self.ensure(session, context, row, rid)
 
     async def status(self, actor, session, rid):

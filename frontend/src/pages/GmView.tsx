@@ -4,6 +4,7 @@ import {api} from '../api';
 import {BattleMap} from '../components/BattleMap';
 import type {MapElement} from '../components/BattleMap';
 import {Feed,Initiative,ModePill,Notice,PartyBar} from '../components/Common';
+import {HostConsole,useAiControl} from '../components/HostConsole';
 import {GameEvent} from '../components/GameEvent';
 import {GmHiddenRolls} from '../components/HiddenRolls';
 import {InitiativeBar} from '../components/InitiativeBar';
@@ -24,8 +25,11 @@ export function GmView({table}:{table:Table}){
   const {game,context,me,session}=table;
   const snapshot=game.snapshot!;
   const mode=snapshot.mode||'narration';
-  // H-1/H-2: with an AI GM, the human holding the GM role is the host: same omniscient view, read-only.
-  const host=context!.gm_type==='ai';
+  // H-1/H-2: with an AI GM, the human holding the GM role is the host: same omniscient view, read-only,
+  // until they take over as human GM (H-5): the GM tools come back and the console stays to hand back the game.
+  const control=useAiControl(table);
+  const aiTable=context!.gm_type==='ai';
+  const host=aiTable&&control.controller!=='human';
   const audio=usePrivateAudioList(table,!host);
   const send=useCallback((type:string,payload:Record<string,unknown>)=>game.send(type,{operation_id:op(),expected_version:game.snapshot!.version,...payload}),[game]);
   const move=useCallback((value:any)=>{game.send('token.move',value);},[game.send]);
@@ -36,6 +40,7 @@ export function GmView({table}:{table:Table}){
   const staging=useStaging(table,choices.names,mapHandle);
   const [placing,setPlacing]=useState(false);
   const players=context!.participants.filter(p=>p.role!=='gm').map((p,i)=>({subject:p.subject,label:table.party?.characters.find(c=>c.owner_sub===p.subject)?.name||choices.names[p.character_ref||'']||`Joueur ${i+1}`}));
+  const members=[...context!.participants.filter(p=>p.role==='gm').map((p,i)=>({subject:p.subject,role:'gm',label:p.subject===me!.subject?'vous (hôte)':`MJ ${i+1}`})),...players.map(p=>({...p,role:'player'}))];
   const rolls=useHiddenRolls(table);
   const combat=snapshot.phase==='combat';
   const map=<section className="panel map-panel"><div className="section-title"><h2>Carte complète</h2><span className={'phase-tag '+(combat?'combat':'')}>{combat?'⚔ Combat · ':''}Vue MJ · tout est visible</span></div>
@@ -48,7 +53,7 @@ export function GmView({table}:{table:Table}){
     <Staging table={table} staging={staging}/>
     {placing&&<ZonePad table={table} caster={null} spells={[]} gm onClose={()=>setPlacing(false)}/>}
     <header className="bar gm-bar">
-      {host&&<strong className="host-title">Console de l’hôte · lecture seule</strong>}
+      {aiTable&&<strong className="host-title">{host?'Console de l’hôte · lecture seule':'Console de l’hôte · vous menez la partie'}</strong>}
       <div className="mode-switch" role="group" aria-label={host?'Forcer le mode de la table':'Mode de la table'}>{ORDER.map(m=><button key={m} className={'mode-button '+m+(m===mode?' current':'')} aria-pressed={m===mode} title={host?'Forcer ce mode (le MJ IA garde la main ensuite)':undefined} onClick={()=>m!==mode&&send('mode.set',{mode:m})}>{host&&m!==mode?'Forcer : ':''}{MODES[m].label}</button>)}</div>
       <ModePill mode={mode}/><GameClock table={table} gm/>
       <a className="quiet link" href={`/sessions/${session}/tv`} target="_blank" rel="noopener">Ouvrir l’écran TV</a>
@@ -58,13 +63,14 @@ export function GmView({table}:{table:Table}){
     </header>
     <main className="gm-main">
       <Notice table={table}/>
-      {host?<HostPanel table={table}/>:<QuickBar table={table} players={players} send={send} audio={audio}/>}
+      {aiTable&&<HostConsole table={table} players={players} members={members}/>}
+      {!host&&<QuickBar table={table} players={players} send={send} audio={audio}/>}
       <GmHiddenRolls table={table} rolls={rolls} players={players} host={host}/>
       <RulesPanel table={table} readonly={host} steps={mode!=='narration'}/>
       {mode==='narration'&&<div className="columns">
         <div className="column"><Notes snapshot={snapshot} send={send} readonly={host}/><Prepared/>
           <StoryStage events={game.events} scenes={table.publications.filter(item=>item.media?.kind==='scene').map(item=>({...item,payload:item.media}))} base={table.base} visual={staging.fx.visual} card={staging.sceneCard}/>
-          {!host&&<Storyteller table={table}/>}
+          {!host&&<Storyteller table={table} takenOver={aiTable}/>}
           <PresentationView session={session}/>{!host&&<PresentationConsole session={session} csrf={me!.csrf_token} npcs={choices.choices}/>}</div>
         <div className="column"><section className="panel"><h2>État des joueurs</h2><PartyBar table={table}/></section><Memory/>{!host&&<TimePanel table={table}/>}{feed}</div>
       </div>}
@@ -124,11 +130,13 @@ function Notes({snapshot,send,readonly=false}:{snapshot:Snapshot;send:(type:stri
     </form></section>;
 }
 
-function Storyteller({table}:{table:Table}){
+function Storyteller({table,takenOver=false}:{table:Table;takenOver?:boolean}){
   const {context}=table;
   const [narration,setNarration]=useState(''),[advice,setAdvice]=useState(''),[kind,setKind]=useState('narrator'),[pending,setPending]=useState<string|null>(null),[advisory,setAdvisory]=useState('');
   useEffect(()=>{if(!pending)return;let stopped=false;const poll=async()=>{try{const result=await api(table.base+'/actions/'+pending);if(stopped)return;if(['completed','failed','cancelled','indeterminate','uncertain'].includes(result.status)){setPending(null);const value=result.result||{};setAdvisory(value.narrative||value.text||value.summary||value.message||(value.suggestion?[value.suggestion.ambiance,value.suggestion.gm_tip].filter(Boolean).join('\n\n'):'')||'Consultation terminée.');}}catch{if(!stopped)setPending(null);}};const timer=setInterval(poll,1000);poll();return()=>{stopped=true;clearInterval(timer);};},[pending,table.base]);
   const link=async()=>{await table.mutate(context!.agents_pending?'/agent-session/reconcile':'/agent-session',context!.agents_pending?{}:{lang:table.lang});await table.refresh().catch(()=>{});};
+  if(takenOver)return <section className="panel"><h2>Raconter</h2><p className="muted small">Vous avez repris la main : votre récit remplace celui du MJ IA jusqu’à ce que vous lui rendiez la main.</p>
+    <form onSubmit={async e=>{e.preventDefault();if(await table.mutate('/narrations',{text:narration,visibility:'public',lang:table.lang}))setNarration('');}}><label>Récit officiel (affiché en sous-titre sur la TV)<textarea rows={3} maxLength={16000} required value={narration} onChange={e=>setNarration(e.target.value)}/></label><button disabled={table.busy}>Publier la narration</button></form></section>;
   if(context!.gm_type!=='human')return <section className="panel"><h2>MJ IA</h2><p className="muted">Le MJ IA mène la partie et change lui-même de mode. Vous gardez la main sur ces boutons.</p>{!context!.agents_ready&&<button className="secondary" disabled={table.busy} onClick={link}>{context!.agents_pending?'Reprendre la liaison des agents':'Relier les agents à la table'}</button>}</section>;
   return <section className="panel"><h2>Raconter</h2>
     <form onSubmit={async e=>{e.preventDefault();if(await table.mutate('/narrations',{text:narration,visibility:'public',lang:table.lang}))setNarration('');}}><label>Récit officiel (affiché en sous-titre sur la TV)<textarea rows={3} maxLength={16000} required value={narration} onChange={e=>setNarration(e.target.value)}/></label><button disabled={table.busy}>Publier la narration</button></form>
@@ -249,25 +257,4 @@ function usePrivateAudioList(table:Table,enabled:boolean){
     return()=>{active=false;clearInterval(timer);};
   },[enabled,table.base]);
   return subjects;
-}
-
-/** H-3: the host watches the AI GM and unblocks it: retry the preparation (agents link), see its latest failures. */
-function HostPanel({table}:{table:Table}){
-  const {context,game}=table;
-  const problems=game.events.filter(e=>['agent.error','action.failed'].includes(e.type)).slice(-3);
-  const last=[...game.events].reverse().find(e=>e.type.startsWith('agent.')||e.type.startsWith('action.'));
-  const retry=async()=>{await table.mutate(context!.agents_pending?'/agent-session/reconcile':'/agent-session',context!.agents_pending?{}:{lang:table.lang});await table.refresh().catch(()=>{});};
-  const ready=context!.table_ready&&context!.agents_ready;
-  return <section className="panel host-panel" aria-label="Console de l’hôte">
-    <div className="section-title"><h2>Le MJ IA</h2><span>{ready?'Opérationnel':'Bloqué'}</span></div>
-    <ul className="list status">
-      <li><span>Table prête</span><b className={context!.table_ready?'ok':'ko'}>{context!.table_ready?'Oui':'Non'}</b></li>
-      <li><span>MJ IA branché</span><b className={context!.agents_ready?'ok':'ko'}>{context!.agents_ready?'Oui':context!.agents_pending?'Liaison en cours':'Non'}</b></li>
-      <li><span>Dernière activité</span><small>{last?new Date(String(last.created_at||Date.now())).toLocaleTimeString('fr-FR'):'—'}</small></li>
-    </ul>
-    <div className="controls"><button disabled={table.busy} onClick={retry}>Réessayer la préparation</button>
-      <button className="quiet" onClick={()=>table.refresh().catch(()=>{})}>Actualiser l’état</button></div>
-    {problems.length>0&&<><h3>Derniers blocages</h3><div className="events">{problems.map(e=><GameEvent key={e.event_id||e.seq} event={e} subject={table.me!.subject} host/>)}</div></>}
-    <p className="muted small">Lecture seule : le MJ IA mène la partie. Vous pouvez forcer un changement de mode en haut de l’écran.</p>
-  </section>;
 }

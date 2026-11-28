@@ -68,6 +68,10 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
     from rpg_table.zones import Zones
     zones = Zones(rooms, resolver)
     rooms.zones = zones
+    from rpg_table.console import Console
+    console = Console(rooms)
+    rooms.console = preparation.console = console
+    hub.gate = console.gate
     mcp = create_mcp(lambda: app)
     allowed_hosts = ['localhost', 'localhost:*', '127.0.0.1', '127.0.0.1:*', '[::1]', '[::1]:*']
     allowed_hosts.extend(h.strip() for h in os.environ.get('TABLE_ALLOWED_HOSTS', '').split(',') if h.strip())
@@ -98,6 +102,7 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
     app.state.browser, app.state.preparation = browser, preparation
     app.state.resolver = resolver
     app.state.zones = zones
+    app.state.console = console
 
     def response(error, rid, headers=None):
         return JSONResponse(envelope(error, rid), status_code=error.status, headers=headers)
@@ -156,6 +161,9 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
 
     from rpg_table.api.human import attach_human
     attach_human(app, rooms, actor, query, human)
+
+    from rpg_table.console import attach_console
+    attach_console(app, rooms, actor, query, console)
 
     from rpg_table.hidden_rolls import attach_hidden_rolls
     attach_hidden_rolls(app, rooms, actor, query)

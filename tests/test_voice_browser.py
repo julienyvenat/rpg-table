@@ -163,7 +163,7 @@ def test_host_console_is_the_gm_view_read_only_with_retry_and_forced_mode(server
     page = browser.new_page(viewport={'width': 1180, 'height': 820})
     table = Table(page, 'gm', GM, state(gm=True), gm_type='ai', agents_ready=False, agents_pending=True)
     posted = []
-    page.route('**/agent-session/reconcile', lambda route: (posted.append(route.request.url), route.fulfill(
+    page.route('**/prepare', lambda route: (posted.append(route.request.url), route.fulfill(
         status=200, content_type='application/json', body='{}')))
     page.goto(f'{server}/sessions/{SESSION}')
     page.get_by_text('Console de l’hôte · lecture seule').wait_for()
@@ -171,15 +171,15 @@ def test_host_console_is_the_gm_view_read_only_with_retry_and_forced_mode(server
     page.get_by_text('Le nécromancien attend au fond.').wait_for()
     assert page.locator('textarea').count() == 0 and page.locator('.quickbar').count() == 0
     assert page.get_by_role('button', name='Publier la narration').count() == 0
-    page.locator('.host-panel', has_text='Liaison en cours').wait_for()
-    # H-3: unblock the AI GM, force a mode.
-    page.get_by_role('button', name='Réessayer la préparation').click()
+    page.locator('.host-console', has_text='Liaison en cours').wait_for()
+    # H-3: unblock the AI GM (OT-4: the idempotent "prépare-toi" point), force a mode.
+    page.get_by_role('button', name='↻ Réessayer le lancement de la partie').click()
     page.wait_for_function('true')
     for _ in range(40):
         if posted:
             break
         page.wait_for_timeout(50)
-    assert posted and posted[0].endswith('/agent-session/reconcile')
+    assert posted and posted[0].endswith('/prepare')
     page.get_by_role('button', name='Forcer : Exploration').click()
     assert table.command('mode.set')['payload']['mode'] == 'exploration'
     table.push('state.updated', {'state': state('exploration', gm=True), 'version': 6}, 4)
@@ -187,7 +187,7 @@ def test_host_console_is_the_gm_view_read_only_with_retry_and_forced_mode(server
     assert page.locator('.list li', has_text='Dalle piégée').get_by_role('button').count() == 0
     assert page.get_by_text('Brouillard de guerre').count() == 0
     table.push('agent.error', {'data': {'code': 'service_unavailable', 'message': 'Agent turn failed'}}, 5)
-    page.locator('.host-panel', has_text='Derniers blocages').wait_for()
+    page.locator('.host-console', has_text='Derniers blocages').wait_for()
     table.shot('host-console')
     assert not table.errors, table.errors
     page.close()

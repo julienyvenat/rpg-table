@@ -3,6 +3,7 @@ import {useEffect,useRef,useState} from 'react';
 import {GameClock} from '../components/RulesPanel';
 import {Feed,HpBar,Initiative,ModePill,Notice} from '../components/Common';
 import {api} from '../api';
+import {useAiControl} from '../components/HostConsole';
 import {InitiativeBar} from '../components/InitiativeBar';
 import {TableRolls} from '../components/HiddenRolls';
 import {PresentationView} from '../components/PresentationView';
@@ -42,11 +43,13 @@ export function PlayerView({table}:{table:Table}){
   const [view,setView]=useState<'map'|'zone'|null>(null);
   const own=snapshot.tokens.find(t=>t.source_ref===mine?.ref||t.owner_sub===me!.subject&&t.source_ref.startsWith('characters:'));
   const spells=(mine?.detail?.spells||[]).map(s=>s.replace(/^rules:/,'')).filter(s=>s.startsWith('spell/'));
+  const control=useAiControl(table);
   const rolls=useHiddenRolls(table);
   const nameOf=(subject:string)=>subject===me!.subject?'vous':party?.characters.find(c=>c.owner_sub===subject)?.name||choices.names[context!.participants.find(p=>p.subject===subject)?.character_ref||'']||'un joueur';
   const act=async(text:string)=>{
     // With an AI GM the action is resolved by the agents (retry-safe, never replayed); with a human GM it is a message they answer.
-    if(context!.gm_type==='ai'&&context!.character_ref&&context!.agents_ready)return ai.submit(text);
+    // When the host took over (H-5), the action becomes a message to them as well.
+    if(context!.gm_type==='ai'&&context!.character_ref&&context!.agents_ready&&control.controller!=='human')return ai.submit(text);
     return game.send('chat.send',{operation_id:op(),text});
   };
   return <div className={'screen player mode-'+mode+(staging.fx.visual?' fx':'')+(snapshot.phase==='combat'?' in-combat':'')}>
@@ -60,6 +63,7 @@ export function PlayerView({table}:{table:Table}){
     <main className="player-main">
       <Notice table={table}/>
       <div className="see-map-row"><button className="quiet small see-map" onClick={()=>setView('map')}>🗺 Voir la carte</button></div>
+      {context!.gm_type==='ai'&&(control.suspended||control.controller==='human')&&<p className="ai-banner" role="status">{control.controller==='human'?'L’hôte mène la partie : vos actions lui sont adressées.':'Le MJ IA est en pause. Vos actions attendent sa reprise.'}</p>}
       <TableRolls table={table} rolls={rolls} nameOf={nameOf}/>
       {audio.enabled===null&&<section className="panel private audio-ask" aria-label="Audio privé">
         <h2>🎧 Avez-vous un audio privé ?</h2>

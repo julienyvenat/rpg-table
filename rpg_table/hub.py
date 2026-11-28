@@ -23,6 +23,8 @@ class Hub:
         self.token, self.expires = None, 0
         self.lock = asyncio.Lock()
         self.browser = None
+        # Console de l'hôte : refuse les écritures d'un MJ IA suspendu (H-5), quel que soit le canal (REST, MCP, WebSocket).
+        self.gate = None
 
     async def service_token(self, rid):
         """Jeton machine du hub (audience rpg-hub), mis en cache jusqu'à 15 s avant son expiration."""
@@ -111,6 +113,8 @@ class Hub:
                         raise TableError(503)
             scope(actor, permission)
             await self.validate_local(actor)
+            if self.gate is not None:
+                self.gate(actor, session_id, permission)
             return AuthorizedContext(context | {'role': claimed}, actor)
         except (ValueError, TypeError, KeyError, AttributeError):
             raise TableError(503) from None

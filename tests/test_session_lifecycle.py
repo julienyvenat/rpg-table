@@ -393,7 +393,7 @@ def test_unit_migration_6_to_latest_adds_tables_and_keeps_data(tmp_path):
     first.engine.dispose()
     upgraded = Store(location)
     with upgraded.engine.begin() as connection:
-        assert connection.execute(text('SELECT version FROM table_schema_version')).scalar() == 12
+        assert connection.execute(text('SELECT version FROM table_schema_version')).scalar() == 13
         names = {row[0] for row in connection.execute(text("SELECT name FROM sqlite_master WHERE type='table'"))}
     assert {'sessionlifecycle', 'sessionsnapshot'} <= names
     assert upgraded.messages('s1')[0][0]['payload']['text'] == 'avant migration'

@@ -19,6 +19,7 @@ from rpg_table.preparation import TablePreparation
 from rpg_table.rules import RulesResolution, RulesReferral
 from rpg_table.zones import ZonePlacement
 from rpg_table.hidden_rolls import HiddenRoll, HiddenRollOperation, HiddenRollStore
+from rpg_table.console import ConsoleState, ConsoleReceipt
 
 
 class RoomRecord(SQLModel, table=True):
@@ -193,7 +194,8 @@ class Store(ActionStore, HiddenRollStore):
             [AgentLink.__table__, AgentAction.__table__, Activity.__table__, AgentCancellation.__table__, AgentControl.__table__],
             [TablePreparation.__table__], [ChatDetails.__table__],
             [SessionLifecycle.__table__, SessionSnapshot.__table__], [RulesResolution.__table__, RulesReferral.__table__],
-            [HiddenRoll.__table__, HiddenRollOperation.__table__], [ZonePlacement.__table__])
+            [HiddenRoll.__table__, HiddenRollOperation.__table__],
+            [ConsoleState.__table__, ConsoleReceipt.__table__], [ZonePlacement.__table__])
 
     def transaction(self, db):
         if self.engine.dialect.name == 'sqlite':
