@@ -12,6 +12,7 @@ import {PresentationView} from '../components/PresentationView';
 import {PresentationConsole} from '../components/PresentationConsole';
 import {GameClock,RulesPanel,TimePanel} from '../components/RulesPanel';
 import {StoryStage} from '../components/StoryStage';
+import {GmZones,ZonePad} from '../components/Zones';
 import {Staging,FxSettings,useStaging} from '../components/Staging';
 import {useChoices} from '../hooks/useChoices';
 import {useHiddenRolls} from '../hooks/useHiddenRolls';
@@ -37,16 +38,20 @@ export function GmView({table}:{table:Table}){
   const choices=useChoices(table);
   const mapHandle=useRef<MapElement|null>(null);
   const staging=useStaging(table,choices.names,mapHandle);
+  const [placing,setPlacing]=useState(false);
   const players=context!.participants.filter(p=>p.role!=='gm').map((p,i)=>({subject:p.subject,label:table.party?.characters.find(c=>c.owner_sub===p.subject)?.name||choices.names[p.character_ref||'']||`Joueur ${i+1}`}));
   const members=[...context!.participants.filter(p=>p.role==='gm').map((p,i)=>({subject:p.subject,role:'gm',label:p.subject===me!.subject?'vous (hôte)':`MJ ${i+1}`})),...players.map(p=>({...p,role:'player'}))];
   const rolls=useHiddenRolls(table);
   const combat=snapshot.phase==='combat';
   const map=<section className="panel map-panel"><div className="section-title"><h2>Carte complète</h2><span className={'phase-tag '+(combat?'combat':'')}>{combat?'⚔ Combat · ':''}Vue MJ · tout est visible</span></div>
     {snapshot.combat&&<InitiativeBar snapshot={snapshot} subject={me!.subject} lang={table.lang} session={session}/>}
-    <BattleMap snapshot={snapshot} session={session} subject={me!.subject} role="gm" lang={table.lang} move={move} readonly={host} fog={host?undefined:fogChange} fx={staging.fx.visual} handle={mapHandle}/></section>;
+    <BattleMap snapshot={snapshot} session={session} subject={me!.subject} role="gm" lang={table.lang} move={move} readonly={host} fog={host?undefined:fogChange} fx={staging.fx.visual} handle={mapHandle} zones={game.zones}/>
+    {!host&&<div className="controls"><button className="secondary" onClick={()=>setPlacing(true)}>Placer une zone</button>
+      <label className="check"><input type="checkbox" checked={snapshot.map.grid!==false} onChange={e=>send('map.update',{map:{...snapshot.map,grid:e.target.checked}})}/>Carte quadrillée (gabarits aimantés)</label></div>}</section>;
   const feed=<Feed table={table} recipients={players} readonly={host} names={choices.names}/>;
   return <div className={'screen gm mode-'+mode+(host?' host':'')+(staging.fx.visual?' fx':'')+(combat?' in-combat':'')}>
     <Staging table={table} staging={staging}/>
+    {placing&&<ZonePad table={table} caster={null} spells={[]} gm onClose={()=>setPlacing(false)}/>}
     <header className="bar gm-bar">
       {aiTable&&<strong className="host-title">{host?'Console de l’hôte · lecture seule':'Console de l’hôte · vous menez la partie'}</strong>}
       <div className="mode-switch" role="group" aria-label={host?'Forcer le mode de la table':'Mode de la table'}>{ORDER.map(m=><button key={m} className={'mode-button '+m+(m===mode?' current':'')} aria-pressed={m===mode} title={host?'Forcer ce mode (le MJ IA garde la main ensuite)':undefined} onClick={()=>m!==mode&&send('mode.set',{mode:m})}>{host&&m!==mode?'Forcer : ':''}{MODES[m].label}</button>)}</div>
@@ -70,11 +75,11 @@ export function GmView({table}:{table:Table}){
         <div className="column"><section className="panel"><h2>État des joueurs</h2><PartyBar table={table}/></section><Memory/>{!host&&<TimePanel table={table}/>}{feed}</div>
       </div>}
       {mode==='exploration'&&<div className="columns">
-        <div className="column">{map}{!host&&<Fog snapshot={snapshot} send={send}/>}</div>
+        <div className="column">{map}<GmZones table={table} readonly={host}/>{!host&&<Fog snapshot={snapshot} send={send}/>}</div>
         <div className="column"><Elements snapshot={snapshot} send={send} readonly={host}/><Places snapshot={snapshot} send={send} readonly={host}/>{!host&&<><Tokens table={table} choices={choices}/><Publish table={table}/></>}{feed}</div>
       </div>}
       {mode==='combat'&&<div className="columns">
-        <div className="column">{map}</div>
+        <div className="column">{map}<GmZones table={table} readonly={host}/></div>
         <div className="column"><section className="panel"><div className="section-title"><h2>Initiative</h2><span>{snapshot.combat?`Round ${snapshot.combat.round}`:'Hors combat'}</span></div>
           <Initiative snapshot={snapshot} party={table.party} gm/>
           {!host&&<div className="controls">{snapshot.phase!=='combat'?<button disabled={!snapshot.tokens.length} onClick={()=>send('combat.start',{token_ids:snapshot.tokens.map(t=>t.id)})}>Lancer l’initiative</button>:<><button onClick={()=>send('combat.next',{})}>Tour suivant</button><button className="quiet" onClick={()=>send('combat.end',{})}>Terminer le combat</button></>}</div>}</section>
