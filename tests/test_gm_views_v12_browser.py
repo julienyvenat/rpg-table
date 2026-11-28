@@ -109,8 +109,9 @@ def test_gm_narration_and_exploration_views_follow_the_validated_mockups(server,
     quick = page.get_by_role('region', name='Actions rapides du MJ')
     quick.get_by_label('Raison').fill('Perception passive')
     quick.get_by_role('button', name='Lancer en secret').click()
-    roll = table.command('roll.request')['payload']
-    assert roll['visibility'] == 'gm' and roll['expression'] == '1d20' and roll['reason'] == 'Perception passive'
+    # Jets cachés: the quick secret roll goes through the hidden-roll flow (indicator for the table, GM journal).
+    roll = table.command('hidden_roll.create')['payload']
+    assert roll['kind'] == 'secret' and roll['expression'] == '1d20' and roll['reason'] == 'Perception passive'
     assert quick.get_by_label('🔒 Message privé').count() == 1 and quick.get_by_role('button', name='Révéler').count() == 1
     table.shot('gm-exploration-v12')
 
