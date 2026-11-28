@@ -22,6 +22,7 @@ from rpg_table.errors import TableError
 from rpg_table.schemas import Strict
 
 STATUSES = ('requested', 'rolled', 'resolved', 'revealed', 'cancelled')
+OPEN = ('requested', 'rolled', 'resolved')
 # What every member may see of a requested roll before its reveal: the request, the die and the total.
 PUBLIC_REQUESTED = ('hidden_roll_id', 'kind', 'status', 'label', 'expression', 'target_sub', 'character_ref',
     'author_kind', 'roll_id', 'replaces', 'replaced_by', 'lang', 'created_at', 'updated_at', 'rolled_at')
@@ -142,6 +143,9 @@ def project_hidden_roll(item, role):
         # A cancelled secret roll never existed for the players; its redo shows the indicator again.
         return None if item['status'] == 'cancelled' else {key: item[key] for key in PUBLIC_SECRET}
     keys = REVEALED if item['status'] == 'revealed' else PUBLIC_REQUESTED
+    if item['kind'] == 'secret':
+        # The revealed redo of a cancelled secret roll must not point to it.
+        keys = tuple(key for key in keys if key not in ('replaces', 'replaced_by'))
     result = {key: item.get(key) for key in keys}
     if item.get('result'):
         result['result'] = {key: item['result'].get(key) for key in PUBLIC_RESULT}
@@ -191,6 +195,16 @@ class HiddenRollStore:
             total = db.exec(select(func.count()).select_from(statement.subquery())).one()
             rows = db.exec(statement.order_by(HiddenRoll.created_at, HiddenRoll.id).offset(offset).limit(limit)).all()
             return [hidden_view(row) for row in rows], total
+
+    def hidden_recent(self, session_id, limit=200):
+        """Every open roll (a pending request must survive, JC-9) plus the newest closed ones, oldest first."""
+        with self.lock, Session(self.engine) as db:
+            mine = HiddenRoll.session_id == session_id
+            opened = db.exec(select(HiddenRoll).where(mine, HiddenRoll.status.in_(OPEN))).all()
+            closed = db.exec(select(HiddenRoll).where(mine, HiddenRoll.status.not_in(OPEN))
+                .order_by(HiddenRoll.created_at.desc(), HiddenRoll.id.desc()).limit(limit)).all()
+            rows = sorted([*opened, *closed], key=lambda row: (row.created_at, row.id))
+            return [hidden_view(row) for row in rows]
 
     def hidden_roll(self, session_id, ident):
         with self.lock, Session(self.engine) as db:
@@ -355,6 +369,12 @@ def hidden_ref(value):
         raise TableError(404) from None
 
 
+def host_only(actor, context, step):
+    """IA-5: with an AI GM, the human host (user token, gm role) may only reveal; the AI GM keeps every action."""
+    if context.get('gm_type') == 'ai' and actor.get('token_use') != 'service' and step != 'reveal':
+        raise TableError(409, code='human_gm_required')
+
+
 def updated_event(view):
     return {'v': 1, 'type': 'hidden_roll.updated', 'event_id': str(uuid4()), 'created_at': view['updated_at'],
         'payload': view}
@@ -387,6 +407,7 @@ class HiddenRolls:
         room = self.rooms.rooms.setdefault(session_id, Room())
         async with room.lock:
             context = await self.rooms.hub.authorize(actor, session_id, rid, permission='write', gm=True)
+            host_only(actor, context, 'create')
             target_sub = character_ref = None
             if command.kind == 'requested':
                 target = command.target
@@ -413,6 +434,8 @@ class HiddenRolls:
         room = self.rooms.rooms.setdefault(session_id, Room())
         async with room.lock:
             context = await self.rooms.hub.authorize(actor, session_id, rid, permission='write' if gm else 'state', gm=gm)
+            if gm:
+                host_only(actor, context, step)
 
             def check(row):
                 # Only the requested player rolls their own die; nobody else learns the request exists by id.
@@ -436,11 +459,17 @@ class HiddenRolls:
         model = HiddenRollCancel if step == 'cancel' else HiddenRollStep
         return await self.step(actor, session_id, ident, step, model.model_validate(payload), rid)
 
-    async def listing(self, actor, session_id, rid, *, status=None, limit=200, offset=0, tv=False):
+    async def listing(self, actor, session_id, rid, *, status=None, limit=200, offset=0, tv=False, recent=False):
         context = await self.rooms.hub.authorize(actor, session_id, rid, permission='read', running=False)
         self.rooms.store.snapshot(session_id, context['campaign_ref'])
+        gm = context['role'] == 'gm' and not tv
+        if recent:
+            # What a screen needs at (re)connection: every open roll and the newest `limit` closed ones.
+            every = self.rooms.store.hidden_recent(session_id, limit)
+            items = every if gm else [item for item in (project_hidden_roll(view, 'player') for view in every) if item]
+            return {'items': items, 'total': len(items), 'limit': limit, 'offset': 0}
         # The shared TV is a public audience, even when opened with the GM's account.
-        if context['role'] == 'gm' and not tv:
+        if gm:
             items, total = self.rooms.store.hidden_rolls(session_id, status=status, limit=limit, offset=offset)
         else:
             # Projection before pagination: players never count what they may not see.
@@ -456,10 +485,12 @@ def attach_hidden_rolls(app, rooms, actor, query):
     @app.get('/api/v1/sessions/{ident}/hidden-rolls')
     async def hidden_list(ident: UUID, request: Request, status: Literal[STATUSES] | None = None,
                           limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0),
-                          view: Literal['default', 'tv'] = 'default'):
-        query(request, {'status', 'limit', 'offset', 'view'})
+                          view: Literal['default', 'tv'] = 'default', recent: bool = False):
+        query(request, {'status', 'limit', 'offset', 'view', 'recent'})
+        if recent and (status or offset):
+            raise TableError(422)
         return await hidden.listing(await actor(request), str(ident), request.state.request_id,
-            status=status, limit=limit, offset=offset, tv=view == 'tv')
+            status=status, limit=limit, offset=offset, tv=view == 'tv', recent=recent)
 
     @app.post('/api/v1/sessions/{ident}/hidden-rolls')
     async def hidden_create(ident: UUID, body: HiddenRollCreate, request: Request):

@@ -23,6 +23,8 @@ const signed=(value:number)=>(value>=0?'+':'')+value;
 
 export function TableRolls({table,rolls,nameOf,tv=false}:{table:Table;rolls:HiddenRolls;nameOf:(subject:string)=>string;tv?:boolean}){
   const t=TEXT[table.lang],subject=tv?'':table.me?.subject;
+  // One tap, one die: the button waits for the server's answer (a second operation would be refused).
+  const [sent,setSent]=useState<string[]>([]);
   const mine=rolls.items.filter(item=>item.kind==='requested'&&item.target_sub===subject&&['requested','rolled'].includes(item.status));
   const others=rolls.waiting.filter(item=>item.target_sub!==subject);
   const revealed=rolls.items.filter(item=>item.status==='revealed').slice(-3).reverse();
@@ -31,7 +33,7 @@ export function TableRolls({table,rolls,nameOf,tv=false}:{table:Table;rolls:Hidd
     {rolls.rolling&&<p className="gm-rolling" role="status" aria-live="polite"><span className="die-icon" aria-hidden="true">🎲</span>{t.rolling}</p>}
     {mine.map(item=>item.status==='requested'
       ?<div key={item.hidden_roll_id} className="roll-request"><strong>{t.asked}{item.label?' · '+item.label:''}</strong><small>{item.expression}</small>
-        <button onClick={()=>table.game.send('hidden_roll.roll',{operation_id:op(),hidden_roll_id:item.hidden_roll_id})}>{t.roll}</button></div>
+        <button disabled={sent.includes(item.hidden_roll_id)} onClick={()=>{if(table.game.send('hidden_roll.roll',{operation_id:op(),hidden_roll_id:item.hidden_roll_id}))setSent(old=>[...old,item.hidden_roll_id]);}}>{t.roll}</button></div>
       :<p key={item.hidden_roll_id} className="roll-pending" role="status"><strong>{t.yourRoll}{item.label?' · '+item.label:''} : {item.result?.total}</strong><span>⏳ {t.decision}</span></p>)}
     {others.map(item=><p key={item.hidden_roll_id} className="roll-waiting" role="status">⏳ {t.waitingFor(nameOf(item.target_sub||''))}{item.label?' · '+item.label:''}</p>)}
     {revealed.map(item=><p key={item.hidden_roll_id} className="roll-revealed"><strong>{t.revealed}{item.label?' · '+item.label:''}</strong>
