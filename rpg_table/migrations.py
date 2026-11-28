@@ -18,7 +18,7 @@ def add_missing_columns(connection, tables):
             connection.exec_driver_sql(f'ALTER TABLE {table.name} ADD COLUMN {name} {kind}')
 
 
-def upgrade(engine, initial_tables, state_tables, roll_table, activity_tables=(), preparation_tables=(), chat_tables=(), lifecycle_tables=(), rules_tables=()):
+def upgrade(engine, initial_tables, state_tables, roll_table, activity_tables=(), preparation_tables=(), chat_tables=(), lifecycle_tables=(), rules_tables=(), zone_tables=()):
     with engine.begin() as connection:
         if engine.dialect.name == 'sqlite':
             connection.exec_driver_sql('BEGIN IMMEDIATE')
@@ -110,3 +110,8 @@ def upgrade(engine, initial_tables, state_tables, roll_table, activity_tables=()
             for table in rules_tables:
                 table.create(connection, checkfirst=True)
             connection.execute(VERSION.update().where(VERSION.c.id == 1).values(version=11))
+        # Zones d'effet (lots 0 à 3) : table additive, créée si absente à chaque démarrage. Elle ne prend pas de
+        # numéro de version, pour ne pas entrer en conflit avec les migrations des branches menées en parallèle.
+        # Toute modification ultérieure de ses colonnes demandera une vraie étape versionnée.
+        for table in zone_tables:
+            table.create(connection, checkfirst=True)

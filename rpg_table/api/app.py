@@ -34,6 +34,7 @@ from rpg_table.table_modes import ModeSet, FogUpdate, NotesUpdate, ElementCreate
 from rpg_table.actions import AgentSetup, ActionCommand, Operation, RosterSync
 from rpg_table.preparation import Preparation, PrepareCommand
 from rpg_table.rules import RulesCommand, ReferralDecision, ClockCommand
+from rpg_table.zones import Apply, Cancel, Placement, Submit, TemplateQuery
 
 logger = logging.getLogger('rpg-table.requests')
 
@@ -64,6 +65,9 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
     from rpg_table.rules import Resolver, RulesGateway
     resolver = Resolver(rooms, RulesGateway(rooms))
     rooms.resolver = resolver
+    from rpg_table.zones import Zones
+    zones = Zones(rooms, resolver)
+    rooms.zones = zones
     mcp = create_mcp(lambda: app)
     allowed_hosts = ['localhost', 'localhost:*', '127.0.0.1', '127.0.0.1:*', '[::1]', '[::1]:*']
     allowed_hosts.extend(h.strip() for h in os.environ.get('TABLE_ALLOWED_HOSTS', '').split(',') if h.strip())
@@ -93,6 +97,7 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
     app.state.sources, app.state.agents, app.state.human = sources, agents, human
     app.state.browser, app.state.preparation = browser, preparation
     app.state.resolver = resolver
+    app.state.zones = zones
 
     def response(error, rid, headers=None):
         return JSONResponse(envelope(error, rid), status_code=error.status, headers=headers)
@@ -309,6 +314,59 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
         principal = await actor(request)
         rooms.rate(principal['sub'])
         return await resolver.clock(principal, str(ident), body, request.state.request_id)
+
+    @app.get('/api/v1/sessions/{ident}/zones/catalog')
+    async def zones_catalog(ident: UUID, request: Request, lang: Literal['en', 'fr'] = 'en'):
+        """Formes de zone du système de règles et grille de la carte (CDC Zones d'effet, ZE-5, ZE-6)."""
+        query(request, {'lang'})
+        return await zones.catalog(await actor(request), str(ident), request.state.request_id, lang)
+
+    @app.post('/api/v1/sessions/{ident}/zones/template')
+    async def zones_template(ident: UUID, body: TemplateQuery, request: Request):
+        """Forme, taille et portée d'un sort pour son lanceur, lues dans la recette par rpg-rules."""
+        query(request, set())
+        principal = await actor(request)
+        rooms.rate(principal['sub'])
+        return await zones.spell_template(principal, str(ident), body, request.state.request_id)
+
+    @app.post('/api/v1/sessions/{ident}/zones/check')
+    async def zones_check(ident: UUID, body: Placement, request: Request):
+        """Arrêt du doigt (ZE-5b) : un appel à rpg-rules, portée et créatures touchées montrées à toute la salle."""
+        query(request, set())
+        principal = await actor(request)
+        rooms.rate(principal['sub'])
+        return await zones.check(principal, str(ident), body, request.state.request_id)
+
+    @app.post('/api/v1/sessions/{ident}/zones', status_code=201)
+    async def zones_submit(ident: UUID, body: Submit, request: Request):
+        """« Valider » (ZE-9) : refusé hors de portée ; le gabarit attend la liste confirmée par le MJ."""
+        query(request, set())
+        principal = await actor(request)
+        rooms.rate(principal['sub'])
+        return await zones.submit(principal, str(ident), body, request.state.request_id)
+
+    @app.get('/api/v1/sessions/{ident}/zones')
+    async def zones_list(ident: UUID, request: Request, status: Literal['pending', 'applied', 'cancelled'] | None = None,
+                         limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0)):
+        """Gabarits validés : tous pour le MJ, les siens pour un joueur."""
+        query(request, {'status', 'limit', 'offset'})
+        items = await zones.list(await actor(request), str(ident), request.state.request_id, status, limit, offset)
+        return {'items': items, 'limit': limit, 'offset': offset}
+
+    @app.post('/api/v1/sessions/{ident}/zones/{zone}/apply')
+    async def zones_apply(ident: UUID, zone: UUID, body: Apply, request: Request):
+        """Le MJ applique la liste corrigée (ZE-10) ; l'effet est résolu par le moteur de règles (ZE-11)."""
+        query(request, set())
+        principal = await actor(request)
+        rooms.rate(principal['sub'])
+        return await zones.apply(principal, str(ident), str(zone), body, request.state.request_id)
+
+    @app.post('/api/v1/sessions/{ident}/zones/{zone}/cancel')
+    async def zones_cancel(ident: UUID, zone: UUID, body: Cancel, request: Request):
+        query(request, set())
+        principal = await actor(request)
+        rooms.rate(principal['sub'])
+        return await zones.cancel(principal, str(ident), str(zone), body, request.state.request_id)
 
     @app.get('/api/v1/sessions/{ident}/party')
     async def party(ident: UUID, request: Request, view: Literal['default', 'tv'] = 'default'):

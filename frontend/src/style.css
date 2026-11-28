@@ -142,3 +142,15 @@ button.small{min-height:44px;padding:.3rem .7rem}
 .game-clock{font-variant-numeric:tabular-nums;color:var(--gold);white-space:nowrap}.rules-panel h3{margin:.8rem 0 .3rem}.clock-controls{flex-wrap:wrap}
 .referrals{list-style:none;margin:0;padding:0;display:grid;gap:.6rem}.referral{border-left:3px solid var(--gold);padding:.3rem .6rem}.referral.decided,.referral.dismissed{opacity:.7;border-color:var(--exploration)}
 .referral .rule-text{white-space:pre-wrap;max-height:12rem;overflow:auto;font-size:.9em}.referral .controls{display:flex;gap:.4rem;align-items:center}.referral input{flex:1}.badge{background:var(--combat);color:#fff;border-radius:1rem;padding:0 .5rem;font-size:.8em}
+/* Zones d'effet: « Voir la carte » (ZE-1) and the touch pad (ZE-2), full screen on a 390 px phone. */
+.map-screen,.zone-pad{position:fixed;inset:0;z-index:20;display:flex;flex-direction:column;gap:.5rem;background:var(--bg);overflow:auto;padding-bottom:1rem}
+.map-screen rpg-battlemap{--map-height:calc(100vh - 80px);flex:1;padding:0 .4rem}
+.zone-pad rpg-battlemap{--map-height:min(52vh,460px);padding:0 .4rem}
+.map-screen .bar h2,.zone-pad .bar h2{margin:0;font:1.05rem Georgia,serif}
+.zone-controls,.zone-result,.zone-pad>.controls{padding:0 .8rem}
+.zone-controls label{display:block}.zone-result p{margin:.3rem 0}
+.zone-result .out-of-range{color:#ff8a7a;font-weight:700}
+.zones-panel .zone-entry{border-top:1px solid var(--line);padding-top:.6rem}.zones-panel .zone-entry:first-of-type{border-top:0}
+.zones-panel h3{text-transform:none;letter-spacing:0;font-size:.95rem;color:var(--text)}
+.see-map{white-space:nowrap}
+.see-map-row{display:flex;justify-content:flex-end;margin-bottom:.4rem}

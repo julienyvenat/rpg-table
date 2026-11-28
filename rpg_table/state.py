@@ -27,6 +27,16 @@ class Map(Strict):
     cell_size: StrictInt = Field(default=48, ge=16, le=256)
     distance_per_cell: float = Field(default=5, gt=0, le=1000, strict=True, allow_inf_nan=False)
     unit: Literal['ft', 'm'] = 'ft'
+    # Carte sans quadrillage (ZE-5) : gabarits posés librement, sans aimantation. Absent = quadrillée.
+    grid: StrictBool = True
+
+    @model_serializer(mode='wrap')
+    def omit_default_grid(self, handler):
+        # A gridded map keeps the exact shape it had before the zones of effect.
+        value = handler(self)
+        if value.get('grid') is True:
+            value.pop('grid')
+        return value
 
 
 class HitPoints(Strict):
@@ -310,13 +320,26 @@ def chat_visible(payload: dict, role: str, subject: str | None):
 def project_event(event: dict, role: str, subject: str | None = None):
     if event.get('visibility') == 'gm' and role != 'gm':
         return None
+    if str(event.get('type', '')).startswith('zone.'):
+        from rpg_table.zones import project_zone_event
+        return project_zone_event(deepcopy(event), role)
     if event.get('type') == 'chat.message' and not chat_visible(event['payload'], role, subject):
         return None
     if event.get('type') == 'roll.result' and event['payload']['visibility'] == 'gm' and role != 'gm':
         return None
     result = deepcopy(event)
+    gm_payload = result.pop('gm_payload', None)
+    if role == 'gm' and gm_payload is not None:
+        result['payload'] = gm_payload
     if event.get('type') == 'state.updated':
         result['payload']['state'] = project_state(event['payload']['state'], role)
+        change = result['payload'].get('change')
+        if role != 'gm' and isinstance(change, dict):
+            # Rules changes name creatures: a GM-only token is never named to players and the TV.
+            visible = {t['id'] for t in result['payload']['state']['tokens']}
+            for key in ('applied', 'ended'):
+                if isinstance(change.get(key), list):
+                    change[key] = [e for e in change[key] if not isinstance(e, dict) or e.get('creature') in (None, *visible)]
     elif role != 'gm' and event.get('type') == 'agent.effect.applied':
         data = result['payload']['data']
         result['payload']['data'] = {key: value for key, value in data.items() if key in ('effect_id', 'kind', 'target')}

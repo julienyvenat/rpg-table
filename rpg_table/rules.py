@@ -527,9 +527,13 @@ class Resolver:
                 await rooms.broadcast(room, event)
             if state_event is not None:
                 await rooms.broadcast(room, state_event)
+            shown = {t['id'] for t in project_state(current, 'player')['tokens']}
+            payload = {'resolution_id': result['resolution_id'], 'outcome': data['outcome'], 'action': data.get('action'),
+                       'applied': result['applied'], 'actor_sub': actor['sub']}
+            # Players and the TV never learn that a GM-only token was hit (not even its opaque id).
             await rooms.broadcast(room, {'v': 1, 'type': 'rules.resolved', 'visibility': 'gm' if command.visibility == 'gm' else 'public',
-                'payload': {'resolution_id': result['resolution_id'], 'outcome': data['outcome'], 'action': data.get('action'),
-                            'applied': result['applied'], 'actor_sub': actor['sub']}})
+                'payload': payload | {'applied': [a for a in result['applied'] if a.get('creature') in (None, *shown)]},
+                'gm_payload': payload})
             if referral:
                 await rooms.broadcast(room, {'v': 1, 'type': 'rules.referral', 'visibility': 'gm', 'payload': referral})
             return result
