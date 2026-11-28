@@ -101,7 +101,7 @@ def test_postgres_fresh_migrations_are_serialized_across_store_instances(postgre
     stores=race([postgres.store,postgres.store])
     assert all(isinstance(store,Store) for store in stores)
     with stores[0].engine.connect() as db:
-        assert db.execute(select(VERSION.c.version)).one()==(11,)
+        assert db.execute(select(VERSION.c.version)).one()==(12,)
     names=set(inspect(stores[0].engine).get_table_names())
     assert names=={model.__tablename__ for model in (*BASE,*ACTIVITY,*LIFECYCLE)}|{'table_schema_version', ChatDetails.__tablename__, TablePreparation.__tablename__}
     session,campaign=room(stores[0])
@@ -129,7 +129,7 @@ def test_postgres_migration_5_to_6_preserves_rows_and_json(postgres):
         assert upgraded.pending(41)==[]
         pending=upgraded.pending(42)
         assert len(pending)==1 and pending[0].attempts==3 and pending[0].entry['data']['nested']==[1,True,None]
-        with upgraded.engine.connect() as db:assert db.execute(select(VERSION.c.version)).scalar()==11
+        with upgraded.engine.connect() as db:assert db.execute(select(VERSION.c.version)).scalar()==12
         assert {model.__tablename__ for model in ACTIVITY}<=set(inspect(upgraded.engine).get_table_names())
     finally:engine.dispose()
 
@@ -284,7 +284,7 @@ def test_postgres_unversioned_initial_schema_is_adopted_without_losing_chat(post
         assert adopted.messages(session)[0][0]['payload']['text']=='Legacy chat'
         assert adopted.snapshot(session,campaign)['last_seq']==1
         assert adopted.delivery_status(ident)=='sent' and adopted.pending(0)==[]
-        with adopted.engine.connect() as db:assert db.execute(select(VERSION.c.version)).scalar()==11
+        with adopted.engine.connect() as db:assert db.execute(select(VERSION.c.version)).scalar()==12
     finally:engine.dispose()
 
 

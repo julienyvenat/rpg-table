@@ -1,0 +1,159 @@
+/** Console de l'hôte (H-4 à H-7) : journal du MJ IA, commandes, relève des MJ et réglages de la partie.
+ *  Réservée à l'hôte : le serveur refuse ces routes aux joueurs, à la TV et au MJ IA. */
+import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
+import {api} from '../api';
+import {GameEvent} from './GameEvent';
+import {messages} from '../hooks/useTable';
+import type {Table} from '../hooks/useTable';
+
+export type AiControl={suspended:boolean;controller:'ai'|'human'};
+type ReliefEntry={kind:'ai'|'claude'|'human';subject:string|null};
+type Pending={to:ReliefEntry;announced_by:string;announced_at:string;chosen:boolean}|null;
+type ConsoleState={revision:number;ai:AiControl&{updated_by:string|null;updated_at:string|null;reason:string|null};
+  relief:{order:ReliefEntry[];pending:Pending};settings:{return_delay_minutes:number;assistance:{all:boolean;players:Record<string,boolean>}};agents_ready:boolean};
+type Entry={id:string;at:string;actor:'ai'|'host'|'player';kind:string;type:string;summary:string;hidden:boolean;undone:boolean;undoable:boolean;undo_target:string|null};
+
+const CONTROL_EVENTS=['console.suspended','console.resumed','console.taken_over'];
+const JOURNAL_EVENTS=/^(state\.updated|roll\.result|chat\.message|agent\.|action\.|console\.|rules\.)/;
+
+/** H-5 : état public du MJ IA (en pause, ou l'hôte a repris la main), connu de tous les écrans. */
+export function useAiControl(table:Table):AiControl{
+  const initial=(table.context as any)?.ai_control as AiControl|undefined;
+  const last=[...table.game.events].reverse().find(e=>CONTROL_EVENTS.includes(e.type));
+  return last?{suspended:Boolean(last.payload.suspended),controller:last.payload.controller==='human'?'human':'ai'}:initial||{suspended:false,controller:'ai'};
+}
+
+export const consoleMessages:Record<string,string>={ai_gm_suspended:'Le MJ IA est suspendu.',human_gm_control:'L’hôte a repris la main : adressez-vous à lui dans le récit.',
+  undo_superseded:'Un changement plus récent a eu lieu : cette action ne peut plus être annulée.',undo_unavailable:'Cette action ne peut pas être annulée depuis la console.',
+  relief_not_pending:'Aucun changement de MJ n’est annoncé.',relief_order_empty:'Définissez d’abord un ordre de relève.',human_gm_session:'Cette partie est menée par un MJ humain.'};
+
+export function useHostConsole(table:Table){
+  const {base,me,game}=table;
+  const [state,setState]=useState<ConsoleState|null>(null),[journal,setJournal]=useState<Entry[]>([]),[error,setError]=useState(''),[busy,setBusy]=useState(false);
+  const load=useCallback(async()=>{try{const [value,items]=await Promise.all([api(base+'/console'),api(base+'/console/journal?limit=60')]);setState(value&&value.ai&&value.relief&&value.settings?value:null);setJournal(Array.isArray(items?.items)?items.items:[]);}catch(err){setError((err as Error).message);}},[base]);
+  useEffect(()=>{load();},[load]);
+  // Le journal suit la partie en direct : relu (au plus deux fois par seconde) à chaque événement qui l'alimente.
+  const last=game.events.at(-1),timer=useRef<number|undefined>(undefined);
+  useEffect(()=>{if(!last||!JOURNAL_EVENTS.test(last.type))return;window.clearTimeout(timer.current);timer.current=window.setTimeout(load,500);},[last,load]);
+  useEffect(()=>()=>window.clearTimeout(timer.current),[]);
+  const send=useCallback(async(path:string,body:Record<string,unknown>={},method='POST')=>{
+    if(!me)return null;setBusy(true);setError('');
+    try{const value=await api(base+'/console'+path,{method,body:JSON.stringify({operation_id:crypto.randomUUID(),...body})},me.csrf_token);await load();return value;}
+    catch(err){setError((err as Error).message);return null;}finally{setBusy(false);}
+  },[me,base,load]);
+  return {state,journal,error,busy,send,load,setError};
+}
+
+function time(value:string){const date=new Date(value);return Number.isNaN(date.getTime())?'':date.toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit',second:'2-digit'});}
+
+export function HostConsole({table,players,members}:{table:Table;players:{subject:string;label:string}[];members:{subject:string;label:string;role:string}[]}){
+  const hc=useHostConsole(table);
+  const control=useAiControl(table);
+  const {context}=table;
+  const problem=hc.error&&(consoleMessages[hc.error]||messages[hc.error]||'Cette commande est momentanément indisponible.');
+  const ready=context!.table_ready&&context!.agents_ready;
+  const status=control.controller==='human'?'L’hôte mène la partie':control.suspended?'MJ IA suspendu':ready?'MJ IA actif':'Lancement incomplet';
+  const retry=async()=>{hc.setError('');if(await table.mutate('/prepare',{lang:table.lang}))await table.refresh().catch(()=>{});hc.load();};
+  const [reason,setReason]=useState('');
+  // H-3 : derniers échecs du MJ IA et dernière activité, lus dans le flux en direct.
+  const problems=table.game.events.filter(e=>['agent.error','action.failed'].includes(e.type)).slice(-3);
+  const lastActivity=[...table.game.events].reverse().find(e=>e.type.startsWith('agent.')||e.type.startsWith('action.'));
+  return <section className="panel host-console" aria-label="Console de l’hôte">
+    <div className="section-title"><h2>Console de l’hôte</h2><span className={'ai-status '+(control.controller==='human'?'human':control.suspended?'paused':ready?'ok':'ko')}>{status}</span></div>
+    {problem&&<p className="alert" role="alert">{problem}</p>}
+    <div className="host-grid">
+      <div className="host-block" aria-label="Commandes">
+        <h3>Commandes</h3>
+        <ul className="list status">
+          <li><span>Table prête</span><b className={context!.table_ready?'ok':'ko'}>{context!.table_ready?'Oui':'Non'}</b></li>
+          <li><span>MJ IA branché</span><b className={context!.agents_ready?'ok':'ko'}>{context!.agents_ready?'Oui':context!.agents_pending?'Liaison en cours':'Non'}</b></li>
+          <li><span>Dernière activité</span><small>{lastActivity?time(String(lastActivity.created_at||'')):'—'}</small></li>
+        </ul>
+        {control.suspended&&hc.state?.ai.reason&&<p className="muted small">Motif : {hc.state.ai.reason}</p>}
+        <div className="controls stack">
+          {!control.suspended&&<><label>Motif (facultatif)<input value={reason} maxLength={200} onChange={e=>setReason(e.target.value)} placeholder="Le MJ IA tourne en rond…"/></label>
+            <button className="warn" disabled={hc.busy} onClick={async()=>{if(await hc.send('/ai/suspend',reason.trim()?{reason:reason.trim()}:{}))setReason('');}}>⏸ Suspendre le MJ IA</button></>}
+          {control.suspended&&<button disabled={hc.busy} onClick={()=>hc.send('/ai/resume')}>▶ {control.controller==='human'?'Rendre la main au MJ IA':'Reprendre le MJ IA'}</button>}
+          {control.controller!=='human'&&<button className="secondary" disabled={hc.busy} onClick={()=>{if(window.confirm('Reprendre la main en MJ humain ? Le MJ IA est suspendu et les joueurs s’adressent à vous.'))hc.send('/ai/take-over');}}>✋ Reprendre la main (MJ humain)</button>}
+          <button className="secondary" disabled={table.busy} onClick={retry}>↻ Réessayer le lancement de la partie</button>
+          <button className="quiet" onClick={()=>{table.refresh().catch(()=>{});hc.load();}}>Actualiser l’état</button>
+        </div>
+        {problems.length>0&&<><h3>Derniers blocages</h3><div className="events">{problems.map(e=><GameEvent key={e.event_id||e.seq} event={e} subject={table.me!.subject} host/>)}</div></>}
+        <p className="muted small">Forcer un mode : boutons en haut de l’écran. Le MJ IA garde la main ensuite, sauf s’il est suspendu.</p>
+      </div>
+      <Journal entries={hc.journal} busy={hc.busy} undo={entry=>{if(window.confirm('Annuler cette action du MJ IA ?\n'+entry.summary))hc.send('/undo',{entry_id:entry.undo_target,expected_version:table.game.snapshot!.version});}}/>
+      <Relief state={hc.state} busy={hc.busy} members={members} send={hc.send}/>
+      <Settings state={hc.state} busy={hc.busy} players={players} send={hc.send}/>
+    </div>
+  </section>;
+}
+
+const FILTERS:[string,string,(e:Entry)=>boolean][]=[['all','Tout',()=>true],['ai','Actions du MJ IA',e=>e.actor==='ai'],['roll','Jets cachés',e=>e.kind==='roll'&&e.hidden],
+  ['referral','Renvois au MJ',e=>e.kind==='referral'||e.kind==='rules'],['command','Commandes',e=>e.kind==='command']];
+const ICONS:Record<string,string>={state:'◆',roll:'🎲',message:'🔒',turn:'🤖',command:'✋',referral:'⚖',rules:'📜'};
+
+function Journal({entries,busy,undo}:{entries:Entry[];busy:boolean;undo:(entry:Entry)=>void}){
+  const [filter,setFilter]=useState('all');
+  const shown=entries.filter(FILTERS.find(f=>f[0]===filter)![2]);
+  return <div className="host-block journal" aria-label="Journal du MJ IA">
+    <div className="section-title"><h3>Journal du MJ IA</h3><span>{entries.length} entrées récentes</span></div>
+    <div className="chips" role="group" aria-label="Filtrer le journal">{FILTERS.map(([key,name])=><button key={key} className={'chip'+(filter===key?' current':'')} aria-pressed={filter===key} onClick={()=>setFilter(key)}>{name}</button>)}</div>
+    {shown.length?<ol className="journal-list">{shown.map(entry=><li key={entry.id} className={'journal-entry '+entry.kind+(entry.hidden?' hidden':'')+(entry.undone?' undone':'')}>
+      <span className="journal-icon" aria-hidden="true">{ICONS[entry.kind]||'•'}</span>
+      <span className="journal-text"><small>{time(entry.at)} · {entry.actor==='ai'?'MJ IA':entry.actor==='host'?'Hôte':'Joueur'}{entry.hidden?' · caché aux joueurs':''}{entry.undone?' · annulé':''}</small>{entry.summary}</span>
+      {entry.undoable&&entry.undo_target&&<button className="quiet small" disabled={busy} onClick={()=>undo(entry)}>Annuler</button>}</li>)}</ol>
+      :<p className="muted small">Aucune entrée pour ce filtre.</p>}
+  </div>;
+}
+
+function entryName(entry:ReliefEntry,members:{subject:string;label:string}[]){
+  const who=members.find(m=>m.subject===entry.subject)?.label||'membre';
+  return entry.kind==='ai'?'MJ IA interne':entry.kind==='claude'?`Claude de ${who}`:`MJ humain : ${who}`;
+}
+const key=(entry:ReliefEntry)=>entry.kind+':'+(entry.subject||'');
+const parse=(value:string):ReliefEntry=>{const [kind,subject]=value.split(':');return {kind:kind as ReliefEntry['kind'],subject:subject||null};};
+
+function Relief({state,busy,members,send}:{state:ConsoleState|null;busy:boolean;members:{subject:string;label:string;role:string}[];send:(path:string,body?:Record<string,unknown>,method?:string)=>Promise<any>}){
+  const saved=state?.relief.order||[];
+  const [order,setOrder]=useState<ReliefEntry[]>(saved);
+  useEffect(()=>{setOrder(saved);},[JSON.stringify(saved)]);
+  const options=useMemo(()=>[{kind:'ai',subject:null} as ReliefEntry,...members.flatMap(m=>[{kind:'claude',subject:m.subject} as ReliefEntry,{kind:'human',subject:m.subject} as ReliefEntry])],[members]);
+  const free=options.filter(o=>!order.some(e=>key(e)===key(o)));
+  const [adding,setAdding]=useState(''),[other,setOther]=useState('');
+  const move=(i:number,step:number)=>{const next=[...order];const [item]=next.splice(i,1);next.splice(i+step,0,item);setOrder(next);};
+  const pending=state?.relief.pending;
+  const dirty=JSON.stringify(order)!==JSON.stringify(saved);
+  return <div className="host-block relief" aria-label="Relève des MJ">
+    <div className="section-title"><h3>Relève des MJ</h3><span>Si le MJ actif ne répond plus</span></div>
+    {pending&&<div className="relief-pending" role="status"><strong>Changement de MJ annoncé</strong> → {entryName(pending.to,members)}{pending.chosen?' (choisi par l’hôte)':''}
+      <div className="controls"><button className="secondary small" disabled={busy} onClick={()=>send('/relief/decision',{decision:'cancel'})}>Annuler la relève</button>
+        <label className="inline">Choisir quelqu’un d’autre<select value={other} onChange={e=>setOther(e.target.value)}><option value="">…</option>{options.filter(o=>key(o)!==key(pending.to)).map(o=><option key={key(o)} value={key(o)}>{entryName(o,members)}</option>)}</select></label>
+        <button className="small" disabled={busy||!other} onClick={async()=>{if(await send('/relief/decision',{decision:'choose',to:parse(other)}))setOther('');}}>Confirmer</button></div></div>}
+    {order.length?<ol className="list relief-order">{order.map((entry,i)=><li key={key(entry)}><span>{i+1}. {entryName(entry,members)}</span><span className="row">
+      <button className="quiet small" aria-label="Monter" disabled={i===0} onClick={()=>move(i,-1)}>↑</button><button className="quiet small" aria-label="Descendre" disabled={i===order.length-1} onClick={()=>move(i,1)}>↓</button>
+      <button className="quiet small" aria-label={'Retirer '+entryName(entry,members)} onClick={()=>setOrder(order.filter((_,j)=>j!==i))}>✕</button></span></li>)}</ol>
+      :<p className="muted small">Aucun ordre de relève : la partie attend l’hôte si le MJ actif ne répond plus.</p>}
+    <div className="controls">{order.length<6&&<><label className="inline">Ajouter<select value={adding} onChange={e=>setAdding(e.target.value)}><option value="">…</option>{free.map(o=><option key={key(o)} value={key(o)}>{entryName(o,members)}</option>)}</select></label>
+      <button className="secondary small" disabled={!adding} onClick={()=>{setOrder([...order,parse(adding)]);setAdding('');}}>Ajouter</button></>}
+      <button className="small" disabled={busy||!dirty} onClick={()=>send('/relief',{order},'PUT')}>Enregistrer l’ordre</button></div>
+  </div>;
+}
+
+function Settings({state,busy,players,send}:{state:ConsoleState|null;busy:boolean;players:{subject:string;label:string}[];send:(path:string,body?:Record<string,unknown>,method?:string)=>Promise<any>}){
+  const settings=state?.settings;
+  const [delay,setDelay]=useState(settings?.return_delay_minutes??15);
+  useEffect(()=>{if(settings)setDelay(settings.return_delay_minutes);},[settings?.return_delay_minutes]);
+  if(!settings)return <div className="host-block"><h3>Réglages de la partie</h3><p className="muted small">Chargement…</p></div>;
+  const value=(sub:string)=>sub in settings.assistance.players?(settings.assistance.players[sub]?'on':'off'):'default';
+  return <div className="host-block settings" aria-label="Réglages de la partie">
+    <h3>Réglages de la partie</h3>
+    <form className="delay" onSubmit={e=>{e.preventDefault();send('/settings',{return_delay_minutes:delay},'PATCH');}}>
+      <label>Délai de retour au scénario (minutes de jeu)<input type="number" min={5} max={120} value={delay} onChange={e=>setDelay(Number(e.target.value))}/></label>
+      <button className="secondary small" disabled={busy||delay===settings.return_delay_minutes||delay<5||delay>120}>Enregistrer</button></form>
+    <p className="muted small">Hors scénario, le MJ IA ramène les joueurs vers le scénario principal après ce délai.</p>
+    <label className="check"><input type="checkbox" checked={settings.assistance.all} disabled={busy} onChange={e=>send('/settings',{assistance_all:e.target.checked},'PATCH')}/>Aide du joueur (Claude) activée pour tous</label>
+    {players.length>0&&<ul className="list assistance">{players.map(p=><li key={p.subject}><span>{p.label}</span>
+      <select aria-label={'Aide du joueur pour '+p.label} value={value(p.subject)} disabled={busy} onChange={e=>send('/settings',{assistance_players:{[p.subject]:e.target.value==='default'?null:e.target.value==='on'}},'PATCH')}>
+        <option value="default">Comme tous ({settings.assistance.all?'activée':'coupée'})</option><option value="on">Activée</option><option value="off">Coupée</option></select></li>)}</ul>}
+  </div>;
+}

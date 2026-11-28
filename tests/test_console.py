@@ -317,3 +317,37 @@ def test_settings_from_the_hub_seed_once_then_the_host_and_the_ai_gm_read_them(c
         assert not [t for t in until_pong(alice) if t.startswith('console.')]
     assert 'console.settings' not in live.client.get(path(live, 'events'), headers=auth(live, 'alice')).text
     assert 'console.settings' in live.client.get(path(live, 'events'), headers=auth(live)).text
+
+
+def test_the_host_narrates_only_after_taking_over(console):
+    live = console
+
+    def narrate(status):
+        response = live.client.post(path(live, 'narrations'), headers=auth(live),
+                                    json={'operation_id': str(uuid4()), 'text': 'La crypte s’effondre.', 'visibility': 'public', 'lang': 'fr'})
+        assert response.status_code == status, response.text
+        return response.json()
+    assert narrate(409)['error']['code'] == 'human_gm_required'
+    call(live, 'POST', '/ai/suspend')
+    assert narrate(409)['error']['code'] == 'human_gm_required'  # a pause alone does not hand the story over
+    call(live, 'POST', '/ai/take-over')
+    narrate(200)
+    call(live, 'POST', '/ai/resume')
+    narrate(409)
+
+
+def test_a_version_11_database_gains_the_console_tables(tmp_path):
+    from sqlalchemy import inspect, text
+    from rpg_table.store import Store
+    url = 'sqlite:///' + str(tmp_path / 'legacy.sqlite')
+    store = Store(url)
+    with store.engine.begin() as connection:
+        connection.execute(text('DROP TABLE consolestate'))
+        connection.execute(text('DROP TABLE consolereceipt'))
+        connection.execute(text('UPDATE table_schema_version SET version=11'))
+    store.engine.dispose()
+    upgraded = Store(url)
+    with upgraded.engine.connect() as connection:
+        assert connection.execute(text('SELECT version FROM table_schema_version')).scalar() == 12
+        assert {'consolestate', 'consolereceipt'} <= set(inspect(connection).get_table_names())
+    upgraded.engine.dispose()

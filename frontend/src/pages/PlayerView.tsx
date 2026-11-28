@@ -3,6 +3,7 @@ import {useEffect,useRef,useState} from 'react';
 import {GameClock} from '../components/RulesPanel';
 import {Feed,HpBar,Initiative,ModePill,Notice} from '../components/Common';
 import {api} from '../api';
+import {useAiControl} from '../components/HostConsole';
 import {InitiativeBar} from '../components/InitiativeBar';
 import {PresentationView} from '../components/PresentationView';
 import {StoryStage} from '../components/StoryStage';
@@ -35,9 +36,11 @@ export function PlayerView({table}:{table:Table}){
   const choices=useChoices(table);
   const staging=useStaging(table,choices.names);
   const ai=useAiAction(table);
+  const control=useAiControl(table);
   const act=async(text:string)=>{
     // With an AI GM the action is resolved by the agents (retry-safe, never replayed); with a human GM it is a message they answer.
-    if(context!.gm_type==='ai'&&context!.character_ref&&context!.agents_ready)return ai.submit(text);
+    // When the host took over (H-5), the action becomes a message to them as well.
+    if(context!.gm_type==='ai'&&context!.character_ref&&context!.agents_ready&&control.controller!=='human')return ai.submit(text);
     return game.send('chat.send',{operation_id:op(),text});
   };
   return <div className={'screen player mode-'+mode+(staging.fx.visual?' fx':'')+(snapshot.phase==='combat'?' in-combat':'')}>
@@ -48,6 +51,7 @@ export function PlayerView({table}:{table:Table}){
       <span className={'connection '+(game.connected?'live':'')}>{game.connected?'En direct':'En attente'}</span></header>
     <main className="player-main">
       <Notice table={table}/>
+      {context!.gm_type==='ai'&&(control.suspended||control.controller==='human')&&<p className="ai-banner" role="status">{control.controller==='human'?'L’hôte mène la partie : vos actions lui sont adressées.':'Le MJ IA est en pause. Vos actions attendent sa reprise.'}</p>}
       {audio.enabled===null&&<section className="panel private audio-ask" aria-label="Audio privé">
         <h2>🎧 Avez-vous un audio privé ?</h2>
         <p>Oreillette, casque ou jeu à distance : les messages privés du MJ vous seront lus à l’oreille. Sinon, ils restent en texte, visibles par vous seul.</p>
