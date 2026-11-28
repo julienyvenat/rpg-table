@@ -10,6 +10,7 @@ type Referral={id:string;seq:number;status:'open'|'decided'|'dismissed';reason:s
 
 const REASONS:Record<string,string>={recipe_not_validated:'Règle pas encore traduite',condition_not_encoded:'État non traduit',
   insufficient_context:'Contexte insuffisant',unsupported_action:'Action non prise en charge',rules_unavailable:'Moteur de règles injoignable',
+  rules_absent:'Règles absentes de la plateforme',
   invalid_request:'Demande refusée par le moteur',rule_not_validated:'Durée non validée',activity_not_encoded:'Activité inconnue',
   duration_not_encoded:'Durée spéciale',house_rules_not_supported:'Règles maison',out_of_range:'Hors de portée',
   focus_unidentified:'Focaliseur à confirmer',material_unidentified:'Composante à confirmer',dice_not_supported:'Dés non pris en charge'};

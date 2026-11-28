@@ -197,6 +197,11 @@ def fallback(reason, action, detail=None):
             'action': {'kind': action.get('kind'), 'label': action.get('label')}, 'referral': referral}
 
 
+# Univers sur un système de règles absent de la plateforme (CDC « Créer un univers par chat », lot 8) : la table n'appelle
+# pas le moteur, signale l'absence de règles et renvoie chaque action au MJ.
+TEXT_ONLY = 'text-only'
+
+
 class RulesGateway:
     """Fixed-origin calls to rpg-rules; fixed-path sheet reads and writes to rpg-characters."""
 
@@ -232,6 +237,8 @@ class RulesGateway:
 
     async def resolve(self, edition, request, lang, rid):
         """Never raises for a rules problem: unknown or unreachable becomes a referral."""
+        if edition == TEXT_ONLY:
+            return fallback('rules_absent', request['action'])
         if not re.fullmatch(r'[a-z0-9]+(?:[_.-][a-z0-9]+)*', edition or ''):
             return fallback('rules_unavailable', request['action'])
         try:

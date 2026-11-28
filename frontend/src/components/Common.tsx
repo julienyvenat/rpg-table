@@ -15,6 +15,17 @@ export function Notice({table}:{table:Table}){
   return <div className="notice" role="alert">{messages[status]||'Action refusée. Vérifiez vos choix ou réessayez.'}<button className="quiet" onClick={()=>{table.setError('');table.game.setError('');}}>Fermer</button></div>;
 }
 
+/** Univers en texte seul : aucune règle n'est appliquée, chaque action passe par le MJ (renvoi au MJ). */
+export function RulesAbsent({table,gm=false}:{table:Table;gm?:boolean}){
+  const rules=table.context?.rules;
+  if(!rules?.absent)return null;
+  const system=rules.system?`« ${rules.system} »`:'de cet univers';
+  return <div className="notice rules-absent" role="status">
+    <strong>Règles absentes</strong> · Le système {system} n’est pas encore sur la plateforme : la table n’applique aucune règle.
+    {gm?' Chaque action vous est renvoyée : vous tranchez dans « Renvoyé au MJ ».':' Le MJ tranche chaque action.'}
+  </div>;
+}
+
 export function HpBar({character,compact=false}:{character:Character;compact?:boolean}){
   const hp=character.hp,max=hp?.max||0,current=hp?.current??null;
   const ratio=max&&current!==null?Math.max(0,Math.min(1,current/max)):0;

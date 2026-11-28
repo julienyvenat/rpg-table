@@ -139,6 +139,23 @@ class Sources:
             raise TableError(422)
         return body
 
+    async def rules_notice(self, context, rid):
+        """Système de règles de la partie pour l'affichage : absent (univers en texte seul) et nommé par le créateur."""
+        from rpg_table.rules import TEXT_ONLY
+        if context.get('edition_id') != TEXT_ONLY:
+            return {'absent': False, 'system': None}
+        system = None
+        universe = context.get('universe_ref') or ''
+        if re.fullmatch('codex:universe/' + SLUG, universe):
+            try:
+                body = await self.read('codex', '/api/v1/universes/' + universe.split('/')[-1], rid,
+                                       params={'campaign_ref': context['campaign_ref'], 'lang': 'fr'})
+                value = body.get('rules_system')
+                system = value[:100] if isinstance(value, str) and value.strip() else None
+            except TableError:
+                system = None  # le signalement ne dépend pas du codex : seul le nom manque
+        return {'absent': True, 'system': system}
+
     async def npc(self, ref, context, rid, *, resolve_rules=False, lang='en'):
         if not re.fullmatch('codex:npc/' + SLUG, ref):
             raise TableError(422)
