@@ -347,3 +347,19 @@ def test_migration_13_to_14_adds_the_claude_tables(tmp_path):
         assert connection.execute(text('SELECT version FROM table_schema_version')).scalar() == LATEST == 14
         assert {'claudelink', 'claudeclaim'} <= set(inspect(connection).get_table_names())
     upgraded.engine.dispose()
+
+
+def test_claude_lookups_are_journaled_for_the_host_only(table):
+    """CM-12 : chaque outil appelé par Claude, lectures comprises, avec ses paramètres et son résultat."""
+    live = table
+    designate(live)
+    failed, body = claude(live, 'claude_log_tool', tool='gm_get_scene', arguments='{"scene_id": "scene/crypte"}')
+    assert not failed, body
+    claude(live, 'claude_log_tool', tool='gm_get_npc', arguments='{"npc_id": "npc/x"}', code='not_found')
+    entries = [e for e in journal(live)['items'] if e['type'] == 'ai.tool']
+    assert [e['summary'] for e in entries] == ['Claude consulte : get_npc ({"npc_id": "npc/x"}) — refusé (not_found)',
+                                               'Claude consulte : get_scene ({"scene_id": "scene/crypte"})']
+    assert all(e['hidden'] and e['at'] for e in entries)
+    player = live.client.get(path(live, 'events'), headers=auth(live, 'alice')).json()['items']
+    assert not [e for e in player if e['type'] == 'ai.tool']
+    assert claude(live, 'claude_log_tool', 'alice', tool='gm_get_scene')[1]['error']['code'] == 'forbidden'

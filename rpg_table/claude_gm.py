@@ -105,6 +105,13 @@ class NarrateCommand(Operator):
     resolves: list[str] = InputField(default_factory=list, max_length=6)
 
 
+class ToolLog(Operator):
+    """Lecture faite par Claude à la passerelle (lore, règles, fiches) : journalisée pour l'hôte (CM-12)."""
+    tool: str = InputField(pattern=r'^gm_[a-z_]{1,60}$')
+    arguments: str = InputField(default='', max_length=300, strict=True)
+    code: str = InputField(default='ok', pattern=r'^[a-z_]{1,60}$')
+
+
 class SummaryCommand(Operator):
     operation_id: UUID
     text: str = InputField(min_length=1, max_length=TEXT_MAX, strict=True)
@@ -513,6 +520,21 @@ class ClaudeGm:
         except (ValueError, AttributeError):
             raise TableError(422) from None
 
+    async def log_tool(self, actor, session, command, rid):
+        from rpg_table.actions import activity_view
+        from rpg_table.store import RoomRecord
+        await self.authority(actor, session, command.operator_sub, rid)
+        await self.touch(session, command.operator_sub, 0)
+        with self.store.lock, Session(self.store.engine) as db:
+            self.store.transaction(db)
+            event = self.store._activity(db, db.get(RoomRecord, session), actor['sub'], 'ai.tool',
+                {'tool': command.tool, 'arguments': command.arguments, 'code': command.code,
+                 'operator_sub': command.operator_sub}, 'gm')
+            db.commit()
+            view = activity_view(event)
+        await self.rooms.broadcast(self.room(session), view)
+        return {'event_id': view['event_id'], 'seq': view['seq']}
+
     # ---- résumé et état courant (CM-10) ----
     async def write_summary(self, actor, session, command, rid):
         """Fin de session (parcours §5, 6) : Claude écrit le résumé dans le journal ; relu par gm_session_summary."""
@@ -700,6 +722,11 @@ def attach_claude(app, rooms, actor, query, claude):
         principal = await actor(request)
         rooms.rate(principal['sub'])
         return await claude.narrate(principal, str(ident), body, request.state.request_id)
+
+    @app.post('/api/v1/sessions/{ident}/ai-gm/journal')
+    async def claude_log_tool(ident: UUID, body: ToolLog, request: Request):
+        query(request, set())
+        return await claude.log_tool(await actor(request), str(ident), body, request.state.request_id)
 
     @app.post('/api/v1/sessions/{ident}/ai-gm/summaries')
     async def claude_write_summary(ident: UUID, body: SummaryCommand, request: Request):

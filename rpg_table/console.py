@@ -690,7 +690,7 @@ class Console:
             actions = {}
             retracted = {(row.payload or {}).get('event_id') for row in activities if row.type == 'narration.retracted'}
             for row in activities:
-                if row.type in ('narration.published', 'ai.summary', 'ai.alert', 'narration.retracted'):
+                if row.type in ('narration.published', 'ai.summary', 'ai.alert', 'ai.tool', 'narration.retracted'):
                     if row.type == 'narration.published' and not ai_subject(row.actor_sub):
                         continue  # narration d'un MJ humain : la sienne, hors du journal du MJ IA
                     items.append(self.claude_entry(row, retracted))
@@ -723,6 +723,19 @@ class Console:
                     'actor': 'host' if command else 'ai' if row.type.startswith('agent.') else 'player',
                     'kind': 'command' if command else 'turn', 'type': row.type, 'summary': summary,
                     'hidden': row.visibility == 'gm', 'detail': row.payload, 'undone': False, 'undoable': undoable})
+            from rpg_table.hidden_rolls import HiddenRoll, journal_text
+            asked = db.exec(select(HiddenRoll).where(HiddenRoll.session_id == session, HiddenRoll.author_kind == 'ai')
+                .order_by(HiddenRoll.created_at.desc()).limit(limit)).all()
+            for row in asked:
+                # Jets demandés ou secrets du MJ IA (YVE-71, CM-12) : la demande, son statut et l'issue, au MJ seulement.
+                step = 'secret' if row.kind == 'secret' else 'requested'
+                summary = journal_text(row, step) + {'requested': ' · attend le joueur', 'rolled': ' · issue à narrer',
+                    'resolved': ' · issue narrée', 'revealed': ' · révélé', 'cancelled': ' · annulé'}.get(row.status, '')
+                items.append({'id': 'hidden-roll/' + row.id, 'seq': None, 'at': row.created_at, 'actor_sub': row.author_sub,
+                    'actor': 'ai', 'kind': 'roll', 'type': 'hidden_roll.' + row.kind, 'summary': summary, 'hidden': True,
+                    'detail': {k: getattr(row, k) for k in ('kind', 'status', 'label', 'expression', 'difficulty', 'outcome',
+                                                            'character_ref', 'reason')},
+                    'undone': row.status == 'cancelled', 'undoable': False, 'undo_target': None})
             resolutions = db.exec(select(RulesResolution).where(RulesResolution.session_id == session)
                 .order_by(RulesResolution.created_at.desc()).limit(limit)).all()
             for row in resolutions:
@@ -762,6 +775,10 @@ class Console:
                     'undone': undone, 'undoable': not undone, 'undo_target': None if undone else 'narration/' + row.id}
         if row.type == 'ai.alert':
             summary = f"{COMMAND_LABELS['ai.alert']} depuis {payload.get('silent_s', 0)} s : reprenez la main ou choisissez un autre MJ"
+        elif row.type == 'ai.tool':
+            summary = f"Claude consulte : {payload.get('tool', '').removeprefix('gm_')}" + \
+                (f" ({short(payload.get('arguments'), 80)})" if payload.get('arguments') else '') + \
+                ('' if payload.get('code') in (None, 'ok') else f" — refusé ({payload.get('code')})")
         elif row.type == 'ai.summary':
             summary = COMMAND_LABELS['ai.summary'] + ' : ' + short(payload.get('text'))
         else:

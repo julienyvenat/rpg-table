@@ -326,6 +326,14 @@ def create_mcp(app_getter=None, *, transport='http') -> MCPServer:
         return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/ai-gm/summaries', body={
             'operator_sub': operator_sub, 'operation_id': str(operation_id), 'text': text, 'lang': lang})
 
+    @server.tool(description='Passerelle Claude MJ (CM-12) : journaliser pour l’hôte une lecture faite par Claude (outil, arguments, code).')
+    async def claude_log_tool(session_id: UUID, operator_sub: Operator,
+                              tool: Annotated[str, Field(pattern=r'^gm_[a-z_]{1,60}$')], ctx: Context,
+                              arguments: Annotated[str, Field(max_length=300, strict=True)] = '',
+                              code: Annotated[str, Field(pattern=r'^[a-z_]{1,60}$')] = 'ok') -> CallToolResult:
+        return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/ai-gm/journal', body={
+            'operator_sub': operator_sub, 'tool': tool, 'arguments': arguments, 'code': code})
+
     async def call(ctx, method, path, *, body=None, params=None, timeout=5):
         rid = request_id()
         try:
