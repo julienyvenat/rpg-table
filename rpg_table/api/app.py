@@ -157,6 +157,9 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
     from rpg_table.api.human import attach_human
     attach_human(app, rooms, actor, query, human)
 
+    from rpg_table.hidden_rolls import attach_hidden_rolls
+    attach_hidden_rolls(app, rooms, actor, query)
+
     @app.get('/healthz', include_in_schema=False)
     def healthz():
         return {'status': 'ok', 'service': 'rpg-table'}

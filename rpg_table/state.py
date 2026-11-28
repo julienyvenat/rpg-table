@@ -337,6 +337,16 @@ def project_event(event: dict, role: str, subject: str | None = None):
         return None
     if event.get('type') == 'roll.result' and event['payload']['visibility'] == 'gm' and role != 'gm':
         return None
+    if event.get('type') == 'hidden_roll.updated':
+        # Difficulty, outcome and GM reason never leave the server before a reveal (SEC-1).
+        from rpg_table.hidden_rolls import project_hidden_roll
+        item = project_hidden_roll(deepcopy(event['payload']), role)
+        return None if item is None else dict(deepcopy(event), payload=item)
+    if event.get('type') == 'hidden_rolls.snapshot':
+        from rpg_table.hidden_rolls import project_hidden_roll
+        items = [item for item in (project_hidden_roll(deepcopy(view), role) for view in event['payload']['items'])
+            if item is not None]
+        return dict(event, payload={'items': items}) if items else None
     result = deepcopy(event)
     gm_payload = result.pop('gm_payload', None)
     if role == 'gm' and gm_payload is not None:

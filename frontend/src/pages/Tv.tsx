@@ -3,6 +3,8 @@ import {useEffect,useRef,useState} from 'react';
 import {BattleMap} from '../components/BattleMap';
 import {Initiative,MiniMap,ModePill,PartyBar,lastNarration} from '../components/Common';
 import {Gate} from '../components/Gate';
+import {TableRolls} from '../components/HiddenRolls';
+import {useHiddenRolls} from '../hooks/useHiddenRolls';
 import {useTable} from '../hooks/useTable';
 import {useVoice} from '../hooks/useVoice';
 import type {Table} from '../hooks/useTable';
@@ -21,6 +23,8 @@ function TvScreen({table}:{table:Table}){
   const subtitle=lastNarration(game.events);
   // Public GM lines only (server-routed): Piper through rpg-media, browser voice as fallback.
   const voice=useVoice(table,'tv',sound);
+  const rolls=useHiddenRolls(table,true);
+  const nameOf=(subject:string)=>table.party?.characters.find(c=>c.owner_sub===subject)?.name||'un joueur';
   const audio=useRef<HTMLAudioElement|null>(null);
   useEffect(()=>{const node=audio.current;if(!node)return;if(sound&&mode==='exploration')node.play().catch(()=>{});else node.pause();},[sound,mode,ambience?.event_id]);
   const map=<BattleMap snapshot={snapshot} session={session} subject="" role="player" view="tv" readonly lang={table.lang} move={()=>{}} zones={game.zones}/>;
@@ -44,6 +48,7 @@ function TvScreen({table}:{table:Table}){
       <section className="tv-map">{map}</section>
       <aside className="tv-side"><h2>Initiative{snapshot.combat?` · round ${snapshot.combat.round}`:''}</h2><Initiative snapshot={snapshot}/></aside>
     </main>}
+    <TableRolls table={table} rolls={rolls} nameOf={nameOf} tv/>
     <footer className="tv-party"><PartyBar table={table} compact/></footer>
     {me&&<span className="sr-only">Connecté en tant que {me.subject}</span>}
   </div>;

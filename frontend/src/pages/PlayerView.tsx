@@ -4,12 +4,14 @@ import {GameClock} from '../components/RulesPanel';
 import {Feed,HpBar,Initiative,ModePill,Notice} from '../components/Common';
 import {api} from '../api';
 import {InitiativeBar} from '../components/InitiativeBar';
+import {TableRolls} from '../components/HiddenRolls';
 import {PresentationView} from '../components/PresentationView';
 import {StoryStage} from '../components/StoryStage';
 import {MapScreen,ZonePad} from '../components/Zones';
 import {Staging,FxSettings,useStaging} from '../components/Staging';
 import {useAiAction} from '../hooks/useAiAction';
 import {useChoices} from '../hooks/useChoices';
+import {useHiddenRolls} from '../hooks/useHiddenRolls';
 import {useVoice} from '../hooks/useVoice';
 import {label,op,pretty} from '../modes';
 import type {Table} from '../hooks/useTable';
@@ -40,6 +42,8 @@ export function PlayerView({table}:{table:Table}){
   const [view,setView]=useState<'map'|'zone'|null>(null);
   const own=snapshot.tokens.find(t=>t.source_ref===mine?.ref||t.owner_sub===me!.subject&&t.source_ref.startsWith('characters:'));
   const spells=(mine?.detail?.spells||[]).map(s=>s.replace(/^rules:/,'')).filter(s=>s.startsWith('spell/'));
+  const rolls=useHiddenRolls(table);
+  const nameOf=(subject:string)=>subject===me!.subject?'vous':party?.characters.find(c=>c.owner_sub===subject)?.name||choices.names[context!.participants.find(p=>p.subject===subject)?.character_ref||'']||'un joueur';
   const act=async(text:string)=>{
     // With an AI GM the action is resolved by the agents (retry-safe, never replayed); with a human GM it is a message they answer.
     if(context!.gm_type==='ai'&&context!.character_ref&&context!.agents_ready)return ai.submit(text);
@@ -56,6 +60,7 @@ export function PlayerView({table}:{table:Table}){
     <main className="player-main">
       <Notice table={table}/>
       <div className="see-map-row"><button className="quiet small see-map" onClick={()=>setView('map')}>🗺 Voir la carte</button></div>
+      <TableRolls table={table} rolls={rolls} nameOf={nameOf}/>
       {audio.enabled===null&&<section className="panel private audio-ask" aria-label="Audio privé">
         <h2>🎧 Avez-vous un audio privé ?</h2>
         <p>Oreillette, casque ou jeu à distance : les messages privés du MJ vous seront lus à l’oreille. Sinon, ils restent en texte, visibles par vous seul.</p>

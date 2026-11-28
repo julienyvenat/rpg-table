@@ -18,7 +18,8 @@ def digest(value):
 
 class ActionStore:
     def new_operation_used(self, db, session_id, actor_sub, operation):
-        for model in (AgentLink, AgentAction, Activity, AgentCancellation, AgentControl):
+        from rpg_table.hidden_rolls import HiddenRollOperation
+        for model in (AgentLink, AgentAction, Activity, AgentCancellation, AgentControl, HiddenRollOperation):
             if db.exec(select(model).where(model.session_id == session_id,
                     model.actor_sub == actor_sub, model.operation_id == operation)).first():
                 return True
