@@ -47,6 +47,9 @@ repos) reste caché jusqu'à ce que le MJ le révèle. La fin d'un état est tra
 - La réponse de rpg-rules rendue à un joueur est expurgée : pas d'instance cachée, ni de texte de règle d'un état
   caché, et un état caché cité comme source d'avantage ou de désavantage devient `hidden`. Le mode du jet reste, sa
   cause cachée non. L'état que le joueur a lui-même demandé n'est jamais expurgé.
+- Risque accepté : un joueur qui pose un état que la cible porte déjà en secret, sous la même clé d'instance (état
+  sans source dans sa clé), peut le deviner si rpg-rules garde l'instance existante ; si rpg-rules la remplace,
+  l'état devient connu, car le joueur l'a posé.
 - Risque accepté : quand un état caché change un jet public (désavantage, échec d'office), le joueur voit le mode du
   jet, pas sa cause.
 - Le MJ et la console de l'hôte voient tout.
@@ -64,8 +67,9 @@ repos) reste caché jusqu'à ce que le MJ le révèle. La fin d'un état est tra
 porte la note `saved`, une immunité la brique `effect.condition_immunity`. Si rpg-rules ne répond pas, la pose devient
 un renvoi au MJ (`rules_unavailable`) et le tour continue. Le MJ décide alors avec `manual: true` : l'état est écrit
 au minimum du contrat (`id`, `source`, horloge, round), et rpg-rules le reconnaîtra au prochain appel. Une pose
-manuelle remplace l'état de même identifiant déjà posé sur le jeton : la clé d'instance dépend du cumul, que seules
-les règles connaissent, et deux enregistrements de la même instance bloqueraient les appels suivants. Un retrait
+manuelle remplace l'état de même identifiant et de même source, ou celui dont la clé ne porte pas de source (cumul
+par niveaux ou version la plus forte) : deux enregistrements de la même instance bloqueraient les appels suivants. Les
+instances d'autres sources restent (cumul des règles). Un retrait
 rejoué avec le même `operation_id` rend le reçu enregistré.
 
 Outils MCP : `list_conditions`, `pose_condition`, `reveal_condition`, `remove_condition` (mêmes droits, même autorité).

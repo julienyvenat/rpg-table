@@ -328,3 +328,17 @@ def test_players_cannot_hide_nor_tune_their_conditions(table):
     pose(live, 'alice', target=goblin, condition='condition/prone', source=hero, visibility='hidden', status=403)
     pose(live, 'alice', target=goblin, condition='condition/prone', source=hero, level=6, status=403)
     pose(live, 'alice', target=goblin, condition='condition/prone', source=hero, end_triggers=[{'brick': 'end.rounds', 'count': 99}], status=403)
+
+
+def test_manual_pose_keeps_other_sources_and_receipts_are_bound_to_removals(table):
+    live, rules, (hero, dragon, goblin) = table
+    pose(live, 'alice', target=goblin, condition='condition/poisoned', source=hero)
+    rules.down = True
+    pose(live, target=goblin, condition='condition/poisoned', source=dragon, manual=True)
+    assert ids(live, goblin) == ['condition/poisoned', 'condition/poisoned']  # the rules' stacking by source is kept
+    rules.down = False
+    posed = operation(state(live)['version']) | {'target': goblin, 'condition': 'condition/prone'}
+    assert live.client.post(path(live, 'conditions'), headers=auth(live), json=posed).status_code == 200
+    reused = {'operation_id': posed['operation_id'], 'expected_version': state(live)['version'], 'token_id': goblin,
+              'instance': 'condition/prone'}
+    assert live.client.post(path(live, 'conditions/remove'), headers=auth(live), json=reused).status_code == 409

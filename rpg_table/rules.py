@@ -465,6 +465,17 @@ def secrets(*states):
     return keys, hidden_ids - shown_ids
 
 
+def descendants(conditions, keys):
+    """The given instance keys and every condition they include, at any depth (a rules definition may nest them)."""
+    from rpg_table.state import condition_key
+    keys = set(keys)
+    while True:
+        more = {condition_key(c) for c in conditions if c.get('parent') in keys} - keys
+        if not more:
+            return keys
+        keys |= more
+
+
 def secret_roll(roll, keys):
     """A roll whose id names a hidden instance (repeat save `repeat_save:<creature>:<instance>`) stays with the GM."""
     rid = str(roll.get('id') or '')
@@ -749,8 +760,7 @@ class Resolver:
             record = next((c for c in token['rules']['conditions'] if condition_key(c) == command.instance), {})
             if record.get('parent') and (meta.get(record['parent']) or {}).get('visibility') == 'hidden':
                 raise TableError(409)  # revealing an included condition would name its hidden parent: reveal the parent
-            children = {condition_key(c) for c in token['rules']['conditions'] if c.get('parent') == command.instance}
-            for key in {command.instance} | children:
+            for key in descendants(token['rules']['conditions'], {command.instance}):
                 if key in meta and meta[key]['visibility'] == 'hidden':
                     meta[key]['visibility'] = 'revealed'
             return {'type': 'conditions.revealed', 'token_id': token['id'], 'instance': command.instance}
@@ -774,6 +784,8 @@ class Resolver:
         context = await self.rooms.hub.authorize(actor, session_id, rid, permission='write', gm=True)
         previous = self.receipt(session_id, actor['sub'], str(command.operation_id))
         if previous is not None:
+            if ((previous.get('rules') or {}).get('action') or {}).get('kind') != 'remove_condition':
+                raise TableError(409)  # the operation id belongs to another command
             return previous  # a retried removal: the instance is already gone, the answer is the stored one
         current = self.store.snapshot(session_id, context['campaign_ref'], role='gm')
         token = next((t for t in current['tokens'] if t['id'] == command.token_id), None)
@@ -803,8 +815,9 @@ class Resolver:
         key = condition_key(record)
         # Same condition already there: the manual record replaces it, so rpg-rules never sees two records of one
         # instance when it comes back (the instance key depends on stacking, which only the rules know).
-        replaced = {condition_key(c) for c in rules['conditions'] if c['id'] == command.condition and not c.get('parent')}
-        replaced |= {condition_key(c) for c in rules['conditions'] if c.get('parent') in replaced}
+        replaced = {condition_key(c) for c in rules['conditions'] if c['id'] == command.condition and not c.get('parent')
+                    and (c.get('source') == command.source or condition_key(c) == command.condition)}
+        replaced = descendants(rules['conditions'], replaced)
         rules['conditions'] = [c for c in rules['conditions'] if condition_key(c) not in replaced] + [record]
         rules['condition_meta'] = {k: v for k, v in rules.get('condition_meta', {}).items() if k not in replaced}
         rules.setdefault('condition_meta', {})[key] = {'condition': command.condition, 'source': command.source,
@@ -915,6 +928,10 @@ class Resolver:
                 if seconds is None:
                     return {'outcome': 'gm_referral', 'rules': None, 'version': current['version'], 'clock': state['clock']}
             result = {'outcome': 'effects', 'estimate': estimate, 'expired': [], 'ended': []}
+            masked, (secret_keys, _) = {t['id'] for t in state['tokens'] if t['visibility'] == 'gm'}, secrets(current)
+
+            def hidden_rolls(roll):
+                return 'gm' if roll.get('creature') in masked or secret_roll(roll, secret_keys) else 'public'
             if command.visible is not None:
                 state['clock']['visible'] = command.visible
             owners = await rooms.hub.owners(context, session_id, rid)
@@ -924,7 +941,7 @@ class Resolver:
                 state['clock']['seconds'] += seconds
                 rules_context, sheets = await self.context(state, context, rid, command.lang)
                 data, _, _, _ = await self.run(state, context, {'context': rules_context, 'action': {'kind': 'expire_conditions'}},
-                                               server, actor, session_id, rid, step_prefix='expire:')
+                                               server, actor, session_id, rid, step_prefix='expire:', visibility_of=hidden_rolls)
                 apply_response(state, data, sheets)
                 result['expired'] = [e for e in data.get('effects', []) if e.get('brick') == 'effect.remove_condition']
                 if data['outcome'] == 'gm_referral':
@@ -933,7 +950,7 @@ class Resolver:
                 rules_context, sheets = await self.context(state, context, rid, command.lang)
                 event = {'kind': 'condition_event', 'event': {'type': 'rest', 'rest': command.rest}}
                 data, _, _, _ = await self.run(state, context, {'context': rules_context, 'action': event},
-                                               server, actor, session_id, rid, step_prefix='rest:')
+                                               server, actor, session_id, rid, step_prefix='rest:', visibility_of=hidden_rolls)
                 apply_response(state, data, sheets)
                 result['ended'] = [e for e in data.get('effects', []) if e.get('brick') == 'effect.remove_condition']
             short_rest = await self.gateway.seconds(edition, 'short_rest', rid)

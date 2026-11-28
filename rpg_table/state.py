@@ -327,7 +327,8 @@ def project_state(state: dict, role: str):
                 # Hidden conditions never leave the server before a reveal (CDC États §7, ET-11).
                 secret = hidden_instances(token)
                 # An included condition names its parent in its key: it stays as secret as the parent.
-                secret |= {condition_key(c) for c in token['rules'].get('conditions', []) if c.get('parent') in secret}
+                from rpg_table.rules import descendants
+                secret = descendants(token['rules'].get('conditions', []), secret)
                 token['rules']['conditions'] = [c for c in token['rules'].get('conditions', []) if condition_key(c) not in secret]
                 private = {'manual'} | (set() if result['clock']['visible'] else {'clock'})  # a pose time would date a hidden clock
                 token['rules']['condition_meta'] = {key: {k: v for k, v in meta.items() if k not in private}
