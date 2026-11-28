@@ -187,6 +187,9 @@ class Agents:
             link = self.store.agent_link(session)
             if not link or link.status != 'ready':
                 raise TableError(409, code='agent_session_required')
+            if self.store.ai_control(session)['controller'] == 'human':
+                # L'hôte a repris la main en MJ humain (H-5) : les joueurs s'adressent à lui, plus au MJ IA.
+                raise TableError(409, code='human_gm_control')
             action, event = self.store.enqueue_action(session, context['campaign_ref'], actor, command)
             if event:
                 await self.rooms.broadcast(self.room(session), event)

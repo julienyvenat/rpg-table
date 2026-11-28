@@ -206,6 +206,12 @@ def create_mcp(app_getter=None, *, transport='http') -> MCPServer:
                 body[key] = value
         return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/clock', body=body)
 
+    @server.tool(description=('Réglages de la partie fixés par l’hôte : return_delay_minutes = délai avant de ramener les joueurs '
+        'au scénario principal quand ils en sont sortis (PS-16/PS-17) ; assistance = aide du joueur activée pour tous (all) '
+        'et exceptions par joueur, effective = valeur appliquée à chaque joueur (CM-24). MJ courant seulement, lecture seule.'))
+    async def get_game_settings(session_id: UUID, ctx: Context) -> CallToolResult:
+        return await call(ctx, 'GET', f'/api/v1/sessions/{session_id}/console/settings')
+
     async def call(ctx, method, path, *, body=None, params=None):
         rid = request_id()
         try:
