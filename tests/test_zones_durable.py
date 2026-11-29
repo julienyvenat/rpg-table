@@ -349,3 +349,38 @@ def test_a_hidden_spell_zone_stays_with_the_gm(table):
             seen.append(event)
         assert not any(e['type'].startswith('zone.') for e in seen) and zone['id'] not in json.dumps(seen)
     assert zones(live, 'alice') == []
+
+
+def test_mcp_tools_let_the_ai_gm_place_correct_and_hide_zones(table):
+    """ZE-18 : le MJ IA place une zone, lit les créatures touchées, corrige la liste et applique ; il pose un piège caché
+    qu'un joueur ne voit pas par MCP, puis le révèle. Mêmes routes et mêmes droits que le MJ humain."""
+    from tests.test_gm_views_v12 import tool
+    live, rules, _, (hero, dragon, ally) = table
+    sid = live.session_id
+    catalog = tool(live, 'gm', 'zone_catalog', {'session_id': sid})['structuredContent']
+    assert catalog['available'] and 'sphere' in catalog['shapes']
+    placement = str(uuid4())
+    breath = {'session_id': sid, 'placement_id': placement, 'template': sphere(3, 3, 10), 'user': dragon, 'label': 'Souffle'}
+    checked = tool(live, 'gm', 'check_zone', breath)['structuredContent']
+    assert ally in checked['touched'] and hero in checked['touched']
+    placed = tool(live, 'gm', 'place_zone', breath | {'operation_id': str(uuid4())})['structuredContent']
+    [pending] = tool(live, 'gm', 'list_zones', {'session_id': sid, 'status': 'pending'})['structuredContent']['items']
+    assert pending['id'] == placed['id'] and set(pending['check']['touched']) >= {ally, hero}
+    applied = tool(live, 'gm', 'apply_zone', {'session_id': sid, 'zone_id': placed['id'], 'operation_id': str(uuid4()),
+                                             'expected_version': version(live), 'targets': [hero]})['structuredContent']
+    assert applied['status'] == 'applied' and applied['targets'] == [hero]
+    trap = {'session_id': sid, 'placement_id': str(uuid4()), 'operation_id': str(uuid4()), 'template': sphere(14, 8, 5),
+            'label': 'Piège à gaz', 'hidden': True,
+            'effect': {'save': {'ability': 'con', 'dc': 13}, 'condition': 'condition/poisoned'}}
+    zone = tool(live, 'gm', 'place_zone', trap)['structuredContent']
+    assert zone['status'] == 'active' and zone['durable']['visibility'] == 'hidden'
+    assert tool(live, 'alice', 'list_zones', {'session_id': sid, 'status': 'active'})['structuredContent']['items'] == []
+    assert tool(live, 'alice', 'place_zone', trap | {'operation_id': str(uuid4()), 'placement_id': str(uuid4())}).get('isError')
+    assert tool(live, 'alice', 'reveal_zone', {'session_id': sid, 'zone_id': zone['id'], 'operation_id': str(uuid4())}).get('isError')
+    shown = tool(live, 'gm', 'reveal_zone', {'session_id': sid, 'zone_id': zone['id'], 'operation_id': str(uuid4()),
+                                            'reason': 'discovered'})['structuredContent']
+    assert shown['durable']['visibility'] == 'revealed'
+    assert [z['id'] for z in tool(live, 'alice', 'list_zones', {'session_id': sid, 'status': 'active'})['structuredContent']['items']] == [zone['id']]
+    ended = tool(live, 'gm', 'end_zone', {'session_id': sid, 'zone_id': zone['id'], 'operation_id': str(uuid4())})['structuredContent']
+    assert ended['status'] == 'ended'
+    assert tool(live, 'gm', 'end_zone', {'session_id': sid, 'zone_id': 'nope', 'operation_id': str(uuid4())}).get('isError')
