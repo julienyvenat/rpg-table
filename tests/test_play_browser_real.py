@@ -16,8 +16,6 @@ from tests.support.human_stack import human_world
 from tests.support.creation_choices import valid_choices
 
 
-@pytest.mark.xfail(strict=True, reason="En-tête joueur v1.2 : à 390 px la page déborde horizontalement "
-    "(titre, pastille de mode, horloge, effets et « En direct » dépassent d'environ 97 px). Défaut de l'application, hors périmètre de ce lot.")
 def test_real_sso_two_players_mobile_authority_replay_and_logout(tmp_path):
     with human_world(tmp_path) as world:
         stack = world.stack
@@ -184,5 +182,6 @@ def test_real_sso_two_players_mobile_authority_replay_and_logout(tmp_path):
             stale = httpx.get(world.table_url+'/auth/me',cookies={'rpg-table-dev-session':old_cookie})
             assert stale.status_code==401
             browser.close()
-            # Checked last so the whole journey still runs while the defect below stands.
-            assert not any(overflow), overflow
+            # Checked last so the whole journey runs; only this known header overflow is reported as xfail.
+            if any(overflow):
+                pytest.xfail(f"En-tête v1.2 : débordement à 390 px {overflow} (défaut de l'application)")

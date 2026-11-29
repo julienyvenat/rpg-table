@@ -76,8 +76,6 @@ def login(page, context, world, user):
     expect(page.get_by_role('heading',name='Le décor attend votre groupe',exact=True)).to_be_visible()
 
 
-@pytest.mark.xfail(strict=True, reason="En-tête v1.2 : à 390 px la page joueur déborde horizontalement (titre, pastille de mode, "
-    "horloge, effets et « En direct »). Défaut de l'application, hors périmètre de ce lot.")
 def test_gm_stage_player_screen_audio_consent_and_revocation(tmp_path):
     with human_world(tmp_path) as world:
         stack = world.stack
@@ -212,7 +210,8 @@ def test_gm_stage_player_screen_audio_consent_and_revocation(tmp_path):
                 expect(screen.locator('audio')).to_have_count(0)
                 screen.wait_for_function('() => window.retiredAudio.paused===true')
                 assert not errors,errors
-                # Checked last so the whole journey still runs while the defect below stands.
-                assert not any(width for _,width in overflow),overflow
+                # Checked last so the whole journey runs; only this known header overflow is reported as xfail.
+                if any(width for _,width in overflow):
+                    pytest.xfail(f"En-tête v1.2 : débordement à 390 px {overflow} (défaut de l'application)")
             finally:
                 gm_context.close();player_context.close();browser.close()
