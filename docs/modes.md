@@ -41,8 +41,8 @@ leurs commandes `combat.*`. Le MJ passe en mode combat puis lance l'initiative.
   MJ (avec « cachée aux joueurs » quand il l'a masquée).
 - **Narration** : scénario avec la scène en cours (`notes.current_scene`) et la prochaine étape ; bouton
   « Hors scénario » (`notes.off_script`, déclaré d'un clic, PS-18) ; emplacement « Contenu préparé de la scène »
-  (vide tant que la préparation du scénario n'est pas branchée) ; état des joueurs ; emplacement « Mémoire de
-  campagne » (pistes ouvertes, lieux ratés, vide tant que la mémoire n'est pas branchée) ; panneau « Le temps
+  (vide tant que la préparation du scénario n'est pas branchée) ; état des joueurs ; volet « Mémoire de
+  campagne » (voir [memory.md](memory.md)) ; panneau « Le temps
   passe » : ellipse (10 min, 1 h, 8 h, 1 jour ou durée libre) et repos court ou long, qui avancent l'horloge par
   le moteur de règles et listent les états expirés (voir [rules-engine.md](rules-engine.md)). Pas de mode
   repos, ellipse ou commerce : le commerce passe par l'inventaire et la bourse de la fiche.
