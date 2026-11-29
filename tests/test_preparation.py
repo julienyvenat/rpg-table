@@ -354,3 +354,31 @@ def test_tv_pairing_rejects_wrong_code_csrf_and_brute_force(tv_app):
         statuses = [pair(client, browser, origin, wrong).status_code for _ in range(12)]
         assert 429 in statuses
         assert pair(client, browser, origin, code).status_code == 429  # même le bon code attend une minute
+
+
+def test_ai_gm_reads_the_previous_recap_from_the_real_gm_agents(world):
+    """Mémoire de campagne, lot 2 (MC-10) : le résumé joueurs de la séance précédente, gardé par rpg-gm-agents, est lu
+    d'office dès que le MJ IA est branché, par la vraie route `/recap` (délégation de la table, scope gm-agents:run)."""
+    from sqlmodel import Session, select
+    from rpg_gm_agents.db import CampaignRecap, GameSession
+    from rpg_table.actions import Activity
+    from rpg_table.recap import EVENT, Recaps
+    text = 'Précédemment dans la campagne : vous avez quitté le port à l’aube.'
+    with Session(world.services.engine) as db:
+        previous = GameSession(campaign_ref=CAMPAIGN, universe_ref=UNIVERSE, edition_id=EDITION, owner_sub=world.host['sub'],
+                               status='closed', lang='fr')
+        db.add(previous)
+        db.commit()
+        db.add(CampaignRecap(session_id=previous.id, campaign_ref=CAMPAIGN, hub_session_id=str(uuid.uuid4()), lang='fr',
+                             text=text))
+        db.commit()
+    world.rooms.agents, world.rooms.recaps = world.agents, Recaps(world.rooms)
+    world.state['session']['state'] = 'running'
+    world.join(0)
+    assert prepare(world)['ai_gm'] == 'connected'
+    prepare(world)
+    with Session(world.store.engine) as db:
+        rows = db.exec(select(Activity).where(Activity.session_id == world.table, Activity.type == EVENT)).all()
+    assert [(row.payload['text'], row.visibility) for row in rows] == [(text, 'public')]
+    gm_session = world.store.agent_link(world.table).gm_session_id
+    assert world.transport.calls.count(('GET', f'/api/v1/sessions/{gm_session}/recap')) == 1

@@ -8,7 +8,6 @@ La télé le lit avec la voix Piper comme toute narration publique (voice.py) ; 
 séance (`GET /api/v1/sessions/{id}/recap`). Pas encore de résumé, ou rpg-gm-agents indisponible : rien n'est lu, la
 séance continue. La table ne voit jamais la mémoire complète de la campagne.
 """
-import logging
 from uuid import UUID
 
 from fastapi import Request
@@ -19,7 +18,6 @@ from rpg_table.errors import TableError
 
 EVENT = 'recap.published'
 MAX_TEXT = 1000
-log = logging.getLogger('rpg_table')
 
 
 class Recaps:
@@ -86,8 +84,7 @@ class Recaps:
             return None
         try:
             return await self.publish(context, session, subject, rid)
-        except TableError as error:
-            log.info('recap.skipped', extra={'event': 'recap.skipped', 'status': error.status, 'session_id': session})
+        except Exception:  # noqa: BLE001 - la séance démarre même sans résumé ; retenté au prochain « prépare-toi »
             return None
 
     async def publish(self, context, session, subject, rid):
