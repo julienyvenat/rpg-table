@@ -23,6 +23,9 @@ MAX_TEXT = 1000
 class Recaps:
     def __init__(self, rooms):
         self.rooms = rooms
+        # Résumé déjà lu chez gm-agents, par séance : le même pour tous les membres (aucun contenu propre à un joueur),
+        # il reste consultable si la présence d'un joueur expire ou si gm-agents tombe en cours de séance (MC-11).
+        self.cache = {}
 
     @property
     def store(self):
@@ -45,8 +48,10 @@ class Recaps:
         if not isinstance(text, str) or not text.strip():
             return None
         ref = value.get('session_ref')
-        return {'text': text.strip()[:MAX_TEXT], 'lang': value.get('lang') if value.get('lang') in ('fr', 'en') else 'en',
-                'session_ref': ref if isinstance(ref, str) and ref.startswith('session/') else None}
+        found = {'text': text.strip()[:MAX_TEXT], 'lang': value.get('lang') if value.get('lang') in ('fr', 'en') else 'en',
+                 'session_ref': ref if isinstance(ref, str) and ref.startswith('session/') else None}
+        self.cache[session] = found
+        return found
 
     def published(self, session):
         with Session(self.store.engine) as db:
@@ -66,7 +71,7 @@ class Recaps:
             return self.reply(row)
         if actor.get('token_use') != 'user':
             raise TableError(404)  # la télé n'a que ce qui a été lu
-        found = await self.upstream(context, session, actor['sub'], rid)
+        found = self.cache.get(session) or await self.upstream(context, session, actor['sub'], rid)
         if found is None:
             raise TableError(404)
         return found | {'event_id': None, 'seq': None}
@@ -93,7 +98,7 @@ class Recaps:
         row = self.published(session)
         if row is not None:
             return self.reply(row)
-        found = await self.upstream(context, session, subject, rid)
+        found = self.cache.get(session) or await self.upstream(context, session, subject, rid)
         if found is None:
             raise TableError(404)
         event = None

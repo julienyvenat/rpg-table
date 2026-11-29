@@ -360,16 +360,30 @@ def test_ai_gm_reads_the_previous_recap_from_the_real_gm_agents(world):
     """Mémoire de campagne, lot 2 (MC-10) : le résumé joueurs de la séance précédente, gardé par rpg-gm-agents, est lu
     d'office dès que le MJ IA est branché, par la vraie route `/recap` (délégation de la table, scope gm-agents:run)."""
     from sqlmodel import Session, select
+    from rpg_gm_agents.agents import recap
+    from rpg_gm_agents.config import Limits
     from rpg_gm_agents.db import CampaignRecap, GameSession
+    from rpg_gm_agents.llm.budget import SessionBudget
+    from rpg_gm_agents.llm.client import LLMClient
+    from rpg_gm_agents.llm.reactive import ReactiveFakeProvider
     from rpg_table.actions import Activity
     from rpg_table.recap import EVENT, Recaps
-    text = 'Précédemment dans la campagne : vous avez quitté le port à l’aube.'
+    secret = 'Le gardien est le chef du culte.'
     with Session(world.services.engine) as db:
         previous = GameSession(campaign_ref=CAMPAIGN, universe_ref=UNIVERSE, edition_id=EDITION, owner_sub=world.host['sub'],
                                status='closed', lang='fr')
         db.add(previous)
         db.commit()
-        db.add(CampaignRecap(session_id=previous.id, campaign_ref=CAMPAIGN, hub_session_id=str(uuid.uuid4()), lang='fr',
+        previous_id = previous.id
+    world.services.memory.append(previous_id, 'gm', 'Vous quittez le port à l’aube.', visibility='all')
+    world.services.memory.append(previous_id, 'gm', secret, visibility='gm')
+    # Résumé joueurs rédigé par le faux fournisseur réactif sur la vue joueurs de la séance précédente (§13).
+    llm = LLMClient(ReactiveFakeProvider(), world.services.settings)
+    budget = SessionBudget(Limits(100_000, 100_000, 1.0, 1.0)).open_turn()
+    text = asyncio.run(recap.player_recap(llm, world.services.memory.context(previous_id, 'player'), budget, lang='fr'))
+    assert text.startswith('Précédemment dans la campagne') and secret not in text
+    with Session(world.services.engine) as db:
+        db.add(CampaignRecap(session_id=previous_id, campaign_ref=CAMPAIGN, hub_session_id=str(uuid.uuid4()), lang='fr',
                              text=text))
         db.commit()
     world.rooms.agents, world.rooms.recaps = world.agents, Recaps(world.rooms)

@@ -119,6 +119,9 @@ def test_players_consult_the_recap_during_the_session(table):
     before = asyncio.run(table.recaps.view(table.alice, table.session, RID))
     assert before['text'] == TEXT and before['event_id'] is None
     assert table.client.calls[-1][2] == table.alice['sub']  # lu pour le joueur qui regarde
+    table.client.down = True  # gm-agents tombe (ou la présence du joueur expire) : le résumé reste consultable
+    assert asyncio.run(table.recaps.view(table.alice, table.session, RID))['text'] == TEXT
+    table.client.down = False
     table.state['gm_type'] = 'human'
     done = asyncio.run(table.recaps.read(table.host, table.session, RID))
     after = asyncio.run(table.recaps.view(table.alice, table.session, RID))
