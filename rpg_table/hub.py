@@ -45,7 +45,8 @@ class Hub:
         if self.token and campaign not in unverified_campaigns(self.token):
             self.token, self.expires = None, 0
 
-    async def request(self, method, path, rid, *, params=None, json=None):
+    async def request(self, method, path, rid, *, params=None, json=None, keep=()):
+        """`keep` : statuts du hub rendus tels quels (404, 409, 422) au lieu d'un 503 générique."""
         try:
             token = await self.service_token(rid)
             async with httpx.AsyncClient(timeout=5, trust_env=False, follow_redirects=False, transport=self.transport) as client:
@@ -54,6 +55,8 @@ class Hub:
         except TableError as error:
             if method == 'POST' and path.endswith('/journal') and error.status == 409:
                 raise TableError(409) from None
+            if error.status in keep:
+                raise TableError(error.status) from None
             raise TableError(503) from None
         except (httpx.HTTPError, OSError, ValueError, KeyError, TypeError):
             # Upstream credentials, errors and payloads never become caller-visible details.
