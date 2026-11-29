@@ -101,6 +101,13 @@ export class BattleMap extends HTMLElement {
       @keyframes fade { 0%,70% { opacity:1; } 100% { opacity:0; } }
       output { min-width:42px; } .status { min-height:1.5em; }
       .reveal-fog { position:absolute; inset:0; pointer-events:none; }
+      .conds { position:absolute; z-index:3; display:flex; gap:2px; transform:translate(-30%,-45%); }
+      .cond { min-width:22px; height:22px; padding:0 4px; border-radius:11px; border:2px solid #17272d; background:#e7bc72; color:#17272d; font:700 11px/1 system-ui,sans-serif; cursor:pointer; }
+      .cond.hidden { background:#3b4a52; color:#f6c66d; border-style:dashed; border-color:#f6c66d; }
+      .cond-detail { position:absolute; z-index:6; width:min(280px,80vw); padding:10px 12px; border-radius:10px; background:#10202a; color:#f3efe6; border:1px solid #e7bc72; box-shadow:0 8px 24px #000c; font:14px/1.35 system-ui,sans-serif; }
+      .cond-detail h4 { margin:0 0 4px; font-size:15px; color:#f6c66d; }
+      .cond-detail p { margin:4px 0; }
+      .cond-detail .actions { display:flex; gap:6px; margin-top:8px; flex-wrap:wrap; }
       .element { position:absolute; display:flex; align-items:center; justify-content:center; pointer-events:none; }
       .element span { width:60%; height:60%; transform:rotate(45deg); border:2px solid #f6c66d; background:#f6c66d55; }
       .element.hidden span { border-style:dashed; border-color:#c59cff; background:#c59cff33; }
@@ -232,6 +239,7 @@ export class BattleMap extends HTMLElement {
       node.querySelector('.label').textContent = name;
     }
     for (const [id, node] of this.nodes) if (!seen.has(id)) { node.remove(); this.nodes.delete(id); }
+    this.renderConditions(cell, seen);
     this.renderFog();
     this.renderZones();
     // Under tokens: a player's own character stays visible even when standing in the fog.
@@ -240,6 +248,84 @@ export class BattleMap extends HTMLElement {
     if (this.hasAttribute('readonly')) this.control('reset');
     else this.transform();
   }
+  /** Condition catalog from the rules system (`{id: {name, text_md, effects, end_triggers}}`) and the round length. */
+  set conditions(value) { this.catalog = value || {}; if (this.state) this.render(); }
+  get conditions() { return this.catalog || {}; }
+  conditionName(id) { return this.conditions[id]?.name || id.split('/').at(-1); }
+  /** One badge per condition the snapshot carries (players only receive the ones they may see, ET-11). */
+  renderConditions(cell, seen) {
+    this.board.querySelectorAll('.conds').forEach(n => n.remove());
+    for (const token of this.state.tokens) {
+      const conditions = (token.rules?.conditions || []).filter(c => !c.parent);
+      if (!seen.has(token.id) || !conditions.length) continue;
+      const box = document.createElement('div'); box.className = 'conds';
+      Object.assign(box.style, {left:`${(token.x + token.size) * cell - 10}px`, top:`${token.y * cell}px`});
+      for (const condition of conditions) {
+        const key = condition.instance || `${condition.id}#${condition.source || ''}`;
+        const meta = token.rules.condition_meta?.[key] || {};
+        const name = this.conditionName(condition.id);
+        const badge = document.createElement('button'); badge.type = 'button';
+        badge.className = 'cond' + (meta.visibility === 'hidden' ? ' hidden' : '');
+        badge.textContent = name.slice(0, 2) + (condition.level ? condition.level : '');
+        badge.setAttribute('aria-label', `État ${name} sur ${this.name(token)}${meta.visibility === 'hidden' ? ' (caché aux joueurs)' : ''}`);
+        badge.addEventListener('click', () => this.showDetail(token, condition, key, meta));
+        box.append(badge);
+      }
+      this.board.append(box);
+    }
+    if (this.detail) {
+      const {token, key} = this.detail;
+      const current = this.state.tokens.find(t => t.id === token);
+      const condition = (current?.rules?.conditions || []).find(c => (c.instance || `${c.id}#${c.source || ''}`) === key);
+      if (current && condition) this.showDetail(current, condition, key, current.rules.condition_meta?.[key] || {});
+      else this.closeDetail();
+    }
+  }
+  remaining(condition) {
+    const clock = this.state.clock?.seconds;
+    if (condition.expires_at == null || clock == null) return null;
+    const left = Math.max(0, condition.expires_at - clock), round = this.roundSeconds;
+    if (round && left <= round * 100) { const n = Math.ceil(left / round); return `${n} round${n > 1 ? 's' : ''} restant${n > 1 ? 's' : ''}`; }
+    if (left >= 3600) return `${Math.round(left / 360) / 10} h restantes`;
+    return `${Math.ceil(left / 60)} min restantes`;
+  }
+  /** Detail on tap (ET-13): name, effect, duration or rounds left, source; the GM can reveal or remove. */
+  showDetail(token, condition, key, meta) {
+    this.closeDetail();
+    const info = this.conditions[condition.id] || {}, cell = this.state.map.cell_size;
+    const panel = document.createElement('div'); panel.className = 'cond-detail';
+    panel.setAttribute('role', 'dialog'); panel.setAttribute('aria-label', `Détail de l’état ${this.conditionName(condition.id)}`);
+    const title = document.createElement('h4'); title.textContent = this.conditionName(condition.id) + (condition.level ? ` (niveau ${condition.level})` : '');
+    const effect = document.createElement('p'); effect.className = 'effect';
+    effect.textContent = (info.effects || []).join(' · ') || (info.text_md || '').replace(/[#*_>]/g, '').slice(0, 300) || 'Effet décrit par les règles du jeu.';
+    const duration = document.createElement('p'); duration.className = 'duration';
+    duration.textContent = 'Durée : ' + (this.remaining(condition) || (info.end_triggers || []).join(' · ') || 'jusqu’à ce qu’il soit retiré');
+    const source = document.createElement('p'); source.className = 'source';
+    const from = this.state.tokens.find(t => t.id === (meta.source || condition.source));
+    source.textContent = 'Source : ' + (from ? this.name(from) : condition.source || (meta.posed_by === 'player' ? 'un joueur' : 'le MJ'));
+    panel.append(title, effect, duration, source);
+    if (this.role === 'gm' && !this.hasAttribute('readonly')) {
+      const visibility = document.createElement('p'); visibility.className = 'visibility';
+      visibility.textContent = meta.visibility === 'hidden' ? 'Caché aux joueurs' : meta.visibility === 'revealed' ? 'Révélé aux joueurs' : 'Connu des joueurs';
+      const actions = document.createElement('div'); actions.className = 'actions';
+      const button = (label, type) => {
+        const b = document.createElement('button'); b.type = 'button'; b.textContent = label;
+        b.addEventListener('click', () => { this.closeDetail(); this.dispatchEvent(new CustomEvent(type, {bubbles:true, composed:true,
+          detail:{token_id:token.id, instance:key, expected_version:this.state.version, operation_id:crypto.randomUUID()}})); });
+        return b;
+      };
+      if (meta.visibility === 'hidden') actions.append(button('Révéler', 'condition-reveal'));
+      actions.append(button('Retirer', 'condition-remove'));
+      panel.append(visibility, actions);
+    }
+    const close = document.createElement('button'); close.type = 'button'; close.className = 'close'; close.textContent = 'Fermer';
+    close.addEventListener('click', () => this.closeDetail());
+    panel.append(close);
+    Object.assign(panel.style, {left:`${(token.x + token.size) * cell}px`, top:`${token.y * cell}px`});
+    this.board.append(panel);
+    this.detail = {token:token.id, key, node:panel};
+  }
+  closeDetail() { this.detail?.node.remove(); this.detail = null; }
   /** Always-hidden areas painted by the GM (NAS); older snapshots carried them as a bare list. */
   hiddenFog() {
     const fog = this.state?.fog;
@@ -352,6 +438,8 @@ export class BattleMap extends HTMLElement {
       this.drawDraft(start);
       return;
     }
+    if (e.target.closest('.cond, .cond-detail')) return;  // a tap on a condition opens its detail (ET-13)
+    if (this.detail) this.closeDetail();
     const node = e.target.closest('.token');
     if (node && node.disabled) return;
     e.preventDefault(); this.viewport.setPointerCapture(e.pointerId);

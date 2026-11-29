@@ -51,11 +51,36 @@ class Usage(Strict):
     limit: dict | None = None
 
 
+class ConditionMeta(Strict):
+    """What the table knows about a condition instance beyond the rules (CDC États §9): who posed it and who sees it.
+
+    `known`: posed by a player or announced by the GM; `hidden`: GM only until revealed (ET-10, ET-11)."""
+    condition: str = Field(min_length=1, max_length=120)
+    source: str | None = Field(default=None, max_length=120)
+    visibility: Literal['known', 'hidden', 'revealed'] = 'known'
+    posed_by: Literal['gm', 'player', 'rules'] = 'rules'
+    round: StrictInt | None = Field(default=None, ge=0)
+    clock: StrictInt = Field(default=0, ge=0, le=10 ** 11)
+    manual: StrictBool = False
+
+
+def condition_key(condition: dict) -> str:
+    """Instance key given by rpg-rules; a GM's manual record has none until rpg-rules sees it."""
+    return condition.get('instance') or condition['id'] + '#' + (condition.get('source') or '')
+
+
+def hidden_instances(token: dict) -> set:
+    rules = token.get('rules') or {}
+    return {key for key, meta in (rules.get('condition_meta') or {}).items() if meta.get('visibility') == 'hidden'}
+
+
 class TokenRules(Strict):
     """Game data the rules engine reads back with every request (RM-2): the table is the source of truth.
 
-    `conditions` are the instances returned by rpg-rules, stored as received."""
+    `conditions` are the instances returned by rpg-rules, stored as received; `condition_meta` is keyed by
+    `condition_key` and never sent to rpg-rules."""
     conditions: list[dict] = Field(default_factory=list, max_length=50)
+    condition_meta: dict[str, ConditionMeta] = Field(default_factory=dict, max_length=50)
     hit_points: HitPoints | None = None
     usages: dict[str, Usage] = Field(default_factory=dict, max_length=50)
     concentrating_on: str | None = Field(default=None, max_length=200)
@@ -299,6 +324,15 @@ def project_state(state: dict, role: str):
                 # Players see conditions; counters and creature hit points stay with the GM.
                 token['rules'] = {key: value for key, value in rules.items() if key not in ('usages', 'hit_points')
                     or key == 'hit_points' and token['source_ref'].startswith('characters:')}
+                # Hidden conditions never leave the server before a reveal (CDC États §7, ET-11).
+                secret = hidden_instances(token)
+                # An included condition names its parent in its key: it stays as secret as the parent.
+                from rpg_table.rules import descendants
+                secret = descendants(token['rules'].get('conditions', []), secret)
+                token['rules']['conditions'] = [c for c in token['rules'].get('conditions', []) if condition_key(c) not in secret]
+                private = {'manual'} | (set() if result['clock']['visible'] else {'clock'})  # a pose time would date a hidden clock
+                token['rules']['condition_meta'] = {key: {k: v for k, v in meta.items() if k not in private}
+                    for key, meta in (token['rules'].get('condition_meta') or {}).items() if key not in secret}
                 if not result['clock']['visible'] and token['rules'].get('conditions'):
                     # An absolute expiry would reveal the hidden clock and the state's duration.
                     token['rules']['conditions'] = [{k: v for k, v in condition.items() if k != 'expires_at'}
@@ -362,6 +396,12 @@ def project_event(event: dict, role: str, subject: str | None = None):
             for key in ('applied', 'ended'):
                 if isinstance(change.get(key), list):
                     change[key] = [e for e in change[key] if not isinstance(e, dict) or e.get('creature') in (None, *visible)]
+        if role != 'gm' and isinstance(change, dict) and isinstance(change.get('ended'), list):
+            # The end of a hidden condition is as secret as the condition itself.
+            change['ended'] = [{k: v for k, v in e.items() if k != 'hidden'} for e in change['ended']
+                               if isinstance(e, dict) and not e.get('hidden')]
+        if role != 'gm' and isinstance(change, dict) and change.get('type') in ('conditions.revealed', 'conditions.changed', 'rules.applied') and change.get('hidden'):
+            result['payload']['change'] = {'type': change['type']}
     elif role != 'gm' and event.get('type') == 'agent.effect.applied':
         data = result['payload']['data']
         result['payload']['data'] = {key: value for key, value in data.items() if key in ('effect_id', 'kind', 'target')}
