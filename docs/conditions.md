@@ -46,7 +46,9 @@ repos) reste caché jusqu'à ce que le MJ le révèle. La fin d'un état est tra
   changement `rules.turn` ne cite pas la fin d'un état caché.
 - La réponse de rpg-rules rendue à un joueur est expurgée : pas d'instance cachée, ni de texte de règle d'un état
   caché, et un état caché cité comme source d'avantage ou de désavantage devient `hidden`. Le mode du jet reste, sa
-  cause cachée non. L'état que le joueur a lui-même demandé n'est jamais expurgé.
+  cause cachée non. L'état que le joueur a lui-même demandé n'est jamais expurgé. L'expurgation couvre aussi les
+  règles citées (`rules`) et les chemins qui nomment une instance cachée (`referral.missing`). Un état connu porté par
+  un jeton du seul MJ est traité comme caché : il n'est nommé ni aux joueurs ni à la TV.
 - Risque accepté : un joueur qui pose un état que la cible porte déjà en secret, sous la même clé d'instance (état
   sans source dans sa clé), peut le deviner si rpg-rules garde l'instance existante ; si rpg-rules la remplace,
   l'état devient connu, car le joueur l'a posé.
@@ -114,6 +116,8 @@ Outils MCP : `list_conditions`, `pose_condition`, `reveal_condition`, `remove_co
   au MJ l'événement `conditions.due` (`items`, `clock`). L'heure est celle des règles (`convert_duration` de 1 `hour`).
   `GET /conditions/due` (MJ) les liste tant qu'ils sont actifs. Le MJ les retire (`/conditions/remove`) ou les garde.
   `hidden: true` marque une durée que les joueurs ne doivent pas connaître : état caché, ou jeton visible du seul MJ.
+  Si rpg-rules ne donne pas son heure, chaque état arrivé à échéance par la durée est gardé et notifié de la même
+  façon : aucun ne prend fin sans le MJ (§7).
   Une notification n'est envoyée qu'une fois par état. Les états inclus restent avec leur parent.
 - Interface du MJ : panneau « Durées et concentration », avec Retirer, Garder et Rompre la concentration. Le joueur
   peut rompre sa concentration depuis l'onglet Combat.

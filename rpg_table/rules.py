@@ -479,12 +479,16 @@ def apply_response(state, data, sheets, pose=None):
 
 
 def secrets(*states):
-    """Hidden instance keys, and the condition ids only hidden instances carry, over the given states."""
+    """Secret instance keys, and the condition ids only secret instances carry, over the given states.
+
+    An instance is secret when hidden, or when its token is GM-only: players never learn what an unseen token carries."""
     from rpg_table.state import condition_key, hidden_instances
     keys, hidden_ids, shown_ids = set(), set(), set()
     for state in states:
         for token in state['tokens']:
             secret = hidden_instances(token)
+            if token.get('visibility') != 'public':
+                secret |= {condition_key(c) for c in (token.get('rules') or {}).get('conditions', [])}
             keys |= secret
             for condition in (token.get('rules') or {}).get('conditions', []):
                 (hidden_ids if condition_key(condition) in secret else shown_ids).add(condition.get('id'))
@@ -503,9 +507,13 @@ def descendants(conditions, keys):
 
 
 def lasting(record, hour):
-    """A duration of an hour or more (ET-9), measured in the rules' own hour; the GM ends it, not the clock."""
+    """A duration of an hour or more (ET-9), measured in the rules' own hour; the GM ends it, not the clock.
+
+    When rpg-rules does not give its hour, every timed expiry is kept for the GM: none ends without them (§7)."""
     at, until = (record or {}).get('applied_at'), (record or {}).get('expires_at')
-    return type(hour) is int and hour > 0 and type(at) is int and type(until) is int and until - at >= hour
+    if type(at) is not int or type(until) is not int:
+        return False
+    return until - at >= hour if type(hour) is int and hour > 0 else True
 
 
 def keep_lasting(state, before, data, hour):
@@ -572,8 +580,10 @@ def redact(data, keys, ids):
             return {('hidden' if k in ids else k): walk(v, k) for k, v in value.items()}
         if isinstance(value, list):
             return [walk(v, key) for v in value if not secret(v)]
-        if isinstance(value, str) and value in ids and (key in ('from', 'cause', 'condition', 'conditions', 'ref', 'source') or (key or '').endswith('_sources')):
+        if isinstance(value, str) and value in ids and (key in ('from', 'cause', 'condition', 'conditions', 'ref', 'source', 'rules') or (key or '').endswith('_sources')):
             return 'hidden'
+        if isinstance(value, str) and any(k in value for k in keys):
+            return 'hidden'  # a path such as `referral.missing` names the instance key, and so the condition
         return value
     return walk(data)
 
