@@ -65,3 +65,21 @@ def test_lots_database_at_8_gains_nas_chat_channels(tmp_path):
     assert [item['payload']['to'] for item in mine] == ['user/alice'] and mine[0]['event_id'] == whisper['event_id']
     assert len(upgraded.chat_history(session, 'adventure', role='gm')['items']) == 1
     upgraded.engine.dispose()
+
+
+def test_zones_table_of_lots_0_to_3_gains_the_durable_column(tmp_path):
+    """Schema 15 (CDC Zones d'effet, lots 4 et 5): a zone row written before keeps its data and gains `durable`."""
+    location = 'sqlite:///' + str(tmp_path / 'zones.sqlite')
+    store = Store(location)
+    with store.engine.begin() as connection:
+        connection.execute(text('ALTER TABLE zoneplacement DROP COLUMN durable'))
+        connection.execute(text("INSERT INTO zoneplacement (id, session_id, placement_id, actor_sub, operation_id, status, template, "
+                                "\"check\", created_at) VALUES ('z', 's', 'p', 'user/a', 'o', 'applied', '{}', '{}', 'now')"))
+        connection.execute(text('UPDATE table_schema_version SET version=14'))
+    store.engine.dispose()
+    upgraded = Store(location)
+    assert version(upgraded) == 15
+    assert 'durable' in {c['name'] for c in inspect(upgraded.engine).get_columns('zoneplacement')}
+    with upgraded.engine.connect() as connection:
+        assert connection.execute(text("SELECT status, durable FROM zoneplacement WHERE id='z'")).one() == ('applied', None)
+    upgraded.engine.dispose()

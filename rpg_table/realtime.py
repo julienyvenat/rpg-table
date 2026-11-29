@@ -15,11 +15,12 @@ from rpg_table.errors import TableError, envelope, request_id
 
 
 DISPLAY_FIELDS = ('mode', 'fog', 'elements', 'notes', 'scene', 'clock')
+PREVIEW_RECHECK = 2
 
 
 class Command(Strict):
     v: StrictInt = Field(ge=1, le=1)
-    type: Literal['resume', 'ping', 'chat.send', 'state.replace', 'roll.request', 'map.update', 'token.create', 'token.update', 'token.delete', 'token.move', 'combat.start', 'combat.next', 'combat.end', 'combat.end_turn', 'mode.set', 'fog.update', 'element.create', 'element.update', 'element.delete', 'notes.update', 'action.submit', 'action.cancel', 'narration.publish', 'consult.request', 'hidden_roll.create', 'hidden_roll.roll', 'hidden_roll.resolve', 'hidden_roll.reveal', 'hidden_roll.cancel']
+    type: Literal['resume', 'ping', 'chat.send', 'state.replace', 'roll.request', 'map.update', 'token.create', 'token.update', 'token.delete', 'token.move', 'combat.start', 'combat.next', 'combat.end', 'combat.end_turn', 'mode.set', 'fog.update', 'element.create', 'element.update', 'element.delete', 'notes.update', 'action.submit', 'action.cancel', 'narration.publish', 'consult.request', 'hidden_roll.create', 'hidden_roll.roll', 'hidden_roll.resolve', 'hidden_roll.reveal', 'hidden_roll.cancel', 'zone.preview']
     request_id: UUID
     payload: dict
 
@@ -48,6 +49,13 @@ class Peer:
     task: asyncio.Task | None = None
     role: str = 'player'
     view: str = 'default'
+    campaign: str = ''
+    # Live zone templates (CDC Zones d'effet, ZE-4): only the latest frame per placement waits in the queue, and
+    # the membership check is reused for PREVIEW_RECHECK seconds so a drag reaches the TV in well under 150 ms.
+    previews: dict = field(default_factory=dict)
+    checked: float = -1e9
+    delivered: float = -1e9
+    seen_role: str = 'player'
 
     def audience(self, role):
         """Projection role and subject; the TV view is always a public, subject-less audience."""
@@ -68,6 +76,7 @@ class Rooms:
         self.sources = sources
         self.rooms = {}
         self.rates = {}
+        self.preview_rates = {}
         self.browser = None
         self.preparation = None
 
@@ -81,20 +90,36 @@ class Rooms:
             await self.preparation.resume(session_id, request_id(), own)
 
     def rate(self, sub):
+        self.take(self.rates, sub, 20, 10)
+
+    def rate_preview(self, sub):
+        """Own bucket for live zone frames (~20 per second while a finger drags): chat and moves keep theirs."""
+        self.take(self.preview_rates, sub, 40, 30)
+
+    @staticmethod
+    def take(rates, sub, burst, per_second):
         now = monotonic()
         # Drop idle subjects; bound memory even if valid callers continually change.
-        if len(self.rates) > 1024:
-            self.rates = {k: v for k, v in self.rates.items() if now - v[1] < 60}
-            if len(self.rates) > 1024 and sub not in self.rates:
+        if len(rates) > 1024:
+            for key in [k for k, v in rates.items() if now - v[1] >= 60]:
+                del rates[key]
+            if len(rates) > 1024 and sub not in rates:
                 raise TableError(429)
-        count, previous = self.rates.get(sub, (20, now))
-        count = min(20, count + (now - previous) * 10)
+        count, previous = rates.get(sub, (burst, now))
+        count = min(burst, count + (now - previous) * per_second)
         if count < 1:
-            self.rates[sub] = (count, now)
+            rates[sub] = (count, now)
             raise TableError(429)
-        self.rates[sub] = (count - 1, now)
+        rates[sub] = (count - 1, now)
 
     async def queue(self, peer, message):
+        if message.get('type') == 'zone.preview' and message.get('transient'):
+            key = message['payload']['placement_id']
+            waiting = key in peer.previews
+            peer.previews[key] = message
+            if waiting:
+                return  # the queued marker will deliver this newer frame
+            message = {'type': 'zone.preview.marker', 'key': key}
         try:
             peer.queue.put_nowait(message)
         except asyncio.QueueFull:
@@ -106,12 +131,20 @@ class Rooms:
         try:
             while True:
                 message = await peer.queue.get()
-                # Membership/session/expiration checked at delivery as well as command time.
-                if self.browser is not None:
-                    await self.browser.validate_actor(peer.actor)
-                context = await self.hub.authorize(peer.actor, peer.session_id, request_id(), permission='read')
+                if message.get('type') == 'zone.preview.marker':
+                    message = peer.previews.pop(message['key'], None)
+                    if message is None:
+                        continue
+                if message.get('transient') and time() < peer.actor['exp'] and monotonic() - peer.delivered < PREVIEW_RECHECK:
+                    role = peer.seen_role
+                else:
+                    # Membership/session/expiration checked at delivery as well as command time.
+                    if self.browser is not None:
+                        await self.browser.validate_actor(peer.actor)
+                    context = await self.hub.authorize(peer.actor, peer.session_id, request_id(), permission='read')
+                    role, peer.seen_role, peer.delivered = context['role'], context['role'], monotonic()
                 from rpg_table.state import project_event
-                projected = project_event(message, *peer.audience(context['role']))
+                projected = project_event(message, *peer.audience(role))
                 if projected is not None:
                     await asyncio.wait_for(peer.socket.send_json(projected), timeout=5)
         except (WebSocketDisconnect, RuntimeError, asyncio.TimeoutError):
@@ -253,9 +286,13 @@ class Rooms:
                     if action == 'move' and current.get('combat') and not command.override_speed:
                         token = next(t for t in current['tokens'] if t['id'] == token_id)
                         metrics = await self.sources.combat_mechanics(token, context, rid, owners=owners)
+                        speed = metrics['walk_speed_ft']
+                        if getattr(self, 'resolver', None) is not None:
+                            # Conditions that change speed (grappled, exhaustion…), as the rules describe them (ET-6).
+                            speed = await self.resolver.speed(current, context, token, speed, rid)
                         for entry in current['combat']['order']:
                             if entry['token_id'] == token_id:
-                                entry['walk_speed_ft'] = metrics['walk_speed_ft']
+                                entry['walk_speed_ft'] = speed
                     candidate = change_state(current, action, command, token_id, actor=actor, role=context['role'], owners=owners)
                     if self.sources:
                         await self.sources.validate_state(candidate, context, rid, existing_tokens=current['tokens'])
@@ -272,8 +309,14 @@ class Rooms:
                     raise TableError(422) from None
             if created:
                 await self.broadcast(room, event)
-            return {'operation_id': str(command.operation_id), 'event_id': event['event_id'],
+            receipt = {'operation_id': str(command.operation_id), 'event_id': event['event_id'],
                 'version': event['payload']['version'], 'seq': event['seq']}
+        zones = getattr(self, 'zones', None)
+        if created and action == 'move' and zones is not None:
+            # A creature that enters a lingering zone or a trap (ZE-13); resolved by the rules, never blocks the move.
+            with suppress(Exception):
+                await zones.after_move(actor, session_id, current, token_id, str(command.operation_id), rid)
+        return receipt
 
     async def combat(self, actor, session_id, command, rid, *, action):
         from copy import deepcopy
@@ -362,6 +405,11 @@ class Rooms:
             # The receipt stays the combat command's own, so a retry returns it unchanged; the follow-up is its own event.
             with suppress(Exception):
                 await resolver.turn_changed(actor, session_id, current, str(command.operation_id), rid, permission=permission)
+            zones = getattr(self, 'zones', None)
+            if zones is not None:
+                # Lingering zones at the end and the start of a turn (ZE-13).
+                with suppress(Exception):
+                    await zones.after_turn(actor, session_id, current, str(uuid5(command.operation_id, 'zones')), rid)
         return receipt
 
     async def lifecycle(self, actor, session_id, command, rid, *, action):
@@ -456,9 +504,13 @@ class Rooms:
                     action=action, token_id=element_id, transform=lambda state: candidate, change=change)
             if created:
                 await self.broadcast(room, event)
-            return {'operation_id': str(command.operation_id), 'event_id': event['event_id'],
-                'version': event['payload']['version'], 'seq': event['seq'],
-                'mode': event['payload']['state'].get('mode', 'narration')}
+        if created and action == 'notes.update' and getattr(self, 'scenes', None) is not None:
+            # PS-15, PS-18 : début ou fin du hors scénario, qu'il vienne du bouton du MJ ou de l'outil du MJ IA.
+            await self.scenes.notes_changed(session_id, (current.get('notes') or {}).get('off_script'),
+                                            (event['payload']['state'].get('notes') or {}).get('off_script'))
+        return {'operation_id': str(command.operation_id), 'event_id': event['event_id'],
+            'version': event['payload']['version'], 'seq': event['seq'],
+            'mode': event['payload']['state'].get('mode', 'narration')}
 
     async def roll(self, actor, session_id, command, rid, *, check_rate=True):
         if check_rate:
@@ -484,14 +536,14 @@ class Rooms:
         if frame.get('bytes') is not None:
             await socket.close(code=1003)
             raise WebSocketDisconnect()
-        self.rate(actor['sub'])
         raw = frame.get('text', '')
         if len(raw.encode()) > 65536:
             await socket.close(code=1009)
             raise WebSocketDisconnect()
         try:
-            return Command.model_validate_json(raw)
+            command = Command.model_validate_json(raw)
         except ValidationError:
+            self.rate(actor['sub'])
             # Unsupported versions are fatal; unknown types remain ordinary bad_request.
             try:
                 value = json.loads(raw)
@@ -501,6 +553,11 @@ class Rooms:
             except (ValueError, TypeError):
                 pass
             raise TableError(400) from None
+        if command.type == 'zone.preview':
+            self.rate_preview(actor['sub'])
+        else:
+            self.rate(actor['sub'])
+        return command
 
     async def connect(self, socket, session_id):
         peer = None
@@ -529,7 +586,7 @@ class Rooms:
             resume = Resume.model_validate(command.payload)
             room = self.rooms.setdefault(session_id, Room())
             # Une TV appairée ne reçoit jamais que la vue publique, quoi qu'elle demande.
-            peer = Peer(socket, actor, session_id, role=context['role'],
+            peer = Peer(socket, actor, session_id, role=context['role'], campaign=context['campaign_ref'],
                 view='tv' if actor.get('token_use') == 'tv' else resume.view)
             peer.task = asyncio.create_task(self.sender(peer))
             audience, subject = peer.audience(context['role'])
@@ -564,8 +621,16 @@ class Rooms:
                 try:
                     command = await self.read_command(socket, min(30, remaining), actor)
                     rid = str(command.request_id)
-                    await self.hub.authorize(actor, session_id, rid, permission='read')
-                    if command.type == 'ping':
+                    if command.type != 'zone.preview' or monotonic() - peer.checked >= PREVIEW_RECHECK:
+                        context = await self.hub.authorize(actor, session_id, rid, permission='read')
+                        peer.checked, peer.role = monotonic(), context['role']
+                    if command.type == 'zone.preview':
+                        # Live template frames: relayed to the room, never acknowledged, never stored (ZE-4, ZE-5b).
+                        from rpg_table.zones import Preview
+                        from rpg_table.auth import scope
+                        scope(actor, 'state')
+                        await self.zones.preview(peer, actor, session_id, Preview.model_validate(command.payload))
+                    elif command.type == 'ping':
                         if command.payload:
                             raise TableError(400)
                         await self.queue(peer, {'v': 1, 'type': 'pong', 'request_id': rid, 'payload': {}})

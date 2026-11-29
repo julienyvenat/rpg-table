@@ -3,9 +3,9 @@ from sqlalchemy import Column, Integer, MetaData, Table, inspect, select
 
 SCHEMA = MetaData()
 VERSION = Table('table_schema_version', SCHEMA, Column('id', Integer, primary_key=True), Column('version', Integer, nullable=False))
-LATEST = 14
+LATEST = 15
 # Columns added after their table's creation version; absent in legacy schemas until migrated.
-ADDED = {'chatevent': {'recipient'}}
+ADDED = {'chatevent': {'recipient'}, 'hiddenroll': {'group_id'}, 'zoneplacement': {'durable'}}
 
 
 def add_missing_columns(connection, tables):
@@ -18,7 +18,7 @@ def add_missing_columns(connection, tables):
             connection.exec_driver_sql(f'ALTER TABLE {table.name} ADD COLUMN {name} {kind}')
 
 
-def upgrade(engine, initial_tables, state_tables, roll_table, activity_tables=(), preparation_tables=(), chat_tables=(), lifecycle_tables=(), rules_tables=(), hidden_roll_tables=(), console_tables=(), claude_tables=()):
+def upgrade(engine, initial_tables, state_tables, roll_table, activity_tables=(), preparation_tables=(), chat_tables=(), lifecycle_tables=(), rules_tables=(), hidden_roll_tables=(), console_tables=(), zone_tables=(), scene_tables=(), claude_tables=()):
     with engine.begin() as connection:
         if engine.dialect.name == 'sqlite':
             connection.exec_driver_sql('BEGIN IMMEDIATE')
@@ -117,12 +117,25 @@ def upgrade(engine, initial_tables, state_tables, roll_table, activity_tables=()
             connection.execute(VERSION.update().where(VERSION.c.id == 1).values(version=12))
         if version < 13:
             # Console de l'hôte (H-4 à H-7) : contrôle du MJ IA, relève, réglages et reçus ; tables additives.
-            # La branche console a d'abord livré ces tables en version 12 : une telle base reçoit ici les jets cachés.
-            for table in (*hidden_roll_tables, *console_tables):
+            for table in console_tables:
                 table.create(connection, checkfirst=True)
             connection.execute(VERSION.update().where(VERSION.c.id == 1).values(version=13))
         if version < 14:
-            # Claude comme MJ IA (YVE-71) : boucle d'attente de Claude et actions qui lui sont remises ; tables additives.
-            for table in claude_tables:
-                table.create(connection, checkfirst=True)
+            # Group rolls (CDC Jets cachés, lot 4): members point to their group row.
+            add_missing_columns(connection, hidden_roll_tables[:1])
+            connection.exec_driver_sql('CREATE INDEX IF NOT EXISTS ix_hiddenroll_group_id ON hiddenroll (group_id)')
             connection.execute(VERSION.update().where(VERSION.c.id == 1).values(version=14))
+        # Zones d'effet (lots 0 à 3) : table additive, créée si absente à chaque démarrage. Elle ne prend pas de
+        # numéro de version, pour ne pas entrer en conflit avec les migrations des branches menées en parallèle.
+        for table in zone_tables:
+            table.create(connection, checkfirst=True)
+        # Préparation du scénario (lots 4 et 6) : scène en cours et textes d'attente lus ; même règle additive.
+        for table in scene_tables:
+            table.create(connection, checkfirst=True)
+        # Claude comme MJ IA (YVE-71) : boucle d'attente de Claude et actions qui lui sont remises ; même règle additive.
+        for table in claude_tables:
+            table.create(connection, checkfirst=True)
+        if version < 15:
+            # Zones durables et cachées (lots 4 et 5) : colonne `durable` de la table des zones.
+            add_missing_columns(connection, zone_tables)
+            connection.execute(VERSION.update().where(VERSION.c.id == 1).values(version=15))

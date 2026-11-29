@@ -333,7 +333,7 @@ def test_summary_and_current_state_let_a_new_conversation_pick_up_the_thread(tab
     assert not [e for e in player_events if e['type'] == 'ai.summary']
 
 
-def test_migration_13_to_14_adds_the_claude_tables(tmp_path):
+def test_an_existing_database_gains_the_claude_tables(tmp_path):
     from rpg_table.store import Store
     url = 'sqlite:///' + str(tmp_path / 'table.sqlite')
     store = Store(url)
@@ -344,7 +344,7 @@ def test_migration_13_to_14_adds_the_claude_tables(tmp_path):
     store.engine.dispose()
     upgraded = Store(url)
     with upgraded.engine.connect() as connection:
-        assert connection.execute(text('SELECT version FROM table_schema_version')).scalar() == LATEST == 14
+        assert connection.execute(text('SELECT version FROM table_schema_version')).scalar() == LATEST
         assert {'claudelink', 'claudeclaim'} <= set(inspect(connection).get_table_names())
     upgraded.engine.dispose()
 

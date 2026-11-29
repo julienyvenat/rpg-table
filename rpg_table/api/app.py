@@ -33,7 +33,8 @@ from rpg_table.combat import Start
 from rpg_table.table_modes import ModeSet, FogUpdate, NotesUpdate, ElementCreate, ElementPatch
 from rpg_table.actions import AgentSetup, ActionCommand, Operation, RosterSync
 from rpg_table.preparation import Preparation, PrepareCommand
-from rpg_table.rules import RulesCommand, ReferralDecision, ClockCommand
+from rpg_table.rules import RulesCommand, ReferralDecision, ClockCommand, ConditionCommand, ConditionChange, ConcentrationEnd
+from rpg_table.zones import Apply, Cancel, MoveZone, Placement, Reveal, Submit, TemplateQuery
 
 logger = logging.getLogger('rpg-table.requests')
 
@@ -64,10 +65,16 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
     from rpg_table.rules import Resolver, RulesGateway
     resolver = Resolver(rooms, RulesGateway(rooms))
     rooms.resolver = resolver
+    from rpg_table.zones import Zones
+    zones = Zones(rooms, resolver)
+    rooms.zones = zones
     from rpg_table.console import Console
     console = Console(rooms)
     rooms.console = preparation.console = console
     hub.gate = console.gate
+    from rpg_table.scenes import Scenes
+    scenes = Scenes(rooms)
+    rooms.scenes = scenes
     from rpg_table.claude_gm import ClaudeGm
     claude = rooms.claude = ClaudeGm(rooms, console)
     mcp = create_mcp(lambda: app)
@@ -101,6 +108,7 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
     app.state.sources, app.state.agents, app.state.human = sources, agents, human
     app.state.browser, app.state.preparation = browser, preparation
     app.state.resolver = resolver
+    app.state.zones = zones
     app.state.console = console
     app.state.claude = claude
 
@@ -164,10 +172,18 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
 
     from rpg_table.console import attach_console
     attach_console(app, rooms, actor, query, console)
+
+    from rpg_table.memory import attach_memory
+    attach_memory(app, rooms, actor, query, console)
+
     from rpg_table.claude_gm import attach_claude
     attach_claude(app, rooms, actor, query, claude)
+
     from rpg_table.hidden_rolls import attach_hidden_rolls
     attach_hidden_rolls(app, rooms, actor, query)
+
+    from rpg_table.scenes import attach_scenes
+    attach_scenes(app, rooms, actor, query, scenes)
 
     @app.get('/healthz', include_in_schema=False)
     def healthz():
@@ -326,6 +342,128 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
         principal = await actor(request)
         rooms.rate(principal['sub'])
         return await resolver.clock(principal, str(ident), body, request.state.request_id)
+
+    @app.get('/api/v1/sessions/{ident}/zones/catalog')
+    async def zones_catalog(ident: UUID, request: Request, lang: Literal['en', 'fr'] = 'en'):
+        """Formes de zone du système de règles et grille de la carte (CDC Zones d'effet, ZE-5, ZE-6)."""
+        query(request, {'lang'})
+        return await zones.catalog(await actor(request), str(ident), request.state.request_id, lang)
+
+    @app.post('/api/v1/sessions/{ident}/zones/template')
+    async def zones_template(ident: UUID, body: TemplateQuery, request: Request):
+        """Forme, taille et portée d'un sort pour son lanceur, lues dans la recette par rpg-rules."""
+        query(request, set())
+        principal = await actor(request)
+        rooms.rate(principal['sub'])
+        return await zones.spell_template(principal, str(ident), body, request.state.request_id)
+
+    @app.post('/api/v1/sessions/{ident}/zones/check')
+    async def zones_check(ident: UUID, body: Placement, request: Request):
+        """Arrêt du doigt (ZE-5b) : un appel à rpg-rules, portée et créatures touchées montrées à toute la salle."""
+        query(request, set())
+        principal = await actor(request)
+        rooms.rate(principal['sub'])
+        return await zones.check(principal, str(ident), body, request.state.request_id)
+
+    @app.post('/api/v1/sessions/{ident}/zones', status_code=201)
+    async def zones_submit(ident: UUID, body: Submit, request: Request):
+        """« Valider » (ZE-9) : refusé hors de portée ; le gabarit attend la liste confirmée par le MJ."""
+        query(request, set())
+        principal = await actor(request)
+        rooms.rate(principal['sub'])
+        return await zones.submit(principal, str(ident), body, request.state.request_id)
+
+    @app.get('/api/v1/sessions/{ident}/zones')
+    async def zones_list(ident: UUID, request: Request, status: Literal['pending', 'applied', 'cancelled', 'active', 'ended'] | None = None,
+                         limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0),
+                         view: Literal['default', 'tv'] = 'default'):
+        """Gabarits validés : tous pour le MJ, les siens pour un joueur ; les zones actives visibles pour tous (ZE-12).
+        `view=tv` : vue publique, même pour la télé ouverte avec le compte du MJ."""
+        query(request, {'status', 'limit', 'offset', 'view'})
+        items = await zones.list(await actor(request), str(ident), request.state.request_id, status, limit, offset, view)
+        return {'items': items, 'limit': limit, 'offset': offset}
+
+    @app.post('/api/v1/sessions/{ident}/zones/{zone}/apply')
+    async def zones_apply(ident: UUID, zone: UUID, body: Apply, request: Request):
+        """Le MJ applique la liste corrigée (ZE-10) ; l'effet est résolu par le moteur de règles (ZE-11)."""
+        query(request, set())
+        principal = await actor(request)
+        rooms.rate(principal['sub'])
+        return await zones.apply(principal, str(ident), str(zone), body, request.state.request_id)
+
+    @app.post('/api/v1/sessions/{ident}/zones/{zone}/cancel')
+    async def zones_cancel(ident: UUID, zone: UUID, body: Cancel, request: Request):
+        query(request, set())
+        principal = await actor(request)
+        rooms.rate(principal['sub'])
+        return await zones.cancel(principal, str(ident), str(zone), body, request.state.request_id)
+
+    @app.post('/api/v1/sessions/{ident}/zones/{zone}/move')
+    async def zones_move(ident: UUID, zone: UUID, body: MoveZone, request: Request):
+        """Le lanceur déplace une zone durable que les règles laissent déplacer (ZE-15), avec la même portée."""
+        query(request, set())
+        principal = await actor(request)
+        rooms.rate(principal['sub'])
+        return await zones.move(principal, str(ident), str(zone), body, request.state.request_id)
+
+    @app.post('/api/v1/sessions/{ident}/zones/{zone}/end')
+    async def zones_end(ident: UUID, zone: UUID, body: Cancel, request: Request):
+        """Le MJ, ou le joueur du lanceur, met fin à une zone durable (ZE-14)."""
+        query(request, set())
+        principal = await actor(request)
+        rooms.rate(principal['sub'])
+        return await zones.end(principal, str(ident), str(zone), body, request.state.request_id)
+
+    @app.post('/api/v1/sessions/{ident}/zones/{zone}/reveal')
+    async def zones_reveal(ident: UUID, zone: UUID, body: Reveal, request: Request):
+        """Le MJ révèle une zone cachée, ou la déclare découverte (ZE-17)."""
+        query(request, set())
+        principal = await actor(request)
+        rooms.rate(principal['sub'])
+        return await zones.reveal(principal, str(ident), str(zone), body, request.state.request_id)
+    @app.get('/api/v1/sessions/{ident}/conditions/catalog')
+    async def conditions_catalog(ident: UUID, request: Request, lang: Literal['en', 'fr'] = 'en'):
+        """États du système de règles de la partie (ET-0) : nom, texte, effets et fins décrits par rpg-rules."""
+        query(request, {'lang'})
+        return await resolver.condition_catalog(await actor(request), str(ident), lang, request.state.request_id)
+
+    @app.post('/api/v1/sessions/{ident}/conditions')
+    async def conditions_pose(ident: UUID, body: ConditionCommand, request: Request):
+        """Poser un état (ET-1 à ET-3) : MJ, ou joueur depuis son personnage ; sauvegarde et immunités par rpg-rules."""
+        query(request, set())
+        principal = await actor(request)
+        rooms.rate(principal['sub'])
+        return await resolver.pose(principal, str(ident), body, request.state.request_id)
+
+    @app.post('/api/v1/sessions/{ident}/conditions/reveal')
+    async def conditions_reveal(ident: UUID, body: ConditionChange, request: Request):
+        """Révéler un état caché aux joueurs (ET-11). MJ seulement."""
+        query(request, set())
+        principal = await actor(request)
+        rooms.rate(principal['sub'])
+        return await resolver.reveal(principal, str(ident), body, request.state.request_id)
+
+    @app.post('/api/v1/sessions/{ident}/conditions/remove')
+    async def conditions_remove(ident: UUID, body: ConditionChange, request: Request):
+        """Retirer un état : par rpg-rules (états inclus), ou à la main si rpg-rules ne répond pas. MJ seulement."""
+        query(request, set())
+        principal = await actor(request)
+        rooms.rate(principal['sub'])
+        return await resolver.remove(principal, str(ident), body, request.state.request_id)
+
+    @app.get('/api/v1/sessions/{ident}/conditions/due')
+    async def conditions_due(ident: UUID, request: Request):
+        """États d'une heure ou plus dont la durée est écoulée (ET-9) : le MJ décide de les retirer. MJ seulement."""
+        query(request, set())
+        return await resolver.due(await actor(request), str(ident), request.state.request_id)
+
+    @app.post('/api/v1/sessions/{ident}/concentration/end')
+    async def concentration_end(ident: UUID, body: ConcentrationEnd, request: Request):
+        """Concentration rompue (ET-7) : rpg-rules retire les états qui en dépendent. MJ, ou joueur du lanceur."""
+        query(request, set())
+        principal = await actor(request)
+        rooms.rate(principal['sub'])
+        return await resolver.end_concentration(principal, str(ident), body, request.state.request_id)
 
     @app.get('/api/v1/sessions/{ident}/party')
     async def party(ident: UUID, request: Request, view: Literal['default', 'tv'] = 'default'):

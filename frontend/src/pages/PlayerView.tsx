@@ -1,6 +1,10 @@
 /** Phone-first player screen (390 px): no big map, one mode at a time, chosen by the GM. */
 import {useEffect,useRef,useState} from 'react';
+import type {ReactNode} from 'react';
 import {GameClock} from '../components/RulesPanel';
+import {Concentration,ConditionList,PoseCondition,useConditionCatalog} from '../components/Conditions';
+import {RollNotices,RulesRoll,useRollNotices} from '../components/RulesRolls';
+import type {Catalog} from '../components/Conditions';
 import {Feed,HpBar,Initiative,ModePill,Notice} from '../components/Common';
 import {api} from '../api';
 import {AiIndicator,useAiControl} from '../components/HostConsole';
@@ -8,6 +12,9 @@ import {InitiativeBar} from '../components/InitiativeBar';
 import {TableRolls} from '../components/HiddenRolls';
 import {PresentationView} from '../components/PresentationView';
 import {StoryStage} from '../components/StoryStage';
+import {WaitingLine} from '../components/PreparedScenes';
+import {ActiveZones,MapScreen,ZonePad,useActiveZones} from '../components/Zones';
+import type {Zone} from '../components/Zones';
 import {Staging,FxSettings,useStaging} from '../components/Staging';
 import {useAiAction} from '../hooks/useAiAction';
 import {useChoices} from '../hooks/useChoices';
@@ -38,8 +45,15 @@ export function PlayerView({table}:{table:Table}){
   const choices=useChoices(table);
   const staging=useStaging(table,choices.names);
   const ai=useAiAction(table);
+  // ZE-1: the TV's public map on this phone; ZE-2: the touch pad of a zone of effect.
+  const [view,setView]=useState<'map'|'zone'|null>(null),[moving,setMoving]=useState<Zone|null>(null);
+  // ZE-12: lingering zones stay drawn on this phone's maps (« Voir la carte », touch pad).
+  const active=useActiveZones(table);
+  const own=snapshot.tokens.find(t=>t.source_ref===mine?.ref||t.owner_sub===me!.subject&&t.source_ref.startsWith('characters:'));
+  const spells=(mine?.detail?.spells||[]).map(s=>s.replace(/^rules:/,'')).filter(s=>s.startsWith('spell/'));
   const control=useAiControl(table);
   const rolls=useHiddenRolls(table);
+  const catalog=useConditionCatalog(table);
   const nameOf=(subject:string)=>subject===me!.subject?'vous':party?.characters.find(c=>c.owner_sub===subject)?.name||choices.names[context!.participants.find(p=>p.subject===subject)?.character_ref||'']||'un joueur';
   const act=async(text:string)=>{
     // With an AI GM the action is resolved by the agents (retry-safe, never replayed); with a human GM it is a message they answer.
@@ -54,8 +68,12 @@ export function PlayerView({table}:{table:Table}){
       {audio.enabled!==null&&<button className="quiet small audio-toggle" aria-pressed={audio.enabled} onClick={()=>audio.set(!audio.enabled)} title="Audio privé : oreillette ou jeu à distance">{audio.enabled?'🎧 Audio privé':'🔇 Texte seul'}</button>}
       <FxSettings fx={staging.fx}/>
       <span className={'connection '+(game.connected?'live':'')}>{game.connected?'En direct':'En attente'}</span></header>
+    {view==='map'&&<MapScreen table={table} onClose={()=>setView(null)}/>}
+    {view==='zone'&&own&&<ZonePad table={table} caster={own.id} spells={spells} onClose={()=>setView(null)}/>}
+    {moving&&own&&<ZonePad table={table} caster={own.id} spells={moving.spell?[moving.spell]:[]} moving={moving} onClose={()=>setMoving(null)}/>}
     <main className="player-main">
       <Notice table={table}/>
+      <div className="see-map-row"><button className="quiet small see-map" onClick={()=>setView('map')}>🗺 Voir la carte</button></div>
       {context!.gm_type==='ai'&&(control.suspended||control.controller==='human')&&<p className="ai-banner" role="status">{control.controller==='human'?'L’hôte mène la partie : vos actions lui sont adressées.':'Le MJ IA est en pause. Vos actions attendent sa reprise.'}</p>}
       {context!.gm_type==='ai'&&control.driver==='claude'&&<p className="muted small claude-info">Le MJ de cette partie est le Claude d’un MJ de la table : vos actions et votre fiche passent par son compte Claude.</p>}
       <AiIndicator control={control}/>
@@ -68,23 +86,29 @@ export function PlayerView({table}:{table:Table}){
       {whisper.unread>0&&<button className="whisper-banner private" onClick={()=>{setTab('recit');whisper.clear();}}>🔒 Message privé du MJ{whisper.unread>1?` (${whisper.unread})`:''} · Visible par toi seul — Lire</button>}
       {audio.enabled&&voice.speaking&&<p className="muted small" role="status">🎧 Lecture privée{voice.source==='browser'?' (voix du navigateur)':''}…</p>}
       {snapshot.scene?.title&&<p className="eyebrow">{snapshot.scene.title}</p>}
+      <WaitingLine events={game.events}/>
       {tab==='recit'&&<><StoryStage events={game.events} scenes={table.publications.filter(item=>item.media?.kind==='scene').map(item=>({...item,payload:item.media}))} base={table.base} visual={staging.fx.visual} card={staging.sceneCard}/>
         <PresentationView session={table.session}/>
         <Feed table={table} title={mode==='narration'?'Échanger avec le MJ':'Récit'} names={choices.names} action={ai}/></>}
-      {tab==='fiche'&&<Sheet character={mine}/>}
+      {tab==='fiche'&&<Sheet character={mine} conditions={<ConditionList token={own} snapshot={snapshot} catalog={catalog} empty="Aucun état."/>}/>}
+      {tab==='fiche'&&own&&<RulesRoll table={table} catalog={catalog} rollers={[own]} targets={[]} kinds={['saving_throw','ability_check']} title="Jet depuis la fiche"/>}
       {tab==='inventaire'&&<Inventory character={mine}/>}
       {(tab==='lore'||tab==='decouvertes')&&<Discoveries snapshot={snapshot}/>}
       {tab==='actions'&&<QuickActions act={act} busy={table.busy||(context!.gm_type==='ai'&&Boolean(context!.character_ref)&&context!.agents_ready&&ai.disabled)}/>}
-      {tab==='combat'&&<CombatSheet table={table} character={mine} act={act}/>}
+      {tab==='combat'&&<CombatSheet table={table} character={mine} act={act} catalog={catalog}/>}
+      {(tab==='combat'||tab==='actions')&&own&&<PoseCondition table={table} catalog={catalog} gm={false} source={own.id}/>}
+      {(tab==='actions'||tab==='combat')&&own&&<section className="panel"><h2>Zone d’effet</h2><p className="muted small">Placez le gabarit de votre sort au doigt : la télé le montre en direct.</p><button className="secondary" onClick={()=>setView('zone')}>Placer une zone</button></section>}
+      {(tab==='actions'||tab==='combat')&&<ActiveZones table={table} zones={active.zones} onMove={setMoving}/>}
     </main>
     <nav className="tabs" aria-label="Sections">{TABS[mode].map(([key,name])=><button key={key} className={tab===key?'current':''} aria-current={tab===key?'page':undefined} onClick={()=>setTab(key)}>{name}</button>)}</nav>
   </div>;
 }
 
-function Sheet({character}:{character?:Character}){
+function Sheet({character,conditions}:{character?:Character;conditions?:ReactNode}){
   if(!character)return <section className="panel"><p className="muted">Votre fiche se charge…</p></section>;
   const d=character.detail;
   return <section className="panel"><h2>{character.name}</h2><HpBar character={character}/>
+    <h3>États</h3>{conditions}
     <dl className="stats-grid"><div><dt>CA</dt><dd>{character.ac??'—'}</dd></div><div><dt>Niveau</dt><dd>{character.level??'—'}</dd></div><div><dt>Vitesse</dt><dd>{character.speed_ft?`${character.speed_ft} ft`:'—'}</dd></div><div><dt>Initiative</dt><dd>{d?.initiative_bonus!=null?(d.initiative_bonus>=0?'+':'')+d.initiative_bonus:'—'}</dd></div></dl>
     {d&&<Resources detail={d}/>}
   </section>;
@@ -114,7 +138,7 @@ function QuickActions({act,busy}:{act:(text:string)=>Promise<boolean>|boolean;bu
   </section>;
 }
 
-function CombatSheet({table,character,act}:{table:Table;character?:Character;act:(text:string)=>Promise<boolean>|boolean}){
+function CombatSheet({table,character,act,catalog}:{table:Table;character?:Character;act:(text:string)=>Promise<boolean>|boolean;catalog:Catalog}){
   const snapshot=table.game.snapshot!,combat=snapshot.combat;
   const own=snapshot.tokens.find(t=>t.source_ref===character?.ref||t.owner_sub===table.me!.subject&&t.source_ref.startsWith('characters:'));
   const active=Boolean(combat&&own&&combat.active_token_id===own.id);
@@ -123,20 +147,25 @@ function CombatSheet({table,character,act}:{table:Table;character?:Character;act
   const attacks=['Attaque au corps à corps','Attaque à distance',...(character?.detail?.spells||[]).map(pretty)];
   const [target,setTarget]=useState(''),[attack,setAttack]=useState(attacks[0]);
   const chosen=snapshot.tokens.find(t=>t.id===target);
+  const recent=useRollNotices(table);
   return <>
     {combat&&<InitiativeBar snapshot={snapshot} subject={table.me!.subject} lang={table.lang} session={table.session}/>}
     <section className={'panel turn-state'+(active?' active':'')}><h2>{active?'C’est votre tour':combat?'En attente de votre tour':'Combat en préparation'}</h2>
       {character&&<HpBar character={character}/>}
+      <ConditionList token={own} snapshot={snapshot} catalog={catalog}/>
+      <Concentration table={table} token={own}/>
       <dl className="stats-grid"><div><dt>CA</dt><dd>{character?.ac??'—'}</dd></div><div><dt>Déplacement</dt><dd>{entry?`${active?Math.max(0,entry.walk_speed_ft-combat!.moved_ft):entry.walk_speed_ft} / ${entry.walk_speed_ft} ft`:character?.speed_ft?`${character.speed_ft} ft`:'—'}</dd></div></dl>
       {character?.detail&&<Resources detail={character.detail}/>}
     </section>
     <section className="panel"><h2>Attaques et sorts</h2>
-      <fieldset className="targets"><legend>Cible</legend>{targets.length?targets.map(t=><label key={t.id} className={'target'+(target===t.id?' chosen':'')}><input type="radio" name="target" value={t.id} checked={target===t.id} onChange={()=>setTarget(t.id)}/>{label(t.name)}</label>):<p className="muted">Aucun ennemi visible.</p>}</fieldset>
+      <fieldset className="targets"><legend>Cible</legend>{targets.length?targets.map(t=><label key={t.id} className={'target'+(target===t.id?' chosen':'')}><input type="radio" name="target" value={t.id} checked={target===t.id} onChange={()=>setTarget(t.id)}/>{label(t.name)}<ConditionList token={t} snapshot={snapshot} catalog={catalog}/></label>):<p className="muted">Aucun ennemi visible.</p>}</fieldset>
       <label>Action<select value={attack} onChange={e=>setAttack(e.target.value)}>{attacks.map(a=><option key={a}>{a}</option>)}</select></label>
       <p className="muted small">Les dégâts sont calculés par le MJ à partir de votre fiche.</p>
       <div className="controls"><button disabled={!active||!chosen||table.busy} onClick={()=>act(`${attack} contre ${label(chosen!.name)}.`)}>Attaquer</button>
         <button className="end-turn" disabled={!active} onClick={()=>table.game.send('combat.end_turn',{operation_id:op(),expected_version:snapshot.version})}>Finir mon tour</button></div>
     </section>
+    {own&&<RulesRoll table={table} catalog={catalog} rollers={[own]} targets={targets} kinds={['attack_roll']} title="Jet d’attaque"/>}
+    {recent.length>0&&<section className="panel"><h2>Derniers jets</h2><RollNotices notices={recent}/></section>}
     <section className="panel"><h2>Initiative</h2><Initiative snapshot={snapshot}/></section>
   </>;
 }

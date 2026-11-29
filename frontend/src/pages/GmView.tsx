@@ -5,12 +5,19 @@ import {BattleMap} from '../components/BattleMap';
 import type {MapElement} from '../components/BattleMap';
 import {Feed,Initiative,ModePill,Notice,PartyBar} from '../components/Common';
 import {AiIndicator,HostConsole,useAiControl} from '../components/HostConsole';
+import {CampaignMemory} from '../components/CampaignMemory';
+import {GameEvent} from '../components/GameEvent';
 import {GmHiddenRolls} from '../components/HiddenRolls';
 import {InitiativeBar} from '../components/InitiativeBar';
 import {PresentationView} from '../components/PresentationView';
 import {PresentationConsole} from '../components/PresentationConsole';
+import {Prepared} from '../components/PreparedScenes';
 import {GameClock,RulesPanel,TimePanel} from '../components/RulesPanel';
+import {DueConditions,PoseCondition,useConditionActions,useConditionCatalog} from '../components/Conditions';
+import {RulesRoll} from '../components/RulesRolls';
 import {StoryStage} from '../components/StoryStage';
+import {ActiveZones,GmZones,ZonePad,useActiveZones} from '../components/Zones';
+import type {Zone} from '../components/Zones';
 import {Staging,FxSettings,useStaging} from '../components/Staging';
 import {useChoices} from '../hooks/useChoices';
 import {useHiddenRolls} from '../hooks/useHiddenRolls';
@@ -36,16 +43,25 @@ export function GmView({table}:{table:Table}){
   const choices=useChoices(table);
   const mapHandle=useRef<MapElement|null>(null);
   const staging=useStaging(table,choices.names,mapHandle);
+  const [placing,setPlacing]=useState(false),[moving,setMoving]=useState<Zone|null>(null);
+  const active=useActiveZones(table);
   const players=context!.participants.filter(p=>p.role!=='gm').map((p,i)=>({subject:p.subject,label:table.party?.characters.find(c=>c.owner_sub===p.subject)?.name||choices.names[p.character_ref||'']||`Joueur ${i+1}`}));
   const members=[...context!.participants.filter(p=>p.role==='gm').map((p,i)=>({subject:p.subject,role:'gm',label:p.subject===me!.subject?'vous (hôte)':`MJ ${i+1}`})),...players.map(p=>({...p,role:'player'}))];
   const rolls=useHiddenRolls(table);
+  const catalog=useConditionCatalog(table),conditionActions=useConditionActions(table);
+  const pose=host?null:<><PoseCondition table={table} catalog={catalog} gm/><RulesRoll table={table} catalog={catalog} rollers={snapshot.tokens} targets={snapshot.tokens}/></>;
   const combat=snapshot.phase==='combat';
   const map=<section className="panel map-panel"><div className="section-title"><h2>Carte complète</h2><span className={'phase-tag '+(combat?'combat':'')}>{combat?'⚔ Combat · ':''}Vue MJ · tout est visible</span></div>
     {snapshot.combat&&<InitiativeBar snapshot={snapshot} subject={me!.subject} lang={table.lang} session={session}/>}
-    <BattleMap snapshot={snapshot} session={session} subject={me!.subject} role="gm" lang={table.lang} move={move} readonly={host} fog={host?undefined:fogChange} fx={staging.fx.visual} handle={mapHandle}/></section>;
+    <BattleMap snapshot={snapshot} session={session} subject={me!.subject} role="gm" lang={table.lang} move={move} readonly={host} fog={host?undefined:fogChange} fx={staging.fx.visual} handle={mapHandle} zones={game.zones}
+      conditions={catalog.byId} roundSeconds={catalog.roundSeconds} reveal={host?undefined:conditionActions.reveal} remove={host?undefined:conditionActions.remove}/>
+    {!host&&<div className="controls"><button className="secondary" onClick={()=>setPlacing(true)}>Placer une zone</button>
+      <label className="check"><input type="checkbox" checked={snapshot.map.grid!==false} onChange={e=>send('map.update',{map:{...snapshot.map,grid:e.target.checked}})}/>Carte quadrillée (gabarits aimantés)</label></div>}</section>;
   const feed=<Feed table={table} recipients={players} readonly={host} names={choices.names}/>;
   return <div className={'screen gm mode-'+mode+(host?' host':'')+(staging.fx.visual?' fx':'')+(combat?' in-combat':'')}>
     <Staging table={table} staging={staging}/>
+    {placing&&<ZonePad table={table} caster={null} spells={[]} gm onClose={()=>setPlacing(false)}/>}
+    {moving&&<ZonePad table={table} caster={moving.user} spells={moving.spell?[moving.spell]:[]} gm moving={moving} onClose={()=>setMoving(null)}/>}
     <header className="bar gm-bar">
       {aiTable&&<strong className="host-title">{host?'Console de l’hôte · lecture seule':'Console de l’hôte · vous menez la partie'}</strong>}
       <div className="mode-switch" role="group" aria-label={host?'Forcer le mode de la table':'Mode de la table'}>{ORDER.map(m=><button key={m} className={'mode-button '+m+(m===mode?' current':'')} aria-pressed={m===mode} title={host?'Forcer ce mode (le MJ IA garde la main ensuite)':undefined} onClick={()=>m!==mode&&send('mode.set',{mode:m})}>{host&&m!==mode?'Forcer : ':''}{MODES[m].label}</button>)}</div>
@@ -59,27 +75,29 @@ export function GmView({table}:{table:Table}){
       <Notice table={table}/>
       {aiTable&&<AiIndicator control={control}/>}
       {aiTable&&<HostConsole table={table} players={players} members={members}/>}
+      <CampaignMemory table={table}/>
       {!host&&<QuickBar table={table} players={players} send={send} audio={audio}/>}
       <GmHiddenRolls table={table} rolls={rolls} players={players} host={host}/>
       <RulesPanel table={table} readonly={host} steps={mode!=='narration'}/>
+      <DueConditions table={table} catalog={catalog} remove={host?undefined:conditionActions.remove}/>
       {mode==='narration'&&<div className="columns">
-        <div className="column"><Notes snapshot={snapshot} send={send} readonly={host}/><Prepared/>
+        <div className="column"><Notes snapshot={snapshot} send={send} readonly={host}/><Prepared table={table} readonly={host} offScript={Boolean(snapshot.notes?.off_script)}/>
           <StoryStage events={game.events} scenes={table.publications.filter(item=>item.media?.kind==='scene').map(item=>({...item,payload:item.media}))} base={table.base} visual={staging.fx.visual} card={staging.sceneCard}/>
           {!host&&<Storyteller table={table} takenOver={aiTable}/>}
           <PresentationView session={session}/>{!host&&<PresentationConsole session={session} csrf={me!.csrf_token} npcs={choices.choices}/>}</div>
-        <div className="column"><section className="panel"><h2>État des joueurs</h2><PartyBar table={table}/></section><Memory/>{!host&&<TimePanel table={table}/>}{feed}</div>
+        <div className="column"><section className="panel"><h2>État des joueurs</h2><PartyBar table={table}/></section>{!host&&<TimePanel table={table}/>}{pose}{feed}</div>
       </div>}
       {mode==='exploration'&&<div className="columns">
-        <div className="column">{map}{!host&&<Fog snapshot={snapshot} send={send}/>}</div>
-        <div className="column"><Elements snapshot={snapshot} send={send} readonly={host}/><Places snapshot={snapshot} send={send} readonly={host}/>{!host&&<><Tokens table={table} choices={choices}/><Publish table={table}/></>}{feed}</div>
+        <div className="column">{map}<GmZones table={table} readonly={host}/><ActiveZones table={table} zones={active.zones} gm readonly={host} onMove={setMoving}/>{!host&&<Fog snapshot={snapshot} send={send}/>}</div>
+        <div className="column"><Elements snapshot={snapshot} send={send} readonly={host}/><Places snapshot={snapshot} send={send} readonly={host}/>{!host&&<><Tokens table={table} choices={choices}/><Publish table={table}/></>}{pose}{feed}</div>
       </div>}
       {mode==='combat'&&<div className="columns">
-        <div className="column">{map}</div>
+        <div className="column">{map}<GmZones table={table} readonly={host}/><ActiveZones table={table} zones={active.zones} gm readonly={host} onMove={setMoving}/></div>
         <div className="column"><section className="panel"><div className="section-title"><h2>Initiative</h2><span>{snapshot.combat?`Round ${snapshot.combat.round}`:'Hors combat'}</span></div>
           <Initiative snapshot={snapshot} party={table.party} gm/>
           {!host&&<div className="controls">{snapshot.phase!=='combat'?<button disabled={!snapshot.tokens.length} onClick={()=>send('combat.start',{token_ids:snapshot.tokens.map(t=>t.id)})}>Lancer l’initiative</button>:<><button onClick={()=>send('combat.next',{})}>Tour suivant</button><button className="quiet" onClick={()=>send('combat.end',{})}>Terminer le combat</button></>}</div>}</section>
           <section className="panel"><h2>Points de vie</h2><PartyBar table={table} compact/></section>
-          {!host&&<Dice table={table}/>}{feed}</div>
+          {pose}{!host&&<Dice table={table}/>}{feed}</div>
       </div>}
     </main>
   </div>;
@@ -107,10 +125,10 @@ function Notes({snapshot,send,readonly=false}:{snapshot:Snapshot;send:(type:stri
   const notes={scenario:'',next_step:'',goal:'',current_scene:'',off_script:false,...snapshot.notes};
   const [draft,setDraft]=useState({...notes,title:snapshot.scene.title});
   useEffect(()=>{setDraft({...notes,title:snapshot.scene.title});},[snapshot.notes?.scenario,snapshot.notes?.next_step,snapshot.notes?.goal,snapshot.notes?.current_scene,snapshot.scene.title]);
-  // PS-18: the human GM declares "hors scénario" in one click; suggestions of unused elements come with the scenario preparation.
+  // PS-18: the human GM declares "hors scénario" in one click; the prepared-content panel then lists unused elements (PS-15).
   const title=<div className="section-title"><h2>Scénario</h2><span>Privé MJ</span>
     {!readonly&&<button className={'off-script '+(notes.off_script?'on':'secondary')} aria-pressed={notes.off_script} onClick={()=>send('notes.update',{notes:{...notes,off_script:!notes.off_script}})}>{notes.off_script?'Retour au scénario':'Hors scénario'}</button>}</div>;
-  const offScript=notes.off_script&&<p className="advice off-script-note" role="status"><strong>Hors scénario</strong> · les joueurs sont sortis du scénario prévu. Les suggestions d’éléments inutilisés arriveront avec la préparation du scénario.</p>;
+  const offScript=notes.off_script&&<p className="advice off-script-note" role="status"><strong>Hors scénario</strong> · les joueurs sont sortis du scénario prévu. Les éléments inutilisés de l’univers sont proposés dans le contenu préparé.</p>;
   const field=(key:keyof typeof draft)=>(e:React.ChangeEvent<HTMLInputElement|HTMLTextAreaElement>)=>setDraft({...draft,[key]:e.target.value});
   if(readonly)return <section className="panel">{title}{offScript}
     <dl className="notes"><dt>Lieu affiché</dt><dd>{snapshot.scene.title||'—'}</dd><dt>Scène en cours</dt><dd>{notes.current_scene||'—'}</dd><dt>Scénario</dt><dd>{notes.scenario||'—'}</dd><dt>Prochaine étape</dt><dd>{notes.next_step||'—'}</dd><dt>But du groupe</dt><dd>{notes.goal||'—'}</dd></dl></section>;
@@ -191,19 +209,6 @@ function Places({snapshot,send,readonly=false}:{snapshot:Snapshot;send:(type:str
     {!readonly&&places.length>left.length&&<details><summary className="small">Lieux visités</summary><ul className="list">{places.filter(e=>e.visited).map(e=><li key={e.id}><span>{label(e.label)}</span>
       <button className="quiet small" onClick={()=>send('element.update',{element_id:e.id,visited:false})}>Pas visité</button></li>)}</ul></details>}
   </section>;
-}
-
-/** MJ-6 attachment point: prepared scene content (narration, image, music, NPC lines) arrives with the scenario preparation. */
-function Prepared(){
-  return <section className="panel prepared" aria-label="Contenu préparé"><div className="section-title"><h2>Contenu préparé de la scène</h2><span>À déclencher</span></div>
-    <p className="muted small">Aucun contenu préparé pour cette scène. La préparation du scénario (narration, image, musique, répliques des PNJ) n’est pas encore branchée à la table.</p></section>;
-}
-
-/** MJ-6 attachment point: campaign memory (open leads, missed places) is filled by the campaign memory service. */
-function Memory(){
-  return <section className="panel memory" aria-label="Mémoire de campagne"><div className="section-title"><h2>Mémoire de campagne</h2><span>Privé MJ</span></div>
-    <h3>Pistes ouvertes</h3><p className="muted small">Aucune piste enregistrée.</p>
-    <h3>Lieux ratés</h3><p className="muted small">Aucun lieu raté enregistré.</p></section>;
 }
 
 function Tokens({table,choices}:{table:Table;choices:ReturnType<typeof useChoices>}){

@@ -1,8 +1,11 @@
 /** Shared TV (dark): map, battlemap, scene images and ambience. Always the public projection (view=tv). */
 import {useEffect,useRef,useState} from 'react';
 import {BattleMap} from '../components/BattleMap';
+import {useConditionCatalog} from '../components/Conditions';
+import {useActiveZones} from '../components/Zones';
 import {Initiative,MiniMap,ModePill,PartyBar,lastNarration} from '../components/Common';
 import {Gate} from '../components/Gate';
+import {Credit,SceneMusic,WaitingLine,useSceneStage} from '../components/PreparedScenes';
 import {TableRolls} from '../components/HiddenRolls';
 import {AiIndicator,useAiControl} from '../components/HostConsole';
 import {useHiddenRolls} from '../hooks/useHiddenRolls';
@@ -21,6 +24,9 @@ function TvScreen({table}:{table:Table}){
   const [sound,setSound]=useState(false);
   const scene=publications.find(p=>p.media.kind==='scene'),ambience=publications.find(p=>p.media.kind==='ambience');
   const file=(ref:string)=>`${table.base}/media/${ref.split('/')[1]}/file?view=tv`;
+  // PS-9 : image et musique de la scène préparée lancée par le MJ ; elles passent devant les médias publiés avant.
+  const prepared=useSceneStage(table,'tv'),stage=prepared.stage;
+  const sceneImage=stage?.image?prepared.file(stage.image):scene?file(scene.media.asset_ref):'';
   const subtitle=lastNarration(game.events);
   // Public GM lines only (server-routed): Piper through rpg-media, browser voice as fallback.
   const voice=useVoice(table,'tv',sound);
@@ -29,14 +35,17 @@ function TvScreen({table}:{table:Table}){
   const nameOf=(subject:string)=>table.party?.characters.find(c=>c.owner_sub===subject)?.name||'un joueur';
   const audio=useRef<HTMLAudioElement|null>(null);
   useEffect(()=>{const node=audio.current;if(!node)return;if(sound&&mode==='exploration')node.play().catch(()=>{});else node.pause();},[sound,mode,ambience?.event_id]);
-  const map=<BattleMap snapshot={snapshot} session={session} subject="" role="player" view="tv" readonly lang={table.lang} move={()=>{}}/>;
+  const catalog=useConditionCatalog(table);
+  useActiveZones(table,true);  // ZE-12: lingering zones stay on the TV map, public view even under a GM login
+  const map=<BattleMap snapshot={snapshot} session={session} subject="" role="player" view="tv" readonly lang={table.lang} move={()=>{}} zones={game.zones} conditions={catalog.byId} roundSeconds={catalog.roundSeconds}/>;
   return <div className={'screen tv mode-'+mode}>
     <header className="tv-bar"><ModePill mode={mode}/>{snapshot.scene?.title&&<h1>{snapshot.scene.title}</h1>}
       <button className="quiet" aria-pressed={sound} onClick={()=>setSound(!sound)}>{sound?'Couper le son':voice.available?'Activer le son et la voix':'Activer le son'}</button>
       {sound&&voice.available&&voice.source&&<small className="voice-source" role="status">{voice.source==='piper'?'Voix : Piper':'Voix du navigateur (secours)'}</small>}</header>
     {mode==='narration'&&<main className="tv-narration">
-      <figure className="tv-scene">{scene?<img src={file(scene.media.asset_ref)} alt="Illustration de la scène"/>:<div className="placeholder">Le MJ plante le décor…</div>}
+      <figure className="tv-scene">{sceneImage?<img src={sceneImage} alt="Illustration de la scène"/>:<div className="placeholder">Le MJ plante le décor…</div>}
         <aside className="tv-minimap"><MiniMap snapshot={snapshot}/><small>Position du groupe</small></aside></figure>
+      <WaitingLine events={game.events} className="subtitle waiting"/>
       {subtitle&&<p className="subtitle" aria-live="polite">{subtitle}</p>}
     </main>}
     {mode==='exploration'&&<main className="tv-exploration">
@@ -51,6 +60,8 @@ function TvScreen({table}:{table:Table}){
       <aside className="tv-side"><h2>Initiative{snapshot.combat?` · round ${snapshot.combat.round}`:''}</h2><Initiative snapshot={snapshot}/></aside>
     </main>}
     <div className="tv-ai"><AiIndicator control={control}/></div>
+    {stage?.music&&<><SceneMusic src={prepared.file(stage.music)} enabled={sound&&!(mode==='exploration'&&ambience)}/><Credit music={stage.music}/></>}
+    {mode!=='narration'&&<WaitingLine events={game.events} className="subtitle waiting"/>}
     <TableRolls table={table} rolls={rolls} nameOf={nameOf} tv/>
     <footer className="tv-party"><PartyBar table={table} compact/></footer>
     {me&&<span className="sr-only">Connecté en tant que {me.subject}</span>}

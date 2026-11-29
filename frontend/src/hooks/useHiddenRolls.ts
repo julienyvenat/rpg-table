@@ -1,4 +1,4 @@
-/** Hidden rolls (CDC « Jets cachés », lots 1-3): the server sends each audience its own projection.
+/** Hidden rolls (CDC « Jets cachés », lots 1-4): the server sends each audience its own projection.
  *
  * Players and the TV only get what they may see (a secret GM roll is a bare « the GM is rolling »; a requested roll
  * shows the die and the total, never the difficulty nor the outcome before a reveal); the GM gets the full detail.
@@ -8,10 +8,14 @@ import {useEffect,useMemo,useRef,useState} from 'react';
 import {api} from '../api';
 import type {Table} from './useTable';
 
-export type HiddenRoll={hidden_roll_id:string;kind:'secret'|'requested';status:'requested'|'rolled'|'resolved'|'revealed'|'cancelled';
+export type GroupRule={ref?:string;numerator?:number;denominator?:number;citation?:{title?:string;source?:string}};
+export type GroupSummary={members:number;successes:number|null;required:number|null};
+export type HiddenRoll={hidden_roll_id:string;kind:'secret'|'requested'|'group';group_id?:string|null;status:'requested'|'rolled'|'resolved'|'revealed'|'cancelled';
   label?:string;expression?:string;difficulty?:number|null;outcome?:'success'|'failure'|null;reason?:string;rule_ref?:string|null;
   author_kind:'human'|'ai';target_sub?:string|null;character_ref?:string|null;roll_id?:string|null;replaces?:string|null;replaced_by?:string|null;
-  cancel_reason?:string|null;result?:{total:number;dice?:number[];modifier?:number;natural?:number|null;crit?:string|null}|null;bonus?:number|null;
+  cancel_reason?:string|null;
+  // A die for a secret or requested roll; {rule, summary} for a group (GM), its counts once revealed (players).
+  result?:{total?:number;dice?:number[];modifier?:number;natural?:number|null;crit?:string|null;rule?:GroupRule|null;summary?:GroupSummary|null}&Partial<GroupSummary>|null;bonus?:number|null;
   created_at:string;updated_at:string;rolled_at?:string|null;resolved_at?:string|null;revealed_at?:string|null;cancelled_at?:string|null};
 
 // The indicator stays up long enough to be seen by the whole table (JC-3, IA-4).

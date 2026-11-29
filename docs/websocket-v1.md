@@ -61,6 +61,7 @@ aussi à l'auteur et dédupliqué. Un ack perdu ne justifie pas un nouvel effet.
 | narration.publish | opération,text ; narration.published |
 | consult.request | opération,kind,text ; consult.result privé MJ |
 | media.publish | opération,asset_ref/job_ref,kind,visibility ; scene.ready/audio.ready/map.updated |
+| zone.preview | placement_id,state,template?,arrows? ; zone.preview éphémère sans seq ni ack (voir [zones](zones.md)) |
 
 Chaque commande est validée entièrement avant effet, même si type inconnu.
 Les types hors catalogue renvoient bad_request, jamais une action par défaut.

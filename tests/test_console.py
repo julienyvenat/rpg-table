@@ -355,7 +355,7 @@ def test_the_host_narrates_only_after_taking_over(console):
     narrate(409)
 
 
-def test_a_version_11_database_gains_the_console_tables(tmp_path):
+def test_a_version_12_database_gains_the_console_tables(tmp_path):
     from sqlalchemy import inspect, text
     from rpg_table.store import Store
     url = 'sqlite:///' + str(tmp_path / 'legacy.sqlite')
@@ -363,7 +363,7 @@ def test_a_version_11_database_gains_the_console_tables(tmp_path):
     with store.engine.begin() as connection:
         connection.execute(text('DROP TABLE consolestate'))
         connection.execute(text('DROP TABLE consolereceipt'))
-        connection.execute(text('UPDATE table_schema_version SET version=11'))
+        connection.execute(text('UPDATE table_schema_version SET version=12'))
     store.engine.dispose()
     upgraded = Store(url)
     with upgraded.engine.connect() as connection:

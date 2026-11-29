@@ -80,7 +80,7 @@ restent réservés au MJ (`visibility: gm`).
 
 | Réglage | Défaut | Consommé par |
 |---|---|---|
-| `return_delay_minutes` (5 à 120) | 15 | Retour au scénario du MJ IA (PS-16/17, YVE-79) |
+| `return_delay_minutes` (5 à 120) | 15 | Retour au scénario du MJ IA (PS-16/17), voir [scenes.md](scenes.md) |
 | `assistance.all` + `assistance.players{sub: bool}` | activée pour tous | Aide du joueur (CM-24, YVE-72) |
 
 Le hub envoie ces réglages, choisis au lancement, dans `POST /prepare` (`settings`). La table
@@ -94,7 +94,7 @@ ne les applique qu'une fois : les changements faits ensuite dans la console l'em
 
 ## Données
 
-La migration de schéma 12 ajoute deux tables :
+La migration de schéma 13 ajoute deux tables (la 12 est celle des jets cachés) :
 
 - `ConsoleState` : contrôle du MJ IA, relève et réglages ; une révision par commande ;
 - `ConsoleReceipt` : reçus idempotents par `(session, acteur, operation_id)`. Une
@@ -112,7 +112,7 @@ La migration de schéma 12 ajoute deux tables :
   - relève ;
   - réglages ;
   - narration après reprise en main ;
-  - migration 11 → 12.
+  - migration 12 → 13.
 - `tests/test_console_fake_gm.py` : vrai gm-agents avec le faux fournisseur réactif. Suspension,
   tour refusé par gm-agents, reprise, tour joué, journal complet.
 - `tests/test_console_browser.py` : parcours tablette et 390 px de l'hôte, plus l'indicateur

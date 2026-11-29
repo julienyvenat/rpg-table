@@ -176,7 +176,7 @@ STATE_LABELS = {'mode.set': 'Mode', 'notes.update': 'Notes du scénario', 'fog.u
     'element.update': 'Élément modifié', 'element.delete': 'Élément supprimé', 'token.move': 'Pion déplacé',
     'combat.start': 'Combat lancé', 'combat.next': 'Tour suivant', 'combat.end': 'Combat terminé',
     'combat.end_turn': 'Fin de tour', 'clock.advanced': 'Horloge avancée', 'rules.applied': 'Effets des règles appliqués',
-    'rules.turn': 'Fin d’états en début de tour', 'console.undo': 'Action annulée par l’hôte',
+    'rules.turn': 'Fin d’états en début de tour', 'zones.triggered': 'Zone d’effet déclenchée', 'console.undo': 'Action annulée par l’hôte',
     'session.pause': 'Partie en pause', 'session.resume': 'Partie reprise', 'session.end': 'Partie terminée'}
 TURN_LABELS = {'agent.turn.started': 'Tour du MJ IA commencé', 'agent.intent': 'Intention comprise', 'agent.rule.cited': 'Règle citée',
     'agent.effect.proposed': 'Effet proposé', 'agent.effect.applied': 'Effet appliqué', 'agent.effect.rejected': 'Effet refusé',
@@ -191,7 +191,7 @@ COMMAND_LABELS = {'console.suspended': 'MJ IA suspendu', 'console.resumed': 'MJ 
     'console.relief_cancelled': 'Changement de MJ annulé', 'console.relief_chosen': 'Autre MJ choisi pour la relève',
     'console.settings': 'Réglages de la partie modifiés'}
 # A state change whose effects also live outside the table (character sheets) cannot be undone from here.
-NOT_UNDOABLE = {'rules.applied', 'console.undo', 'session.pause', 'session.resume', 'session.end'}
+NOT_UNDOABLE = {'rules.applied', 'zones.triggered', 'console.undo', 'session.pause', 'session.resume', 'session.end'}
 
 
 def short(text, size=160):

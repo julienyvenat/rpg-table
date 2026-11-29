@@ -101,7 +101,7 @@ def test_postgres_fresh_migrations_are_serialized_across_store_instances(postgre
     stores=race([postgres.store,postgres.store])
     assert all(isinstance(store,Store) for store in stores)
     with stores[0].engine.connect() as db:
-        assert db.execute(select(VERSION.c.version)).one()==(12,)
+        assert db.execute(select(VERSION.c.version)).one()==(14,)
     names=set(inspect(stores[0].engine).get_table_names())
     assert names=={model.__tablename__ for model in (*BASE,*ACTIVITY,*LIFECYCLE)}|{'table_schema_version', ChatDetails.__tablename__, TablePreparation.__tablename__}
     session,campaign=room(stores[0])

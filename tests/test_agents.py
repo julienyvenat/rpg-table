@@ -437,10 +437,27 @@ def test_configured_long_turn_still_stops_at_actor_expiration(bridge):
         b.agents.turn_timeout=240
         b.remote.wait=asyncio.Event()
         b.remote.frames=[frame(str(uuid4()),1,'turn.started')]
-        b.alice['exp']=time()+.15
+        b.alice['exp']=time()+.6  # margin for a slow enqueue/claim; still well under the 2 s budget
         one=await b.agents.enqueue(b.alice,b.session,command(b),'rid')
         action=b.store.claim_action(b.session)
         await asyncio.wait_for(b.agents.execute(action),timeout=2)
         assert b.remote.cancelled
         assert b.store.get_action(b.session,one['action_id'][7:]).status in ('cancelled','uncertain')
     asyncio.run(exercise())
+
+
+def test_hidden_roll_turn_tells_gm_agents_to_narrate_the_outcome(bridge):
+    """Jets cachés, lot 5: the turn queued after the player's roll carries the trigger; a player's action never does."""
+    from rpg_table.actions import HiddenRollTurn
+    b=bridge
+    b.remote.frames=[frame(str(uuid4()),1,'turn.completed')]
+    async def run():
+        await b.agents.enqueue(b.alice,b.session,HiddenRollTurn(operation_id=uuid4(),character_ref=b.ref,text='Jet lancé · Perception : 17'),'rid')
+        await b.agents.drain(b.session)
+        await b.agents.enqueue(b.alice,b.session,command(b),'rid')
+        await b.agents.drain(b.session)
+    asyncio.run(run())
+    assert b.remote.posts[0]['trigger']=='hidden_roll' and b.remote.posts[0]['text']=='Jet lancé · Perception : 17'
+    assert 'trigger' not in b.remote.posts[1]
+    with pytest.raises(ValueError):
+        ActionCommand(operation_id=uuid4(),character_ref=b.ref,text='x',trigger='hidden_roll')

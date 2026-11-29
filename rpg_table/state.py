@@ -27,6 +27,16 @@ class Map(Strict):
     cell_size: StrictInt = Field(default=48, ge=16, le=256)
     distance_per_cell: float = Field(default=5, gt=0, le=1000, strict=True, allow_inf_nan=False)
     unit: Literal['ft', 'm'] = 'ft'
+    # Carte sans quadrillage (ZE-5) : gabarits posés librement, sans aimantation. Absent = quadrillée.
+    grid: StrictBool = True
+
+    @model_serializer(mode='wrap')
+    def omit_default_grid(self, handler):
+        # A gridded map keeps the exact shape it had before the zones of effect.
+        value = handler(self)
+        if value.get('grid') is True:
+            value.pop('grid')
+        return value
 
 
 class HitPoints(Strict):
@@ -41,11 +51,38 @@ class Usage(Strict):
     limit: dict | None = None
 
 
+class ConditionMeta(Strict):
+    """What the table knows about a condition instance beyond the rules (CDC États §9): who posed it and who sees it.
+
+    `known`: posed by a player or announced by the GM; `hidden`: GM only until revealed (ET-10, ET-11)."""
+    condition: str = Field(min_length=1, max_length=120)
+    source: str | None = Field(default=None, max_length=120)
+    visibility: Literal['known', 'hidden', 'revealed'] = 'known'
+    posed_by: Literal['gm', 'player', 'rules'] = 'rules'
+    round: StrictInt | None = Field(default=None, ge=0)
+    clock: StrictInt = Field(default=0, ge=0, le=10 ** 11)
+    manual: StrictBool = False
+    # Clock at which the GM was told that a duration of an hour or more ran out (ET-9): the GM decides, never sent to players.
+    due: StrictInt | None = Field(default=None, ge=0, le=10 ** 11)
+
+
+def condition_key(condition: dict) -> str:
+    """Instance key given by rpg-rules; a GM's manual record has none until rpg-rules sees it."""
+    return condition.get('instance') or condition['id'] + '#' + (condition.get('source') or '')
+
+
+def hidden_instances(token: dict) -> set:
+    rules = token.get('rules') or {}
+    return {key for key, meta in (rules.get('condition_meta') or {}).items() if meta.get('visibility') == 'hidden'}
+
+
 class TokenRules(Strict):
     """Game data the rules engine reads back with every request (RM-2): the table is the source of truth.
 
-    `conditions` are the instances returned by rpg-rules, stored as received."""
+    `conditions` are the instances returned by rpg-rules, stored as received; `condition_meta` is keyed by
+    `condition_key` and never sent to rpg-rules."""
     conditions: list[dict] = Field(default_factory=list, max_length=50)
+    condition_meta: dict[str, ConditionMeta] = Field(default_factory=dict, max_length=50)
     hit_points: HitPoints | None = None
     usages: dict[str, Usage] = Field(default_factory=dict, max_length=50)
     concentrating_on: str | None = Field(default=None, max_length=200)
@@ -289,6 +326,15 @@ def project_state(state: dict, role: str):
                 # Players see conditions; counters and creature hit points stay with the GM.
                 token['rules'] = {key: value for key, value in rules.items() if key not in ('usages', 'hit_points')
                     or key == 'hit_points' and token['source_ref'].startswith('characters:')}
+                # Hidden conditions never leave the server before a reveal (CDC États §7, ET-11).
+                secret = hidden_instances(token)
+                # An included condition names its parent in its key: it stays as secret as the parent.
+                from rpg_table.rules import descendants
+                secret = descendants(token['rules'].get('conditions', []), secret)
+                token['rules']['conditions'] = [c for c in token['rules'].get('conditions', []) if condition_key(c) not in secret]
+                private = {'manual', 'due'} | (set() if result['clock']['visible'] else {'clock'})  # a pose time would date a hidden clock
+                token['rules']['condition_meta'] = {key: {k: v for k, v in meta.items() if k not in private}
+                    for key, meta in (token['rules'].get('condition_meta') or {}).items() if key not in secret}
                 if not result['clock']['visible'] and token['rules'].get('conditions'):
                     # An absolute expiry would reveal the hidden clock and the state's duration.
                     token['rules']['conditions'] = [{k: v for k, v in condition.items() if k != 'expires_at'}
@@ -320,6 +366,9 @@ def chat_visible(payload: dict, role: str, subject: str | None):
 def project_event(event: dict, role: str, subject: str | None = None):
     if event.get('visibility') == 'gm' and role != 'gm':
         return None
+    if str(event.get('type', '')).startswith('zone.'):
+        from rpg_table.zones import project_zone_event
+        return project_zone_event(deepcopy(event), role)
     if event.get('type') == 'chat.message' and not chat_visible(event['payload'], role, subject):
         return None
     if event.get('type') == 'roll.result' and event['payload']['visibility'] == 'gm' and role != 'gm':
@@ -335,11 +384,30 @@ def project_event(event: dict, role: str, subject: str | None = None):
             if item is not None]
         return dict(event, payload={'items': items}) if items else None
     result = deepcopy(event)
+    gm_payload = result.pop('gm_payload', None)
+    if role == 'gm' and gm_payload is not None:
+        result['payload'] = gm_payload
     if event.get('type') == 'state.updated':
         result['payload']['state'] = project_state(event['payload']['state'], role)
         change = result['payload'].get('change')
         if role != 'gm' and isinstance(change, dict) and change.get('type') == 'clock.advanced' and not change.get('visible', True):
             change.pop('seconds', None)  # a hidden clock hides how much time passed (rest, ellipse)
+        if role != 'gm' and isinstance(change, dict):
+            # Rules changes name creatures: a GM-only token is never named to players and the TV.
+            visible = {t['id'] for t in result['payload']['state']['tokens']}
+            for key in ('applied', 'ended'):
+                if isinstance(change.get(key), list):
+                    change[key] = [e for e in change[key] if not isinstance(e, dict) or e.get('creature') in (None, *visible)]
+        if role != 'gm' and isinstance(change, dict) and isinstance(change.get('ended'), list):
+            # The end of a hidden condition is as secret as the condition itself.
+            change['ended'] = [{k: v for k, v in e.items() if k != 'hidden'} for e in change['ended']
+                               if isinstance(e, dict) and not e.get('hidden')]
+        if role != 'gm' and isinstance(change, dict) and isinstance(change.get('items'), list) and change.get('type') == 'zones.triggered':
+            # A lingering zone acting on a GM-only token, or a hidden zone, is never named to players (ZE-16).
+            change['items'] = [{k: v for k, v in e.items() if k != 'hidden'} for e in change['items']
+                               if isinstance(e, dict) and not e.get('hidden')]
+        if role != 'gm' and isinstance(change, dict) and change.get('type') in ('conditions.revealed', 'conditions.changed', 'rules.applied') and change.get('hidden'):
+            result['payload']['change'] = {'type': change['type']}
     elif role != 'gm' and event.get('type') == 'agent.effect.applied':
         data = result['payload']['data']
         result['payload']['data'] = {key: value for key, value in data.items() if key in ('effect_id', 'kind', 'target')}

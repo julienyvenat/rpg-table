@@ -17,6 +17,23 @@ from rpg_table.config import trusted_url
 from rpg_table.errors import TableError, envelope, request_id
 
 
+def zone_ref(value):
+    """zone/<uuid> or <uuid>; anything else becomes a path the REST route rejects (422)."""
+    try:
+        return str(UUID(value.removeprefix('zone/')))
+    except ValueError:
+        return 'invalid'
+
+
+def zone_body(placement_id, template, user, spell, slot_level, range_feet, label, hidden, effect, lang):
+    body = {'placement_id': str(placement_id), 'template': template, 'hidden': hidden, 'lang': lang}
+    for key, value in (('user', user), ('spell', spell), ('slot_level', slot_level), ('range_feet', range_feet),
+                       ('label', label), ('effect', effect)):
+        if value is not None:
+            body[key] = value
+    return body
+
+
 def result(payload, failed=False):
     return CallToolResult(content=[TextContent(type='text', text=json.dumps(payload, ensure_ascii=False))],
         structured_content=payload, is_error=failed)
@@ -104,28 +121,38 @@ def create_mcp(app_getter=None, *, transport='http') -> MCPServer:
         'voient seulement « Le MJ lance les dés… », le MJ et la console de l’hôte voient tout. kind=requested : demander '
         'un jet à un joueur (target = characters:character/<uuid> ou sujet) contre une difficulté cachée (difficulty) ; '
         'la table verra le dé et le total, jamais la difficulté ni l’issue. label = type de jet montré au joueur, reason '
-        '= note MJ jamais révélée, rule_ref = règle citée (MJ IA). MJ courant + table:write ; operation_id stable.'))
-    async def hidden_roll(session_id: UUID, operation_id: UUID, kind: Literal['secret', 'requested'],
+        '= note MJ jamais révélée, rule_ref = règle citée (MJ IA). kind=group : jet de groupe (members = 2 à 12 '
+        '{target, expression?}) contre une difficulté cachée commune ; chaque joueur lance, la table voit chaque dé et '
+        'chaque total, jamais la difficulté ni les issues ; l’issue de groupe suit la règle de rpg-rules, citée dans '
+        'result.rule. MJ courant + table:write ; operation_id stable.'))
+    async def hidden_roll(session_id: UUID, operation_id: UUID, kind: Literal['secret', 'requested', 'group'],
                           expression: Annotated[str, Field(min_length=1, max_length=128, strict=True)], ctx: Context,
                           difficulty: Annotated[int, Field(ge=0, le=1000, strict=True)] | None = None,
                           label: Annotated[str, Field(max_length=120, strict=True)] = '',
                           reason: Annotated[str, Field(max_length=200, strict=True)] = '',
                           rule_ref: Annotated[str, Field(min_length=1, max_length=200, strict=True)] | None = None,
                           target: Annotated[str, Field(min_length=1, max_length=200, strict=True)] | None = None,
+                          members: Annotated[list[dict], Field(min_length=2, max_length=12)] | None = None,
                           lang: Literal['en', 'fr'] = 'en') -> CallToolResult:
         body = {'operation_id': str(operation_id), 'kind': kind, 'expression': expression, 'label': label,
             'reason': reason, 'lang': lang}
-        for key, value in (('difficulty', difficulty), ('rule_ref', rule_ref), ('target', target)):
+        for key, value in (('difficulty', difficulty), ('rule_ref', rule_ref), ('target', target), ('members', members)):
             if value is not None:
                 body[key] = value
         return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/hidden-rolls', body=body)
 
     @server.tool(description=('Lister les jets cachés de la session. Le MJ voit tout (dé, bonus, total, difficulté, issue, '
-        'raison, statut requested/rolled/resolved/revealed/cancelled) ; un joueur ne voit que ce que la table peut voir. '
+        'raison, statut requested/rolled/resolved/revealed/cancelled ; un jet de groupe et ses membres via group_id) ; '
+        'un joueur ne voit que ce que la table peut voir. Par défaut les 50 plus anciens ; recent=true rend tous les jets '
+        'ouverts et les 200 derniers clos (sans status). '
         'table:read ; sans écriture.'))
     async def list_hidden_rolls(session_id: UUID, ctx: Context,
-                                status: Literal['requested', 'rolled', 'resolved', 'revealed', 'cancelled'] | None = None) -> CallToolResult:
-        return await call(ctx, 'GET', f'/api/v1/sessions/{session_id}/hidden-rolls', params={'status': status} if status else None)
+                                status: Literal['requested', 'rolled', 'resolved', 'revealed', 'cancelled'] | None = None,
+                                recent: bool = False) -> CallToolResult:
+        params = {'status': status} if status else {}
+        if recent:  # with a status, the REST route refuses it (422)
+            params |= {'recent': 'true', 'limit': 200}
+        return await call(ctx, 'GET', f'/api/v1/sessions/{session_id}/hidden-rolls', params=params)
 
     @server.tool(description=('Joueur : lancer le jet demandé par le MJ (hidden_roll_id). Le serveur tire le dé ; la réponse '
         'donne le dé et le total, jamais la difficulté ni l’issue. table:state, joueur visé seulement ; operation_id stable.'))
@@ -136,7 +163,9 @@ def create_mcp(app_getter=None, *, transport='http') -> MCPServer:
 
     @server.tool(description=('Gérer un jet caché (MJ courant + table:write ; operation_id stable). action=resolve : l’issue '
         'a été narrée, le rappel « en attente de la décision du MJ » disparaît chez le joueur. action=reveal : révéler à toute '
-        'la table résultat, difficulté et issue. action=cancel : annuler un jet erroné ; il est refait aussitôt (jet secret '
+        'la table résultat, difficulté et issue. Sur un jet de groupe : resolve clôt aussi les demandes des membres (le MJ '
+        'peut avancer sans un joueur absent, l’issue est calculée sur ceux qui ont lancé), reveal révèle le groupe et les '
+        'jets de ses membres, cancel fait refaire tout le groupe. action=cancel : annuler un jet erroné ; il est refait aussitôt (jet secret '
         'retiré par la table, ou nouvelle demande au joueur), en gardant ses réglages sauf expression/difficulty/label '
         'corrigés ; le jet annulé reste dans le journal MJ.'))
     async def manage_hidden_roll(session_id: UUID, hidden_roll_id: Annotated[str, Field(min_length=1, max_length=64)],
@@ -270,11 +299,207 @@ def create_mcp(app_getter=None, *, transport='http') -> MCPServer:
                 body[key] = value
         return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/clock', body=body)
 
+    @server.tool(description=('Lister les états du système de règles de la partie (nom, texte, effets et fins décrits par '
+        'rpg-rules) et la durée d’un round en secondes. Lecture pour tout participant.'))
+    async def list_conditions(session_id: UUID, ctx: Context, lang: Literal['en', 'fr'] = 'en') -> CallToolResult:
+        return await call(ctx, 'GET', f'/api/v1/sessions/{session_id}/conditions/catalog', params={'lang': lang})
+
+    @server.tool(description=('Poser un état sur un jeton (joueur, monstre ou PNJ), en combat ou non : condition = id des règles '
+        '(condition/prone), source = jeton qui le pose, save {ability, dc} = sauvegarde de la cible calculée par rpg-rules '
+        '(dés de la table, ou vrais dés avec dice=manual puis rolls). visibility known (annoncé) ou hidden (MJ seulement, '
+        'jamais envoyé aux joueurs avant reveal_condition). manual=true : décision du MJ quand rpg-rules ne répond pas. '
+        'MJ, ou joueur avec source = son personnage ; expected_version et operation_id stables.'))
+    async def pose_condition(session_id: UUID, operation_id: UUID,
+                             expected_version: Annotated[int, Field(ge=1, strict=True)], target: str, condition: str, ctx: Context,
+                             source: str | None = None, level: int | None = None, save: dict | None = None,
+                             end_triggers: list[dict] | None = None, label: str | None = None,
+                             visibility: Literal['known', 'hidden'] = 'known', manual: bool = False,
+                             rolls: Annotated[list[dict], Field(max_length=10)] | None = None,
+                             dice: Literal['server', 'manual'] = 'server', lang: Literal['en', 'fr'] = 'en') -> CallToolResult:
+        body = {'operation_id': str(operation_id), 'expected_version': expected_version, 'target': target, 'condition': condition,
+                'visibility': visibility, 'manual': manual, 'rolls': rolls or [], 'dice': dice, 'lang': lang,
+                'end_triggers': end_triggers or []}
+        for key, value in (('source', source), ('level', level), ('save', save), ('label', label)):
+            if value is not None:
+                body[key] = value
+        return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/conditions', body=body)
+
+    @server.tool(description=('Révéler aux joueurs un état caché (instance = clé de token.rules.condition_meta). MJ courant + '
+        'table:write ; expected_version et operation_id stables.'))
+    async def reveal_condition(session_id: UUID, operation_id: UUID, expected_version: Annotated[int, Field(ge=1, strict=True)],
+                               token_id: str, instance: str, ctx: Context) -> CallToolResult:
+        return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/conditions/reveal', body={
+            'operation_id': str(operation_id), 'expected_version': expected_version, 'token_id': token_id, 'instance': instance})
+
+    @server.tool(description=('Retirer un état d’un jeton : par rpg-rules (les états inclus suivent la règle), ou manual=true '
+        'quand rpg-rules ne répond pas. MJ courant + table:write ; expected_version et operation_id stables.'))
+    async def remove_condition(session_id: UUID, operation_id: UUID, expected_version: Annotated[int, Field(ge=1, strict=True)],
+                               token_id: str, instance: str, ctx: Context, manual: bool = False,
+                               lang: Literal['en', 'fr'] = 'en') -> CallToolResult:
+        return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/conditions/remove', body={
+            'operation_id': str(operation_id), 'expected_version': expected_version, 'token_id': token_id, 'instance': instance,
+            'manual': manual, 'lang': lang})
+
+    @server.tool(description=('Concentration rompue (sauvegarde ratée, abandon, décision du MJ) : rpg-rules retire les états '
+        'qui en dépendent, sur toutes les créatures. MJ courant, ou joueur du lanceur ; expected_version et operation_id stables.'))
+    async def end_concentration(session_id: UUID, operation_id: UUID, expected_version: Annotated[int, Field(ge=1, strict=True)],
+                                token_id: str, ctx: Context, lang: Literal['en', 'fr'] = 'en') -> CallToolResult:
+        return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/concentration/end', body={
+            'operation_id': str(operation_id), 'expected_version': expected_version, 'token_id': token_id, 'lang': lang})
+
+    @server.tool(description=('États d’une heure ou plus dont la durée estimée est écoulée (horloge de jeu) : ils ne sont pas '
+        'retirés d’office, le MJ décide (remove_condition, ou les garder). Même liste que les notifications conditions.due. '
+        'MJ courant seulement.'))
+    async def list_due_conditions(session_id: UUID, ctx: Context) -> CallToolResult:
+        return await call(ctx, 'GET', f'/api/v1/sessions/{session_id}/conditions/due')
+
+    # Zones d'effet (CDC Zones d'effet, ZE-18) : les mêmes routes et les mêmes droits que le MJ humain.
+
+    @server.tool(description=('Zones d’effet : formes du système de règles (sphere, cone, line, cube, cylinder, emanation…), '
+        'seuil de couverture et grille de la carte. table:read ; sans écriture.'))
+    async def zone_catalog(session_id: UUID, ctx: Context, lang: Literal['en', 'fr'] = 'en') -> CallToolResult:
+        return await call(ctx, 'GET', f'/api/v1/sessions/{session_id}/zones/catalog', params={'lang': lang})
+
+    @server.tool(description=('Vérifier un gabarit avant de le placer : rpg-rules renvoie in_range et les créatures touchées '
+        '(touched, cells), et la table les met en surbrillance. template = {shape, size_feet, width_feet?, origin {x, y} en cases, '
+        'direction {x, y} pour cone/line/cube}. spell + user (jeton du lanceur) : forme, taille et portée viennent de la recette. '
+        'Sans sort : forme libre (souffle, piège), range_feet facultatif. hidden=true : zone cachée, vue du MJ seul (piège). '
+        'placement_id = UUID stable du gabarit. MJ courant + table:write, ou joueur pour son personnage.'))
+    async def check_zone(session_id: UUID, placement_id: UUID, template: dict, ctx: Context, user: str | None = None,
+                         spell: str | None = None, slot_level: Annotated[int, Field(ge=0, le=20, strict=True)] | None = None,
+                         range_feet: Annotated[float, Field(ge=0, le=100000)] | None = None,
+                         label: Annotated[str, Field(max_length=120, strict=True)] | None = None, hidden: bool = False,
+                         lang: Literal['en', 'fr'] = 'en') -> CallToolResult:
+        body = zone_body(placement_id, template, user, spell, slot_level, range_feet, label, hidden, None, lang)
+        return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/zones/check', body=body)
+
+    @server.tool(description=('Placer une zone d’effet (mêmes champs que check_zone + operation_id stable). Refusé hors de portée. '
+        'Un sort attend ensuite la liste confirmée (apply_zone). effect = zone du MJ sans sort, armée tout de suite : '
+        '{triggers: [enter|turn_start|turn_end], save: {ability, dc, on_success: none|half}, damage: [{dice: "2d10", '
+        'damage_type}] OU condition: "condition/poisoned", single_use}. Sans dégâts ni état, chaque déclenchement est seulement '
+        'signalé au MJ. hidden=true + effect : piège caché, jamais envoyé aux joueurs avant sa découverte ou reveal_zone. '
+        'Le MJ seul cache une zone ou fixe son effet.'))
+    async def place_zone(session_id: UUID, placement_id: UUID, operation_id: UUID, template: dict, ctx: Context,
+                         user: str | None = None, spell: str | None = None,
+                         slot_level: Annotated[int, Field(ge=0, le=20, strict=True)] | None = None,
+                         range_feet: Annotated[float, Field(ge=0, le=100000)] | None = None,
+                         label: Annotated[str, Field(max_length=120, strict=True)] | None = None, hidden: bool = False,
+                         effect: dict | None = None, lang: Literal['en', 'fr'] = 'en') -> CallToolResult:
+        body = zone_body(placement_id, template, user, spell, slot_level, range_feet, label, hidden, effect, lang)
+        return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/zones', body=body | {'operation_id': str(operation_id)})
+
+    @server.tool(description=('Lister les zones d’effet. status=pending : gabarits à confirmer (créatures touchées calculées '
+        'par rpg-rules dans check.touched) ; active : zones durables et pièges sur la carte (déclencheurs, fin, visibilité) ; '
+        'applied, cancelled, ended. Le MJ voit tout, cachées comprises ; un joueur ne voit jamais une zone cachée. table:read.'))
+    async def list_zones(session_id: UUID, ctx: Context,
+                         status: Literal['pending', 'applied', 'cancelled', 'active', 'ended'] | None = None) -> CallToolResult:
+        return await call(ctx, 'GET', f'/api/v1/sessions/{session_id}/zones', params={'status': status} if status else None)
+
+    @server.tool(description=('Appliquer un gabarit en attente avec la liste corrigée par le MJ (ZE-10) : targets = jetons '
+        'réellement touchés (ajouter un oublié, retirer un allié derrière un mur). L’effet est résolu par rpg-rules avec ces '
+        'cibles. Un sort qui dure laisse une zone active. needs=confirmation : renvoyer avec confirm_consumption=true. '
+        'MJ courant + table:write ; expected_version et operation_id stables.'))
+    async def apply_zone(session_id: UUID, zone_id: str, operation_id: UUID, expected_version: Annotated[int, Field(ge=1, strict=True)],
+                         targets: list[str], ctx: Context, confirm_consumption: bool = False,
+                         lang: Literal['en', 'fr'] = 'en') -> CallToolResult:
+        return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/zones/{zone_ref(zone_id)}/apply', body={
+            'operation_id': str(operation_id), 'expected_version': expected_version, 'targets': targets,
+            'confirm_consumption': confirm_consumption, 'lang': lang})
+
+    @server.tool(description=('Annuler un gabarit en attente (rien n’est appliqué). Auteur ou MJ ; operation_id stable.'))
+    async def cancel_zone(session_id: UUID, zone_id: str, operation_id: UUID, ctx: Context) -> CallToolResult:
+        return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/zones/{zone_ref(zone_id)}/cancel',
+                          body={'operation_id': str(operation_id)})
+
+    @server.tool(description=('Déplacer une zone durable que les règles laissent déplacer (durable.moves), avec la même '
+        'vérification de portée ; template = nouvelle origin et direction (la forme et la taille restent). Les créatures sur '
+        'lesquelles elle passe subissent son effet selon les règles. Lanceur ou MJ ; operation_id stable.'))
+    async def move_zone(session_id: UUID, zone_id: str, operation_id: UUID, template: dict, ctx: Context,
+                        lang: Literal['en', 'fr'] = 'en') -> CallToolResult:
+        return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/zones/{zone_ref(zone_id)}/move', body={
+            'operation_id': str(operation_id), 'template': template, 'lang': lang})
+
+    @server.tool(description=('Mettre fin à une zone durable ou à un piège (sort dissipé, piège désarmé). Une zone liée à la '
+        'concentration finit aussi d’elle-même quand elle est rompue (end_concentration), ou à la fin de sa durée. '
+        'Lanceur ou MJ ; operation_id stable.'))
+    async def end_zone(session_id: UUID, zone_id: str, operation_id: UUID, ctx: Context) -> CallToolResult:
+        return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/zones/{zone_ref(zone_id)}/end',
+                          body={'operation_id': str(operation_id)})
+
+    @server.tool(description=('Révéler une zone cachée aux joueurs : reason=discovered après un jet de Perception réussi '
+        '(hidden_roll), revealed sinon. Un piège déclenché par un personnage visible est découvert d’office. '
+        'MJ courant + table:write ; operation_id stable.'))
+    async def reveal_zone(session_id: UUID, zone_id: str, operation_id: UUID, ctx: Context,
+                          reason: Literal['revealed', 'discovered'] = 'revealed') -> CallToolResult:
+        return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/zones/{zone_ref(zone_id)}/reveal',
+                          body={'operation_id': str(operation_id), 'reason': reason})
+
     @server.tool(description=('Réglages de la partie fixés par l’hôte : return_delay_minutes = délai avant de ramener les joueurs '
         'au scénario principal quand ils en sont sortis (PS-16/PS-17) ; assistance = aide du joueur activée pour tous (all) '
         'et exceptions par joueur, effective = valeur appliquée à chaque joueur (CM-24). MJ courant seulement, lecture seule.'))
     async def get_game_settings(session_id: UUID, ctx: Context) -> CallToolResult:
         return await call(ctx, 'GET', f'/api/v1/sessions/{session_id}/console/settings')
+
+    # ---- Préparation du scénario (lots 4 à 6) : contenu préparé, ajouts en direct, improvisation, hors scénario ----
+    @server.tool(description=('Scènes du scénario de la partie avec leur état de préparation, scène en cours et hors scénario '
+        '(off_script : active, since, minutes, return_delay_minutes, due = délai de retour atteint, PS-16). MJ courant ; lecture.'))
+    async def get_prepared_scenes(session_id: UUID, ctx: Context, lang: Literal['en', 'fr'] = 'fr') -> CallToolResult:
+        return await call(ctx, 'GET', f'/api/v1/sessions/{session_id}/scenes', params={'lang': lang})
+
+    @server.tool(description=('Contenu préparé d’une scène (PS-11) : narration, image, musique, répliques des PNJ, avec id, '
+        'texte et played. MJ seul, jamais montré aux joueurs ; à déclencher avec play_prepared_element, sans le regénérer.'))
+    async def get_prepared_scene(session_id: UUID, scene_id: Annotated[str, Field(pattern=r'^scene/[a-z0-9]+(?:[_-][a-z0-9]+)*$')],
+                                 ctx: Context, lang: Literal['en', 'fr'] = 'fr') -> CallToolResult:
+        return await call(ctx, 'GET', f'/api/v1/sessions/{session_id}/scenes/{scene_id.removeprefix("scene/")}', params={'lang': lang})
+
+    @server.tool(description=('Lancer une scène préparée (PS-9) : la table joue aussitôt sa narration, son image et sa musique, '
+        'sans appel IA. MJ courant + table:write ; operation_id stable (un retry ne rejoue rien).'))
+    async def launch_prepared_scene(session_id: UUID, operation_id: UUID,
+                                    scene_id: Annotated[str, Field(pattern=r'^scene/[a-z0-9]+(?:[_-][a-z0-9]+)*$')],
+                                    ctx: Context, lang: Literal['en', 'fr'] = 'fr') -> CallToolResult:
+        return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/scenes/{scene_id.removeprefix("scene/")}/launch',
+                          body={'operation_id': str(operation_id), 'lang': lang})
+
+    @server.tool(description=('Déclencher un élément préparé de la scène en cours ou du stock de l’univers (réplique d’un PNJ, '
+        'narration, image, musique ; PS-11). MJ courant + table:write ; operation_id stable.'))
+    async def play_prepared_element(session_id: UUID, operation_id: UUID,
+                                    element_id: Annotated[str, Field(pattern=r'^prepared/[a-z0-9]+(?:[_-][a-z0-9]+)*$')],
+                                    ctx: Context, lang: Literal['en', 'fr'] = 'fr') -> CallToolResult:
+        return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/scenes/play',
+                          body={'operation_id': str(operation_id), 'element_id': element_id, 'lang': lang})
+
+    @server.tool(description=('Ajouter en direct un texte du narrateur (kind=narration) ou une réplique d’un PNJ présent '
+        '(kind=npc_line + npc_id) : diffusé à la table puis réintégré dans l’univers, marqué « improvisé » (PS-12, PS-13). '
+        'MJ courant + table:write ; operation_id stable.'))
+    async def add_live_content(session_id: UUID, operation_id: UUID, kind: Literal['narration', 'npc_line'],
+                               text: Annotated[str, Field(min_length=1, max_length=4000)], ctx: Context,
+                               npc_id: Annotated[str | None, Field(pattern=r'^npc/[a-z0-9]+(?:[_-][a-z0-9]+)*$')] = None,
+                               lang: Literal['en', 'fr'] = 'fr') -> CallToolResult:
+        body = {'operation_id': str(operation_id), 'kind': kind, 'text': text, 'lang': lang}
+        if npc_id is not None:
+            body['npc_id'] = npc_id
+        return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/scenes/live', body=body)
+
+    @server.tool(description=('Improviser un PNJ, un lieu ou une scène (dans l’acte de la scène en cours) : créé dans la version '
+        'de la campagne et marqué « improvisé en partie » avec la session (PS-13). MJ courant + table:write ; operation_id stable.'))
+    async def improvise_element(session_id: UUID, operation_id: UUID, type: Literal['npc', 'location', 'scene'],
+                                name: Annotated[str, Field(min_length=1, max_length=200)], ctx: Context,
+                                description: Annotated[str, Field(max_length=4000)] = '',
+                                lang: Literal['en', 'fr'] = 'fr') -> CallToolResult:
+        return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/scenes/improvise', body={
+            'operation_id': str(operation_id), 'type': type, 'name': name, 'description': description, 'lang': lang})
+
+    @server.tool(description=('Signaler que les joueurs sortent du scénario (off_script=true, PS-18) ou y reviennent (false) : '
+        'le MJ humain est prévenu et reçoit les éléments inutilisés ; le délai de retour part de ce signal. '
+        'MJ courant + table:write ; operation_id stable.'))
+    async def set_off_script(session_id: UUID, operation_id: UUID, off_script: bool, ctx: Context) -> CallToolResult:
+        return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/scenes/off-script',
+                          body={'operation_id': str(operation_id), 'off_script': off_script})
+
+    @server.tool(description=('Éléments de l’univers inutilisés dans le scénario (PNJ, lieux, scènes ; ceux du scénario d’abord), '
+        'pour improviser hors scénario (PS-15). MJ courant ; lecture.'))
+    async def get_unused_elements(session_id: UUID, ctx: Context, lang: Literal['en', 'fr'] = 'fr') -> CallToolResult:
+        return await call(ctx, 'GET', f'/api/v1/sessions/{session_id}/scenes/suggestions', params={'lang': lang})
 
     # ---- Claude comme MJ IA (YVE-71) : relais de la passerelle de gm-agents, pour le Claude désigné par l'hôte ----
     @server.tool(description=('Passerelle Claude MJ : tables de la campagne confiées par l’hôte au Claude de ce membre '

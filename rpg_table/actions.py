@@ -27,6 +27,13 @@ class ActionCommand(Operation):
     lang: Literal['en', 'fr'] = 'en'
 
 
+class HiddenRollTurn(ActionCommand):
+    """Server-made AI GM turn: the player rolled a roll the AI GM asked for, the AI GM narrates its outcome (IA-3).
+
+    Never accepted from a client (players submit ActionCommand)."""
+    trigger: Literal['hidden_roll'] = 'hidden_roll'
+
+
 class AgentLink(SQLModel, table=True):
     session_id: str = Field(primary_key=True)
     actor_sub: str
