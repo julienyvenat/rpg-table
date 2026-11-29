@@ -182,6 +182,9 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
     from rpg_table.hidden_rolls import attach_hidden_rolls
     attach_hidden_rolls(app, rooms, actor, query)
 
+    from rpg_table.recap import attach_recap
+    attach_recap(app, rooms, actor, query)
+
     from rpg_table.scenes import attach_scenes
     attach_scenes(app, rooms, actor, query, scenes)
 

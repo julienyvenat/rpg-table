@@ -202,6 +202,12 @@ class Preparation:
                     values.update(ai_gm='connected' if connected else 'failed', status='pending' if connected else 'failed',
                         error_code='roster_pending' if connected else error.code)
         row = self.save(session, **values)
+        notices = getattr(self.agents.rooms, 'memory_notices', None)
+        if context['gm_type'] == 'human' and running and notices is not None:
+            notices.send(session, context, row.host_sub, rid)  # mémoire relevée dans le journal du hub (MJ humain)
+        recaps = getattr(self.agents.rooms, 'recaps', None)
+        if values.get('ai_gm') == 'connected' and recaps is not None:
+            await recaps.auto(session, context, row.host_sub, rid)  # « Précédemment… » lu d'office (mémoire, lot 2)
         return view(row, True, context['gm_type'], self.tv_url)
 
     async def attach(self, session, context, row, owners, rid):

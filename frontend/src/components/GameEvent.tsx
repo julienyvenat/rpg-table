@@ -1,13 +1,13 @@
 import type {Event} from '../types';
 const text=(value:unknown)=>typeof value==='string'?value:'';
 const labels:Record<string,string>={
-  'narration.published':'Récit du MJ', 'agent.narration':'Récit du MJ IA',
+  'narration.published':'Récit du MJ', 'agent.narration':'Récit du MJ IA', 'recap.published':'Précédemment dans la campagne…',
   'agent.rule.cited':'Règle consultée', 'agent.effect.applied':'Effet confirmé',
   'roll.result':'Jet autoritaire', 'action.completed':'Action terminée',
   'action.failed':'Action interrompue', 'agent.error':'Le MJ IA est indisponible', 'agent.media.failed':'Média indisponible'
 };
 const effects:Record<string,string>={spend_slot:'Emplacement de sort dépensé',heal:'Soin appliqué',damage:'Dégâts appliqués',condition_add:'État appliqué',condition_remove:'État retiré'};
-export const visibleGameEvents=new Set(['action.queued','chat.message','narration.published','roll.result','action.completed','action.failed','agent.narration','agent.rule.cited','agent.effect.applied','agent.error','agent.media.failed']);
+export const visibleGameEvents=new Set(['action.queued','chat.message','narration.published','recap.published','roll.result','action.completed','action.failed','agent.narration','agent.rule.cited','agent.effect.applied','agent.error','agent.media.failed']);
 /** `host`: the GM/host console, which may relaunch the preparation; players only learn their message is kept. */
 export function GameEvent({event,subject,onReply,host=false}:{event:Event;subject:string;onReply?:()=>void;host?:boolean}){
   const payload=event.payload,data=payload.data||{};
@@ -24,7 +24,7 @@ export function GameEvent({event,subject,onReply,host=false}:{event:Event;subjec
   if(event.type==='agent.rule.cited')body=text(data.ref).split('/').at(-1)?.replaceAll('-',' ')||'Règle du catalogue';
   const secret=Boolean(payload.to);
   const author=payload.actor_sub===subject?'Vous':'À la table';
-  return <article className={event.type.includes('narration')?'narration':secret?'event private':'event'}><small>{secret?privateLabel(payload,subject):labels[event.type]||author}</small><p>{body||'Action terminée.'}</p>{secret&&onReply&&payload.to===subject&&<button type="button" className="quiet small reply" onClick={onReply}>Répondre en privé</button>}{event.type==='agent.rule.cited'&&<p className="legal">{[data.attribution,data.license,data.modifications,data.content_lang?`Langue : ${text(data.content_lang)}`:''].map(text).filter(Boolean).join(' · ')}</p>}</article>;
+  return <article className={event.type.includes('narration')||event.type==='recap.published'?'narration':secret?'event private':'event'}><small>{secret?privateLabel(payload,subject):labels[event.type]||author}</small><p>{body||'Action terminée.'}</p>{secret&&onReply&&payload.to===subject&&<button type="button" className="quiet small reply" onClick={onReply}>Répondre en privé</button>}{event.type==='agent.rule.cited'&&<p className="legal">{[data.attribution,data.license,data.modifications,data.content_lang?`Langue : ${text(data.content_lang)}`:''].map(text).filter(Boolean).join(' · ')}</p>}</article>;
 }
 
 /** COM-3: violet, padlock and an explicit audience on every private line. */
