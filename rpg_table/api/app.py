@@ -33,7 +33,7 @@ from rpg_table.combat import Start
 from rpg_table.table_modes import ModeSet, FogUpdate, NotesUpdate, ElementCreate, ElementPatch
 from rpg_table.actions import AgentSetup, ActionCommand, Operation, RosterSync
 from rpg_table.preparation import Preparation, PrepareCommand
-from rpg_table.rules import RulesCommand, ReferralDecision, ClockCommand, ConditionCommand, ConditionChange
+from rpg_table.rules import RulesCommand, ReferralDecision, ClockCommand, ConditionCommand, ConditionChange, ConcentrationEnd
 from rpg_table.zones import Apply, Cancel, Placement, Submit, TemplateQuery
 
 logger = logging.getLogger('rpg-table.requests')
@@ -407,6 +407,20 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
         principal = await actor(request)
         rooms.rate(principal['sub'])
         return await resolver.remove(principal, str(ident), body, request.state.request_id)
+
+    @app.get('/api/v1/sessions/{ident}/conditions/due')
+    async def conditions_due(ident: UUID, request: Request):
+        """États d'une heure ou plus dont la durée est écoulée (ET-9) : le MJ décide de les retirer. MJ seulement."""
+        query(request, set())
+        return await resolver.due(await actor(request), str(ident), request.state.request_id)
+
+    @app.post('/api/v1/sessions/{ident}/concentration/end')
+    async def concentration_end(ident: UUID, body: ConcentrationEnd, request: Request):
+        """Concentration rompue (ET-7) : rpg-rules retire les états qui en dépendent. MJ, ou joueur du lanceur."""
+        query(request, set())
+        principal = await actor(request)
+        rooms.rate(principal['sub'])
+        return await resolver.end_concentration(principal, str(ident), body, request.state.request_id)
 
     @app.get('/api/v1/sessions/{ident}/party')
     async def party(ident: UUID, request: Request, view: Literal['default', 'tv'] = 'default'):

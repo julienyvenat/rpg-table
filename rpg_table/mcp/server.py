@@ -320,6 +320,19 @@ def create_mcp(app_getter=None, *, transport='http') -> MCPServer:
             'operation_id': str(operation_id), 'expected_version': expected_version, 'token_id': token_id, 'instance': instance,
             'manual': manual, 'lang': lang})
 
+    @server.tool(description=('Concentration rompue (sauvegarde ratée, abandon, décision du MJ) : rpg-rules retire les états '
+        'qui en dépendent, sur toutes les créatures. MJ courant, ou joueur du lanceur ; expected_version et operation_id stables.'))
+    async def end_concentration(session_id: UUID, operation_id: UUID, expected_version: Annotated[int, Field(ge=1, strict=True)],
+                                token_id: str, ctx: Context, lang: Literal['en', 'fr'] = 'en') -> CallToolResult:
+        return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/concentration/end', body={
+            'operation_id': str(operation_id), 'expected_version': expected_version, 'token_id': token_id, 'lang': lang})
+
+    @server.tool(description=('États d’une heure ou plus dont la durée estimée est écoulée (horloge de jeu) : ils ne sont pas '
+        'retirés d’office, le MJ décide (remove_condition, ou les garder). Même liste que les notifications conditions.due. '
+        'MJ courant seulement.'))
+    async def list_due_conditions(session_id: UUID, ctx: Context) -> CallToolResult:
+        return await call(ctx, 'GET', f'/api/v1/sessions/{session_id}/conditions/due')
+
     @server.tool(description=('Réglages de la partie fixés par l’hôte : return_delay_minutes = délai avant de ramener les joueurs '
         'au scénario principal quand ils en sont sortis (PS-16/PS-17) ; assistance = aide du joueur activée pour tous (all) '
         'et exceptions par joueur, effective = valeur appliquée à chaque joueur (CM-24). MJ courant seulement, lecture seule.'))

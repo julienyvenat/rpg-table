@@ -62,6 +62,8 @@ class ConditionMeta(Strict):
     round: StrictInt | None = Field(default=None, ge=0)
     clock: StrictInt = Field(default=0, ge=0, le=10 ** 11)
     manual: StrictBool = False
+    # Clock at which the GM was told that a duration of an hour or more ran out (ET-9): the GM decides, never sent to players.
+    due: StrictInt | None = Field(default=None, ge=0, le=10 ** 11)
 
 
 def condition_key(condition: dict) -> str:
@@ -330,7 +332,7 @@ def project_state(state: dict, role: str):
                 from rpg_table.rules import descendants
                 secret = descendants(token['rules'].get('conditions', []), secret)
                 token['rules']['conditions'] = [c for c in token['rules'].get('conditions', []) if condition_key(c) not in secret]
-                private = {'manual'} | (set() if result['clock']['visible'] else {'clock'})  # a pose time would date a hidden clock
+                private = {'manual', 'due'} | (set() if result['clock']['visible'] else {'clock'})  # a pose time would date a hidden clock
                 token['rules']['condition_meta'] = {key: {k: v for k, v in meta.items() if k not in private}
                     for key, meta in (token['rules'].get('condition_meta') or {}).items() if key not in secret}
                 if not result['clock']['visible'] and token['rules'].get('conditions'):

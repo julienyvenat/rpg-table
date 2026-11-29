@@ -126,6 +126,14 @@ class ConditionChange(Strict):
     lang: Literal['en', 'fr'] = 'en'
 
 
+class ConcentrationEnd(Strict):
+    """« La concentration est rompue » (ET-7) : failed save, dropped by its caster, decided by the GM."""
+    operation_id: UUID
+    expected_version: StrictInt = Field(ge=1)
+    token_id: str = Field(pattern=TOKEN)
+    lang: Literal['en', 'fr'] = 'en'
+
+
 class RulesResolution(SQLModel, table=True):
     """Each resolution with its final rules response, so an identical retry never rolls again (RM-4)."""
     __table_args__ = (UniqueConstraint('session_id', 'actor_sub', 'operation_id'),)
@@ -494,6 +502,45 @@ def descendants(conditions, keys):
         keys |= more
 
 
+def lasting(record, hour):
+    """A duration of an hour or more (ET-9), measured in the rules' own hour; the GM ends it, not the clock."""
+    at, until = (record or {}).get('applied_at'), (record or {}).get('expires_at')
+    return type(hour) is int and hour > 0 and type(at) is int and type(until) is int and until - at >= hour
+
+
+def keep_lasting(state, before, data, hour):
+    """Put back the instances of an hour or more that `expire_conditions` removed, with what they include.
+
+    Each is flagged `due` once in its meta; return the newly due ones (for the GM's notification) and the kept
+    (creature, instance) pairs. An included condition that persisted alone from a kept instance is dropped again."""
+    from rpg_table.state import condition_key
+    removed = [e for e in data.get('effects', []) if e.get('brick') == 'effect.remove_condition']
+    due, kept = [], set()
+    for token in state['tokens']:
+        old = before.get(token['id']) or {}
+        records = {condition_key(c): c for c in old.get('conditions', [])}
+        long = {e.get('instance') for e in removed if e.get('creature') == token['id'] and e.get('reason') == 'expired'
+                and lasting(records.get(e.get('instance')), hour)}
+        if not long:
+            continue
+        keys = descendants(old['conditions'], long)
+        persisted = {e.get('instance') for e in data.get('effects', []) if e.get('brick') == 'effect.apply_condition'
+                     and e.get('creature') == token['id'] and e.get('persisted_from') in keys}
+        rules = token['rules']
+        current = [c for c in rules['conditions'] if condition_key(c) not in keys | persisted]
+        rules['conditions'] = current + [deepcopy(c) for c in old['conditions'] if condition_key(c) in keys]
+        meta = {k: v for k, v in (rules.get('condition_meta') or {}).items() if k not in persisted}
+        meta.update({k: deepcopy(v) for k, v in (old.get('condition_meta') or {}).items() if k in keys})
+        for key in sorted(long):
+            if key in meta and meta[key].get('due') is None:
+                meta[key]['due'] = state['clock']['seconds']
+                due.append({'creature': token['id'], 'condition': records[key]['id'], 'instance': key,
+                            'expires_at': records[key]['expires_at'], 'hidden': meta[key].get('visibility') == 'hidden'})
+        rules['condition_meta'] = meta
+        kept |= {(token['id'], key) for key in keys}
+    return due, kept
+
+
 def secret_roll(roll, keys):
     """A roll whose id names a hidden instance (repeat save `repeat_save:<creature>:<instance>`) stays with the GM."""
     rid = str(roll.get('id') or '')
@@ -524,6 +571,18 @@ def redact(data, keys, ids):
             return 'hidden'
         return value
     return walk(data)
+
+
+def unseen(result, visible):
+    """A player's copy without the creatures they cannot see (a rules answer computed on every token)."""
+    result = deepcopy(result)
+    data = result.get('rules') or {}
+    if isinstance(data.get('conditions'), dict):
+        data['conditions'] = {k: v for k, v in data['conditions'].items() if k in visible}
+    for holder, key in ((data, 'effects'), (data, 'notes'), (result, 'applied'), (result, 'unapplied')):
+        if isinstance(holder.get(key), list):
+            holder[key] = [e for e in holder[key] if not isinstance(e, dict) or e.get('creature') in (None, *visible)]
+    return result
 
 
 def required_dice(rolls):
@@ -601,6 +660,28 @@ class Resolver:
             data = await self.gateway.resolve(edition, request, command.lang, rid)
         return data, request, events, server_rolls
 
+    async def expire(self, state, context, command, actor, session_id, rid, lang, *, step_prefix, visibility_of=None):
+        """`expire_conditions` at the state's clock (RM-23). Rounds and minutes end on their own (ET-7); a duration of
+        an hour or more stays and is reported as due: the GM decides (ET-9). Return the response, the removals and
+        the newly due instances."""
+        before = {t['id']: deepcopy(t.get('rules') or {}) for t in state['tokens']}
+        rules_context, sheets = await self.context(state, context, rid, lang)
+        data, _, _, _ = await self.run(state, context, {'context': rules_context, 'action': {'kind': 'expire_conditions'}},
+                                       command, actor, session_id, rid, step_prefix=step_prefix, visibility_of=visibility_of)
+        apply_response(state, data, sheets)
+        removed = [e for e in data.get('effects', []) if e.get('brick') == 'effect.remove_condition']
+        due, kept = [], set()
+        if removed:
+            hour = await self.gateway.seconds(context['edition_id'], 'hour', rid)
+            due, kept = keep_lasting(state, before, data, hour)
+        return data, [e for e in removed if (e.get('creature'), e.get('instance')) not in kept], due
+
+    async def notify_due(self, room, due, clock):
+        """GM-only notice of durations that ran out (ET-9): the human GM's screen and the AI GM's next turn."""
+        if due:
+            await self.rooms.broadcast(room, {'v': 1, 'type': 'conditions.due', 'visibility': 'gm',
+                                              'payload': {'items': due, 'clock': clock}})
+
     def recorded(self, session_id, actor_sub, operation, command_hash):
         with self.store.lock, Session(self.store.engine) as db:
             row = db.exec(select(RulesResolution).where(RulesResolution.session_id == session_id,
@@ -638,7 +719,8 @@ class Resolver:
             db.commit()
         return result, referral
 
-    async def resolve(self, actor, session_id, command, rid):
+    async def resolve(self, actor, session_id, command, rid, *, whole=False):
+        """`whole`: rpg-rules sees every creature even for a player (an event that ends conditions anywhere)."""
         from rpg_table.auth import scope
         from rpg_table.realtime import Room
         from rpg_table.state import State, project_state
@@ -668,7 +750,7 @@ class Resolver:
                 if (mine is None or mine['visibility'] != 'public' or not mine['source_ref'].startswith('characters:')
                         or owners.get(mine['source_ref']) != actor['sub']):
                     raise TableError(403)
-                visible = {t['id'] for t in project_state(current, 'player')['tokens']}
+                visible = None if whole else {t['id'] for t in project_state(current, 'player')['tokens']}
                 if command.action['kind'] == 'apply_condition' and (command.visibility == 'gm'
                         or command.action.get('level') is not None or command.action.get('end_triggers')):
                     raise TableError(403)  # a player's condition is known; level and duration are the GM's call
@@ -694,6 +776,13 @@ class Resolver:
                         'posed_by': 'gm' if gm else 'player', 'round': combat['round'] if combat else None,
                         'clock': state['clock']['seconds']}
                 to_sheets, applied, unapplied = apply_response(candidate, data, sheets, pose)
+                event = command.action.get('event') if command.action['kind'] == 'condition_event' else None
+                if isinstance(event, dict) and event.get('type') == 'concentration_ended':
+                    # The caster no longer concentrates; rpg-rules ended what depended on it (`conditions`).
+                    caster = next((t for t in candidate['tokens'] if t['id'] == event.get('creature')), None)
+                    if caster and (caster.get('rules') or {}).get('concentrating_on'):
+                        caster['rules']['concentrating_on'] = None
+                        applied.append({'brick': 'concentration_ended', 'creature': caster['id']})
                 result.update(applied=applied, unapplied=unapplied)
                 confirmed = bool(command.action.get('confirm_consumption'))
                 for ref, effects in to_sheets.items():
@@ -724,6 +813,8 @@ class Resolver:
                 asked = command.action.get('condition')
                 # What the player sent is theirs: hiding it would tell them the target carries it in secret.
                 result = redact(result, keys, ids - {asked, 'condition/' + str(asked)})
+                if whole:
+                    result = unseen(result, {t['id'] for t in project_state(current, 'player')['tokens']})
             result, referral = self.record(session_id, actor['sub'], operation, command_hash, result, data, command.action,
                                            queue=command.apply)
             for event in roll_events:
@@ -817,6 +908,37 @@ class Resolver:
         resolution = RulesCommand(operation_id=command.operation_id, expected_version=command.expected_version, action=action,
                                   visibility='gm' if hidden else 'public', lang=command.lang)
         return await self.resolve(actor, session_id, resolution, rid)
+
+    async def due(self, actor, session_id, rid):
+        """Conditions whose duration of an hour or more ran out (ET-9), still active until the GM removes them."""
+        from rpg_table.state import condition_key
+        context = await self.rooms.hub.authorize(actor, session_id, rid, permission='read', gm=True, running=False)
+        current = self.store.snapshot(session_id, context['campaign_ref'], role='gm')
+        items = []
+        for token in current['tokens']:
+            rules = token.get('rules') or {}
+            for condition in rules.get('conditions', []):
+                meta = (rules.get('condition_meta') or {}).get(condition_key(condition)) or {}
+                if meta.get('due') is not None:
+                    items.append({'creature': token['id'], 'condition': condition['id'], 'instance': condition_key(condition),
+                                  'expires_at': condition.get('expires_at'), 'due': meta['due'],
+                                  'hidden': meta.get('visibility') == 'hidden'})
+        return {'items': items, 'clock': current['clock']['seconds'], 'version': current['version']}
+
+    async def end_concentration(self, actor, session_id, command, rid):
+        """Signal `concentration_ended` (RM-8): rpg-rules ends the conditions tied to it, on every creature (ET-7).
+
+        The GM, or the player of the caster (`user`), like any resolution; a GM-only caster stays with the GM."""
+        context = await self.rooms.hub.authorize(actor, session_id, rid, permission='read', running=False)
+        current = self.store.snapshot(session_id, context['campaign_ref'], role='gm')
+        token = next((t for t in current['tokens'] if t['id'] == command.token_id), None)
+        if token is None or token['visibility'] == 'gm' and context['role'] != 'gm':
+            raise TableError(404)
+        action = {'kind': 'condition_event', 'user': token['id'], 'label': 'concentration_ended',
+                  'event': {'type': 'concentration_ended', 'creature': token['id']}}
+        resolution = RulesCommand(operation_id=command.operation_id, expected_version=command.expected_version, action=action,
+                                  visibility='gm' if token['visibility'] == 'gm' else 'public', lang=command.lang)
+        return await self.resolve(actor, session_id, resolution, rid, whole=True)
 
     @staticmethod
     def place(state, token, command):
@@ -945,7 +1067,7 @@ class Resolver:
                 seconds = await self.gateway.seconds(edition, command.rest + '_rest', rid)
                 if seconds is None:
                     return {'outcome': 'gm_referral', 'rules': None, 'version': current['version'], 'clock': state['clock']}
-            result = {'outcome': 'effects', 'estimate': estimate, 'expired': [], 'ended': []}
+            result = {'outcome': 'effects', 'estimate': estimate, 'expired': [], 'ended': [], 'due': []}
             masked, (secret_keys, _) = {t['id'] for t in state['tokens'] if t['visibility'] == 'gm'}, secrets(current)
 
             def hidden_rolls(roll):
@@ -957,11 +1079,8 @@ class Resolver:
                                   action={'kind': 'expire_conditions'}, lang=command.lang)
             if seconds:
                 state['clock']['seconds'] += seconds
-                rules_context, sheets = await self.context(state, context, rid, command.lang)
-                data, _, _, _ = await self.run(state, context, {'context': rules_context, 'action': {'kind': 'expire_conditions'}},
-                                               server, actor, session_id, rid, step_prefix='expire:', visibility_of=hidden_rolls)
-                apply_response(state, data, sheets)
-                result['expired'] = [e for e in data.get('effects', []) if e.get('brick') == 'effect.remove_condition']
+                data, result['expired'], result['due'] = await self.expire(state, context, server, actor, session_id, rid,
+                    command.lang, step_prefix='expire:', visibility_of=hidden_rolls)
                 if data['outcome'] == 'gm_referral':
                     result['referral'] = data.get('referral')
             if command.rest:
@@ -983,6 +1102,7 @@ class Resolver:
                                     {'outcome': 'effects'}, {'kind': 'clock'})
             if created:
                 await rooms.broadcast(room, event)
+                await self.notify_due(room, result['due'], state['clock']['seconds'])
             return result
 
     async def turn_changed(self, actor, session_id, before, operation, rid, *, permission='write'):
@@ -1024,14 +1144,12 @@ class Resolver:
                 ended += [e for e in data.get('effects', []) if e.get('brick') == 'effect.remove_condition']
                 if data['outcome'] == 'gm_referral':
                     referrals.append(data)
+            due = []
             if any((t.get('rules') or {}).get('conditions') for t in state['tokens']):
-                rules_context, sheets = await self.context(state, context, rid, 'en')
-                data, _, _, _ = await self.run(state, context, {'context': rules_context, 'action': {'kind': 'expire_conditions'}},
-                                               command, actor, session_id, rid, step_prefix='expire:')
-                apply_response(state, data, sheets)
-                ended += [e for e in data.get('effects', []) if e.get('brick') == 'effect.remove_condition']
+                _, expired, due = await self.expire(state, context, command, actor, session_id, rid, 'en', step_prefix='expire:')
+                ended += expired
             if state == {k: v for k, v in current.items() if k in State.model_fields}:
-                return {'ended': [], 'referrals': len(referrals)}
+                return {'ended': [], 'referrals': len(referrals), 'due': []}
             secret, _ = secrets(current)
             owners = await rooms.hub.owners(context, session_id, rid)
             from rpg_table.battlemap import Versioned
@@ -1046,7 +1164,8 @@ class Resolver:
                     await rooms.broadcast(room, {'v': 1, 'type': 'rules.referral', 'visibility': 'gm', 'payload': referral})
             if created:
                 await rooms.broadcast(room, event)
-            return {'ended': ended, 'referrals': len(referrals)}
+                await self.notify_due(room, due, state['clock']['seconds'])
+            return {'ended': ended, 'referrals': len(referrals), 'due': due}
 
 
 def sheet_brick(effect):
