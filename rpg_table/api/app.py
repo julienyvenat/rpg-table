@@ -33,8 +33,8 @@ from rpg_table.combat import Start
 from rpg_table.table_modes import ModeSet, FogUpdate, NotesUpdate, ElementCreate, ElementPatch
 from rpg_table.actions import AgentSetup, ActionCommand, Operation, RosterSync
 from rpg_table.preparation import Preparation, PrepareCommand
-from rpg_table.rules import RulesCommand, ReferralDecision, ClockCommand, ConditionCommand, ConditionChange
-from rpg_table.zones import Apply, Cancel, Placement, Submit, TemplateQuery
+from rpg_table.rules import RulesCommand, ReferralDecision, ClockCommand, ConditionCommand, ConditionChange, ConcentrationEnd
+from rpg_table.zones import Apply, Cancel, MoveZone, Placement, Reveal, Submit, TemplateQuery
 
 logger = logging.getLogger('rpg-table.requests')
 
@@ -360,11 +360,13 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
         return await zones.submit(principal, str(ident), body, request.state.request_id)
 
     @app.get('/api/v1/sessions/{ident}/zones')
-    async def zones_list(ident: UUID, request: Request, status: Literal['pending', 'applied', 'cancelled'] | None = None,
-                         limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0)):
-        """Gabarits validés : tous pour le MJ, les siens pour un joueur."""
-        query(request, {'status', 'limit', 'offset'})
-        items = await zones.list(await actor(request), str(ident), request.state.request_id, status, limit, offset)
+    async def zones_list(ident: UUID, request: Request, status: Literal['pending', 'applied', 'cancelled', 'active', 'ended'] | None = None,
+                         limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0),
+                         view: Literal['default', 'tv'] = 'default'):
+        """Gabarits validés : tous pour le MJ, les siens pour un joueur ; les zones actives visibles pour tous (ZE-12).
+        `view=tv` : vue publique, même pour la télé ouverte avec le compte du MJ."""
+        query(request, {'status', 'limit', 'offset', 'view'})
+        items = await zones.list(await actor(request), str(ident), request.state.request_id, status, limit, offset, view)
         return {'items': items, 'limit': limit, 'offset': offset}
 
     @app.post('/api/v1/sessions/{ident}/zones/{zone}/apply')
@@ -381,6 +383,30 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
         principal = await actor(request)
         rooms.rate(principal['sub'])
         return await zones.cancel(principal, str(ident), str(zone), body, request.state.request_id)
+
+    @app.post('/api/v1/sessions/{ident}/zones/{zone}/move')
+    async def zones_move(ident: UUID, zone: UUID, body: MoveZone, request: Request):
+        """Le lanceur déplace une zone durable que les règles laissent déplacer (ZE-15), avec la même portée."""
+        query(request, set())
+        principal = await actor(request)
+        rooms.rate(principal['sub'])
+        return await zones.move(principal, str(ident), str(zone), body, request.state.request_id)
+
+    @app.post('/api/v1/sessions/{ident}/zones/{zone}/end')
+    async def zones_end(ident: UUID, zone: UUID, body: Cancel, request: Request):
+        """Le MJ, ou le joueur du lanceur, met fin à une zone durable (ZE-14)."""
+        query(request, set())
+        principal = await actor(request)
+        rooms.rate(principal['sub'])
+        return await zones.end(principal, str(ident), str(zone), body, request.state.request_id)
+
+    @app.post('/api/v1/sessions/{ident}/zones/{zone}/reveal')
+    async def zones_reveal(ident: UUID, zone: UUID, body: Reveal, request: Request):
+        """Le MJ révèle une zone cachée, ou la déclare découverte (ZE-17)."""
+        query(request, set())
+        principal = await actor(request)
+        rooms.rate(principal['sub'])
+        return await zones.reveal(principal, str(ident), str(zone), body, request.state.request_id)
     @app.get('/api/v1/sessions/{ident}/conditions/catalog')
     async def conditions_catalog(ident: UUID, request: Request, lang: Literal['en', 'fr'] = 'en'):
         """États du système de règles de la partie (ET-0) : nom, texte, effets et fins décrits par rpg-rules."""
@@ -410,6 +436,20 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
         principal = await actor(request)
         rooms.rate(principal['sub'])
         return await resolver.remove(principal, str(ident), body, request.state.request_id)
+
+    @app.get('/api/v1/sessions/{ident}/conditions/due')
+    async def conditions_due(ident: UUID, request: Request):
+        """États d'une heure ou plus dont la durée est écoulée (ET-9) : le MJ décide de les retirer. MJ seulement."""
+        query(request, set())
+        return await resolver.due(await actor(request), str(ident), request.state.request_id)
+
+    @app.post('/api/v1/sessions/{ident}/concentration/end')
+    async def concentration_end(ident: UUID, body: ConcentrationEnd, request: Request):
+        """Concentration rompue (ET-7) : rpg-rules retire les états qui en dépendent. MJ, ou joueur du lanceur."""
+        query(request, set())
+        principal = await actor(request)
+        rooms.rate(principal['sub'])
+        return await resolver.end_concentration(principal, str(ident), body, request.state.request_id)
 
     @app.get('/api/v1/sessions/{ident}/party')
     async def party(ident: UUID, request: Request, view: Literal['default', 'tv'] = 'default'):

@@ -2,7 +2,8 @@
 const CELL_PAN = 40;
 const SVG = 'http://www.w3.org/2000/svg';
 // Live zone frames expire if their author vanishes mid-drag; checked and submitted templates stay longer.
-const ZONE_TTL = {drag: 45000, idle: 45000, checked: 600000, submitted: 1800000};
+// Lingering zones and traps (`active`) stay until the table says they ended.
+const ZONE_TTL = {drag: 45000, idle: 45000, checked: 600000, submitted: 1800000, active: Infinity};
 const STOP_DELAY = 350;
 
 /** Feet per cell of the map grid; metres convert with the rules engine's 0.3 m per foot. */
@@ -117,6 +118,10 @@ export class BattleMap extends HTMLElement {
       .zone-layer .valid .shape { fill:#4fd18b38; stroke:#4fd18b; stroke-dasharray:none; }
       .zone-layer .invalid .shape { fill:#ff5d5d38; stroke:#ff5d5d; stroke-dasharray:none; }
       .zone-layer .unchecked .shape { stroke-dasharray:none; }
+      .zone-layer .lingering .shape { fill:#a46bff2e; stroke:#b98cff; stroke-dasharray:none; }
+      .zone-layer .lingering .cell { fill:#a46bff26; }
+      .zone-layer .lingering.secret .shape { fill:#a46bff14; stroke-dasharray:.3 .18; }
+      .zone-layer .lingering.spent .shape { stroke-opacity:.5; fill-opacity:.4; }
       .zone-layer .cell { fill:#ffffff1f; }
       .zone-layer .arrow { stroke:#8fd0ff; stroke-width:.14; fill:none; marker-end:url(#zone-arrowhead); }
       .zone-layer marker path { fill:#8fd0ff; }
@@ -669,7 +674,8 @@ export class BattleMap extends HTMLElement {
       if (zone.expires < now) { this.zones.delete(id); continue; }
       const p = zone.payload, group = document.createElementNS(SVG, 'g');
       group.dataset.placement = id;
-      const tone = p.fallback ? 'unchecked' : p.in_range === false ? 'invalid' : ['checked', 'submitted'].includes(p.state) ? 'valid' : 'neutral';
+      const tone = p.state === 'active' ? 'lingering' + (p.hidden ? ' secret' : '') + (p.spent ? ' spent' : '')
+        : p.fallback ? 'unchecked' : p.in_range === false ? 'invalid' : ['checked', 'submitted'].includes(p.state) ? 'valid' : 'neutral';
       group.setAttribute('class', 'zone ' + tone);
       for (const [x, y] of Array.isArray(p.cells) ? p.cells : []) {
         const cell = document.createElementNS(SVG, 'rect');

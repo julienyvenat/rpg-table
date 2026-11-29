@@ -2,7 +2,8 @@
 import {useEffect,useRef,useState} from 'react';
 import type {ReactNode} from 'react';
 import {GameClock} from '../components/RulesPanel';
-import {ConditionList,PoseCondition,useConditionCatalog} from '../components/Conditions';
+import {Concentration,ConditionList,PoseCondition,useConditionCatalog} from '../components/Conditions';
+import {RollNotices,RulesRoll,useRollNotices} from '../components/RulesRolls';
 import type {Catalog} from '../components/Conditions';
 import {Feed,HpBar,Initiative,ModePill,Notice} from '../components/Common';
 import {api} from '../api';
@@ -11,7 +12,8 @@ import {InitiativeBar} from '../components/InitiativeBar';
 import {TableRolls} from '../components/HiddenRolls';
 import {PresentationView} from '../components/PresentationView';
 import {StoryStage} from '../components/StoryStage';
-import {MapScreen,ZonePad} from '../components/Zones';
+import {ActiveZones,MapScreen,ZonePad,useActiveZones} from '../components/Zones';
+import type {Zone} from '../components/Zones';
 import {Staging,FxSettings,useStaging} from '../components/Staging';
 import {useAiAction} from '../hooks/useAiAction';
 import {useChoices} from '../hooks/useChoices';
@@ -43,7 +45,9 @@ export function PlayerView({table}:{table:Table}){
   const staging=useStaging(table,choices.names);
   const ai=useAiAction(table);
   // ZE-1: the TV's public map on this phone; ZE-2: the touch pad of a zone of effect.
-  const [view,setView]=useState<'map'|'zone'|null>(null);
+  const [view,setView]=useState<'map'|'zone'|null>(null),[moving,setMoving]=useState<Zone|null>(null);
+  // ZE-12: lingering zones stay drawn on this phone's maps (« Voir la carte », touch pad).
+  const active=useActiveZones(table);
   const own=snapshot.tokens.find(t=>t.source_ref===mine?.ref||t.owner_sub===me!.subject&&t.source_ref.startsWith('characters:'));
   const spells=(mine?.detail?.spells||[]).map(s=>s.replace(/^rules:/,'')).filter(s=>s.startsWith('spell/'));
   const control=useAiControl(table);
@@ -64,6 +68,7 @@ export function PlayerView({table}:{table:Table}){
       <span className={'connection '+(game.connected?'live':'')}>{game.connected?'En direct':'En attente'}</span></header>
     {view==='map'&&<MapScreen table={table} onClose={()=>setView(null)}/>}
     {view==='zone'&&own&&<ZonePad table={table} caster={own.id} spells={spells} onClose={()=>setView(null)}/>}
+    {moving&&own&&<ZonePad table={table} caster={own.id} spells={moving.spell?[moving.spell]:[]} moving={moving} onClose={()=>setMoving(null)}/>}
     <main className="player-main">
       <Notice table={table}/>
       <div className="see-map-row"><button className="quiet small see-map" onClick={()=>setView('map')}>🗺 Voir la carte</button></div>
@@ -81,12 +86,14 @@ export function PlayerView({table}:{table:Table}){
         <PresentationView session={table.session}/>
         <Feed table={table} title={mode==='narration'?'Échanger avec le MJ':'Récit'} names={choices.names} action={ai}/></>}
       {tab==='fiche'&&<Sheet character={mine} conditions={<ConditionList token={own} snapshot={snapshot} catalog={catalog} empty="Aucun état."/>}/>}
+      {tab==='fiche'&&own&&<RulesRoll table={table} catalog={catalog} rollers={[own]} targets={[]} kinds={['saving_throw','ability_check']} title="Jet depuis la fiche"/>}
       {tab==='inventaire'&&<Inventory character={mine}/>}
       {(tab==='lore'||tab==='decouvertes')&&<Discoveries snapshot={snapshot}/>}
       {tab==='actions'&&<QuickActions act={act} busy={table.busy||(context!.gm_type==='ai'&&Boolean(context!.character_ref)&&context!.agents_ready&&ai.disabled)}/>}
       {tab==='combat'&&<CombatSheet table={table} character={mine} act={act} catalog={catalog}/>}
       {(tab==='combat'||tab==='actions')&&own&&<PoseCondition table={table} catalog={catalog} gm={false} source={own.id}/>}
       {(tab==='actions'||tab==='combat')&&own&&<section className="panel"><h2>Zone d’effet</h2><p className="muted small">Placez le gabarit de votre sort au doigt : la télé le montre en direct.</p><button className="secondary" onClick={()=>setView('zone')}>Placer une zone</button></section>}
+      {(tab==='actions'||tab==='combat')&&<ActiveZones table={table} zones={active.zones} onMove={setMoving}/>}
     </main>
     <nav className="tabs" aria-label="Sections">{TABS[mode].map(([key,name])=><button key={key} className={tab===key?'current':''} aria-current={tab===key?'page':undefined} onClick={()=>setTab(key)}>{name}</button>)}</nav>
   </div>;
@@ -135,11 +142,13 @@ function CombatSheet({table,character,act,catalog}:{table:Table;character?:Chara
   const attacks=['Attaque au corps à corps','Attaque à distance',...(character?.detail?.spells||[]).map(pretty)];
   const [target,setTarget]=useState(''),[attack,setAttack]=useState(attacks[0]);
   const chosen=snapshot.tokens.find(t=>t.id===target);
+  const recent=useRollNotices(table);
   return <>
     {combat&&<InitiativeBar snapshot={snapshot} subject={table.me!.subject} lang={table.lang} session={table.session}/>}
     <section className={'panel turn-state'+(active?' active':'')}><h2>{active?'C’est votre tour':combat?'En attente de votre tour':'Combat en préparation'}</h2>
       {character&&<HpBar character={character}/>}
       <ConditionList token={own} snapshot={snapshot} catalog={catalog}/>
+      <Concentration table={table} token={own}/>
       <dl className="stats-grid"><div><dt>CA</dt><dd>{character?.ac??'—'}</dd></div><div><dt>Déplacement</dt><dd>{entry?`${active?Math.max(0,entry.walk_speed_ft-combat!.moved_ft):entry.walk_speed_ft} / ${entry.walk_speed_ft} ft`:character?.speed_ft?`${character.speed_ft} ft`:'—'}</dd></div></dl>
       {character?.detail&&<Resources detail={character.detail}/>}
     </section>
@@ -150,6 +159,8 @@ function CombatSheet({table,character,act,catalog}:{table:Table;character?:Chara
       <div className="controls"><button disabled={!active||!chosen||table.busy} onClick={()=>act(`${attack} contre ${label(chosen!.name)}.`)}>Attaquer</button>
         <button className="end-turn" disabled={!active} onClick={()=>table.game.send('combat.end_turn',{operation_id:op(),expected_version:snapshot.version})}>Finir mon tour</button></div>
     </section>
+    {own&&<RulesRoll table={table} catalog={catalog} rollers={[own]} targets={targets} kinds={['attack_roll']} title="Jet d’attaque"/>}
+    {recent.length>0&&<section className="panel"><h2>Derniers jets</h2><RollNotices notices={recent}/></section>}
     <section className="panel"><h2>Initiative</h2><Initiative snapshot={snapshot}/></section>
   </>;
 }

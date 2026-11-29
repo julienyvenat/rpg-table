@@ -283,9 +283,13 @@ class Rooms:
                     if action == 'move' and current.get('combat') and not command.override_speed:
                         token = next(t for t in current['tokens'] if t['id'] == token_id)
                         metrics = await self.sources.combat_mechanics(token, context, rid, owners=owners)
+                        speed = metrics['walk_speed_ft']
+                        if getattr(self, 'resolver', None) is not None:
+                            # Conditions that change speed (grappled, exhaustion…), as the rules describe them (ET-6).
+                            speed = await self.resolver.speed(current, context, token, speed, rid)
                         for entry in current['combat']['order']:
                             if entry['token_id'] == token_id:
-                                entry['walk_speed_ft'] = metrics['walk_speed_ft']
+                                entry['walk_speed_ft'] = speed
                     candidate = change_state(current, action, command, token_id, actor=actor, role=context['role'], owners=owners)
                     if self.sources:
                         await self.sources.validate_state(candidate, context, rid, existing_tokens=current['tokens'])
@@ -302,8 +306,14 @@ class Rooms:
                     raise TableError(422) from None
             if created:
                 await self.broadcast(room, event)
-            return {'operation_id': str(command.operation_id), 'event_id': event['event_id'],
+            receipt = {'operation_id': str(command.operation_id), 'event_id': event['event_id'],
                 'version': event['payload']['version'], 'seq': event['seq']}
+        zones = getattr(self, 'zones', None)
+        if created and action == 'move' and zones is not None:
+            # A creature that enters a lingering zone or a trap (ZE-13); resolved by the rules, never blocks the move.
+            with suppress(Exception):
+                await zones.after_move(actor, session_id, current, token_id, str(command.operation_id), rid)
+        return receipt
 
     async def combat(self, actor, session_id, command, rid, *, action):
         from copy import deepcopy
@@ -392,6 +402,11 @@ class Rooms:
             # The receipt stays the combat command's own, so a retry returns it unchanged; the follow-up is its own event.
             with suppress(Exception):
                 await resolver.turn_changed(actor, session_id, current, str(command.operation_id), rid, permission=permission)
+            zones = getattr(self, 'zones', None)
+            if zones is not None:
+                # Lingering zones at the end and the start of a turn (ZE-13).
+                with suppress(Exception):
+                    await zones.after_turn(actor, session_id, current, str(uuid5(command.operation_id, 'zones')), rid)
         return receipt
 
     async def lifecycle(self, actor, session_id, command, rid, *, action):

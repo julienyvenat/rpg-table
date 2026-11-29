@@ -1,6 +1,6 @@
-# Zones d'effet à la table — lots 0 à 3
+# Zones d'effet à la table — lots 0 à 6
 
-Source : CDC « Zones d'effet » v1.0, validé le 27/11/2026 (ZE-1 à ZE-11 pour ces lots). Le calcul est celui de
+Source : CDC « Zones d'effet » v1.0, validé le 27/11/2026 (ZE-1 à ZE-18). Le calcul est celui de
 rpg-rules (`area_of_effect`, RM-13, `docs/resolution-contract.md` dans rpg-rules). La table ne connaît aucune forme,
 taille, portée ni seuil : tout vient du système de règles.
 
@@ -50,6 +50,12 @@ une règle maison validée dans rpg-codex : cible `parameter/zones-coverage-thre
 | `GET /api/v1/sessions/{id}/zones?status=` | Tous pour le MJ, les siens pour un joueur |
 | `POST /api/v1/sessions/{id}/zones/{zone}/apply` | MJ : `{operation_id, expected_version, targets, confirm_consumption?}` |
 | `POST /api/v1/sessions/{id}/zones/{zone}/cancel` | Auteur ou MJ : `{operation_id}` |
+| `POST /api/v1/sessions/{id}/zones/{zone}/move` | Lanceur (zone que les règles laissent déplacer) ou MJ : `{operation_id, template}` |
+| `POST /api/v1/sessions/{id}/zones/{zone}/end` | Lanceur ou MJ : `{operation_id}` |
+| `POST /api/v1/sessions/{id}/zones/{zone}/reveal` | MJ : `{operation_id, reason: revealed\|discovered}` |
+
+`GET /zones?status=active` rend à tous les zones durables visibles (joueurs et télé compris) ; `ended` les zones
+terminées. Les autres statuts restent : tous pour le MJ, les siens pour un joueur.
 
 Un joueur ne vise qu'avec son propre personnage ; il ne fixe ni la taille ni la portée d'un sort (celles de la
 recette s'imposent) ni la portée d'une forme libre. Le calcul envoie à rpg-rules toutes les créatures, cachées
@@ -77,7 +83,78 @@ ni le jeton. Les zones cachées à proprement parler sont le lot 5.
 À l'application, `rules.resolved` et le `change` de `state.updated` ne nomment pas non plus, pour eux, les jetons
 cachés touchés (dégâts, états) ; le MJ reçoit la liste complète.
 
-## Hors de ces lots
+## Zones durables (lot 4, ZE-12 à ZE-15)
 
-Zones durables, déclencheurs à l'entrée et au début du tour, zones cachées (lots 4 et 5) ; outils du MJ IA (lot 6).
-Murs, lignes de vue et zones en 3D sont hors v1 : le MJ corrige la liste.
+Le paquet 1.4.0 de rpg-rules marque les sorts dont la zone reste (Nuage puant, Brume mortelle, Nuage incendiaire,
+Fléau d'insectes…) : `spell.cast` porte `lingering` (déclencheurs, « une fois par tour », déplacement). À
+l'application, le gabarit devient **actif** au lieu d'« appliqué » ; la table garde dans `durable` :
+
+| Champ | Rôle |
+|---|---|
+| `triggers` | `enter`, `turn_start`, `turn_end`, `moved_into`, tels que la recette les donne |
+| `once_per_turn`, `hits` | Une créature n'est frappée qu'une fois par tour (round et créature active) ; les cibles du lancement comptent |
+| `concentration`, `expires_at` | Fin : concentration du lanceur rompue (ou portée sur un autre sort), ou horloge de jeu ≥ `expires_at` |
+| `moves` | Déplaçable par son lanceur (ZE-15) ; le MJ peut déplacer toute zone |
+| `visibility`, `armed`, `effect` | Zone cachée et effet d'une zone du MJ (lot 5) |
+
+- **Affichage** (ZE-12) : chaque écran (télé, « Voir la carte », pavé, MJ) relit `GET /zones?status=active` et les
+  dessine en violet, avec leurs cases. Les événements `zone.active`, `zone.moved`, `zone.revealed`, `zone.ended`
+  mettent à jour les cartes. Panneau « Zones sur la carte » : déclencheurs, fin, et pour le lanceur ou le MJ
+  Déplacer / Mettre fin (et Révéler / Découverte pour une zone cachée).
+- **Déclencheurs** (ZE-13) : la table compare les cases occupées par le jeton aux cases de la zone (calculées par
+  rpg-rules au placement). Un jeton qui **entre** (déplacement), la créature dont le **tour finit** puis celle dont le
+  **tour commence** (tour suivant), une créature sur laquelle la zone **se déplace** : la table envoie
+  `zone_trigger` à rpg-rules avec le contexte complet. Limite : un déplacement est comparé de sa case de départ à sa
+  case d'arrivée ; un jeton qui **traverse** une zone sans s'y arrêter ne la déclenche pas (la table ne connaît pas le
+  chemin suivi) : le MJ applique l'effet à la main. Une fin de tour compte dans le tour qui finit. rpg-rules dit si la zone agit (`triggered`) et demande les
+  jets ; la table lance ses dés, applique dégâts (fiches comprises) et états, et diffuse `zone.triggered`
+  (`zone`, `creature`, `trigger`, `outcome`, `resolution_id`). Un renvoi au MJ entre dans sa file. Jamais bloquant :
+  une erreur laisse le déplacement et le tour se faire. Le changement d'état s'appelle `zones.triggered` ; il ne
+  s'annule pas depuis la console (les fiches ont pu changer).
+- **Fin** (ZE-14) : vérifiée après chaque résolution de règles, avance de l'horloge et changement de tour ; la zone
+  passe à `ended` (`end_reason` : `concentration`, `duration`, `manual`) et disparaît de toutes les cartes. Les états
+  qu'elle a posés finissent avec la concentration par rpg-rules (`end.concentration`). Relancer un sort à
+  concentration met fin à la zone du lancement précédent. Une zone lancée depuis un jeton du seul MJ est dessinée
+  pour tous (ses cases), sans nommer ce jeton.
+- **Déplacement** (ZE-15) : même pavé, même aperçu en direct, même vérification de portée par rpg-rules (portée
+  enregistrée au lancement : le sort n'est pas relancé, il peut ne plus rester d'emplacement) ; la forme et la taille
+  restent celles du sort. Le pavé reprend l'identifiant de placement de la zone : une zone cachée déplacée reste sur
+  les écrans du MJ. La distance permise par le sort (`moves.feet`) est affichée, pas imposée : le MJ
+  corrige.
+- **SRD 5.2.1** : le Nuage puant n'agit qu'au **début du tour** d'une créature dans la sphère ; l'entrée est signalée
+  à rpg-rules, qui répond `triggered: false`. La Brume mortelle agit à l'entrée, en fin de tour et quand elle se
+  déplace sur une créature, une fois par tour.
+
+## Zones cachées (lot 5, ZE-16, ZE-17)
+
+- Le MJ coche « Zone cachée » sur le pavé (ou `hidden: true`) : images en direct, vérification, validation,
+  application et effacement n'arrivent qu'aux écrans du MJ et de la console de l'hôte. Aucune route ni aucun outil
+  ne la rend à un joueur ou à la télé (liste vide, 404 sur ses actions, événements `visibility: gm` ; la télé demande
+  `view=tv`, même ouverte avec le compte du MJ), et l'item
+  correspondant de `zones.triggered` est retiré de leur journal.
+- **Zone du MJ sans sort** (piège, zone durable libre) : « Zone qui reste sur la carte » et son effet
+  (`effect` : `triggers`, `save {ability, dc, on_success}`, `damage [{dice, damage_type}]` **ou** `condition`,
+  `single_use`). Elle est active dès sa pose. À chaque déclenchement, la table demande à rpg-rules `damage` ou
+  `apply_condition` sur la créature ; sans dégâts ni état, le MJ est seulement prévenu (`outcome: manual`). Un piège
+  à usage unique reste sur la carte, désarmé.
+- **Découverte** : un piège déclenché par une créature visible est découvert d'office (`revealed.reason:
+  triggered`) ; le MJ déclare une zone découverte après un jet de Perception réussi (bouton « Découverte »,
+  `reason: discovered`) ou la révèle (`revealed`). Les joueurs voient alors sa forme, pas son effet (DD, dégâts).
+
+## Outils du MJ IA (lot 6, ZE-18)
+
+`zone_catalog`, `check_zone`, `place_zone`, `list_zones`, `apply_zone`, `cancel_zone`, `move_zone`, `end_zone`,
+`reveal_zone` (voir [api-mcp.md](api-mcp.md)) : mêmes routes, mêmes droits et même filtrage que le MJ humain.
+
+## Vérification
+
+- `tests/test_zones_durable.py` : double de rpg-rules ; entrée, début de tour, une fois par tour, fin par
+  concentration et par durée, déplacement, piège caché filtré (REST, WebSocket) puis découvert, révélation, outils MCP.
+- `tests/test_zones_durable_real.py` : vrais services ; Nuage puant du paquet 1.4.0 (entrée sans effet, sauvegarde au
+  début du tour, disparition à la rupture de concentration) et piège à gaz caché déclenché.
+- `tests/test_zones_browser.py` : zone durable sur la télé et « Voir la carte » à 390 px, fin, panneau du joueur ;
+  piège caché vu du MJ seul, « Découverte », pavé du MJ. Captures : `docs/proofs/zones/`.
+
+## Hors v1
+
+Murs, lignes de vue et zones en 3D : le MJ corrige la liste. Animations des effets.

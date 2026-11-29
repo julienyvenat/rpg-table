@@ -81,6 +81,11 @@ source, langues et informations légales sont conservées dans les sorties autor
 | `send_private_message` | `session_id`, `operation_id`, `to` (`characters:character/<uuid>` ou sujet), `text` (2000 max) | write MJ (service gm-agents accepté), voir [voice.md](voice.md) |
 | `list_private_messages` | `session_id`, `after_seq?` | read MJ |
 | `get_game_settings` | `session_id` | read MJ ; délai de retour au scénario et aide du joueur, voir [host-console.md](host-console.md) |
+| `zone_catalog`, `list_zones` | `session_id`, `lang?` / `status?` | read ; zone cachée vue du MJ seul, voir [zones.md](zones.md) |
+| `check_zone`, `place_zone` | `session_id`, `placement_id`, `template`, `user?`, `spell?`, `range_feet?`, `hidden?`, `effect?`, `operation_id` (placement) | write MJ, ou state PJ assigné pour son sort ; `hidden` et `effect` MJ seul |
+| `apply_zone`, `cancel_zone` | `session_id`, `zone_id`, `operation_id`, `expected_version` et `targets` (application) | write MJ ; annulation par l'auteur ou le MJ |
+| `move_zone`, `end_zone` | `session_id`, `zone_id`, `operation_id`, `template` (déplacement) | lanceur ou MJ |
+| `reveal_zone` | `session_id`, `zone_id`, `operation_id`, `reason?` revealed/discovered | write MJ |
 
 Un MJ IA suspendu par l'hôte (console, H-5) reçoit `isError:true` avec le code `ai_gm_suspended` pour toute
 écriture ; ses lectures restent permises.

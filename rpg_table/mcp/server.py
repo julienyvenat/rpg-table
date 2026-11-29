@@ -17,6 +17,23 @@ from rpg_table.config import trusted_url
 from rpg_table.errors import TableError, envelope, request_id
 
 
+def zone_ref(value):
+    """zone/<uuid> or <uuid>; anything else becomes a path the REST route rejects (422)."""
+    try:
+        return str(UUID(value.removeprefix('zone/')))
+    except ValueError:
+        return 'invalid'
+
+
+def zone_body(placement_id, template, user, spell, slot_level, range_feet, label, hidden, effect, lang):
+    body = {'placement_id': str(placement_id), 'template': template, 'hidden': hidden, 'lang': lang}
+    for key, value in (('user', user), ('spell', spell), ('slot_level', slot_level), ('range_feet', range_feet),
+                       ('label', label), ('effect', effect)):
+        if value is not None:
+            body[key] = value
+    return body
+
+
 def result(payload, failed=False):
     return CallToolResult(content=[TextContent(type='text', text=json.dumps(payload, ensure_ascii=False))],
         structured_content=payload, is_error=failed)
@@ -319,6 +336,100 @@ def create_mcp(app_getter=None, *, transport='http') -> MCPServer:
         return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/conditions/remove', body={
             'operation_id': str(operation_id), 'expected_version': expected_version, 'token_id': token_id, 'instance': instance,
             'manual': manual, 'lang': lang})
+
+    @server.tool(description=('Concentration rompue (sauvegarde ratée, abandon, décision du MJ) : rpg-rules retire les états '
+        'qui en dépendent, sur toutes les créatures. MJ courant, ou joueur du lanceur ; expected_version et operation_id stables.'))
+    async def end_concentration(session_id: UUID, operation_id: UUID, expected_version: Annotated[int, Field(ge=1, strict=True)],
+                                token_id: str, ctx: Context, lang: Literal['en', 'fr'] = 'en') -> CallToolResult:
+        return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/concentration/end', body={
+            'operation_id': str(operation_id), 'expected_version': expected_version, 'token_id': token_id, 'lang': lang})
+
+    @server.tool(description=('États d’une heure ou plus dont la durée estimée est écoulée (horloge de jeu) : ils ne sont pas '
+        'retirés d’office, le MJ décide (remove_condition, ou les garder). Même liste que les notifications conditions.due. '
+        'MJ courant seulement.'))
+    async def list_due_conditions(session_id: UUID, ctx: Context) -> CallToolResult:
+        return await call(ctx, 'GET', f'/api/v1/sessions/{session_id}/conditions/due')
+
+    # Zones d'effet (CDC Zones d'effet, ZE-18) : les mêmes routes et les mêmes droits que le MJ humain.
+
+    @server.tool(description=('Zones d’effet : formes du système de règles (sphere, cone, line, cube, cylinder, emanation…), '
+        'seuil de couverture et grille de la carte. table:read ; sans écriture.'))
+    async def zone_catalog(session_id: UUID, ctx: Context, lang: Literal['en', 'fr'] = 'en') -> CallToolResult:
+        return await call(ctx, 'GET', f'/api/v1/sessions/{session_id}/zones/catalog', params={'lang': lang})
+
+    @server.tool(description=('Vérifier un gabarit avant de le placer : rpg-rules renvoie in_range et les créatures touchées '
+        '(touched, cells), et la table les met en surbrillance. template = {shape, size_feet, width_feet?, origin {x, y} en cases, '
+        'direction {x, y} pour cone/line/cube}. spell + user (jeton du lanceur) : forme, taille et portée viennent de la recette. '
+        'Sans sort : forme libre (souffle, piège), range_feet facultatif. hidden=true : zone cachée, vue du MJ seul (piège). '
+        'placement_id = UUID stable du gabarit. MJ courant + table:write, ou joueur pour son personnage.'))
+    async def check_zone(session_id: UUID, placement_id: UUID, template: dict, ctx: Context, user: str | None = None,
+                         spell: str | None = None, slot_level: Annotated[int, Field(ge=0, le=20, strict=True)] | None = None,
+                         range_feet: Annotated[float, Field(ge=0, le=100000)] | None = None,
+                         label: Annotated[str, Field(max_length=120, strict=True)] | None = None, hidden: bool = False,
+                         lang: Literal['en', 'fr'] = 'en') -> CallToolResult:
+        body = zone_body(placement_id, template, user, spell, slot_level, range_feet, label, hidden, None, lang)
+        return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/zones/check', body=body)
+
+    @server.tool(description=('Placer une zone d’effet (mêmes champs que check_zone + operation_id stable). Refusé hors de portée. '
+        'Un sort attend ensuite la liste confirmée (apply_zone). effect = zone du MJ sans sort, armée tout de suite : '
+        '{triggers: [enter|turn_start|turn_end], save: {ability, dc, on_success: none|half}, damage: [{dice: "2d10", '
+        'damage_type}] OU condition: "condition/poisoned", single_use}. Sans dégâts ni état, chaque déclenchement est seulement '
+        'signalé au MJ. hidden=true + effect : piège caché, jamais envoyé aux joueurs avant sa découverte ou reveal_zone. '
+        'Le MJ seul cache une zone ou fixe son effet.'))
+    async def place_zone(session_id: UUID, placement_id: UUID, operation_id: UUID, template: dict, ctx: Context,
+                         user: str | None = None, spell: str | None = None,
+                         slot_level: Annotated[int, Field(ge=0, le=20, strict=True)] | None = None,
+                         range_feet: Annotated[float, Field(ge=0, le=100000)] | None = None,
+                         label: Annotated[str, Field(max_length=120, strict=True)] | None = None, hidden: bool = False,
+                         effect: dict | None = None, lang: Literal['en', 'fr'] = 'en') -> CallToolResult:
+        body = zone_body(placement_id, template, user, spell, slot_level, range_feet, label, hidden, effect, lang)
+        return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/zones', body=body | {'operation_id': str(operation_id)})
+
+    @server.tool(description=('Lister les zones d’effet. status=pending : gabarits à confirmer (créatures touchées calculées '
+        'par rpg-rules dans check.touched) ; active : zones durables et pièges sur la carte (déclencheurs, fin, visibilité) ; '
+        'applied, cancelled, ended. Le MJ voit tout, cachées comprises ; un joueur ne voit jamais une zone cachée. table:read.'))
+    async def list_zones(session_id: UUID, ctx: Context,
+                         status: Literal['pending', 'applied', 'cancelled', 'active', 'ended'] | None = None) -> CallToolResult:
+        return await call(ctx, 'GET', f'/api/v1/sessions/{session_id}/zones', params={'status': status} if status else None)
+
+    @server.tool(description=('Appliquer un gabarit en attente avec la liste corrigée par le MJ (ZE-10) : targets = jetons '
+        'réellement touchés (ajouter un oublié, retirer un allié derrière un mur). L’effet est résolu par rpg-rules avec ces '
+        'cibles. Un sort qui dure laisse une zone active. needs=confirmation : renvoyer avec confirm_consumption=true. '
+        'MJ courant + table:write ; expected_version et operation_id stables.'))
+    async def apply_zone(session_id: UUID, zone_id: str, operation_id: UUID, expected_version: Annotated[int, Field(ge=1, strict=True)],
+                         targets: list[str], ctx: Context, confirm_consumption: bool = False,
+                         lang: Literal['en', 'fr'] = 'en') -> CallToolResult:
+        return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/zones/{zone_ref(zone_id)}/apply', body={
+            'operation_id': str(operation_id), 'expected_version': expected_version, 'targets': targets,
+            'confirm_consumption': confirm_consumption, 'lang': lang})
+
+    @server.tool(description=('Annuler un gabarit en attente (rien n’est appliqué). Auteur ou MJ ; operation_id stable.'))
+    async def cancel_zone(session_id: UUID, zone_id: str, operation_id: UUID, ctx: Context) -> CallToolResult:
+        return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/zones/{zone_ref(zone_id)}/cancel',
+                          body={'operation_id': str(operation_id)})
+
+    @server.tool(description=('Déplacer une zone durable que les règles laissent déplacer (durable.moves), avec la même '
+        'vérification de portée ; template = nouvelle origin et direction (la forme et la taille restent). Les créatures sur '
+        'lesquelles elle passe subissent son effet selon les règles. Lanceur ou MJ ; operation_id stable.'))
+    async def move_zone(session_id: UUID, zone_id: str, operation_id: UUID, template: dict, ctx: Context,
+                        lang: Literal['en', 'fr'] = 'en') -> CallToolResult:
+        return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/zones/{zone_ref(zone_id)}/move', body={
+            'operation_id': str(operation_id), 'template': template, 'lang': lang})
+
+    @server.tool(description=('Mettre fin à une zone durable ou à un piège (sort dissipé, piège désarmé). Une zone liée à la '
+        'concentration finit aussi d’elle-même quand elle est rompue (end_concentration), ou à la fin de sa durée. '
+        'Lanceur ou MJ ; operation_id stable.'))
+    async def end_zone(session_id: UUID, zone_id: str, operation_id: UUID, ctx: Context) -> CallToolResult:
+        return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/zones/{zone_ref(zone_id)}/end',
+                          body={'operation_id': str(operation_id)})
+
+    @server.tool(description=('Révéler une zone cachée aux joueurs : reason=discovered après un jet de Perception réussi '
+        '(hidden_roll), revealed sinon. Un piège déclenché par un personnage visible est découvert d’office. '
+        'MJ courant + table:write ; operation_id stable.'))
+    async def reveal_zone(session_id: UUID, zone_id: str, operation_id: UUID, ctx: Context,
+                          reason: Literal['revealed', 'discovered'] = 'revealed') -> CallToolResult:
+        return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/zones/{zone_ref(zone_id)}/reveal',
+                          body={'operation_id': str(operation_id), 'reason': reason})
 
     @server.tool(description=('Réglages de la partie fixés par l’hôte : return_delay_minutes = délai avant de ramener les joueurs '
         'au scénario principal quand ils en sont sortis (PS-16/PS-17) ; assistance = aide du joueur activée pour tous (all) '

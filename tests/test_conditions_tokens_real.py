@@ -93,3 +93,79 @@ def test_conditions_posed_saved_hidden_and_revealed_end_to_end(session):
         # The GM removes it through rpg-rules: prone persists alone (included state rule), still revealed.
         post('/conditions/remove', command(token_id=zombie, instance='condition/unconscious@' + goblin))
         assert ids(zombie, player) == ['condition/prone']
+
+
+def test_condition_effects_on_rolls_and_durations_end_to_end(session):
+    """Lots 3 et 4 avec le vrai rpg-rules : désavantage signalé et second vrai dé (acceptation 2), état en rounds,
+    concentration rompue et durée en heures notifiée (acceptations 3 et 4)."""
+    stack, tmp_path, ident = session
+    codex = stack.user_token('admin', 'codex')
+    stack.api('codex', 'POST', '/api/v1/universes/aria/entities', codex, json={
+        'id': 'npc/rolls-goblin', 'type': 'npc', 'universe_id': 'universe/aria', 'visibility': 'players',
+        'name': {'en': 'rolls-goblin'}, 'body': {'en': 'A foe'},
+        'data': {'stat_block': {'base': {'ref': 'rules:monster/goblin-warrior', 'edition_id': EDITION}}}})
+    gm = {'Authorization': 'Bearer ' + stack.user_token('admin', 'table')}
+    player = {'Authorization': 'Bearer ' + stack.user_token('alice', 'table')}
+    base = '/api/v1/sessions/' + stack.seed['session_id']
+    character = 'characters:character/' + ident
+    with TestClient(table_app(stack, tmp_path)) as client:
+        assert client.post(base + '/table', headers=gm).status_code == 201
+
+        def state(auth=gm):
+            return client.get(base + '/state', headers=auth).json()
+
+        def post(suffix, body, auth=gm, status=200):
+            response = client.post(base + suffix, headers=auth, json=body)
+            assert response.status_code == status, response.text
+            return response.json()
+
+        def command(**values):
+            return {'operation_id': str(uuid4()), 'expected_version': state()['version'], **values}
+
+        def ids(token, auth=gm):
+            found = next(t for t in state(auth)['tokens'] if t['id'] == token)
+            return [c['id'] for c in (found.get('rules') or {}).get('conditions', [])]
+
+        post('/tokens', command(source_ref=character, name={'en': 'Elarion'}, x=0, y=0, visibility='public'))
+        post('/tokens', command(source_ref='codex:npc/rolls-goblin', name={'en': 'rolls-goblin'}, x=1, y=0, visibility='public'))
+        post('/tokens', command(source_ref='codex:npc/rolls-goblin', name={'en': 'shaman'}, x=3, y=0, visibility='public'))
+        hero = next(t['id'] for t in state()['tokens'] if t['source_ref'] == character)
+        goblin, shaman = [t['id'] for t in state()['tokens'] if t['source_ref'] == 'codex:npc/rolls-goblin']
+
+        # 2. Poisoned: the player's attack with real dice asks for a second die, keeps the lowest and says why.
+        post('/conditions', command(target=hero, condition='condition/poisoned', source=goblin))
+        attack = {'action': {'kind': 'attack_roll', 'user': hero, 'rollers': [{'creature': hero, 'modifier': 5}], 'target': goblin},
+                  'dice': 'manual', 'lang': 'fr'}
+        asked = post('/resolve', command(**attack), player)
+        assert asked['outcome'] == 'roll_required' and asked['notices'][0]['reroll'] is True
+        assert asked['notices'][0]['message'] == 'Désavantage appliqué : Empoisonné ; relance ton dé et saisis le second résultat'
+        roll = 'attack_roll:' + hero
+        one = post('/resolve', command(**attack, rolls=[{'id': roll, 'dice': [15]}]), player)
+        assert one['outcome'] == 'roll_required' and one['reroll'][0]['entered'] == [15]
+        both = post('/resolve', command(**attack, rolls=[{'id': roll, 'dice': [15, 4]}]), player)
+        assert both['notices'][0]['message'] == 'Désavantage appliqué : Empoisonné ; dés 15 et 4 : 4 gardé (le plus bas)'
+        post('/conditions/remove', command(token_id=hero, instance='condition/poisoned@' + goblin))
+
+        # 3. A one-round condition ends at the start of the next round; a broken concentration ends its conditions.
+        # (The fixture's wizard is above level 2: out of the initiative projection, so two goblins fight.)
+        post('/combat/start', command(token_ids=[goblin, shaman]))
+        post('/conditions', command(target=goblin, condition='condition/prone', source=shaman, end_triggers=[{'brick': 'end.rounds', 'count': 1}]))
+        post('/conditions', command(target=goblin, condition='condition/restrained', source=shaman,
+                                    end_triggers=[{'brick': 'end.concentration', 'creature': 'source'}]))
+        assert sorted(ids(goblin)) == ['condition/prone', 'condition/restrained']
+        for _ in range(2):
+            post('/combat/next', command())
+        assert state()['combat']['round'] == 2 and ids(goblin) == ['condition/restrained']
+        post('/concentration/end', command(token_id=shaman, lang='fr'))
+        assert ids(goblin) == []
+        post('/combat/end', command())
+
+        # 4. An hour-long condition is not removed by the clock: the GM is told and decides.
+        post('/conditions', command(target=goblin, condition='condition/poisoned', source=hero,
+                                    end_triggers=[{'brick': 'end.duration', 'amount': 1, 'unit': 'hour'}]))
+        advanced = post('/clock', command(duration={'amount': 2, 'unit': 'hour'}))
+        assert [d['condition'] for d in advanced['due']] == ['condition/poisoned'] and advanced['expired'] == []
+        assert ids(goblin) == ['condition/poisoned']
+        assert [d['condition'] for d in client.get(base + '/conditions/due', headers=gm).json()['items']] == ['condition/poisoned']
+        post('/conditions/remove', command(token_id=goblin, instance='condition/poisoned@' + hero))
+        assert ids(goblin) == []
