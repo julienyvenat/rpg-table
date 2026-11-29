@@ -10,7 +10,7 @@ import httpx
 import pytest
 
 from tests.test_battlemap import operation, owned
-from tests.test_conditions_durations import DurationRules, clock
+from tests.test_conditions_durations import DurationRules, clock, step
 from tests.test_conditions_rolls import RollRules, attack
 from tests.test_conditions_tokens import ids, pose
 from tests.test_rooms import auth, live, path, resume, until  # noqa: F401 (fixture)
@@ -90,3 +90,22 @@ def test_a_players_own_condition_keeps_its_name_when_an_unseen_creature_carries_
     pose(live, target=dragon, condition='condition/poisoned')  # sourceless, on the GM-only dragon
     after = attack(live, hero, goblin)
     assert after['notices'][0]['message'].startswith('Désavantage appliqué : Poisoned ;') and 'hidden' not in json.dumps(after['rules'])
+
+
+def test_a_hidden_condition_stays_secret_when_its_bare_key_is_known_on_another_creature(live):
+    """La même clé sans source, connue sur le héros et cachée sur le gobelin : le secret suit le jeton (ET-11)."""
+    hero, dragon, goblin = setup(live, DurationRules())
+    start = live.client.post(path(live, 'combat/start'), headers=auth(live), json=operation(state(live)['version']) | {'token_ids': [hero, goblin]})
+    assert start.status_code == 200, start.text
+    pose(live, target=hero, condition='condition/prone')  # known, no source: its key is the bare id
+    pose(live, target=goblin, condition='condition/prone', visibility='hidden', end_triggers=[{'brick': 'end.rounds', 'count': 1}])
+    pose(live, target=goblin, condition='condition/poisoned', visibility='hidden', end_triggers=[{'brick': 'end.duration', 'seconds': 60}])
+    # The player's pose on the goblin: rpg-rules answers with the goblin's whole list, the hidden prone stays out.
+    result = pose(live, 'alice', target=goblin, condition='condition/restrained', source=hero)
+    assert 'condition/prone' not in [c.get('id') for c in (result.get('rules') or {}).get('conditions', {}).get(goblin, [])]
+    assert 'condition/prone' not in ids(live, goblin, 'alice') and ids(live, hero, 'alice') == ['condition/prone']
+    step(live); step(live)
+    assert 'condition/prone' not in ids(live, goblin)
+    events = live.client.get(path(live, 'events'), headers=auth(live, 'alice')).json()['items']
+    ended = [x for e in events if (e['payload'].get('change') or {}).get('type') == 'rules.turn' for x in e['payload']['change'].get('ended', [])]
+    assert not any(x.get('creature') == goblin for x in ended)

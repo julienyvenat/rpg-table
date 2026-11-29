@@ -478,25 +478,48 @@ def apply_response(state, data, sheets, pose=None):
     return to_sheets, applied, unapplied
 
 
+class Secret:
+    """Secret condition instances, each tied to its token: a key without source is the bare condition id, and the same
+    key may be known on one creature and hidden on another (ET-11)."""
+
+    def __init__(self, pairs, tokens):
+        self.pairs, self.tokens, self.keys = set(pairs), set(tokens), {key for _, key in pairs}
+
+    def __bool__(self):
+        return bool(self.pairs)
+
+    def has(self, creature, key):
+        """Whether `key` on `creature` is secret; with no known creature, any secret instance of that key is."""
+        if not isinstance(key, str):
+            return False
+        return (creature, key) in self.pairs if creature in self.tokens else key in self.keys
+
+    def named_in(self, text):
+        """A rules path such as `referral.missing` (`context.creatures[<token>].conditions[<instance>]…`)."""
+        return any(f'creatures[{creature}].conditions[{key}]' in text for creature, key in self.pairs)
+
+    def roll(self, roll):
+        """A roll whose id names a secret instance (repeat save `repeat_save:<creature>:<instance>`) stays with the GM."""
+        rid = str(roll.get('id') or '')
+        return any(f'{creature}:{key}' in rid for creature, key in self.pairs)
+
+
 def secrets(*states):
-    """Secret instance keys, and the condition ids only secret instances carry, over the given states.
+    """Secret instances, and the condition ids only secret instances carry, over the given states.
 
     An instance is secret when hidden, or when its token is GM-only: players never learn what an unseen token carries."""
     from rpg_table.state import condition_key, hidden_instances
-    keys, shown_keys, hidden_ids, shown_ids = set(), set(), set(), set()
+    pairs, tokens, hidden_ids, shown_ids = set(), set(), set(), set()
     for state in states:
         for token in state['tokens']:
+            tokens.add(token['id'])
             secret = hidden_instances(token)
             if token.get('visibility') != 'public':
                 secret |= {condition_key(c) for c in (token.get('rules') or {}).get('conditions', [])}
-            keys |= secret
+            pairs |= {(token['id'], key) for key in secret}
             for condition in (token.get('rules') or {}).get('conditions', []):
-                key = condition_key(condition)
-                (hidden_ids if key in secret else shown_ids).add(condition.get('id'))
-                if key not in secret:
-                    shown_keys.add(key)
-    # A key without source (the bare id) may be shared by a seen and an unseen creature: what players see stays theirs.
-    return keys - shown_keys, hidden_ids - shown_ids
+                (hidden_ids if condition_key(condition) in secret else shown_ids).add(condition.get('id'))
+    return Secret(pairs, tokens), hidden_ids - shown_ids
 
 
 def descendants(conditions, keys):
@@ -558,12 +581,6 @@ def secret_due(token, meta):
     return meta.get('visibility') == 'hidden' or token.get('visibility') != 'public'
 
 
-def secret_roll(roll, keys):
-    """A roll whose id names a hidden instance (repeat save `repeat_save:<creature>:<instance>`) stays with the GM."""
-    rid = str(roll.get('id') or '')
-    return any(key in rid for key in keys)
-
-
 def redact(data, keys, ids):
     """A player's copy of a rules answer: no hidden instance, and a hidden condition named only as `hidden`.
 
@@ -572,9 +589,13 @@ def redact(data, keys, ids):
         return data
     from rpg_table.state import condition_key
 
-    def secret(item):
-        return isinstance(item, dict) and (item.get('instance') in keys or item.get('parent') in keys
-            or isinstance(item.get('id'), str) and 'instance' in item and condition_key(item) in keys
+    def secret(item, key):
+        if not isinstance(item, dict):
+            return False
+        # The creature of an effect or a roll; for a list of records (`conditions[<token>]`), the token it is under.
+        owner = item.get('creature') if isinstance(item.get('creature'), str) else key
+        return (keys.has(owner, item.get('instance')) or keys.has(owner, item.get('parent'))
+            or isinstance(item.get('id'), str) and 'instance' in item and keys.has(owner, condition_key(item))
             or item.get('brick', '').endswith('_condition') and item.get('condition') in ids and 'instance' not in item
             or isinstance(item.get('code'), str) and item.get('condition') in ids
             or item.get('ref') in ids)
@@ -583,11 +604,11 @@ def redact(data, keys, ids):
         if isinstance(value, dict):
             return {('hidden' if k in ids else k): walk(v, k) for k, v in value.items()}
         if isinstance(value, list):
-            return [walk(v, key) for v in value if not secret(v)]
+            return [walk(v, key) for v in value if not secret(v, key)]
         if isinstance(value, str) and value in ids and (key in ('from', 'cause', 'condition', 'conditions', 'ref', 'source', 'rules') or (key or '').endswith('_sources')):
             return 'hidden'
-        if isinstance(value, str) and any(f'[{k}]' in value for k in keys):
-            return 'hidden'  # a path such as `referral.missing` (`…conditions[<instance>]…`) names the condition
+        if isinstance(value, str) and keys.named_in(value):
+            return 'hidden'  # a path such as `referral.missing` names the condition
         return value
     return walk(data)
 
@@ -915,7 +936,7 @@ class Resolver:
             trace = {}
             data, request, roll_events, server_rolls = await self.run(state, context, request, command, actor, session_id, rid,
                 visibility_of=lambda roll: 'gm' if command.visibility == 'gm' or roll.get('creature') in hidden
-                or secret_roll(roll, secret_keys) else 'public', trace=trace)
+                or secret_keys.roll(roll) else 'public', trace=trace)
             names = {}
             if trace['specs'] or any(isinstance(e, dict) and e.get('brick') == 'outcome.d20_test' for e in data.get('effects') or []):
                 catalog = await self.gateway.conditions(context['edition_id'], command.lang, rid)
@@ -1245,7 +1266,7 @@ class Resolver:
             masked, (secret_keys, _) = {t['id'] for t in state['tokens'] if t['visibility'] == 'gm'}, secrets(current)
 
             def hidden_rolls(roll):
-                return 'gm' if roll.get('creature') in masked or secret_roll(roll, secret_keys) else 'public'
+                return 'gm' if roll.get('creature') in masked or secret_keys.roll(roll) else 'public'
             if command.visible is not None:
                 state['clock']['visible'] = command.visible
             owners = await rooms.hub.owners(context, session_id, rid)
@@ -1311,7 +1332,7 @@ class Resolver:
                 data, _, rolls, _ = await self.run(state, context, {'context': rules_context,
                     'action': {'kind': 'condition_event', 'event': event}}, command, actor, session_id, rid,
                     step_prefix=f'turn{index}:', visibility_of=lambda roll: 'gm' if roll.get('creature') in hidden
-                    or secret_roll(roll, secret_keys) else 'public')
+                    or secret_keys.roll(roll) else 'public')
                 for roll in rolls:
                     await rooms.broadcast(room, roll)
                 apply_response(state, data, sheets)
@@ -1331,7 +1352,7 @@ class Resolver:
             event, created = self.store.update_state(session_id, context['campaign_ref'], actor['sub'], update, owners,
                 action='rules.turn', transform=lambda _: State.model_validate(clean(state)),
                 change={'type': 'rules.turn', 'ended': [{**{k: e.get(k) for k in ('creature', 'condition', 'instance')},
-                                                         **({'hidden': True} if e.get('instance') in secret else {})} for e in ended][:50]})
+                                                         **({'hidden': True} if secret.has(e.get('creature'), e.get('instance')) else {})} for e in ended][:50]})
             for data in referrals:
                 _, referral = self.record(session_id, actor['sub'], str(uuid4()), '', {}, data, {'kind': 'condition_event'})
                 if referral:
