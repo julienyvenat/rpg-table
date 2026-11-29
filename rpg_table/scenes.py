@@ -127,12 +127,17 @@ class Waiting:
 
     async def run(self, stop):
         await self.emit('waiting.started', {})
+        pending = asyncio.ensure_future(self.texts())  # lus pendant la première attente : le premier texte reste sous 1 s
         try:
             if await self.clock.wait(stop, self.first):
                 return
             while not stop.is_set():
                 item = None
-                for candidate in await self.texts():
+                candidates = await pending if pending is not None else await self.texts()
+                pending = None
+                for candidate in candidates:
+                    if stop.is_set():
+                        return  # réponse arrivée pendant la lecture : aucun texte n'est consommé pour rien
                     if self.take(candidate['id']):
                         item = candidate
                         break
@@ -147,6 +152,8 @@ class Waiting:
                 if await self.clock.wait(stop, seconds):
                     return
         finally:
+            if pending is not None:
+                pending.cancel()
             with suppress(Exception):
                 await self.emit('waiting.stopped', {})
 
@@ -157,6 +164,7 @@ class Scenes:
         self.clock = clock
         self.decks = {}  # (universe, campaign, owner) -> (expires, ready elements) : lecture sans attente du codex
         self.files = OrderedDict()  # (universe, element, n) -> (bytes, mime), 32 fichiers au plus
+        self.stops = {}  # session -> arrêt des textes d'attente du tour du MJ IA en cours
         self.lock = asyncio.Lock()
 
     # ---- état persistant ----
@@ -230,7 +238,10 @@ class Scenes:
         values = [item for item in items if isinstance(item, dict) and item.get('owner_id') == owner
                   and isinstance(item.get('id'), str) and item.get('status') == 'ready']
         self.decks[key] = (monotonic() + CACHE_SECONDS, values)
-        if len(self.decks) > 256:
+        if kind is None:  # la lecture complète d'une scène réchauffe aussi ses textes d'attente
+            self.decks[key[:3] + ('waiting_text',)] = (monotonic() + CACHE_SECONDS,
+                                                       [item for item in values if item.get('kind') == 'waiting_text'])
+        while len(self.decks) > 256:
             self.decks.pop(next(iter(self.decks)))
         return values
 
@@ -303,9 +314,9 @@ class Scenes:
                            or item['owner_id'], 'state': item.get('state')}
                           for item in progress.get('scenes') or [] if isinstance(item, dict) and isinstance(item.get('owner_id'), str)]
                 self.decks[key] = (monotonic() + 60, scenes)
-            except TableError as error:
-                if error.status != 422:
-                    raise
+            except TableError:
+                # Codex injoignable : le hors scénario (local) reste lisible ; on ne le réinterroge pas avant 15 s.
+                self.decks[key] = (monotonic() + 15, [])
         data = self.read(session)
         return {'scenario_id': scenario, 'current': {'scene_id': data['scene_id'], 'title': data['title']} if data['scene_id'] else None,
                 'scenes': scenes, 'off_script': self.off_script(session, data)}
@@ -409,6 +420,8 @@ class Scenes:
                 views = [activity_view(event) for event in views]
             for view in views:
                 await self.rooms.broadcast(room, view)
+            if any(view['type'] in ('narration.published', 'scene.stage') for view in views if view) and session in self.stops:
+                self.stops[session].set()  # le MJ IA a répondu par du contenu préparé ou en direct : fin de l'attente
         return response
 
     @staticmethod
@@ -428,7 +441,13 @@ class Scenes:
         if old is not None:
             return old
         lang = command.lang
-        items = await self.elements(context, scene_id, rid, fresh=True)
+        try:
+            items = await self.elements(context, scene_id, rid, fresh=True)
+        except TableError:
+            # Un codex injoignable ne bloque jamais la scène : ce qui est encore en mémoire, sinon la scène nue.
+            items = (self.decks.get((context['universe_ref'], context['campaign_ref'], scene_id, None)) or (0, []))[1]
+        with suppress(TableError):
+            await self.elements(context, 'universe/' + self.universe(context), rid, kind='waiting_text')
         names = {}
         with suppress(TableError):
             names = await self.entities(context, rid, 'scene', lang)
@@ -634,19 +653,24 @@ class Scenes:
             except TableError:
                 universe = None
             owners = [owner for owner in (data['scene_id'], universe) if owner]
-            values = []
-            for owner in owners:
+
+            async def read(owner):
                 with suppress(TableError, asyncio.TimeoutError):
-                    items = await asyncio.wait_for(self.elements(context, owner, rid, kind='waiting_text'), .7)
-                    values += [{'id': item['id'], 'text': pick(item.get('text'), lang)} for item in items
-                               if item.get('kind') == 'waiting_text' and pick(item.get('text'), lang)]
+                    return await asyncio.wait_for(self.elements(context, owner, rid, kind='waiting_text'), .7)
+                return []
+            values = []
+            for items in await asyncio.gather(*(read(owner) for owner in owners)):  # scène d'abord, puis le stock
+                values += [{'id': item['id'], 'text': pick(item.get('text'), lang)} for item in items
+                           if item.get('kind') == 'waiting_text' and pick(item.get('text'), lang)]
             return values
 
         async def emit(type_, payload):
             await self.rooms.broadcast(room, {'v': 1, 'type': type_, 'payload': payload | {'at': time()}})
 
         waiting = Waiting(texts, lambda ident: self.take(session, ident), emit, clock=self.clock)
+        self.stops[session] = stop
         task = asyncio.create_task(waiting.run(stop))
+        task.add_done_callback(lambda _: self.stops.pop(session, None) if self.stops.get(session) is stop else None)
         return stop, task
 
     # ---- lecture publique ----

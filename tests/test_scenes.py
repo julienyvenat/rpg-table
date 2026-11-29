@@ -365,3 +365,122 @@ def test_the_ai_gm_uses_the_same_tools_through_mcp(table):
     assert not npc.get('isError'), npc
     assert next(c for c in codex.calls if c[1] == '/improvisations')[3]['author_kind'] == 'ai_gm'
     assert tool(live, 'alice', 'get_prepared_scene', {'session_id': live.session_id, 'scene_id': 'scene/dock'})['isError']
+
+
+# ---------------------------------------------------------------- revue : arrêts, latence du codex, codex en panne
+
+def test_an_answer_during_the_codex_read_consumes_no_waiting_text():
+    used, shown = set(), []
+
+    async def scenario():
+        stop = asyncio.Event()
+
+        async def texts():
+            stop.set()  # la réponse arrive pendant la lecture des textes
+            return [{'id': 'prepared/a', 'text': 'Un instant.'}]
+
+        async def emit(kind, payload):
+            shown.append(kind)
+        await Waiting(texts, lambda ident: used.add(ident) or True, emit, clock=VirtualClock(20), first=0).run(stop)
+    asyncio.run(scenario())
+    assert shown == ['waiting.started', 'waiting.stopped'] and not used
+
+
+def test_a_slow_codex_still_shows_the_first_waiting_text_within_one_second():
+    """Lecture du codex lente (0,5 s) : elle part dès le début de la réflexion, le premier texte reste sous 1 s."""
+    from time import monotonic
+    from rpg_table.scenes import Clock
+    shown = []
+
+    async def scenario():
+        stop, start = asyncio.Event(), monotonic()
+
+        async def texts():
+            await asyncio.sleep(.5)
+            return [{'id': 'prepared/a', 'text': 'La brume s’épaissit.'}]
+
+        async def emit(kind, payload):
+            shown.append((kind, monotonic() - start))
+            if kind == 'waiting.text':
+                stop.set()
+        await Waiting(texts, lambda ident: True, emit, clock=Clock).run(stop)
+    asyncio.run(scenario())
+    first = next(at for kind, at in shown if kind == 'waiting.text')
+    assert first <= 1.0
+
+
+def test_the_ai_gm_playing_prepared_content_mid_turn_stops_the_waiting_texts(bridge):
+    """Le MJ IA lance du contenu préparé pendant son tour : l'attente s'arrête là, pas à sa narration finale."""
+    from rpg_table.actions import Operation
+    from rpg_table.scenes import Clock, Scenes
+    from tests.test_agents import command
+
+    class Fast(Clock):
+        @staticmethod
+        async def wait(stop, seconds):
+            return await Clock.wait(stop, seconds / 40)
+
+    class Codex:
+        async def read(self, service, route, rid, *, params=None):
+            return {'items': [{'id': f'prepared/aria-waiting-{i}', 'owner_id': 'universe/aria', 'kind': 'waiting_text',
+                               'status': 'ready', 'text': {'fr': f'Texte {i}'}} for i in range(9)]}
+    b = bridge
+    rooms = b.agents.rooms
+    rooms.scenes = scenes = Scenes(rooms, clock=Fast)
+    scenes.sources = Codex()
+    shown = []
+    original = rooms.broadcast
+
+    async def broadcast(room, event):
+        shown.append(event['type'])
+        return await original(room, event)
+    rooms.broadcast = broadcast
+    turn = str(uuid4())
+    ai = {'sub': 'service/gm-agents', 'scope': ['table:read', 'table:state', 'table:write'], 'token_use': 'service',
+          'exp': 4102444800}
+
+    async def stream(session, body, rid):
+        yield frame(turn, 1, 'turn.started')
+        await asyncio.sleep(.15)
+        await scenes.publish(b.session, {'campaign_ref': b.campaign}, ai, 'scene.live', Operation(operation_id=uuid4()),
+                             lambda data: [('narration.published', {'actor_sub': None, 'text': 'Le bac accoste.', 'lang': 'fr'})],
+                             lambda data: data)
+        await asyncio.sleep(.3)
+        yield frame(turn, 2, 'narration', text='La porte cède.')
+        yield frame(turn, 3, 'turn.completed')
+    b.remote.stream = stream
+
+    async def run():
+        await b.agents.enqueue(b.alice, b.session, command(b), 'rid')
+        await b.agents.drain(b.session)
+    asyncio.run(run())
+    played = shown.index('narration.published')
+    assert 'waiting.text' in shown[:played] and 'waiting.text' not in shown[played:]
+    assert shown.index('waiting.stopped') < shown.index('agent.narration')
+    assert scenes.stops == {}
+
+
+def test_a_codex_outage_never_blocks_the_scene_nor_the_off_script_state(table):
+    live, codex = table.live, table.codex
+    assert post(live, '/dock/launch').status_code == 200
+    before = len([c for c in codex.calls if c[0] == 'GET'])
+    context = {'universe_ref': 'codex:universe/aria', 'campaign_ref': live.campaign.id}
+
+    async def thinking():
+        table.scenes.clock = VirtualClock(20)
+        _, task = table.scenes.thinking(live.session_id, context, 'rid')
+        await task
+    asyncio.run(thinking())
+    assert len([c for c in codex.calls if c[0] == 'GET']) == before  # textes d'attente déjà en mémoire au lancement
+    original = codex.__call__
+    codex.__class__.__call__ = lambda self, request: httpx.Response(503, json={})
+    try:
+        table.scenes.decks.clear()
+        assert post(live, '/off-script', {'off_script': True}).status_code == 200
+        catalog = live.client.get(path(live, 'scenes'), headers=auth(live))
+        assert catalog.status_code == 200 and catalog.json()['scenes'] == [] and catalog.json()['off_script']['active']
+        relaunched = post(live, '/dock/launch')
+        assert relaunched.status_code == 200, relaunched.text
+    finally:
+        codex.__class__.__call__ = FakeCodex.__call__
+    assert original
