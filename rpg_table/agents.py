@@ -303,7 +303,7 @@ class Agents:
             # Waiting while the host suspended the AI GM does not count against the queue (H-5).
             if time() - max(action.created_at, self.store.ai_resumed_at(action.session_id)) > self.queue_timeout:
                 raise TableError(409, code='queue_timeout')
-            _, name = await self.action_context(action.actor, action.session_id, action.payload, rid)
+            context, name = await self.action_context(action.actor, action.session_id, action.payload, rid)
         except TableError as error:
             await self.emit(action, status='failed', error_code=error.code)
             return
@@ -324,9 +324,14 @@ class Agents:
         if action.payload.get('trigger') == 'hidden_roll':
             body['trigger'] = 'hidden_roll'  # gm-agents narrates the outcome of the AI GM's hidden roll
         terminal = None
+        # PS-10 : pendant la réflexion du MJ IA, musique et textes d'attente préparés ; arrêtés dès sa réponse.
+        scenes = getattr(self.rooms, 'scenes', None)
+        waiting, filler = scenes.thinking(action.session_id, context, rid) if scenes is not None else (asyncio.Event(), None)
         async def consume():
             nonlocal terminal
             async for frame in self.client.stream(link.gm_session_id, body, rid):
+                if frame['event'] in ('narration', 'error', 'turn.completed', 'turn.cancelled'):
+                    waiting.set()
                 await self.emit(action, frame=frame)
                 if frame['event'] in ('turn.completed', 'turn.cancelled'):
                     terminal = 'completed' if frame['event'] == 'turn.completed' else 'cancelled'
@@ -389,10 +394,14 @@ class Agents:
                 pass
             await self.emit(action, status='uncertain', error_code='reconciliation_required')
         finally:
+            waiting.set()
             if not stream.done():
                 stream.cancel()
             with suppress(asyncio.CancelledError, TableError):
                 await stream
+            if filler is not None:
+                with suppress(Exception):
+                    await asyncio.wait_for(filler, 2)
 
     async def drain(self, session):
         while True:

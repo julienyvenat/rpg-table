@@ -72,6 +72,9 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
     console = Console(rooms)
     rooms.console = preparation.console = console
     hub.gate = console.gate
+    from rpg_table.scenes import Scenes
+    scenes = Scenes(rooms)
+    rooms.scenes = scenes
     mcp = create_mcp(lambda: app)
     allowed_hosts = ['localhost', 'localhost:*', '127.0.0.1', '127.0.0.1:*', '[::1]', '[::1]:*']
     allowed_hosts.extend(h.strip() for h in os.environ.get('TABLE_ALLOWED_HOSTS', '').split(',') if h.strip())
@@ -170,6 +173,9 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
 
     from rpg_table.hidden_rolls import attach_hidden_rolls
     attach_hidden_rolls(app, rooms, actor, query)
+
+    from rpg_table.scenes import attach_scenes
+    attach_scenes(app, rooms, actor, query, scenes)
 
     @app.get('/healthz', include_in_schema=False)
     def healthz():

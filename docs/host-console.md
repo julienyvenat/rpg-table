@@ -78,7 +78,7 @@ restent réservés au MJ (`visibility: gm`).
 
 | Réglage | Défaut | Consommé par |
 |---|---|---|
-| `return_delay_minutes` (5 à 120) | 15 | Retour au scénario du MJ IA (PS-16/17, YVE-79) |
+| `return_delay_minutes` (5 à 120) | 15 | Retour au scénario du MJ IA (PS-16/17), voir [scenes.md](scenes.md) |
 | `assistance.all` + `assistance.players{sub: bool}` | activée pour tous | Aide du joueur (CM-24, YVE-72) |
 
 Le hub envoie ces réglages, choisis au lancement, dans `POST /prepare` (`settings`). La table

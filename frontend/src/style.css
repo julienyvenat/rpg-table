@@ -223,3 +223,9 @@ button.warn{background:var(--combat-bg);color:#1c130b}
 .due-conditions li.hidden{opacity:.85;border-style:dashed}
 .concentration button{margin-left:.4rem}
 .pose-condition .check{flex-direction:row;align-items:center;gap:.4rem}
+/* Préparation du scénario (lots 4 et 6) : textes d'attente, crédit de la musique de banque, alerte hors scénario. */
+p.waiting{color:var(--muted,#8a8994);font-style:italic;margin:.3rem 0}
+.tv p.subtitle.waiting{opacity:.85}
+.credit{position:fixed;right:1rem;bottom:.4rem;font-size:.72rem;opacity:.7}
+.off-script-alert{border-color:#c98a2b}
+.prepared-elements li.played{opacity:.65}

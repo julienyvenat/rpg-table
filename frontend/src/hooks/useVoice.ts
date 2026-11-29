@@ -89,6 +89,12 @@ export function useVoice(table:Table,view:'default'|'tv',enabled:boolean){
           const event=queue.current.shift()!,text=speakable(event,view,subject,gms);
           setSpeaking(true);
           const suffix=view==='tv'?'?view=tv':'';
+          // Préparation du scénario (PS-2, PS-9) : une narration ou une réplique préparée a sa voix enregistrée.
+          const recorded=event.payload?.prepared?.voice;
+          if(recorded&&typeof recorded.element_id==='string'){
+            try{const blob=await fetchAudio(`${base}/scenes/files/${recorded.element_id.replace('prepared/','')}/${Number(recorded.index)||0}${suffix}`,signal);setSource('piper');await play(blob,signal);continue;}
+            catch{/* fichier absent ou lecture refusée : voix directe ci-dessous */}
+          }
           let parts:string[]|null=null;
           try{
             const response=await fetch(`${base}/voice/${event.event_id}${suffix}`,{credentials:'same-origin'});
