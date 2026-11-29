@@ -196,6 +196,9 @@ button.warn{background:var(--combat-bg);color:#1c130b}
 .status-tag.rolled{border-color:var(--gold);color:var(--gold)}.status-tag.revealed{border-color:var(--exploration);color:var(--exploration)}
 .status-tag.cancelled{border-color:var(--combat);color:var(--combat)}.hidden-roll-entry.cancelled .hidden-roll-detail{text-decoration:line-through;opacity:.75}
 .cancel-form{margin-top:.4rem;padding:.6rem;border:1px dashed var(--combat);border-radius:10px}
+.group-members{border:1px solid var(--line);border-radius:10px;padding:.5rem .8rem;margin:.4rem 0}.group-pick{display:flex;flex-wrap:wrap;gap:.3rem .8rem;align-items:center}
+.group-member-list{list-style:none;margin:.3rem 0;padding:0 0 0 .8rem;border-left:2px solid var(--line)}.group-member{display:flex;flex-wrap:wrap;gap:.3rem .8rem;align-items:center;padding:.15rem 0}
+.group-member b.ok{color:var(--exploration)}.group-member b.ko{color:var(--combat)}.group-member.cancelled>span:nth-child(2){text-decoration:line-through;opacity:.75}
 
 /* Mémoire de campagne (MC-5) : volet repliable de la vue MJ, lisible à 390 px. */
 .memory>summary{cursor:pointer;list-style:none}.memory-filters{align-items:flex-end}.memory-filters label{min-width:0}.memory-form{display:grid;gap:.5rem;margin:.6rem 0}

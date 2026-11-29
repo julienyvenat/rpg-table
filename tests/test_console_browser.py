@@ -50,10 +50,10 @@ class Console:
             route.fulfill(status=200, content_type='application/json', body=json.dumps(self.value))
         page.route('**/api/v1/sessions/*/console**', answer)
 
-    def last(self, page, path, field=None):
-        # `field` : attend la commande qui porte ce champ (plusieurs écritures partagent la route des réglages).
+    def last(self, page, path, since=0):
+        """Newest `path` command sent after the first `since` ones (a repeated path must wait for the new one)."""
         for _ in range(60):
-            found = [s for s in self.sent if s[1] == path and (field is None or field in s[2])]
+            found = [s for s in self.sent[since:] if s[1] == path]
             if found:
                 return found[-1]
             page.wait_for_timeout(50)
@@ -145,11 +145,13 @@ def test_host_console_journal_commands_relief_and_settings(server, browser):
     settings.get_by_label('Délai de retour au scénario (minutes de jeu)').fill('25')
     settings.get_by_role('button', name='Enregistrer').click()
     assert console.last(page, '/settings')[2]['return_delay_minutes'] == 25
+    sent = len(console.sent)
     settings.get_by_label('Aide du joueur pour Bram').select_option('off')
-    assert console.last(page, '/settings', 'assistance_players')[2]['assistance_players'] == {BOB: False}
+    assert console.last(page, '/settings', sent)[2]['assistance_players'] == {BOB: False}
     page.wait_for_timeout(200)  # the select command settles (inputs are disabled while it runs)
+    sent = len(console.sent)
     settings.get_by_label('Aide du joueur (Claude) activée pour tous').click()
-    assert console.last(page, '/settings', 'assistance_all')[2]['assistance_all'] is False
+    assert console.last(page, '/settings', sent)[2]['assistance_all'] is False
     assert not table.errors, table.errors
     page.close()
 
