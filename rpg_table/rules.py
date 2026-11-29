@@ -483,7 +483,7 @@ def secrets(*states):
 
     An instance is secret when hidden, or when its token is GM-only: players never learn what an unseen token carries."""
     from rpg_table.state import condition_key, hidden_instances
-    keys, hidden_ids, shown_ids = set(), set(), set()
+    keys, shown_keys, hidden_ids, shown_ids = set(), set(), set(), set()
     for state in states:
         for token in state['tokens']:
             secret = hidden_instances(token)
@@ -491,8 +491,12 @@ def secrets(*states):
                 secret |= {condition_key(c) for c in (token.get('rules') or {}).get('conditions', [])}
             keys |= secret
             for condition in (token.get('rules') or {}).get('conditions', []):
-                (hidden_ids if condition_key(condition) in secret else shown_ids).add(condition.get('id'))
-    return keys, hidden_ids - shown_ids
+                key = condition_key(condition)
+                (hidden_ids if key in secret else shown_ids).add(condition.get('id'))
+                if key not in secret:
+                    shown_keys.add(key)
+    # A key without source (the bare id) may be shared by a seen and an unseen creature: what players see stays theirs.
+    return keys - shown_keys, hidden_ids - shown_ids
 
 
 def descendants(conditions, keys):
@@ -582,8 +586,8 @@ def redact(data, keys, ids):
             return [walk(v, key) for v in value if not secret(v)]
         if isinstance(value, str) and value in ids and (key in ('from', 'cause', 'condition', 'conditions', 'ref', 'source', 'rules') or (key or '').endswith('_sources')):
             return 'hidden'
-        if isinstance(value, str) and any(k in value for k in keys):
-            return 'hidden'  # a path such as `referral.missing` names the instance key, and so the condition
+        if isinstance(value, str) and any(f'[{k}]' in value for k in keys):
+            return 'hidden'  # a path such as `referral.missing` (`…conditions[<instance>]…`) names the condition
         return value
     return walk(data)
 

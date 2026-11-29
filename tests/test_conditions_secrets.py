@@ -80,3 +80,13 @@ def test_without_the_rules_hour_no_timed_condition_ends_without_the_gm(live):
     gateway.seconds = no_hour
     result = clock(live, seconds=3600)
     assert ids(live, hero) == ['condition/invisible'] and [d['condition'] for d in result['due']] == ['condition/invisible']
+
+
+def test_a_players_own_condition_keeps_its_name_when_an_unseen_creature_carries_it_too(live):
+    """Un état sans source a pour clé son identifiant : la même clé sur un jeton du MJ ne masque pas celui du joueur."""
+    hero, dragon, goblin = setup(live, RollRules())
+    pose(live, target=hero, condition='condition/poisoned', source=goblin)
+    assert attack(live, hero, goblin)['notices'][0]['message'].startswith('Désavantage appliqué : Poisoned ;')
+    pose(live, target=dragon, condition='condition/poisoned')  # sourceless, on the GM-only dragon
+    after = attack(live, hero, goblin)
+    assert after['notices'][0]['message'].startswith('Désavantage appliqué : Poisoned ;') and 'hidden' not in json.dumps(after['rules'])
