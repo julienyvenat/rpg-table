@@ -172,6 +172,12 @@ def test_a_narration_never_cites_a_difficulty(table):
         assert narrate(live, line, status_ok=False)['error']['code'] == 'hidden_difficulty_cited', line
     narrate(live, 'Vous repérez de justesse la plaque de pression, au DDT près.')
     assert claude_gm.cites_difficulty('Le DD est caché') is False
+    # Ni dans le nom de l'orateur, ni dans le libellé d'un jet demandé (affiché aux joueurs).
+    assert narrate(live, 'Vous passez.', status_ok=False, speaker='Garde (DD 12)')['error']['code'] == 'hidden_difficulty_cited'
+    response = live.client.post(path(live, 'hidden-rolls'), headers=auth(live, 'ai'), json={
+        'operation_id': str(uuid4()), 'kind': 'requested', 'expression': '1d20+3', 'difficulty': 15,
+        'label': 'Perception (DD 15)', 'target': own(live, live.alice), 'lang': 'fr'})
+    assert response.status_code == 422 and response.json()['error']['code'] == 'hidden_difficulty_cited', response.text
 
 
 def test_replayed_narration_answers_once_and_a_completed_action_is_never_answered_again(table):
@@ -198,12 +204,14 @@ def test_host_sees_suspends_takes_over_and_hands_back_to_claude(table):
     assert suspended['ai']['suspended'] is True
     action = act(live)
     got = wait(live, timeout_s=1)
-    assert got['status'] == 'suspended' and got['events'] == [] and action_row(live, action).status == 'queued'
+    # Désigné avant la suspension, Claude l'apprend à son premier appel ; l'action attend la reprise.
+    assert got['status'] == 'suspended' and [e.get('event') for e in got['events']] == ['console.suspended']
+    assert action_row(live, action).status == 'queued'
     assert narrate(live, 'Je continue malgré tout.', status_ok=False)['error']['code'] == 'ai_gm_suspended'
     call(live, 'POST', '/ai/resume')
     got = wait(live)
     assert got['status'] == 'active'
-    # Claude commence au présent (après la suspension) ; il apprend la reprise.
+    # Il apprend la reprise.
     assert [e['event'] for e in got['events'] if e['type'] == 'control'] == ['console.resumed']
     assert [e['action_id'] for e in got['events'] if e['type'] == 'player_action'] == [action]
     # Reprise en MJ humain : l'action que Claude méditait est close, l'hôte narre, Claude n'écrit plus.
@@ -258,6 +266,52 @@ def test_cut_mid_turn_alerts_the_host_and_never_applies_an_action_twice(table):
     assert sum(e['type'] == 'narration.published' for e in events) == 1
     rolls = [e for e in events if e['type'] == 'roll.result']
     assert len(rolls) == 1  # un seul dé, celui du joueur
+
+
+def test_claude_gone_between_turns_or_never_connected_alerts_the_host(table):
+    """CM-15 : une action en file que Claude ne vient jamais prendre alerte l'hôte, comme une coupure en plein tour."""
+    live = table
+    vigil = live.app.state.claude
+    later = lambda: time.time() + claude_gm.SILENCE_S + 1  # noqa: E731
+    designate(live)
+    act(live)  # Claude désigné ne s'est jamais connecté
+    assert live.client.portal.call(vigil.check, later()) == [live.session_id]
+    wait(live, timeout_s=1)  # il arrive, prend l'action, y répond
+    got = wait(live, timeout_s=1)
+    narrate(live, 'La crypte est vide.', in_reply_to=[a['action_id'] for a in got['pending']['actions']])
+    assert live.client.portal.call(vigil.check, later()) == []  # rien en attente : pas d'alerte
+    act(live, text='Je descends l’escalier')  # puis il se tait entre deux tours (limite d'usage)
+    assert live.client.portal.call(vigil.check, later()) == [live.session_id]
+
+
+def test_a_long_backlog_is_handed_over_in_batches_without_losing_anything(table):
+    """Après une longue absence, le journal arrive par lots : le curseur ne saute jamais un événement non remis."""
+    live = table
+    designate(live)
+    wait(live, timeout_s=1)
+    count = claude_gm.LOG_BATCH + 5
+    with ws(live, 'alice') as alice:
+        resume(alice, state(live)['last_seq'])
+        for n in range(count):
+            alice.send_json({'v': 1, 'type': 'chat.send', 'request_id': str(uuid4()),
+                             'payload': {'operation_id': str(uuid4()), 'text': f'Message {n}'}})
+            until(alice, 'chat.message')
+    first, second = wait(live, timeout_s=1), wait(live, timeout_s=1)
+    texts = [e['text'] for e in first['events'] + second['events'] if e['type'] == 'chat']
+    assert len(first['events']) == claude_gm.LOG_BATCH and texts == [f'Message {n}' for n in range(count)]
+
+
+def test_choosing_a_claude_again_keeps_the_actions_it_had_taken(table):
+    """Rechoisir un Claude dans la console ne perd pas les actions en cours : elles reviennent en file pour lui."""
+    live = table
+    designate(live)
+    action = act(live)
+    wait(live)
+    assert action_row(live, action).status == 'running'
+    designate(live)
+    assert action_row(live, action).status == 'queued'
+    got = wait(live)
+    assert [e['action_id'] for e in got['events'] if e['type'] == 'player_action'] == [action]
 
 
 def test_switching_back_to_the_internal_ai_gm_requeues_unanswered_actions(table):

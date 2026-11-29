@@ -654,6 +654,10 @@ class HiddenRolls:
                 # The group success rule comes from rpg-rules, with its citation (JC-10); kept for this roll.
                 rule = await self.group_rule(context, command.lang, rid)
             author_kind = 'ai' if actor.get('token_use') == 'service' else 'human'
+            if author_kind == 'ai' and self.rooms.store.ai_control(session_id).get('driver') == 'claude':
+                from rpg_table.claude_gm import cites_difficulty
+                if cites_difficulty(command.label or ''):
+                    raise TableError(422, code='hidden_difficulty_cited')  # libellé montré aux joueurs (CM-8)
             views, rolls, created = self.rooms.store.hidden_create(session_id, context['campaign_ref'], actor['sub'],
                 command, author_kind=author_kind, target_sub=target_sub, character_ref=character_ref, members=members,
                 rule=rule)

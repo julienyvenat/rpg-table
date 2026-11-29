@@ -47,6 +47,7 @@ WAIT_MAX_S = bounded_env('TABLE_CLAUDE_WAIT_MAX_S', 50, 5, 600)
 # Silence au bout duquel un Claude qui avait du travail en cours est déclaré injoignable (CM-15).
 SILENCE_S = bounded_env('TABLE_CLAUDE_SILENCE_S', 180, 20, 3600)
 POLL_S = 1.0
+LOG_BATCH = 40  # événements du journal par réponse ; actions et jets passent devant
 TEXT_MAX = 8000
 # CM-8 : aucune difficulté chiffrée dans la narration (« DD 15 », « DC 12 », « difficulté de 14 », « seuil : 10 »).
 CITED_DIFFICULTY = re.compile(r'\b(?:dd|dc|nd)\s*[:=]?\s*\d{1,3}\b|\b(?:difficult[ée]|difficulty|seuil|threshold)\s*'
@@ -207,6 +208,14 @@ class ClaudeGm:
             return True
         return bool(self.rolled(db, session) & set(link.delivered_rolls))
 
+    def owes(self, db, session, link):
+        """Claude a du travail : remis sans réponse, ou en file sans qu'il vienne le prendre (action, jet lancé non annoncé)."""
+        from rpg_table.actions import AgentAction
+        if self.thinking(db, session, link) or self.rolled(db, session) - set(link.delivered_rolls):
+            return True
+        return db.exec(select(AgentAction).where(AgentAction.session_id == session, AgentAction.kind == 'action',
+            AgentAction.status == 'queued', AgentAction.cancel_requested.is_(False))).first() is not None
+
     def rolled(self, db, session):
         from rpg_table.hidden_rolls import HiddenRoll
         return {row.id for row in db.exec(select(HiddenRoll).where(HiddenRoll.session_id == session,
@@ -308,12 +317,13 @@ class ClaudeGm:
             await self.take(session, operator, ident)
         for ident in cancelled:
             await self.cancelled(session, ident)
-        events.extend({'type': 'action_cancelled', 'action_id': 'action/' + ident} for ident in cancelled)
-        events.extend(dict(item, type='player_action') for item in pending_actions
-                      if item['action_id'].removeprefix('action/') in claimed)
-        events.extend(dict(item, type='roll_completed') for item in fresh_rolls)
+        work = [{'type': 'action_cancelled', 'action_id': 'action/' + ident} for ident in cancelled]
+        work.extend(dict(item, type='player_action') for item in pending_actions
+                    if item['action_id'].removeprefix('action/') in claimed)
+        work.extend(dict(item, type='roll_completed') for item in fresh_rolls)
+        events = work + events
         await self.refresh(session)
-        return {'events': events[:50], 'cursor': max(cursor, last),
+        return {'events': events, 'cursor': max(cursor, last),
                 'pending': {'actions': pending_actions[:20], 'rolls_to_narrate': to_narrate[:20], 'rolls_awaited': awaited[:20]}}
 
     def names(self, db, session):
@@ -345,8 +355,10 @@ class ClaudeGm:
         while True:
             rows, total = self.store.messages(session, cursor, limit=100, offset=offset, role='gm')
             for event in rows:
-                last = max(last, event.get('seq') or 0)
                 item = self.log_item(event, ai_subject)
+                if item and len(events) == LOG_BATCH:
+                    return events, last  # la suite au prochain appel : le curseur ne dépasse rien de non remis
+                last = max(last, event.get('seq') or 0)
                 if item:
                     events.append(item)
             offset += len(rows)
@@ -415,11 +427,14 @@ class ClaudeGm:
         await self.refresh(session)
 
     async def release(self, session):
-        """L'hôte change de MJ IA : les actions remises à Claude sans réponse reviennent en file pour le MJ IA interne s'il est
-        relié (jamais perdues) ; sans lui, elles sont closes plutôt que de bloquer la file (CM-15)."""
+        """L'hôte change de MJ IA : les actions remises à Claude sans réponse reviennent en file pour le Claude choisi ou pour le
+        MJ IA interne s'il est relié (jamais perdues) ; sans aucun des deux, elles sont closes plutôt que de bloquer la file
+        (CM-15). Le Claude choisi est guetté dès ce moment : s'il ne vient jamais attendre, la vigie alerte l'hôte."""
         from rpg_table.actions import AgentAction
         link = self.store.agent_link(session)
-        internal = bool(link and link.status == 'ready') and self.store.ai_control(session).get('driver') != 'claude'
+        control = self.store.ai_control(session)
+        claude = control.get('driver') == 'claude'
+        successor = claude or bool(link and link.status == 'ready')
         with self.store.lock, Session(self.store.engine) as db:
             idents = [c.action_id for c in db.exec(select(ClaudeClaim).where(ClaudeClaim.session_id == session)).all()]
         for ident in idents:
@@ -429,7 +444,7 @@ class ClaudeGm:
                 if claim is not None:
                     db.delete(claim)
                 running = row is not None and row.status == 'running'
-                requeue = running and not row.cancel_requested and internal
+                requeue = running and not row.cancel_requested and successor
                 db.commit()
             if running:
                 event = self.store.update_action(ident, status='queued' if requeue else 'cancelled')
@@ -440,6 +455,11 @@ class ClaudeGm:
             link = db.get(ClaudeLink, session)
             if link is not None:
                 db.delete(link)
+                db.flush()
+            if claude and control.get('operator'):
+                fresh = self.link(db, session, control['operator'])
+                fresh.last_call_at = time()
+                db.add(fresh)
             db.commit()
         await self.rooms.broadcast(self.room(session), {'v': 1, 'type': 'ai.status', 'event_id': str(uuid4()),
             'created_at': now(), 'payload': {'thinking': False, 'unresponsive': False}})
@@ -453,7 +473,7 @@ class ClaudeGm:
         from rpg_table.store import RoomRecord, JournalDelivery
         if not command.text.strip():
             raise TableError(422)
-        if cites_difficulty(command.text):
+        if cites_difficulty(command.text) or cites_difficulty(command.speaker or ''):
             raise TableError(422, code='hidden_difficulty_cited')
         replies = [self.ref(value, 'action/') for value in command.in_reply_to]
         resolves = [self.ref(value, 'hidden-roll/') for value in command.resolves]
@@ -678,7 +698,7 @@ class ClaudeGm:
             self.store.transaction(db)
             for link in db.exec(select(ClaudeLink).where(ClaudeLink.alert.is_(None), ClaudeLink.waiting == 0)).all():
                 data = self.console.data(link.session_id)
-                if self.status(data) != 'active' or at - link.last_call_at < SILENCE_S or not self.thinking(db, link.session_id, link):
+                if self.status(data) != 'active' or at - link.last_call_at < SILENCE_S or not self.owes(db, link.session_id, link):
                     continue
                 link.alert = 'unresponsive'
                 event = self.store._activity(db, db.get(RoomRecord, link.session_id), 'service/table', 'ai.alert',

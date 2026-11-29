@@ -56,8 +56,9 @@ dés (CM-7) : la table les tire, ou le joueur visé les lance sur son téléphon
     attendent le joueur. Une coupure n'en perd aucun : ils ne disparaissent qu'une fois narrés.
   - `status` vaut `active`, `suspended` (l'hôte a suspendu le MJ IA) ou `human` (l'hôte a repris la main). Dans les deux
     derniers cas, rien n'est remis à Claude.
-- Un nouveau Claude commence au présent, avec un curseur côté table. `gm_current_state` et `gm_session_summary` lui
-  donnent le passé (CM-10). `since_seq` relit le journal.
+- Un nouveau Claude commence au moment où l'hôte le choisit, avec un curseur côté table. `gm_current_state` et
+  `gm_session_summary` lui donnent le passé (CM-10). `since_seq` relit le journal.
+- Quand l'hôte rechoisit un Claude (le même ou un autre), les actions remises sans réponse reviennent en file pour lui.
 
 ### Narration
 
@@ -87,15 +88,17 @@ dés (CM-7) : la table les tire, ou le joueur visé les lance sur son téléphon
 - **« Le MJ réfléchit… »** (CM-14) : l'événement public `ai.status {thinking, unresponsive}` est aussi présent dans
   `browser-context.ai_control`. Claude « réfléchit » quand on lui a remis une action ou un jet et qu'il n'est pas
   revenu attendre.
-- **Ne répond plus** (CM-15) : une vigie tourne toutes les 5 s. Si Claude réfléchissait et n'a rien appelé depuis
-  `TABLE_CLAUDE_SILENCE_S` (180 s par défaut), elle écrit `ai.alert` (journal, MJ seulement) et passe
+- **Ne répond plus** (CM-15) : une vigie tourne toutes les 5 s. Si Claude a du travail (action ou jet remis sans
+  réponse, action en file ou jet lancé qu'il n'est pas venu prendre) et n'a rien appelé depuis
+  `TABLE_CLAUDE_SILENCE_S` (180 s par défaut, compté dès sa désignation s'il ne s'est jamais connecté), elle écrit `ai.alert` (journal, MJ seulement) et passe
   `ai.status.unresponsive`. La table affiche « Le MJ ne répond plus. L'hôte est prévenu », et la console propose de
   reprendre la main ou de confier la partie à un autre MJ IA. La relève automatique selon l'ordre de l'hôte est livrée
   par YVE-72 (lot 5). Le prochain appel de Claude lève l'alerte.
 
 ## Données
 
-La migration de schéma 14 ajoute deux tables additives :
+Deux tables additives, créées si absentes à chaque démarrage (sans numéro de version de schéma, comme les zones et les
+scènes) :
 
 - `ClaudeLink` : curseur, jets annoncés, signes de vie et alerte ;
 - `ClaudeClaim` : actions remises à Claude. Au redémarrage, elles ne deviennent pas « à vérifier » : elles lui sont
