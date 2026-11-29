@@ -692,6 +692,8 @@ class HiddenRolls:
         row = views[0]
         if row['author_kind'] != 'ai' or not row.get('character_ref') or getattr(self.rooms, 'agents', None) is None:
             return
+        if self.rooms.store.ai_control(session_id).get('driver') == 'claude':
+            return  # Claude MJ (YVE-71) reçoit le jet lancé par son outil d'attente (roll_completed) : pas de tour en double.
         head = row
         if row.get('group_id'):
             head = next((view for view in views if view['hidden_roll_id'] == row['group_id']), None)
