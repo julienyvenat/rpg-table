@@ -281,6 +281,10 @@ def test_claude_gone_between_turns_or_never_connected_alerts_the_host(table):
     narrate(live, 'La crypte est vide.', in_reply_to=[a['action_id'] for a in got['pending']['actions']])
     assert live.client.portal.call(vigil.check, later()) == []  # rien en attente : pas d'alerte
     act(live, text='Je descends l’escalier')  # puis il se tait entre deux tours (limite d'usage)
+    store, status = live.app.state.store, live.app.state.store.lifecycle_status
+    store.lifecycle_status = lambda db, session: 'paused'  # partie en pause : son silence est normal
+    assert live.client.portal.call(vigil.check, later()) == []
+    store.lifecycle_status = status
     assert live.client.portal.call(vigil.check, later()) == [live.session_id]
 
 

@@ -211,7 +211,11 @@ class ClaudeGm:
     def owes(self, db, session, link):
         """Claude a du travail : remis sans réponse, ou en file sans qu'il vienne le prendre (action, jet lancé non annoncé)."""
         from rpg_table.actions import AgentAction
-        if self.thinking(db, session, link) or self.rolled(db, session) - set(link.delivered_rolls):
+        if self.thinking(db, session, link):
+            return True
+        if self.store.lifecycle_status(db, session) != 'running':
+            return False  # partie en pause : rien n'est remis à Claude, il n'a pas à venir le prendre
+        if self.rolled(db, session) - set(link.delivered_rolls):
             return True
         return db.exec(select(AgentAction).where(AgentAction.session_id == session, AgentAction.kind == 'action',
             AgentAction.status == 'queued', AgentAction.cancel_requested.is_(False))).first() is not None
