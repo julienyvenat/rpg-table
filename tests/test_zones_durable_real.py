@@ -3,7 +3,8 @@
 Critères du §14 du CDC vérifiés ici, sans double :
 4. un Nuage puant reste affiché, agit selon le SRD 5.2.1 sur une créature qui commence son tour dedans (la table signale
    aussi l'entrée : la recette du SRD n'y réagit pas), et disparaît quand la concentration est rompue ;
-5. un piège à gaz caché n'apparaît pas aux joueurs (REST, MCP) jusqu'à ce qu'il soit déclenché, puis il est découvert.
+5. un piège à gaz caché n'apparaît pas aux joueurs (REST ; WebSocket et MCP dans test_zones_durable.py) jusqu'à ce qu'il
+   soit déclenché, puis il est découvert.
 """
 import json
 from uuid import uuid4
@@ -76,13 +77,17 @@ def test_stinking_cloud_lasts_acts_by_the_rules_and_ends_with_concentration(sess
         assert conditions(wolf) == []
         # It starts its turn inside: the rules ask for a Constitution save against the caster's DC; the table rolls it.
         post('/combat/start', command(token_ids=[wolf]))
-        post('/combat/next', command())
-        [active] = zones()
-        assert active['durable']['hits'] == {wolf: f'2:{wolf}'}
-        poisoned = [c for c in conditions(wolf) if c['id'] == 'condition/poisoned']
-        if poisoned:  # a failed save: Poisoned until the end of this turn, or until the concentration ends
-            ends = {t['brick'] for t in poisoned[0]['end_triggers']}
-            assert {'end.turn_end', 'end.concentration'} <= ends and poisoned[0]['source'] == wizard
+        # The wolf (Con +1) against DC 15 fails about two times in three: a few turns always show a failed save.
+        for turn in range(2, 9):
+            post('/combat/next', command())
+            [active] = zones()
+            assert active['durable']['hits'] == {wolf: f'{turn}:{wolf}'}
+            poisoned = [c for c in conditions(wolf) if c['id'] == 'condition/poisoned']
+            if poisoned:
+                break
+        # A failed save: Poisoned until the end of this turn, or until the concentration ends.
+        ends = {t['brick'] for t in poisoned[0]['end_triggers']}
+        assert {'end.turn_end', 'end.concentration'} <= ends and poisoned[0]['source'] == wizard
         rolls = client.get(base + '/rolls', headers=gm).json()
         assert any('saving_throw:' + wolf in json.dumps(r) for r in rolls['items'])  # the table's own die
 

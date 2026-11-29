@@ -246,7 +246,11 @@ def view(row, gm):
         for key in ('command_hash', 'apply_operation', 'cancel_operation', 'applying_since', 'applying_operation',
                     'applying_targets'):
             check.pop(key, None)
-        if secret:
+        if secret and row.status in ('active', 'ended'):
+            # A lingering cloud is on the map for all to see (ZE-12): its cells, never the token it came from.
+            user = None
+            template = {k: v for k, v in template.items() if k != 'origin_creature'}
+        elif secret:
             user, check['cells'] = None, None
             template = {k: v for k, v in template.items() if k in ('shape', 'geometry', 'size_feet', 'width_feet')}
     targets = row.targets
@@ -296,8 +300,8 @@ class Zones:
         self.claim(session_id, command.placement_id, actor, peer.role == 'gm')
         payload = command.model_dump(mode='json', exclude_none=True, exclude={'hidden'}) | {'actor_sub': actor['sub']}
         event = {'v': 1, 'type': 'zone.preview', 'transient': True, 'payload': payload}
-        if command.hidden:
-            event['visibility'] = 'gm'  # a hidden zone being placed: never on players' screens or the TV (ZE-16)
+        if command.hidden or peer.role == 'gm' and self.secret_placement(session_id, command.placement_id):
+            event['visibility'] = 'gm'  # a hidden zone being placed or moved: never on players' screens or the TV (ZE-16)
         elif peer.role == 'gm' and command.user:
             # A template drawn from a GM-only token (a breath from a hidden dragon) stays on GM screens: its origin
             # would show where the token stands. A player's own caster is always a public token (checked at check time).
@@ -305,6 +309,13 @@ class Zones:
             if command.user not in public_tokens(state):
                 event['visibility'] = 'gm'
         await self.rooms.broadcast(room, event)
+
+    def secret_placement(self, session_id, placement_id):
+        """A hidden zone moved on the pad keeps its placement id: its frames and checks stay with the GM."""
+        with self.store.lock, Session(self.store.engine) as db:
+            rows = db.exec(select(ZonePlacement).where(ZonePlacement.session_id == session_id,
+                                                       ZonePlacement.placement_id == str(placement_id))).all()
+            return any(hidden(row) for row in rows)
 
     def claim(self, session_id, placement_id, actor, gm):
         """A player never moves, checks or clears someone else's live template (frames are keyed by placement)."""
@@ -436,13 +447,18 @@ class Zones:
             self.house.pop(next(iter(self.house)))
         return deepcopy(rules), None
 
-    async def evaluate(self, context, current, session_id, command, rid):
-        """Un seul appel à rpg-rules : le gabarit, toutes les créatures et leurs positions."""
+    async def evaluate(self, context, current, session_id, command, rid, *, fixed=None):
+        """Un seul appel à rpg-rules : le gabarit, toutes les créatures et leurs positions.
+
+        `fixed` : portée d'une zone déjà lancée qu'on déplace (ZE-15) ; le sort n'est pas relancé, il peut ne plus rester
+        d'emplacement à son lanceur."""
         from rpg_table.rules import context_of
         area = command.template.model_dump(mode='json', exclude_none=True)
         range_feet = command.range_feet
         spec = None
-        if command.spell:
+        if fixed is not None:
+            range_feet = fixed.get('range_feet')
+        elif command.spell:
             spec = await self.spec(context, current, session_id, command.user, command.spell, command.slot_level, command.lang, rid)
             if not spec['available']:
                 if spec.get('reason') != 'rules_unavailable':
@@ -538,7 +554,7 @@ class Zones:
                    'in_range': result['in_range'], 'fallback': result['fallback'], 'cells': result['cells'],
                    'touched': result['touched'], 'touched_public': result['touched_public']}
         event = {'v': 1, 'type': 'zone.preview', 'transient': True, 'payload': {k: v for k, v in payload.items() if v is not None}}
-        if result.get('secret_user') or command.hidden:
+        if result.get('secret_user') or command.hidden or self.secret_placement(session_id, command.placement_id):
             event['visibility'] = 'gm'  # cast from a GM-only token: GM screens only, until applied
         await self.rooms.broadcast(room, event)
 
@@ -639,10 +655,14 @@ class Zones:
             rows = db.exec(statement.order_by(ZonePlacement.created_at.desc()).offset(offset).limit(limit)).all()
             return [view(row, gm) for row in rows]
 
-    async def list(self, actor, session_id, rid, status=None, limit=50, offset=0):
+    async def list(self, actor, session_id, rid, status=None, limit=50, offset=0, view='default'):
+        """`view=tv` : la télé, même ouverte avec le compte du MJ, ne reçoit que la vue publique (ZE-16)."""
         context = await self.rooms.hub.authorize(actor, session_id, rid, permission='read', running=False)
         self.store.snapshot(session_id, context['campaign_ref'])
-        return self.placements(actor['sub'], session_id, context['role'] == 'gm', status, limit, offset)
+        gm = context['role'] == 'gm' and view != 'tv'
+        if view == 'tv' and status not in ('active', 'ended'):
+            return []  # the TV shows the map, never anyone's pending templates
+        return self.placements(actor['sub'], session_id, gm, status, limit, offset)
 
     async def apply(self, actor, session_id, ident, command, rid):
         """Le MJ applique la liste qu'il a confirmée : seules ces créatures subissent l'effet du sort."""
@@ -718,6 +738,11 @@ class Zones:
         await self.publish(room, 'zone.applied', row, gm_view, public_view)
         if row.status == 'active':
             await self.publish(room, 'zone.active', row, gm_view, public_view)
+            if row.durable.get('concentration'):
+                # One concentration at a time: the same spell cast again ends the zone of the first casting (ZE-14).
+                for other in self.active_rows(session_id):
+                    if other.id != row.id and other.user == row.user and (other.durable or {}).get('concentration'):
+                        await self.finish(session_id, other.id, 'concentration')
         await self.clear(room, actor, row.placement_id, hidden(row))
         await self.sweep(session_id, context['campaign_ref'])
         return gm_view | ({'rules': result['rules'], 'applied': result['applied']} if result else {})
@@ -876,9 +901,9 @@ class Zones:
         template = Template.model_validate({**{k: v for k, v in snapshot.template.items() if k in ('shape', 'size_feet', 'width_feet')},
                                             **command.template.model_dump(mode='json', exclude_none=True, include={'origin', 'direction'})})
         placement = Placement(placement_id=UUID(snapshot.placement_id), user=snapshot.user, spell=snapshot.spell,
-                              slot_level=snapshot.slot_level, template=template, label=snapshot.label, lang=command.lang,
-                              range_feet=snapshot.check.get('range_feet') if not snapshot.spell else None)
-        result = await self.evaluate(context, current, session_id, placement, rid)
+                              slot_level=snapshot.slot_level, template=template, label=snapshot.label, lang=command.lang)
+        result = await self.evaluate(context, current, session_id, placement, rid,
+                                     fixed={'range_feet': snapshot.check.get('range_feet')})
         if result['in_range'] is False or result['fallback'] not in (None, 'rules_unavailable'):
             raise TableError(422)
         before = snapshot.check.get('cells')
@@ -925,10 +950,12 @@ class Zones:
             return []
         tokens = {t['id']: t for t in state['tokens']}
         found = []
-        for kind, creature in (('turn_end', previous['active_token_id']), ('turn_start', combat['active_token_id'])):
+        # A turn end counts in the turn that ends: « once per turn » must not spend the next creature's turn.
+        for kind, creature, turn in (('turn_end', previous['active_token_id'], turn_key(before)),
+                                     ('turn_start', combat['active_token_id'], turn_key(state))):
             for row in rows:
                 if creature in tokens and inside(tokens[creature], row.check.get('cells')):
-                    found.append((row.id, creature, kind))
+                    found.append((row.id, creature, kind, turn))
         return await self.fire(actor, session_id, found, operation, rid)
 
     async def fire(self, actor, session_id, found, operation, rid):
@@ -952,9 +979,9 @@ class Zones:
             state = {k: deepcopy(v) for k, v in current.items() if k in State.model_fields}
             tokens = {t['id'] for t in state['tokens']}
             masked = {t['id'] for t in state['tokens'] if t['visibility'] == 'gm'}
-            turn = turn_key(state)
             combat = state.get('combat')
-            for ident, creature, kind in found:
+            for ident, creature, kind, *at in found:
+                turn = at[0] if at else turn_key(state)
                 row = self.get(session_id, ident)
                 durable = deepcopy(row.durable or {})
                 if (row.status != 'active' or not durable.get('armed', True) or creature not in tokens

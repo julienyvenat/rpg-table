@@ -358,10 +358,12 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
 
     @app.get('/api/v1/sessions/{ident}/zones')
     async def zones_list(ident: UUID, request: Request, status: Literal['pending', 'applied', 'cancelled', 'active', 'ended'] | None = None,
-                         limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0)):
-        """Gabarits validés : tous pour le MJ, les siens pour un joueur ; les zones actives visibles pour tous (ZE-12)."""
-        query(request, {'status', 'limit', 'offset'})
-        items = await zones.list(await actor(request), str(ident), request.state.request_id, status, limit, offset)
+                         limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0),
+                         view: Literal['default', 'tv'] = 'default'):
+        """Gabarits validés : tous pour le MJ, les siens pour un joueur ; les zones actives visibles pour tous (ZE-12).
+        `view=tv` : vue publique, même pour la télé ouverte avec le compte du MJ."""
+        query(request, {'status', 'limit', 'offset', 'view'})
+        items = await zones.list(await actor(request), str(ident), request.state.request_id, status, limit, offset, view)
         return {'items': items, 'limit': limit, 'offset': offset}
 
     @app.post('/api/v1/sessions/{ident}/zones/{zone}/apply')

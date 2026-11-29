@@ -25,17 +25,17 @@ export const zoneName=(zone:Zone)=>zone.label||(zone.spell?pretty(zone.spell):zo
 
 /** ZE-12: lingering zones and traps stay on every map of this screen, reloaded at each zone event. The server sends
  *  hidden zones to the GM only (ZE-16), so players and the TV never receive them here. */
-export function useActiveZones(table:Table){
+export function useActiveZones(table:Table,tv=false){
   const [zones,setZones]=useState<Zone[]>([]);
   const shown=useRef(new Set<string>());
   const feed=table.game.zones;
-  const load=useCallback(()=>api(table.base+'/zones?status=active&limit=200').then(value=>{
+  const load=useCallback(()=>api(table.base+'/zones?status=active&limit=200'+(tv?'&view=tv':'')).then(value=>{
     const items:Zone[]=(Array.isArray(value?.items)?value.items:[]).filter((z:Zone)=>z.status==='active');
     const ids=new Set(items.map(z=>z.id));
     for(const id of shown.current)if(!ids.has(id))feed.push({placement_id:id,state:'clear'});
     for(const zone of items)feed.push(frameOf(zone));
     shown.current=ids;setZones(items);
-  }).catch(()=>{}),[table.base,feed]);
+  }).catch(()=>{}),[table.base,feed,tv]);
   useEffect(()=>{load();},[load]);
   const last=[...table.game.events].reverse().find(e=>ZONE_EVENTS.has(e.type));
   useEffect(()=>{if(last)load();},[last,load]);
@@ -64,11 +64,12 @@ function nameOf(tokens:Token[],id:string){const t=tokens.find(x=>x.id===id);retu
 export function ZonePad({table,caster,spells,gm=false,moving=null,onClose}:{table:Table;caster:string|null;spells:string[];gm?:boolean;moving?:Zone|null;onClose:()=>void}){
   const snapshot=table.game.snapshot!;
   const [catalog,setCatalog]=useState<Catalog|null>(null);
-  const [placementId,setPlacementId]=useState(op);
+  // A moved zone keeps its placement id: the table keeps the frames of a hidden one on GM screens (ZE-16).
+  const [placementId,setPlacementId]=useState(()=>moving?moving.placement_id:op());
   const [choice,setChoice]=useState(moving?(moving.spell?'spell:'+moving.spell:'free'):spells.length?'spell:'+spells[0]:'free');
   const [user,setUser]=useState<string|null>(moving?moving.user:caster);
   // ZE-16: a zone of the GM can be hidden (trap) and, without a spell, carry its own effect (ZoneEffect of the table).
-  const [hidden,setHidden]=useState(false),[lasting,setLasting]=useState(false);
+  const [hidden,setHidden]=useState(Boolean(moving&&moving.durable?.visibility==='hidden')),[lasting,setLasting]=useState(false);
   const [trapName,setTrapName]=useState('');
   const conditionCatalog=useConditionCatalog(table);
   const [effect,setEffect]=useState({trigger:'enter',ability:'',dc:13,kind:'condition',dice:'2d6',damageType:'poison',condition:'condition/poisoned',single:true});
@@ -123,7 +124,7 @@ export function ZonePad({table,caster,spells,gm=false,moving=null,onClose}:{tabl
   const body=(template:any)=>({placement_id:placementId,template:{shape:template.shape,...(template.size_feet?{size_feet:template.size_feet}:{}),...(template.width_feet?{width_feet:template.width_feet}:{}),
     ...(template.origin?{origin:template.origin}:{}),...(template.direction?{direction:template.direction}:{})},
     ...(user?{user}:{}),...(spell?{spell,label:pretty(spell)}:{}),...(!spell&&gm&&range?{range_feet:Number(range)}:{}),lang:table.lang,
-    ...(gm&&hidden&&!moving?{hidden:true}:{}),...(gm&&lasting&&!spell&&!moving?{effect:zoneEffect()}:{}),...(gm&&!spell&&lasting&&trapName?{label:trapName}:{})});
+    ...(gm&&hidden?{hidden:true}:{}),...(gm&&lasting&&!spell&&!moving?{effect:zoneEffect()}:{}),...(gm&&!spell&&lasting&&trapName?{label:trapName}:{})});
   const onStop=useCallback(async(detail:any)=>{
     draft.current=detail;clearTimeout(timer.current);
     const key=detail.template?JSON.stringify(body(detail.template)):'';
@@ -178,7 +179,9 @@ export function ZonePad({table,caster,spells,gm=false,moving=null,onClose}:{tabl
       {!moving&&<label>Zone<select value={choice} disabled={Boolean(submitted)} onChange={e=>{setChoice(e.target.value);restart();}}>
         {spells.map(s=><option key={s} value={'spell:'+s}>{pretty(s)}</option>)}
         <option value="free">Forme libre</option><option value="arrow">Flèche (montrer une direction)</option></select></label>}
-      {gm&&!moving&&choice!=='arrow'&&<label className="check"><input type="checkbox" checked={hidden} disabled={Boolean(submitted)} onChange={e=>setHidden(e.target.checked)}/>Zone cachée : vous seul la voyez jusqu’à sa découverte</label>}
+      {gm&&!moving&&choice!=='arrow'&&<label className="check"><input type="checkbox" checked={hidden} disabled={Boolean(submitted)} onChange={e=>{
+        // Frames already sent were public: clear them, and hide the zone under a new placement from now on.
+        const value=e.target.checked;clearTimeout(timer.current);table.game.transient('zone.preview',{placement_id:placementId,state:'clear'});setHidden(value);restart();}}/>Zone cachée : vous seul la voyez jusqu’à sa découverte</label>}
       {gm&&!moving&&choice==='free'&&<label className="check"><input type="checkbox" checked={lasting} disabled={Boolean(submitted)} onChange={e=>setLasting(e.target.checked)}/>Zone qui reste sur la carte (piège, zone durable)</label>}
       {gm&&!moving&&choice==='free'&&lasting&&<fieldset className="fields zone-effect"><legend>Effet de la zone</legend>
         <label>Nom<input value={trapName} maxLength={120} placeholder="Piège à gaz" onChange={e=>setTrapName(e.target.value)}/></label>

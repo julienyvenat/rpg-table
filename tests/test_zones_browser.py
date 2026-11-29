@@ -264,11 +264,19 @@ TRAP = {'id': 'zone/00000000-0000-4000-8000-0000000000c2', 'placement_id': 't', 
                     'armed': True, 'effect': {'save': {'ability': 'con', 'dc': 13}, 'condition': 'condition/poisoned'}}}
 
 
+class Posted(list):
+    """POST bodies sent to the zone routes, and every zone URL the page asked for."""
+    def __init__(self):
+        super().__init__()
+        self.urls = []
+
+
 def active_zones(page, items):
     """Scripted zone list: `items` is mutable, so a test can end or reveal a zone and push the matching event."""
-    posted = []
+    posted = Posted()
 
     def route(request_route):
+        posted.urls.append(request_route.request.url)
         if request_route.request.method == 'POST':
             posted.append((request_route.request.url, request_route.request.post_data_json))
             return request_route.fulfill(status=200, content_type='application/json', body=json.dumps(items[0] if items else {}))
@@ -286,12 +294,13 @@ def test_lingering_zone_stays_on_the_tv_and_the_phone_and_disappears_when_it_end
     tv = browser.new_page(viewport={'width': 1920, 'height': 1080})
     table = Table(tv, 'gm', GM, state('exploration'))
     items = [CLOUD]
-    active_zones(tv, items)
+    calls = active_zones(tv, items)
     tv.goto(f'{server}/sessions/{SESSION}/tv')
     host = '.tv-map rpg-battlemap'
     tv.locator(host).wait_for()
     tv.wait_for_function(f"document.querySelector('{host}').shadowRoot.querySelectorAll('.zone-layer .zone.lingering').length === 1")
     assert zone_tone(tv, host) == ['zone lingering']
+    assert all('view=tv' in url for url in calls.urls)  # the TV asks the public view, even under the GM's login
     cells = tv.evaluate(f"document.querySelector('{host}').shadowRoot.querySelectorAll('.zone-layer .lingering .cell').length")
     assert cells == 4
     table.shot('tv-lingering-zone')
@@ -360,7 +369,8 @@ def test_gm_sees_the_hidden_trap_and_marks_it_discovered(server, browser):
     page.locator(pad).scroll_into_view_if_needed()
     drag(page, pad, [(4, 3), (4.2, 3.1), (4, 3)])
     page.locator('.zone-result').get_by_text('Créatures touchées').wait_for()
-    assert all(c['payload'].get('hidden') is True for c in previews(table))
+    # Ticking « Zone cachée » first clears the template already shown; every frame after it is hidden.
+    assert all(c['payload'].get('hidden') is True for c in previews(table) if c['payload']['state'] != 'clear')
     check = calls['check'][-1]
     assert check['hidden'] is True and check['effect'] == {'triggers': ['enter'], 'single_use': True,
         'save': {'ability': 'con', 'dc': 13, 'on_success': 'none'}, 'condition': 'condition/poisoned'}

@@ -104,16 +104,22 @@ l'application, le gabarit devient **actif** au lieu d'« appliqué » ; la table
 - **Déclencheurs** (ZE-13) : la table compare les cases occupées par le jeton aux cases de la zone (calculées par
   rpg-rules au placement). Un jeton qui **entre** (déplacement), la créature dont le **tour finit** puis celle dont le
   **tour commence** (tour suivant), une créature sur laquelle la zone **se déplace** : la table envoie
-  `zone_trigger` à rpg-rules avec le contexte complet. rpg-rules dit si la zone agit (`triggered`) et demande les
+  `zone_trigger` à rpg-rules avec le contexte complet. Limite : un déplacement est comparé de sa case de départ à sa
+  case d'arrivée ; un jeton qui **traverse** une zone sans s'y arrêter ne la déclenche pas (la table ne connaît pas le
+  chemin suivi) : le MJ applique l'effet à la main. Une fin de tour compte dans le tour qui finit. rpg-rules dit si la zone agit (`triggered`) et demande les
   jets ; la table lance ses dés, applique dégâts (fiches comprises) et états, et diffuse `zone.triggered`
   (`zone`, `creature`, `trigger`, `outcome`, `resolution_id`). Un renvoi au MJ entre dans sa file. Jamais bloquant :
   une erreur laisse le déplacement et le tour se faire. Le changement d'état s'appelle `zones.triggered` ; il ne
   s'annule pas depuis la console (les fiches ont pu changer).
 - **Fin** (ZE-14) : vérifiée après chaque résolution de règles, avance de l'horloge et changement de tour ; la zone
   passe à `ended` (`end_reason` : `concentration`, `duration`, `manual`) et disparaît de toutes les cartes. Les états
-  qu'elle a posés finissent avec la concentration par rpg-rules (`end.concentration`).
-- **Déplacement** (ZE-15) : même pavé, même aperçu en direct, même vérification de portée par rpg-rules ; la forme et
-  la taille restent celles du sort. La distance permise par le sort (`moves.feet`) est affichée, pas imposée : le MJ
+  qu'elle a posés finissent avec la concentration par rpg-rules (`end.concentration`). Relancer un sort à
+  concentration met fin à la zone du lancement précédent. Une zone lancée depuis un jeton du seul MJ est dessinée
+  pour tous (ses cases), sans nommer ce jeton.
+- **Déplacement** (ZE-15) : même pavé, même aperçu en direct, même vérification de portée par rpg-rules (portée
+  enregistrée au lancement : le sort n'est pas relancé, il peut ne plus rester d'emplacement) ; la forme et la taille
+  restent celles du sort. Le pavé reprend l'identifiant de placement de la zone : une zone cachée déplacée reste sur
+  les écrans du MJ. La distance permise par le sort (`moves.feet`) est affichée, pas imposée : le MJ
   corrige.
 - **SRD 5.2.1** : le Nuage puant n'agit qu'au **début du tour** d'une créature dans la sphère ; l'entrée est signalée
   à rpg-rules, qui répond `triggered: false`. La Brume mortelle agit à l'entrée, en fin de tour et quand elle se
@@ -123,7 +129,8 @@ l'application, le gabarit devient **actif** au lieu d'« appliqué » ; la table
 
 - Le MJ coche « Zone cachée » sur le pavé (ou `hidden: true`) : images en direct, vérification, validation,
   application et effacement n'arrivent qu'aux écrans du MJ et de la console de l'hôte. Aucune route ni aucun outil
-  ne la rend à un joueur ou à la télé (liste vide, 404 sur ses actions, événements `visibility: gm`), et l'item
+  ne la rend à un joueur ou à la télé (liste vide, 404 sur ses actions, événements `visibility: gm` ; la télé demande
+  `view=tv`, même ouverte avec le compte du MJ), et l'item
   correspondant de `zones.triggered` est retiré de leur journal.
 - **Zone du MJ sans sort** (piège, zone durable libre) : « Zone qui reste sur la carte » et son effet
   (`effect` : `triggers`, `save {ability, dc, on_success}`, `damage [{dice, damage_type}]` **ou** `condition`,

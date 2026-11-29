@@ -384,3 +384,74 @@ def test_mcp_tools_let_the_ai_gm_place_correct_and_hide_zones(table):
     ended = tool(live, 'gm', 'end_zone', {'session_id': sid, 'zone_id': zone['id'], 'operation_id': str(uuid4())})['structuredContent']
     assert ended['status'] == 'ended'
     assert tool(live, 'gm', 'end_zone', {'session_id': sid, 'zone_id': 'nope', 'operation_id': str(uuid4())}).get('isError')
+
+
+def test_the_tv_under_a_gm_login_never_lists_a_hidden_zone(table):
+    """ZE-16 (revue) : la télé ouverte avec le compte du MJ demande la vue publique (`view=tv`)."""
+    live, rules, _, (hero, dragon, ally) = table
+    zone = post(live, 'zones', gas_trap(), status=201)
+    response = live.client.get(path(live, 'zones'), headers=auth(live), params={'status': 'active', 'view': 'tv'})
+    assert response.status_code == 200 and response.json()['items'] == []
+    pending = live.client.get(path(live, 'zones'), headers=auth(live), params={'status': 'pending', 'view': 'tv'}).json()
+    assert pending['items'] == [] and [z['id'] for z in zones(live)] == [zone['id']]
+
+
+def test_moving_a_hidden_zone_keeps_its_frames_and_checks_with_the_gm(table):
+    """ZE-16 (revue) : le pavé de déplacement reprend l'identifiant de placement ; ses images restent au MJ."""
+    live, rules, _, (hero, dragon, ally) = table
+    trap = gas_trap()
+    zone = post(live, 'zones', trap, status=201)
+    with socket(live, 'alice') as alice, socket(live, 'gm') as gm:
+        gm.send_json({'v': 1, 'type': 'zone.preview', 'request_id': str(uuid4()), 'payload': {'placement_id': trap['placement_id'],
+                      'state': 'drag', 'template': {'geometry': 'radius', **sphere(12, 6, 5)}}})
+        assert wait(gm, 'zone.preview')['payload']['template']['origin'] == {'x': 12, 'y': 6}
+        post(live, 'zones/check', {'placement_id': trap['placement_id'], 'template': sphere(12, 6, 5)})
+        post(live, f'zones/{zone["id"][5:]}/move', {'operation_id': str(uuid4()), 'template': {'shape': 'sphere', 'origin': {'x': 12, 'y': 6}}})
+        alice.send_json({'v': 1, 'type': 'ping', 'request_id': str(uuid4()), 'payload': {}})
+        seen = []
+        while (event := alice.receive_json())['type'] != 'pong':
+            seen.append(event)
+        assert not any(e['type'].startswith('zone.') for e in seen), seen
+
+
+def test_a_spell_zone_moves_without_casting_again(table):
+    """ZE-15 (revue) : déplacer ne relance pas le sort ; la portée enregistrée au lancement suffit."""
+    live, rules, _, (hero, dragon, ally) = table
+    rules.moves = {'feet': 10, 'when': 'user_turn_start', 'direction': 'away_from_user'}
+    done = cast_cloud(live, hero)
+    before = len([r for r in rules.requests if r['action']['kind'] == 'cast_spell'])
+    moved = post(live, f'zones/{done["id"][5:]}/move', {'operation_id': str(uuid4()),
+                 'template': {'shape': 'sphere', 'origin': {'x': 11, 'y': 8}}}, who='alice')
+    assert moved['template']['origin'] == {'x': 11, 'y': 8}
+    assert len([r for r in rules.requests if r['action']['kind'] == 'cast_spell']) == before
+    assert [r for r in rules.requests if r['action']['kind'] == 'area_of_effect'][-1]['action']['range_feet'] == 150
+
+
+def test_casting_the_same_spell_again_ends_the_first_zone(table):
+    live, rules, _, (hero, dragon, ally) = table
+    first = cast_cloud(live, hero, 10, 8)
+    second = cast_cloud(live, hero, 14, 2)
+    assert [z['id'] for z in zones(live)] == [second['id']]
+    [ended] = zones(live, status='ended')
+    assert ended['id'] == first['id'] and ended['durable']['end_reason'] == 'concentration'
+
+
+def test_a_turn_end_counts_in_the_turn_that_ends(table):
+    live, rules, _, (hero, dragon, ally) = table
+    rules.triggers = ['turn_end', 'moved_into']
+    done = cast_cloud(live, hero, 3, 3)
+    response = live.client.post(path(live, 'combat/start'), headers=auth(live), json=operation(version(live)) | {'token_ids': [ally]})
+    assert response.status_code == 200, response.text
+    assert live.client.post(path(live, 'combat/next'), headers=auth(live), json=operation(version(live))).status_code == 200
+    [active] = zones(live)
+    assert active['durable']['hits'] == {ally: f'1:{ally}'}  # the turn of round 1 that ended, not round 2's
+    assert active['id'] == done['id']
+
+
+def test_a_lingering_zone_from_a_hidden_token_is_drawn_without_naming_it(table):
+    live, rules, _, (hero, dragon, ally) = table
+    submit = {'placement_id': str(uuid4()), 'user': dragon, 'spell': CLOUD, 'template': sphere(10, 8), 'operation_id': str(uuid4())}
+    zone = post(live, 'zones', submit, status=201)
+    post(live, f'zones/{zone["id"][5:]}/apply', operation(version(live)) | {'targets': []})
+    [shown] = zones(live, 'alice')
+    assert shown['check']['cells'] and shown['user'] is None and dragon not in json.dumps(shown)
