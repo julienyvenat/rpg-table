@@ -207,4 +207,11 @@ button.warn{background:var(--combat-bg);color:#1c130b}
 .conditions-list summary{cursor:pointer;min-height:1.6rem;line-height:1.6rem}
 .conditions-list details[open]{flex-basis:100%}
 .conditions-list p{margin:.2rem 0}
+.roll-notices{list-style:none;margin:.35rem 0;padding:0;display:grid;gap:.3rem}
+.roll-notices li{border-left:3px solid #e7bc72;padding:.2rem .5rem;background:#e7bc7218;border-radius:.3rem}
+.roll-notices li.reroll,.real-dice .notice{border-left-color:#f2c14e;font-weight:600}
+.real-dice fieldset{border:1px solid #e7bc72;border-radius:.6rem;padding:.4rem .6rem}
+.real-dice .notice{border-left:3px solid #f2c14e;padding-left:.5rem;margin:.2rem 0 .4rem}
+.due-conditions li.hidden{opacity:.85;border-style:dashed}
+.concentration button{margin-left:.4rem}
 .pose-condition .check{flex-direction:row;align-items:center;gap:.4rem}

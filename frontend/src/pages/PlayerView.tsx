@@ -2,7 +2,8 @@
 import {useEffect,useRef,useState} from 'react';
 import type {ReactNode} from 'react';
 import {GameClock} from '../components/RulesPanel';
-import {ConditionList,PoseCondition,useConditionCatalog} from '../components/Conditions';
+import {Concentration,ConditionList,PoseCondition,useConditionCatalog} from '../components/Conditions';
+import {RollNotices,RulesRoll,useRollNotices} from '../components/RulesRolls';
 import type {Catalog} from '../components/Conditions';
 import {Feed,HpBar,Initiative,ModePill,Notice} from '../components/Common';
 import {api} from '../api';
@@ -81,6 +82,7 @@ export function PlayerView({table}:{table:Table}){
         <PresentationView session={table.session}/>
         <Feed table={table} title={mode==='narration'?'Échanger avec le MJ':'Récit'} names={choices.names} action={ai}/></>}
       {tab==='fiche'&&<Sheet character={mine} conditions={<ConditionList token={own} snapshot={snapshot} catalog={catalog} empty="Aucun état."/>}/>}
+      {tab==='fiche'&&own&&<RulesRoll table={table} catalog={catalog} rollers={[own]} targets={[]} kinds={['saving_throw','ability_check']} title="Jet depuis la fiche"/>}
       {tab==='inventaire'&&<Inventory character={mine}/>}
       {(tab==='lore'||tab==='decouvertes')&&<Discoveries snapshot={snapshot}/>}
       {tab==='actions'&&<QuickActions act={act} busy={table.busy||(context!.gm_type==='ai'&&Boolean(context!.character_ref)&&context!.agents_ready&&ai.disabled)}/>}
@@ -135,11 +137,13 @@ function CombatSheet({table,character,act,catalog}:{table:Table;character?:Chara
   const attacks=['Attaque au corps à corps','Attaque à distance',...(character?.detail?.spells||[]).map(pretty)];
   const [target,setTarget]=useState(''),[attack,setAttack]=useState(attacks[0]);
   const chosen=snapshot.tokens.find(t=>t.id===target);
+  const recent=useRollNotices(table);
   return <>
     {combat&&<InitiativeBar snapshot={snapshot} subject={table.me!.subject} lang={table.lang} session={table.session}/>}
     <section className={'panel turn-state'+(active?' active':'')}><h2>{active?'C’est votre tour':combat?'En attente de votre tour':'Combat en préparation'}</h2>
       {character&&<HpBar character={character}/>}
       <ConditionList token={own} snapshot={snapshot} catalog={catalog}/>
+      <Concentration table={table} token={own}/>
       <dl className="stats-grid"><div><dt>CA</dt><dd>{character?.ac??'—'}</dd></div><div><dt>Déplacement</dt><dd>{entry?`${active?Math.max(0,entry.walk_speed_ft-combat!.moved_ft):entry.walk_speed_ft} / ${entry.walk_speed_ft} ft`:character?.speed_ft?`${character.speed_ft} ft`:'—'}</dd></div></dl>
       {character?.detail&&<Resources detail={character.detail}/>}
     </section>
@@ -150,6 +154,8 @@ function CombatSheet({table,character,act,catalog}:{table:Table;character?:Chara
       <div className="controls"><button disabled={!active||!chosen||table.busy} onClick={()=>act(`${attack} contre ${label(chosen!.name)}.`)}>Attaquer</button>
         <button className="end-turn" disabled={!active} onClick={()=>table.game.send('combat.end_turn',{operation_id:op(),expected_version:snapshot.version})}>Finir mon tour</button></div>
     </section>
+    {own&&<RulesRoll table={table} catalog={catalog} rollers={[own]} targets={targets} kinds={['attack_roll']} title="Jet d’attaque"/>}
+    {recent.length>0&&<section className="panel"><h2>Derniers jets</h2><RollNotices notices={recent}/></section>}
     <section className="panel"><h2>Initiative</h2><Initiative snapshot={snapshot}/></section>
   </>;
 }
