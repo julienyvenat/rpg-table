@@ -13,3 +13,10 @@ secret du MJ. La table ne voit jamais la mémoire complète de la campagne.
   (panneau « Précédemment dans la campagne… » de l'écran joueur et de la vue MJ).
 - **Source** : rpg-gm-agents `GET /api/v1/sessions/{séance du MJ IA}/recap` (MJ IA lié) ou
   `GET /api/v1/campaigns/{uuid}/recap` (MJ humain), au nom du membre qui regarde (`subject_sub`).
+
+## Relevé de la mémoire (lot 1) : ce que la table annonce
+`rpg_table/memory_notices.py`, en tâche de fond, jamais attendu ni bloquant :
+- chaque changement de titre de scène est une fin de scène : MJ IA → `POST /sessions/{séance MJ IA}/memory/scene-end`
+  (au nom du MJ) ; MJ humain → `POST /hub-sessions/{séance}/memory/scene-end` (au nom de la table) ;
+- MJ humain : « prépare-toi » sur une séance en cours annonce la séance ; gm-agents relève alors la mémoire dans le
+  journal du hub, que la table alimente déjà (narrations, messages du canal aventure, jets).

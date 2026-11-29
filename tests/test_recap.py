@@ -17,7 +17,9 @@ from rpg_table.errors import TableError
 from rpg_table.hub import AuthorizedContext
 from rpg_table.preparation import Preparation, PrepareCommand
 from rpg_table.realtime import Rooms
+from rpg_table.memory_notices import MemoryNotices
 from rpg_table.recap import EVENT, Recaps
+from rpg_table.table_modes import NotesUpdate
 from rpg_table.store import Store
 from rpg_table.voice import Voice
 from tests.test_preparation import CAMPAIGN, EDITION, RID, UNIVERSE, Hub, Sources
@@ -31,8 +33,14 @@ class Client:
     def __init__(self):
         self.calls, self.recap, self.down = [], {'text': TEXT, 'lang': 'fr', 'session_ref': 'session/' + str(uuid.uuid4()),
                                                   'campaign_ref': CAMPAIGN, 'created_at': '2026-11-28T20:00:00Z'}, False
+        self.notices = []
 
     async def request(self, method, path, rid, *, body=None, subject=None, timeout=None):
+        if method == 'POST' and path.endswith('/memory/scene-end'):  # annonces de la mémoire (memory_notices)
+            self.notices.append((path, body))
+            if self.down:
+                raise TableError(503)
+            return {'scheduled': True}
         self.calls.append((method, path, subject))
         if self.down:
             raise TableError(503)
@@ -62,6 +70,7 @@ def table(tmp_path):
     rooms.agents = Agents(rooms, client)
     rooms.preparation = Preparation(rooms.agents, 'http://table.test/tv')
     rooms.recaps = Recaps(rooms)
+    rooms.memory_notices = MemoryNotices(rooms)
     store.create(session, CAMPAIGN)
     yield SimpleNamespace(session=session, state=state, store=store, rooms=rooms, client=client, ref=ref,
                           host=actor(host, 'gm'), alice=actor(alice, 'player'), recaps=rooms.recaps)
@@ -147,3 +156,42 @@ def test_no_recap_or_gm_agents_down_never_blocks_the_session(table, monkeypatch)
     table.client.down = False
     asyncio.run(table.rooms.preparation.prepare(table.host, table.session, PrepareCommand(), RID))
     assert len(published(table)) == 1  # rattrapé au passage suivant
+
+
+def change_scene(t, title, **extra):
+    version = t.store.snapshot(t.session, CAMPAIGN, role='gm')['version']
+    command = NotesUpdate.model_validate({'operation_id': str(uuid.uuid4()), 'expected_version': version, **extra,
+                                          **({'scene': {'title': title}} if title is not None else {})})
+
+    async def run():
+        result = await t.rooms.display(t.host, t.session, command, RID, action='notes.update')
+        await t.rooms.memory_notices.drain()
+        return result
+    return asyncio.run(run())
+
+
+def test_each_scene_change_ends_a_scene_for_the_ai_gm_memory(table):
+    """Mémoire, lot 1 (MC-2, coût par lots) : la fin de scène déclenche le relevé, au nom du MJ qui change la scène."""
+    gm_session = str(uuid.uuid4())
+    link(table, gm_session)
+    change_scene(table, 'Le quai')
+    change_scene(table, 'Le phare')
+    change_scene(table, None, notes={'next_step': 'Monter au phare'})  # même scène : rien
+    path = f'/sessions/{gm_session}/memory/scene-end'
+    assert table.client.notices == [(path, {'next_scene_ref': 'Le quai', 'subject_sub': table.host['sub']}),
+        (path, {'scene_ref': 'Le quai', 'next_scene_ref': 'Le phare', 'subject_sub': table.host['sub']})]
+
+
+def test_a_human_gm_session_is_announced_then_each_scene_end(table):
+    """MJ humain : la séance est annoncée (relevé dans le journal du hub), puis chaque fin de scène ; jamais bloquant."""
+    table.state['gm_type'] = 'human'
+
+    async def prepare():
+        result = await table.rooms.preparation.prepare(table.host, table.session, PrepareCommand(), RID)
+        await table.rooms.memory_notices.drain()
+        return result
+    assert asyncio.run(prepare())['ai_gm'] == 'not_needed'
+    table.client.down = True  # gm-agents indisponible : la scène change quand même
+    assert change_scene(table, 'La grotte')['version'] >= 2
+    path = f'/hub-sessions/{table.session}/memory/scene-end'
+    assert table.client.notices == [(path, {}), (path, {'next_scene_ref': 'La grotte'})]

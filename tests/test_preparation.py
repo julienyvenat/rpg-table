@@ -382,3 +382,25 @@ def test_ai_gm_reads_the_previous_recap_from_the_real_gm_agents(world):
     assert [(row.payload['text'], row.visibility) for row in rows] == [(text, 'public')]
     gm_session = world.store.agent_link(world.table).gm_session_id
     assert world.transport.calls.count(('GET', f'/api/v1/sessions/{gm_session}/recap')) == 1
+
+
+def test_a_scene_change_reaches_the_real_gm_agents_memory(world):
+    """Mémoire, lot 1 (MC-2) : le changement de titre de scène est une fin de scène pour l'IA de mémoire du MJ IA."""
+    from rpg_table.memory_notices import MemoryNotices
+    from rpg_table.table_modes import NotesUpdate
+    world.rooms.agents, world.rooms.memory_notices = world.agents, MemoryNotices(world.rooms)
+    world.state['session']['state'] = 'running'
+    world.join(0)
+    assert prepare(world)['ai_gm'] == 'connected'
+    gm_session = world.store.agent_link(world.table).gm_session_id
+
+    async def change(title):
+        version = world.store.snapshot(world.table, CAMPAIGN, role='gm')['version']
+        await world.rooms.display(world.host, world.table, NotesUpdate.model_validate({'operation_id': str(uuid.uuid4()),
+            'expected_version': version, 'scene': {'title': title}}), RID, action='notes.update')
+        await world.rooms.memory_notices.drain()
+        await world.services.campaign_memory.drain()  # relevé de gm-agents en tâche de fond, dans la même boucle
+    asyncio.run(change('Le quai'))
+    asyncio.run(change('Le phare'))
+    assert world.transport.calls.count(('POST', f'/api/v1/sessions/{gm_session}/memory/scene-end')) == 2
+    assert world.services.campaign_memory.status(gm_session)['scene_ref'] == 'Le phare'

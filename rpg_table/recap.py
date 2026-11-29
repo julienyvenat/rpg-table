@@ -111,7 +111,9 @@ class Recaps:
 
 
 def attach_recap(app, rooms, actor, query):
+    from rpg_table.memory_notices import MemoryNotices
     recaps = rooms.recaps = Recaps(rooms)
+    rooms.memory_notices = MemoryNotices(rooms)
 
     @app.get('/api/v1/sessions/{ident}/recap')
     async def recap_view(ident: UUID, request: Request):

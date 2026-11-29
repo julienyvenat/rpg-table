@@ -501,6 +501,12 @@ class Rooms:
                     action=action, token_id=element_id, transform=lambda state: candidate, change=change)
             if created:
                 await self.broadcast(room, event)
+            notices = getattr(self, 'memory_notices', None)
+            if created and action == 'notes.update' and notices is not None:
+                previous = (current.get('scene') or {}).get('title') or ''
+                scene = (event['payload']['state'].get('scene') or {}).get('title') or ''
+                if previous.strip() != scene.strip():  # fin de scène : la mémoire est relevée (mémoire, lot 1)
+                    notices.send(session_id, context, actor['sub'], rid, scene=previous, next_scene=scene)
             return {'operation_id': str(command.operation_id), 'event_id': event['event_id'],
                 'version': event['payload']['version'], 'seq': event['seq'],
                 'mode': event['payload']['state'].get('mode', 'narration')}
