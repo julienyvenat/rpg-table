@@ -91,6 +91,7 @@ def test_memoire_du_mj_a_390_px(server, browser):
     form.get_by_role('button', name='Enregistrer').click()
     form.wait_for(state='detached')
     assert memory.sent[-1][2]['expected_version'] == 2 and memory.sent[-1][2]['title'] == 'La crypte oubliée'
+    assert not [query for query in memory.queries if query.get('limit') == '200']  # la version vient du corps du 409
     # Ajout.
     panel.get_by_role('button', name='Ajouter une entrée').click()
     add = panel.get_by_role('form', name='Ajouter une entrée')

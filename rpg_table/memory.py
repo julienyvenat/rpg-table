@@ -100,6 +100,11 @@ class CampaignMemory:
     async def correct(self, actor, session, ident, body, rid):
         context = await self.authorize(actor, session, rid, write=True)
         payload = body.model_dump(mode='json', exclude_unset=True) | {'acting_sub': actor['sub']}
+        # Rien ne part au hub pour une entrée d'une autre campagne que celle de la partie : le MJ de deux campagnes n'écrit pas
+        # de l'une dans l'autre.
+        found = await self.hub.request('GET', f'/api/v1/memory/{ident}', rid, keep=(404,))
+        if not isinstance(found, dict) or found.get('campaign_ref') != context['campaign_ref']:
+            raise TableError(404)
         try:
             entry = await self.hub.request('PATCH', f'/api/v1/memory/{ident}', rid, json=payload, keep=(404, 409, 422))
         except TableError as error:

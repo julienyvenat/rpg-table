@@ -263,6 +263,16 @@ def test_conflit_de_version_rend_l_entree_a_jour(world):
     assert gm(world, 'PATCH', ident, json={'expected_version': 2, 'title': 'Maëlle la forgeronne'}).status_code == 200
 
 
+def test_correction_d_une_entree_d_une_autre_campagne_refusee_sans_ecriture(world):
+    row = world.hub.put(entry() | {'campaign_ref': OTHER})
+    ident = '/' + row['id'].removeprefix('memory/')
+    for body in ({'expected_version': 1, 'title': 'Piraté'}, {'expected_version': 1, 'removed': True}):
+        response = gm(world, 'PATCH', ident, json=body)
+        assert response.status_code == 404 and 'current' not in response.json()
+    assert not [call for call in world.hub.calls if call[0] == 'PATCH']
+    assert row['title'] == 'Le pont est piégé' and row['version'] == 1 and not row['removed']
+
+
 def test_correction_invalide_ou_inconnue(world):
     row = world.hub.put(entry())
     ident = '/' + row['id'].removeprefix('memory/')

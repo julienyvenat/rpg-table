@@ -75,8 +75,8 @@ export function CampaignMemory({table}:{table:Table}){
     }catch(err){
       const code=(err as Error).message;setDraftProblem(code);
       // Conflit : la liste est rechargée et la saisie du MJ reste dans le formulaire, sur la version à jour.
-      if(code==='memory_version_conflict'&&draft.id){await load();const fresh=await api(`${base}/console/memory?limit=200&include_removed=true`).catch(()=>null);
-        const current=fresh?.items?.find((item:MemoryEntry)=>item.id===draft.id);if(current)setDraft(d=>d&&{...d,version:current.version});}
+      if(code==='memory_version_conflict'&&draft.id){await load();
+        const current=(err as {body?:{current?:MemoryEntry}}).body?.current;if(current?.id===draft.id)setDraft(d=>d&&{...d,version:current.version});}
     }
   };
   const field=(name:keyof Draft,value:string)=>setDraft(d=>d&&{...d,[name]:value});

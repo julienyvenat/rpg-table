@@ -206,7 +206,6 @@ function Prepared(){
     <p className="muted small">Aucun contenu préparé pour cette scène. La préparation du scénario (narration, image, musique, répliques des PNJ) n’est pas encore branchée à la table.</p></section>;
 }
 
-/** MJ-6 attachment point: campaign memory (open leads, missed places) is filled by the campaign memory service. */
 function Tokens({table,choices}:{table:Table;choices:ReturnType<typeof useChoices>}){
   const snapshot=table.game.snapshot!,context=table.context!;
   const [source,setSource]=useState(''),[name,setName]=useState(''),[x,setX]=useState(1),[y,setY]=useState(1),[secret,setSecret]=useState(true);
