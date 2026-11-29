@@ -535,10 +535,15 @@ def keep_lasting(state, before, data, hour):
             if key in meta and meta[key].get('due') is None:
                 meta[key]['due'] = state['clock']['seconds']
                 due.append({'creature': token['id'], 'condition': records[key]['id'], 'instance': key,
-                            'expires_at': records[key]['expires_at'], 'hidden': meta[key].get('visibility') == 'hidden'})
+                            'expires_at': records[key]['expires_at'], 'hidden': secret_due(token, meta[key])})
         rules['condition_meta'] = meta
         kept |= {(token['id'], key) for key in keys}
     return due, kept
+
+
+def secret_due(token, meta):
+    """A due condition the players must not hear of: hidden itself, or on a token they do not see (GM-only)."""
+    return meta.get('visibility') == 'hidden' or token.get('visibility') != 'public'
 
 
 def secret_roll(roll, keys):
@@ -862,7 +867,7 @@ class Resolver:
             context = await rooms.hub.authorize(actor, session_id, rid, permission='write' if writer else 'state')
             gm = context['role'] == 'gm'
             scope(actor, 'write' if gm else 'state')
-            command_hash = digest(command.model_dump(mode='json'))
+            command_hash = digest(command.model_dump(mode='json', exclude={'expected_version'}))  # a replay is known at any version
             operation = str(command.operation_id)
             previous = self.recorded(session_id, actor['sub'], operation, command_hash)
             if previous is not None:
@@ -1077,7 +1082,7 @@ class Resolver:
                 if meta.get('due') is not None:
                     items.append({'creature': token['id'], 'condition': condition['id'], 'instance': condition_key(condition),
                                   'expires_at': condition.get('expires_at'), 'due': meta['due'],
-                                  'hidden': meta.get('visibility') == 'hidden'})
+                                  'hidden': secret_due(token, meta)})
         return {'items': items, 'clock': current['clock']['seconds'], 'version': current['version']}
 
     async def end_concentration(self, actor, session_id, command, rid):
@@ -1128,7 +1133,7 @@ class Resolver:
         room = rooms.rooms.setdefault(session_id, Room())
         async with room.lock:
             context = await rooms.hub.authorize(actor, session_id, rid, permission='write', gm=True)
-            command_hash = digest(command.model_dump(mode='json') | {'kind': kind})
+            command_hash = digest(command.model_dump(mode='json', exclude={'expected_version'}) | {'kind': kind})
             previous = self.recorded(session_id, actor['sub'], str(command.operation_id), command_hash)
             if previous is not None:
                 return previous
@@ -1196,7 +1201,7 @@ class Resolver:
         room = rooms.rooms.setdefault(session_id, Room())
         async with room.lock:
             context = await rooms.hub.authorize(actor, session_id, rid, permission='write', gm=True)
-            command_hash = digest(command.model_dump(mode='json') | {'kind': 'clock'})
+            command_hash = digest(command.model_dump(mode='json', exclude={'expected_version'}) | {'kind': 'clock'})
             previous = self.recorded(session_id, actor['sub'], str(command.operation_id), command_hash)
             if previous is not None:
                 return previous

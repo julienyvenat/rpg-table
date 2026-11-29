@@ -200,10 +200,31 @@ def test_mcp_tools_for_durations_and_concentration(table):
     live, rules, (hero, dragon, goblin) = table
     pose(live, target=goblin, condition='condition/paralyzed', source=hero, end_triggers=[{'brick': 'end.concentration', 'creature': 'source'}])
     pose(live, target=goblin, condition='condition/poisoned', source=dragon, end_triggers=[{'brick': 'end.duration', 'seconds': 3600}])
-    clock(live, seconds=3600)
+    pose(live, target=dragon, condition='condition/invisible', source=dragon, end_triggers=[{'brick': 'end.duration', 'seconds': 3600}])
+    notified = clock(live, seconds=3600)
     due = tool(live, 'gm', 'list_due_conditions', {'session_id': live.session_id})
-    assert not due.get('isError') and [d['condition'] for d in due['structuredContent']['items']] == ['condition/poisoned']
+    items = {d['condition']: d['hidden'] for d in due['structuredContent']['items']}
+    # A known condition on a GM-only token is as secret as a hidden one: the AI GM never tells the players.
+    assert not due.get('isError') and items == {'condition/poisoned': False, 'condition/invisible': True}
+    assert {d['condition']: d['hidden'] for d in notified['due']} == items
     assert tool(live, 'alice', 'list_due_conditions', {'session_id': live.session_id}).get('isError')
     ended = tool(live, 'gm', 'end_concentration', {'session_id': live.session_id, 'operation_id': str(uuid4()),
                  'expected_version': state(live)['version'], 'token_id': hero})
     assert not ended.get('isError') and ids(live, goblin) == ['condition/poisoned']
+
+
+def test_a_replayed_condition_command_answers_its_receipt_after_the_version_changed(table):
+    """Un tour du MJ IA rejoué relit la version : même opération, même commande, même reçu, aucune seconde pose."""
+    live, rules, (hero, dragon, goblin) = table
+    for manual, condition, other in ((False, 'condition/restrained', 'condition/poisoned'), (True, 'condition/invisible', 'condition/prone')):
+        rules.down = manual  # by rpg-rules, then by hand when it does not answer
+        command = {'operation_id': str(uuid4()), 'target': goblin, 'condition': condition, 'source': hero} | ({'manual': True} if manual else {})
+        first = live.client.post(path(live, 'conditions'), headers=auth(live), json=command | {'expected_version': state(live)['version']})
+        assert first.status_code == 200, first.text
+        pose(live, target=hero, condition=other, source=dragon, **({'manual': True} if manual else {}))  # someone else changed the table
+        version = state(live)['version']
+        again = live.client.post(path(live, 'conditions'), headers=auth(live), json=command | {'expected_version': version})
+        assert again.status_code == 200 and again.json() == first.json() and state(live)['version'] == version
+        changed = command | {'condition': other, 'expected_version': version}
+        assert live.client.post(path(live, 'conditions'), headers=auth(live), json=changed).status_code == 409
+        assert ids(live, goblin).count(condition) == 1

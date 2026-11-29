@@ -70,7 +70,10 @@ au minimum du contrat (`id`, `source`, horloge, round), et rpg-rules le reconna�
 manuelle remplace l'état de même identifiant et de même source, ou celui dont la clé ne porte pas de source (cumul
 par niveaux ou version la plus forte) : deux enregistrements de la même instance bloqueraient les appels suivants. Les
 instances d'autres sources restent (cumul des règles). Un retrait
-rejoué avec le même `operation_id` rend le reçu enregistré.
+rejoué avec le même `operation_id` rend le reçu enregistré. Une pose, une révélation, une concentration rompue ou une
+avance du temps rejouée avec le même `operation_id` et la même commande rend aussi son reçu, même si `expected_version`
+a changé entre-temps (le MJ IA relit la version avant de rejouer son tour) ; une autre commande sous le même
+`operation_id` reste un conflit (409).
 
 Outils MCP : `list_conditions`, `pose_condition`, `reveal_condition`, `remove_condition`, `end_concentration`,
 `list_due_conditions` (mêmes droits, même autorité).
@@ -110,6 +113,7 @@ Outils MCP : `list_conditions`, `pose_condition`, `reveal_condition`, `remove_co
   marque `due` dans `condition_meta` (jamais envoyé aux joueurs), les liste dans `due` (réponse de `/clock`) et envoie
   au MJ l'événement `conditions.due` (`items`, `clock`). L'heure est celle des règles (`convert_duration` de 1 `hour`).
   `GET /conditions/due` (MJ) les liste tant qu'ils sont actifs. Le MJ les retire (`/conditions/remove`) ou les garde.
+  `hidden: true` marque une durée que les joueurs ne doivent pas connaître : état caché, ou jeton visible du seul MJ.
   Une notification n'est envoyée qu'une fois par état. Les états inclus restent avec leur parent.
 - Interface du MJ : panneau « Durées et concentration », avec Retirer, Garder et Rompre la concentration. Le joueur
   peut rompre sa concentration depuis l'onglet Combat.
