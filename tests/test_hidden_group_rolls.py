@@ -390,3 +390,40 @@ def test_group_roll_over_mcp_and_websocket(group, monkeypatch):
     listing = mcp(live, 'list_hidden_rolls', {'session_id': live.session_id}, 'bob')['structuredContent']['items']
     no_leak(listing)
     assert {item['status'] for item in listing} == {'resolved'}
+
+
+def test_a_players_roll_for_the_ai_gm_queues_its_narration_turn(group, monkeypatch):
+    """Lot 5 glue: once the player rolled what the AI GM asked (the last member, for a group), the AI GM gets a turn."""
+    from rpg_table.hidden_rolls import HiddenRollCreate
+    from tests.test_hidden_rolls import ai_gm
+    live, _ = group
+    dice(monkeypatch, 15, 9, 9)
+    ai_gm(live)
+    queued = []
+
+    async def enqueue(actor, session, command, rid):
+        queued.append((actor['sub'], command))
+        return {}
+    monkeypatch.setattr(live.app.state.rooms.agents, 'enqueue', enqueue)
+    store, campaign = live.app.state.store, live.campaign.id
+    request = HiddenRollCreate.model_validate({'operation_id': str(uuid4()), 'kind': 'requested', 'expression': '1d20+2',
+        'difficulty': 15, 'label': 'Perception', 'target': live.alice.id, 'lang': 'fr'})
+    asked, _, _ = store.hidden_create(live.session_id, campaign, 'service/gm-agents', request, author_kind='ai',
+        target_sub=live.alice.id, character_ref='characters:character/' + str(uuid4()))
+    assert step(live, asked[0]['hidden_roll_id'], 'roll', 'alice').status_code == 200
+    (sub, turn), = queued
+    assert sub == live.alice.id and turn.trigger == 'hidden_roll' and turn.text == 'Jet lancé · Perception : 17'
+    assert turn.character_ref == asked[0]['character_ref']
+    body = HiddenRollCreate.model_validate(group_body(live, operation_id=str(uuid4()), members=[{'target': live.bob.id},
+        {'target': live.carol.id}]))
+    members = [{'target_sub': live.bob.id, 'character_ref': 'characters:character/' + str(uuid4()), 'expression': None},
+               {'target_sub': live.carol.id, 'character_ref': 'characters:character/' + str(uuid4()), 'expression': None}]
+    rows, _, _ = store.hidden_create(live.session_id, campaign, 'service/gm-agents', body, author_kind='ai', members=members, rule=None)
+    assert step(live, rows[1]['hidden_roll_id'], 'roll', 'bob').status_code == 200
+    assert len(queued) == 1  # Carol has not rolled yet
+    assert step(live, rows[2]['hidden_roll_id'], 'roll', 'carol').status_code == 200
+    assert queued[-1][0] == live.carol.id and queued[-1][1].text == 'Le groupe a lancé les dés · Discrétion'
+    # A human GM's request never queues an AI GM turn.
+    human = live.client.post(path(live, 'hidden-rolls'), headers=auth(live), json={'operation_id': str(uuid4()), 'kind': 'secret',
+        'expression': '1d20', 'label': 'x'})
+    assert human.status_code == 409 and len(queued) == 2

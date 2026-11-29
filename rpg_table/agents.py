@@ -321,6 +321,8 @@ class Agents:
         body = {'subject_sub': action.actor_sub, 'operation_id': self.upstream_operation(action),
             'actor': {'character_ref': action.payload['character_ref'], 'name': name},
             'text': action.payload['text'], 'lang': action.payload['lang'], 'mode': 'ai_gm'}
+        if action.payload.get('trigger') == 'hidden_roll':
+            body['trigger'] = 'hidden_roll'  # gm-agents narrates the outcome of the AI GM's hidden roll
         terminal = None
         async def consume():
             nonlocal terminal

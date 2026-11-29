@@ -40,6 +40,14 @@ Un joueur absent ne bloque jamais le groupe (CDC §11) : sa demande survit à la
 sans les absents » (`resolve` sur le groupe) : l'issue est calculée sur ceux qui ont lancé et les demandes restantes
 sont closes.
 
+## MJ IA (lot 5)
+
+Les outils du MJ IA sont dans rpg-gm-agents. Côté table : quand un joueur lance un jet demandé par le MJ IA (pour un groupe,
+quand le dernier membre a lancé), la table met en file un tour du MJ IA au nom de ce joueur (`HiddenRollTurn`, texte
+« Jet lancé · Perception : 17 »), envoyé à gm-agents avec `trigger: "hidden_roll"` : le MJ IA narre l'issue, sans la
+difficulté, puis clôt le jet (`resolve`), et le rappel du joueur disparaît. Si le tour ne peut pas être mis en file (MJ IA non
+relié, file pleine), le jet reste acquis et l'issue est narrée au tour suivant du MJ IA.
+
 ## Statuts
 
 `requested` (attend le dé du joueur) → `rolled` (dé tiré, issue connue du MJ) → `resolved` (le MJ a narré l'issue :

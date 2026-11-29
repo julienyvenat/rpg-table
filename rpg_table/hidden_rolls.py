@@ -579,6 +579,10 @@ def host_only(actor, context, step):
         raise TableError(409, code='human_gm_required')
 
 
+TURN_TEXT = {'fr': {'requested': 'Jet lancé · {label} : {total}', 'group': 'Le groupe a lancé les dés · {label}'},
+    'en': {'requested': 'Roll made · {label}: {total}', 'group': 'The group rolled · {label}'}}
+
+
 def updated_event(view):
     return {'v': 1, 'type': 'hidden_roll.updated', 'event_id': str(uuid4()), 'created_at': view['updated_at'],
         'payload': view}
@@ -677,7 +681,32 @@ class HiddenRolls:
                 ident, step, command, check=check)
             if created:
                 await self.publish(session_id, views, rolls)
+        if step == 'roll' and created and context['gm_type'] == 'ai':
+            # Outside the room lock: the agent queue takes it.
+            await self.ai_turn(actor, session_id, views, command, rid)
         return self.reply(views, context['role'], redo=step == 'cancel')
+
+    async def ai_turn(self, actor, session_id, views, command, rid):
+        """The player rolled what the AI GM asked (the last member, for a group): the AI GM gets a turn to narrate it."""
+        from rpg_table.actions import HiddenRollTurn
+        row = views[0]
+        if row['author_kind'] != 'ai' or not row.get('character_ref') or getattr(self.rooms, 'agents', None) is None:
+            return
+        head = row
+        if row.get('group_id'):
+            head = next((view for view in views if view['hidden_roll_id'] == row['group_id']), None)
+            if head is None or head['status'] != 'rolled':
+                return  # other members still have to roll
+        words = TURN_TEXT.get(row['lang'], TURN_TEXT['en'])
+        text = words['group' if head['kind'] == 'group' else 'requested'].format(label=row['label'] or '🎲',
+            total=(row.get('result') or {}).get('total'))
+        turn = HiddenRollTurn(operation_id=uuid5(command.operation_id, 'hidden-roll-turn'), text=text[:2000],
+            character_ref=row['character_ref'], lang=row['lang'])
+        try:
+            await self.rooms.agents.enqueue(actor, session_id, turn, rid)
+        except Exception:  # noqa: BLE001 - the die is already committed and published: never fail the player's roll
+            # No ready AI GM link, a full queue, a sheet unreachable…: the outcome is narrated at the AI GM's next turn.
+            pass
 
     async def command(self, actor, session_id, kind, payload, rid):
         """WebSocket commands hidden_roll.create|roll|resolve|reveal|cancel."""
