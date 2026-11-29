@@ -6,6 +6,7 @@ import {api} from '../api';
 import {label} from '../modes';
 import type {Table} from '../hooks/useTable';
 import type {Snapshot,Token} from '../types';
+import {RealDice,RollNotices} from './RulesRolls';
 
 export type ConditionInfo={id:string;name:string;text_md:string;executable:boolean;effects:string[];end_triggers:string[]};
 export type Catalog={available:boolean;byId:Record<string,ConditionInfo>;list:ConditionInfo[];abilities:{id:string;name:string}[];roundSeconds:number|null};
@@ -68,7 +69,7 @@ export function PoseCondition({table,catalog,gm,source}:{table:Table;catalog:Cat
   const targets=snapshot.tokens.filter(t=>gm||t.visibility==='public');
   const choices=catalog.list.filter(c=>c.executable||gm);
   const [target,setTarget]=useState(''),[condition,setCondition]=useState(''),[ability,setAbility]=useState(''),[dc,setDc]=useState(10);
-  const [hidden,setHidden]=useState(false),[from,setFrom]=useState(source||''),[message,setMessage]=useState(''),[pending,setPending]=useState<any>(null),[die,setDie]=useState(10);
+  const [hidden,setHidden]=useState(false),[from,setFrom]=useState(source||''),[message,setMessage]=useState(''),[pending,setPending]=useState<any>(null),[last,setLast]=useState<any>(null);
   const unavailable=!catalog.available||message===OUTCOMES.unavailable;
   const submit=async(extra:Record<string,unknown>={})=>{
     const body:Record<string,unknown>={expected_version:snapshot.version,target,condition,lang:table.lang,
@@ -76,6 +77,7 @@ export function PoseCondition({table,catalog,gm,source}:{table:Table;catalog:Cat
     const result=await table.mutate('/conditions',body);
     if(!result)return;
     setPending(result.outcome==='roll_required'?{body,rolls:result.rules?.rolls||[]}:null);
+    setLast(result);
     setMessage(outcome(result));
   };
   if(!targets.length)return null;
@@ -96,9 +98,9 @@ export function PoseCondition({table,catalog,gm,source}:{table:Table;catalog:Cat
       <div className="controls"><button disabled={table.busy||!target||!condition}>Poser</button>
         {gm&&unavailable&&<button type="button" className="secondary" disabled={table.busy||!target||!condition} onClick={()=>submit({manual:true,save:undefined})}>Poser sans les règles</button>}</div>
     </form>
-    {pending&&<form className="fields" onSubmit={e=>{e.preventDefault();submit({...pending.body,dice:'manual',rolls:pending.rolls.map((r:any)=>({id:r.id,dice:[die]}))});}}>
-      <label>Dé de sauvegarde (d20)<input type="number" min={1} max={20} value={die} onChange={e=>setDie(Number(e.target.value))}/></label>
-      <div className="controls"><button disabled={table.busy}>Valider le dé</button></div></form>}
+    {pending&&<RealDice rolls={pending.rolls} notices={last?.notices} reroll={last?.reroll} busy={table.busy}
+      onSubmit={rolls=>submit({...pending.body,dice:'manual',rolls})}/>}
+    {!pending&&<RollNotices notices={last?.notices}/>}
     {message&&<p className="small" role="status">{message}</p>}
   </section>;
 }
@@ -113,4 +115,37 @@ export function useConditionActions(table:Table){
     }
   };
   return {reveal:(detail:any)=>run('reveal',detail),remove:(detail:any)=>run('remove',detail)};
+}
+
+/** Concentration of a caster (ET-7): the GM, or the caster's player, declares it broken; rpg-rules ends what depended on it. */
+export function Concentration({table,token}:{table:Table;token?:Token}){
+  const spell=token?.rules?.concentrating_on;
+  if(!token||!spell)return null;
+  return <p className="small concentration">Concentration : {spell.split('/').at(-1)}{' '}
+    <button type="button" className="secondary" disabled={table.busy} onClick={()=>table.mutate('/concentration/end',
+      {expected_version:table.game.snapshot!.version,token_id:token.id,lang:table.lang})}>Rompre la concentration</button></p>;
+}
+
+type Due={creature:string;condition:string;instance:string;expires_at:number|null;due:number;hidden:boolean};
+
+/** Durations of an hour or more that ran out (ET-9): the GM is told and decides; nothing is removed on its own. */
+export function DueConditions({table,catalog,remove}:{table:Table;catalog:Catalog;remove?:(detail:any)=>Promise<void>}){
+  const snapshot=table.game.snapshot!;
+  const [items,setItems]=useState<Due[]>([]),[kept,setKept]=useState<string[]>([]);
+  const last=table.game.events.at(-1);
+  useEffect(()=>{let live=true;
+    if(!last||['conditions.due','state.updated'].includes(last.type))
+      api(`${table.base}/conditions/due`).then(page=>{if(live&&Array.isArray(page?.items))setItems(page.items);}).catch(()=>{});
+    return()=>{live=false;};},[last,table.base]);
+  const shown=items.filter(i=>!kept.includes(i.instance));
+  const casters=snapshot.tokens.filter(t=>t.rules?.concentrating_on);
+  if(!shown.length&&!casters.length)return null;
+  return <section className="panel due-conditions" aria-label="Durées écoulées">
+    <h2>Durées et concentration</h2>
+    {shown.length>0&&<ul className="list">{shown.map(item=>{const who=snapshot.tokens.find(t=>t.id===item.creature);
+      return <li key={item.instance} className={item.hidden?'hidden':''}><span><b>{nameOf(catalog,item.condition)}</b> sur {who?label(who.name):'?'} : durée écoulée{item.hidden?' (caché)':''}. À vous de décider.</span>
+        <span className="controls">{remove&&<button type="button" disabled={table.busy} onClick={()=>remove({expected_version:snapshot.version,token_id:item.creature,instance:item.instance})}>Retirer</button>}
+          <button type="button" className="secondary" onClick={()=>setKept(old=>[...old,item.instance])}>Garder</button></span></li>;})}</ul>}
+    {casters.map(t=><div key={t.id}><span className="small">{label(t.name)}</span><Concentration table={table} token={t}/></div>)}
+  </section>;
 }

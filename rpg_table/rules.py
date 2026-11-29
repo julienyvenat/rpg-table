@@ -126,6 +126,14 @@ class ConditionChange(Strict):
     lang: Literal['en', 'fr'] = 'en'
 
 
+class ConcentrationEnd(Strict):
+    """« La concentration est rompue » (ET-7) : failed save, dropped by its caster, decided by the GM."""
+    operation_id: UUID
+    expected_version: StrictInt = Field(ge=1)
+    token_id: str = Field(pattern=TOKEN)
+    lang: Literal['en', 'fr'] = 'en'
+
+
 class RulesResolution(SQLModel, table=True):
     """Each resolution with its final rules response, so an identical retry never rolls again (RM-4)."""
     __table_args__ = (UniqueConstraint('session_id', 'actor_sub', 'operation_id'),)
@@ -470,17 +478,48 @@ def apply_response(state, data, sheets, pose=None):
     return to_sheets, applied, unapplied
 
 
+class Secret:
+    """Secret condition instances, each tied to its token: a key without source is the bare condition id, and the same
+    key may be known on one creature and hidden on another (ET-11)."""
+
+    def __init__(self, pairs, tokens):
+        self.pairs, self.tokens, self.keys = set(pairs), set(tokens), {key for _, key in pairs}
+
+    def __bool__(self):
+        return bool(self.pairs)
+
+    def has(self, creature, key):
+        """Whether `key` on `creature` is secret; with no known creature, any secret instance of that key is."""
+        if not isinstance(key, str):
+            return False
+        return (creature, key) in self.pairs if creature in self.tokens else key in self.keys
+
+    def named_in(self, text):
+        """A rules path such as `referral.missing` (`context.creatures[<token>].conditions[<instance>]…`)."""
+        return any(f'creatures[{creature}].conditions[{key}]' in text for creature, key in self.pairs)
+
+    def roll(self, roll):
+        """A roll whose id names a secret instance (repeat save `repeat_save:<creature>:<instance>`) stays with the GM."""
+        rid = str(roll.get('id') or '')
+        return any(f'{creature}:{key}' in rid for creature, key in self.pairs)
+
+
 def secrets(*states):
-    """Hidden instance keys, and the condition ids only hidden instances carry, over the given states."""
+    """Secret instances, and the condition ids only secret instances carry, over the given states.
+
+    An instance is secret when hidden, or when its token is GM-only: players never learn what an unseen token carries."""
     from rpg_table.state import condition_key, hidden_instances
-    keys, hidden_ids, shown_ids = set(), set(), set()
+    pairs, tokens, hidden_ids, shown_ids = set(), set(), set(), set()
     for state in states:
         for token in state['tokens']:
+            tokens.add(token['id'])
             secret = hidden_instances(token)
-            keys |= secret
+            if token.get('visibility') != 'public':
+                secret |= {condition_key(c) for c in (token.get('rules') or {}).get('conditions', [])}
+            pairs |= {(token['id'], key) for key in secret}
             for condition in (token.get('rules') or {}).get('conditions', []):
                 (hidden_ids if condition_key(condition) in secret else shown_ids).add(condition.get('id'))
-    return keys, hidden_ids - shown_ids
+    return Secret(pairs, tokens), hidden_ids - shown_ids
 
 
 def descendants(conditions, keys):
@@ -494,10 +533,52 @@ def descendants(conditions, keys):
         keys |= more
 
 
-def secret_roll(roll, keys):
-    """A roll whose id names a hidden instance (repeat save `repeat_save:<creature>:<instance>`) stays with the GM."""
-    rid = str(roll.get('id') or '')
-    return any(key in rid for key in keys)
+def lasting(record, hour):
+    """A duration of an hour or more (ET-9), measured in the rules' own hour; the GM ends it, not the clock.
+
+    When rpg-rules does not give its hour, every timed expiry is kept for the GM: none ends without them (§7)."""
+    at, until = (record or {}).get('applied_at'), (record or {}).get('expires_at')
+    if type(at) is not int or type(until) is not int:
+        return False
+    return until - at >= hour if type(hour) is int and hour > 0 else True
+
+
+def keep_lasting(state, before, data, hour):
+    """Put back the instances of an hour or more that `expire_conditions` removed, with what they include.
+
+    Each is flagged `due` once in its meta; return the newly due ones (for the GM's notification) and the kept
+    (creature, instance) pairs. An included condition that persisted alone from a kept instance is dropped again."""
+    from rpg_table.state import condition_key
+    removed = [e for e in data.get('effects', []) if e.get('brick') == 'effect.remove_condition']
+    due, kept = [], set()
+    for token in state['tokens']:
+        old = before.get(token['id']) or {}
+        records = {condition_key(c): c for c in old.get('conditions', [])}
+        long = {e.get('instance') for e in removed if e.get('creature') == token['id'] and e.get('reason') == 'expired'
+                and lasting(records.get(e.get('instance')), hour)}
+        if not long:
+            continue
+        keys = descendants(old['conditions'], long)
+        persisted = {e.get('instance') for e in data.get('effects', []) if e.get('brick') == 'effect.apply_condition'
+                     and e.get('creature') == token['id'] and e.get('persisted_from') in keys}
+        rules = token['rules']
+        current = [c for c in rules['conditions'] if condition_key(c) not in keys | persisted]
+        rules['conditions'] = current + [deepcopy(c) for c in old['conditions'] if condition_key(c) in keys]
+        meta = {k: v for k, v in (rules.get('condition_meta') or {}).items() if k not in persisted}
+        meta.update({k: deepcopy(v) for k, v in (old.get('condition_meta') or {}).items() if k in keys})
+        for key in sorted(long):
+            if key in meta and meta[key].get('due') is None:
+                meta[key]['due'] = state['clock']['seconds']
+                due.append({'creature': token['id'], 'condition': records[key]['id'], 'instance': key,
+                            'expires_at': records[key]['expires_at'], 'hidden': secret_due(token, meta[key])})
+        rules['condition_meta'] = meta
+        kept |= {(token['id'], key) for key in keys}
+    return due, kept
+
+
+def secret_due(token, meta):
+    """A due condition the players must not hear of: hidden itself, or on a token they do not see (GM-only)."""
+    return meta.get('visibility') == 'hidden' or token.get('visibility') != 'public'
 
 
 def redact(data, keys, ids):
@@ -508,9 +589,13 @@ def redact(data, keys, ids):
         return data
     from rpg_table.state import condition_key
 
-    def secret(item):
-        return isinstance(item, dict) and (item.get('instance') in keys or item.get('parent') in keys
-            or isinstance(item.get('id'), str) and 'instance' in item and condition_key(item) in keys
+    def secret(item, key):
+        if not isinstance(item, dict):
+            return False
+        # The creature of an effect or a roll; for a list of records (`conditions[<token>]`), the token it is under.
+        owner = item.get('creature') if isinstance(item.get('creature'), str) else key
+        return (keys.has(owner, item.get('instance')) or keys.has(owner, item.get('parent'))
+            or isinstance(item.get('id'), str) and 'instance' in item and keys.has(owner, condition_key(item))
             or item.get('brick', '').endswith('_condition') and item.get('condition') in ids and 'instance' not in item
             or isinstance(item.get('code'), str) and item.get('condition') in ids
             or item.get('ref') in ids)
@@ -519,11 +604,121 @@ def redact(data, keys, ids):
         if isinstance(value, dict):
             return {('hidden' if k in ids else k): walk(v, k) for k, v in value.items()}
         if isinstance(value, list):
-            return [walk(v, key) for v in value if not secret(v)]
-        if isinstance(value, str) and value in ids and (key in ('from', 'cause', 'condition', 'conditions', 'ref') or (key or '').endswith('_sources')):
+            return [walk(v, key) for v in value if not secret(v, key)]
+        if isinstance(value, str) and value in ids and (key in ('from', 'cause', 'condition', 'conditions', 'ref', 'source', 'rules') or (key or '').endswith('_sources')):
             return 'hidden'
+        if isinstance(value, str) and keys.named_in(value):
+            return 'hidden'  # a path such as `referral.missing` names the condition
         return value
     return walk(data)
+
+
+NOTICE_TEXT = {
+    'fr': {'advantage': 'Avantage appliqué', 'disadvantage': 'Désavantage appliqué', 'cancelled': 'Avantage et désavantage s’annulent',
+           'auto_fail': 'Échec automatique', 'modifier': 'Modificateur {value:+d}', 'critical': 'Coup critique',
+           'reroll': 'relance ton dé et saisis le second résultat', 'more': 'lance {count} dés et saisis chaque résultat',
+           'kept': 'dés {dice} : {kept} gardé', 'highest': 'le plus haut', 'lowest': 'le plus bas', 'hidden': 'état caché', 'and': ' et ', 'colon': ' : ', 'join': ' ; '},
+    'en': {'advantage': 'Advantage applied', 'disadvantage': 'Disadvantage applied', 'cancelled': 'Advantage and disadvantage cancel out',
+           'auto_fail': 'Automatic failure', 'modifier': 'Modifier {value:+d}', 'critical': 'Critical hit',
+           'reroll': 'roll your die again and enter the second result', 'more': 'roll {count} dice and enter each result',
+           'kept': 'dice {dice}: kept {kept}', 'highest': 'the highest', 'lowest': 'the lowest', 'hidden': 'hidden condition', 'and': ' and ', 'colon': ': ', 'join': '; '},
+}
+
+
+def notices(trace, data, names, lang, manual):
+    """What the rules changed on each d20 roll, said to the table (ET-4): mode and its causes, automatic failure,
+    condition modifiers, critical hit, the die kept; with real dice, the extra die to roll (ET-5).
+
+    Causes are those rpg-rules returned; `names` (the rules' condition catalog) gives their localized name, so
+    nothing here knows a condition (ET-0). A redacted cause (`hidden`) is said as a hidden condition."""
+    text = NOTICE_TEXT.get(lang, NOTICE_TEXT['en'])
+    specs = {}
+    for spec in trace.get('specs') or []:
+        if isinstance(spec.get('id'), str):
+            specs[spec['id']] = spec
+    outcomes = {e.get('roll_id'): e for e in data.get('effects') or [] if isinstance(e, dict) and e.get('brick') == 'outcome.d20_test'}
+    for rid, outcome in outcomes.items():
+        # Real dice sent at once: no roll was asked for, the outcome itself names its causes (rpg-rules contract).
+        if isinstance(rid, str):
+            known = {k: outcome[k] for k in ('creature', 'mode', 'advantage_sources', 'disadvantage_sources', 'modifier_breakdown',
+                                             'automatic', 'automatic_sources') if outcome.get(k) is not None}
+            dice = {'count': max(len(outcome.get('dice') or []), 1), 'keep': outcome.get('keep')}
+            specs[rid] = {'id': rid, **known, 'dice': dice} | specs.get(rid, {})
+    pending = {r.get('id') for r in data.get('rolls') or [] if isinstance(r, dict)} if data.get('outcome') == 'roll_required' else set()
+    rerolls = {r['id']: r for r in trace.get('reroll') or []}
+
+    def label(source):
+        return text['hidden'] if source == 'hidden' else str(names.get(source) or source)
+
+    items = []
+    for rid, spec in specs.items():
+        found = []
+        if spec.get('automatic'):
+            found.append(('auto_fail', spec.get('automatic_sources') or [], None))
+        else:
+            advantage, disadvantage = spec.get('advantage_sources') or [], spec.get('disadvantage_sources') or []
+            if spec.get('mode') in ('advantage', 'disadvantage'):
+                found.append((spec['mode'], advantage if spec['mode'] == 'advantage' else disadvantage, None))
+            elif advantage and disadvantage:
+                found.append(('cancelled', advantage + disadvantage, None))
+        for part in spec.get('modifier_breakdown') or []:
+            if isinstance(part, dict) and (part.get('source') in names or part.get('source') == 'hidden') and type(part.get('value')) is int:
+                found.append(('modifier', [part['source']], part['value']))
+        outcome = outcomes.get(rid) or {}
+        if outcome.get('critical') and outcome.get('critical_sources'):
+            found.append(('critical', outcome['critical_sources'], None))
+        dice = spec.get('dice') or {}
+        count = dice.get('count') if type(dice.get('count')) is int else 1
+        ask = manual and (rid in pending or rid in rerolls) and count > 1 and not spec.get('automatic')
+        kept = None
+        if outcome.get('kept') is not None and len(outcome.get('dice') or []) > 1 and dice.get('keep') in ('highest', 'lowest'):
+            kept = text['kept'].format(dice=text['and'].join(str(d) for d in outcome['dice']), kept=outcome['kept']) \
+                + ' (' + text[dice['keep']] + ')'
+        if not found and not ask and not kept:
+            continue
+        parts = [text[kind].format(value=value) + (text['colon'] + ', '.join(label(s) for s in sources) if sources else '')
+                 for kind, sources, value in found]
+        if ask:
+            parts.append(text['reroll'] if count == 2 else text['more'].format(count=count))
+        if kept:
+            parts.append(kept)
+        message = text['join'].join(parts)
+        items.append({'roll': rid, 'creature': spec.get('creature'), 'mode': spec.get('mode'),
+                      'effects': [{'kind': kind, 'sources': list(sources), **({'value': value} if value is not None else {})}
+                                  for kind, sources, value in found],
+                      'dice': {'count': count, 'keep': dice.get('keep')}, 'reroll': bool(ask),
+                      **({'entered': rerolls[rid]['entered']} if rid in rerolls else {}),
+                      **({'kept': outcome['kept']} if outcome.get('kept') is not None else {}),
+                      'message': message[:500]})
+    return items
+
+
+def effective_speed(base, effects):
+    """Walking speed under the conditions' `effect.speed` bricks (vocabulary: `set`, `delta`, `per_level`), ET-6.
+
+    Deltas add to the base, then the lowest `set` caps it; the bricks and their values come from rpg-rules."""
+    sets, delta = [], 0
+    for effect in effects:
+        if not isinstance(effect, dict) or effect.get('brick') != 'effect.speed':
+            continue
+        if type(effect.get('set')) in (int, float):
+            sets.append(effect['set'])
+        if type(effect.get('delta')) in (int, float):
+            level = effect.get('level') if type(effect.get('level')) is int and effect.get('per_level') else 1
+            delta += effect['delta'] * level
+    return float(min([max(0, base + delta), *sets]))
+
+
+def unseen(result, visible):
+    """A player's copy without the creatures they cannot see (a rules answer computed on every token)."""
+    result = deepcopy(result)
+    data = result.get('rules') or {}
+    if isinstance(data.get('conditions'), dict):
+        data['conditions'] = {k: v for k, v in data['conditions'].items() if k in visible}
+    for holder, key in ((data, 'effects'), (data, 'notes'), (result, 'applied'), (result, 'unapplied')):
+        if isinstance(holder.get(key), list):
+            holder[key] = [e for e in holder[key] if not isinstance(e, dict) or e.get('creature') in (None, *visible)]
+    return result
 
 
 def required_dice(rolls):
@@ -572,12 +767,21 @@ class Resolver:
             creatures.append(creature_of(token, state, lang, sheet, monster, overrides))
         return context_of(state, creatures, lang), sheets
 
-    async def run(self, state, context, request, command, actor, session_id, rid, *, step_prefix='', visibility_of=None):
-        """Round trips with rpg-rules (RM-5); the table rolls each required die itself in server mode."""
+    async def run(self, state, context, request, command, actor, session_id, rid, *, step_prefix='', visibility_of=None, trace=None):
+        """Round trips with rpg-rules (RM-5); the table rolls each required die itself in server mode.
+
+        `trace` collects every roll rpg-rules asked for (`specs`, with its mode and their sources) and, with real
+        dice, the rolls that need one more die than the player entered (`reroll`, ET-5)."""
         events, server_rolls = [], []
+        trace = {} if trace is None else trace
+        trace.setdefault('specs', []), trace.setdefault('reroll', [])
         edition = context['edition_id']
         data = await self.gateway.resolve(edition, request, command.lang, rid)
+        if command.dice == 'manual' and request.get('rolls') and (data.get('referral') or {}).get('reason') == 'invalid_request':
+            data = await self.short_dice(edition, request, command.lang, rid, trace) or data
         for step in range(MAX_STEPS):
+            if data['outcome'] == 'roll_required':
+                trace['specs'] += [r for r in data.get('rolls') or [] if isinstance(r, dict)]
             if data['outcome'] != 'roll_required' or command.dice != 'server':
                 break
             expressions = required_dice(data.get('rolls') or [])
@@ -600,6 +804,54 @@ class Resolver:
             request = dict(request, rolls=list(request.get('rolls', [])) + entered)
             data = await self.gateway.resolve(edition, request, command.lang, rid)
         return data, request, events, server_rolls
+
+    async def short_dice(self, edition, request, lang, rid, trace):
+        """Real dice refused: replay the round trips with the player's dice to find a roll that needs more dice than
+        entered (advantage, disadvantage: ET-5). Its answer asks for the missing dice; None if that is not the cause."""
+        entered = [r for r in request['rolls'] if isinstance(r, dict)]
+        by_id, given = {r.get('id'): r for r in entered}, []
+        for _ in range(MAX_STEPS):
+            data = await self.gateway.resolve(edition, dict(request, rolls=given), lang, rid)
+            if data['outcome'] != 'roll_required':
+                return None
+            short, more = [], False
+            for spec in data.get('rolls') or []:
+                roll, count = by_id.get(spec.get('id')), (spec.get('dice') or {}).get('count')
+                if roll is None:
+                    continue
+                if isinstance(roll.get('dice'), list) and type(count) is int and len(roll['dice']) < count:
+                    short.append({'id': spec['id'], 'entered': roll['dice'], 'count': count, 'keep': spec['dice'].get('keep')})
+                elif roll not in given:
+                    given.append(roll)
+                    more = True
+            if short:
+                trace['reroll'] += short
+                return data
+            if not more:
+                return None
+        return None
+
+    async def expire(self, state, context, command, actor, session_id, rid, lang, *, step_prefix, visibility_of=None):
+        """`expire_conditions` at the state's clock (RM-23). Rounds and minutes end on their own (ET-7); a duration of
+        an hour or more stays and is reported as due: the GM decides (ET-9). Return the response, the removals and
+        the newly due instances."""
+        before = {t['id']: deepcopy(t.get('rules') or {}) for t in state['tokens']}
+        rules_context, sheets = await self.context(state, context, rid, lang)
+        data, _, _, _ = await self.run(state, context, {'context': rules_context, 'action': {'kind': 'expire_conditions'}},
+                                       command, actor, session_id, rid, step_prefix=step_prefix, visibility_of=visibility_of)
+        apply_response(state, data, sheets)
+        removed = [e for e in data.get('effects', []) if e.get('brick') == 'effect.remove_condition']
+        due, kept = [], set()
+        if removed:
+            hour = await self.gateway.seconds(context['edition_id'], 'hour', rid)
+            due, kept = keep_lasting(state, before, data, hour)
+        return data, [e for e in removed if (e.get('creature'), e.get('instance')) not in kept], due
+
+    async def notify_due(self, room, due, clock):
+        """GM-only notice of durations that ran out (ET-9): the human GM's screen and the AI GM's next turn."""
+        if due:
+            await self.rooms.broadcast(room, {'v': 1, 'type': 'conditions.due', 'visibility': 'gm',
+                                              'payload': {'items': due, 'clock': clock}})
 
     def recorded(self, session_id, actor_sub, operation, command_hash):
         with self.store.lock, Session(self.store.engine) as db:
@@ -638,7 +890,8 @@ class Resolver:
             db.commit()
         return result, referral
 
-    async def resolve(self, actor, session_id, command, rid):
+    async def resolve(self, actor, session_id, command, rid, *, whole=False):
+        """`whole`: rpg-rules sees every creature even for a player (an event that ends conditions anywhere)."""
         from rpg_table.auth import scope
         from rpg_table.realtime import Room
         from rpg_table.state import State, project_state
@@ -649,7 +902,7 @@ class Resolver:
             context = await rooms.hub.authorize(actor, session_id, rid, permission='write' if writer else 'state')
             gm = context['role'] == 'gm'
             scope(actor, 'write' if gm else 'state')
-            command_hash = digest(command.model_dump(mode='json'))
+            command_hash = digest(command.model_dump(mode='json', exclude={'expected_version'}))  # a replay is known at any version
             operation = str(command.operation_id)
             previous = self.recorded(session_id, actor['sub'], operation, command_hash)
             if previous is not None:
@@ -668,7 +921,7 @@ class Resolver:
                 if (mine is None or mine['visibility'] != 'public' or not mine['source_ref'].startswith('characters:')
                         or owners.get(mine['source_ref']) != actor['sub']):
                     raise TableError(403)
-                visible = {t['id'] for t in project_state(current, 'player')['tokens']}
+                visible = None if whole else {t['id'] for t in project_state(current, 'player')['tokens']}
                 if command.action['kind'] == 'apply_condition' and (command.visibility == 'gm'
                         or command.action.get('level') is not None or command.action.get('end_triggers')):
                     raise TableError(403)  # a player's condition is known; level and duration are the GM's call
@@ -680,11 +933,19 @@ class Resolver:
                 request['catalog_version'] = command.catalog_version
             hidden = {t['id'] for t in state['tokens'] if t['visibility'] == 'gm'}
             secret_keys, _ = secrets(current)
+            trace = {}
             data, request, roll_events, server_rolls = await self.run(state, context, request, command, actor, session_id, rid,
                 visibility_of=lambda roll: 'gm' if command.visibility == 'gm' or roll.get('creature') in hidden
-                or secret_roll(roll, secret_keys) else 'public')
+                or secret_keys.roll(roll) else 'public', trace=trace)
+            names = {}
+            if trace['specs'] or any(isinstance(e, dict) and e.get('brick') == 'outcome.d20_test' for e in data.get('effects') or []):
+                catalog = await self.gateway.conditions(context['edition_id'], command.lang, rid)
+                names = {c['id']: c['name'] for c in (catalog or {}).get('conditions', [])}
+            manual = command.dice == 'manual'
             result = {'outcome': data['outcome'], 'rules': data, 'server_rolls': server_rolls, 'applied': [], 'unapplied': [],
-                      'sheets': {}, 'version': current['version']}
+                      'sheets': {}, 'version': current['version'], 'notices': notices(trace, data, names, command.lang, manual)}
+            if trace['reroll']:
+                result['reroll'] = trace['reroll']
             state_event = None
             if command.apply and data['outcome'] in ('effects', 'gm_referral'):
                 candidate = deepcopy(state)
@@ -694,6 +955,13 @@ class Resolver:
                         'posed_by': 'gm' if gm else 'player', 'round': combat['round'] if combat else None,
                         'clock': state['clock']['seconds']}
                 to_sheets, applied, unapplied = apply_response(candidate, data, sheets, pose)
+                event = command.action.get('event') if command.action['kind'] == 'condition_event' else None
+                if isinstance(event, dict) and event.get('type') == 'concentration_ended':
+                    # The caster no longer concentrates; rpg-rules ended what depended on it (`conditions`).
+                    caster = next((t for t in candidate['tokens'] if t['id'] == event.get('creature')), None)
+                    if caster and (caster.get('rules') or {}).get('concentrating_on'):
+                        caster['rules']['concentrating_on'] = None
+                        applied.append({'brick': 'concentration_ended', 'creature': caster['id']})
                 result.update(applied=applied, unapplied=unapplied)
                 confirmed = bool(command.action.get('confirm_consumption'))
                 for ref, effects in to_sheets.items():
@@ -723,7 +991,11 @@ class Resolver:
                 keys, ids = secrets(current, after)
                 asked = command.action.get('condition')
                 # What the player sent is theirs: hiding it would tell them the target carries it in secret.
-                result = redact(result, keys, ids - {asked, 'condition/' + str(asked)})
+                result = redact(result | {'notices': []}, keys, ids - {asked, 'condition/' + str(asked)})
+                result['notices'] = notices(redact(trace, keys, ids - {asked, 'condition/' + str(asked)}), result['rules'],
+                                            names, command.lang, manual)
+                if whole:
+                    result = unseen(result, {t['id'] for t in project_state(current, 'player')['tokens']})
             result, referral = self.record(session_id, actor['sub'], operation, command_hash, result, data, command.action,
                                            queue=command.apply)
             for event in roll_events:
@@ -732,11 +1004,13 @@ class Resolver:
                 await rooms.broadcast(room, state_event)
             shown = {t['id'] for t in project_state(current, 'player')['tokens']}
             payload = {'resolution_id': result['resolution_id'], 'outcome': data['outcome'], 'action': data.get('action'),
-                       'applied': result['applied'], 'actor_sub': actor['sub']}
-            # Players and the TV never learn that a GM-only token was hit (not even its opaque id).
+                       'applied': result['applied'], 'actor_sub': actor['sub'], 'notices': result['notices']}
+            # Players and the TV never learn that a GM-only token was hit (not even its opaque id), nor a hidden cause (ET-4, ET-11).
+            keys, ids = secrets(current, self.store.snapshot(session_id, context['campaign_ref'], role='gm') if state_event else current)
+            public = [n for n in notices(redact(trace, keys, ids), redact(data, keys, ids), names, command.lang, manual) if n.get('creature') in (None, *shown)]
             await rooms.broadcast(room, {'v': 1, 'type': 'rules.resolved', 'visibility': 'gm' if command.visibility == 'gm' else 'public',
-                'payload': payload | {'applied': [a for a in result['applied'] if a.get('creature') in (None, *shown)]},
-                'gm_payload': payload})
+                'payload': payload | {'applied': [a for a in result['applied'] if a.get('creature') in (None, *shown)], 'notices': public},
+                'gm_payload': payload | {'notices': notices(trace, data, names, command.lang, manual)}})
             if referral:
                 await rooms.broadcast(room, {'v': 1, 'type': 'rules.referral', 'visibility': 'gm', 'payload': referral})
             return result
@@ -818,6 +1092,49 @@ class Resolver:
                                   visibility='gm' if hidden else 'public', lang=command.lang)
         return await self.resolve(actor, session_id, resolution, rid)
 
+    async def speed(self, state, context, token, base, rid):
+        """Speed of a token for a move in combat (ET-6): rpg-rules describes the active bricks of its conditions.
+        Unreachable or unsure rules keep the base speed: a turn is never blocked (CDC §7)."""
+        if not (token.get('rules') or {}).get('conditions'):
+            return base
+        rules_context, _ = await self.context(dict(state, tokens=[token]), context, rid, 'en')
+        data = await self.gateway.resolve(context['edition_id'], {'contract_version': '1', 'context': rules_context,
+            'action': {'kind': 'describe_conditions', 'target': token['id']}}, 'en', rid)
+        if data.get('outcome') != 'effects':
+            return base
+        return effective_speed(base, [e for e in data.get('effects') or [] if isinstance(e, dict) and e.get('creature') == token['id']])
+
+    async def due(self, actor, session_id, rid):
+        """Conditions whose duration of an hour or more ran out (ET-9), still active until the GM removes them."""
+        from rpg_table.state import condition_key
+        context = await self.rooms.hub.authorize(actor, session_id, rid, permission='read', gm=True, running=False)
+        current = self.store.snapshot(session_id, context['campaign_ref'], role='gm')
+        items = []
+        for token in current['tokens']:
+            rules = token.get('rules') or {}
+            for condition in rules.get('conditions', []):
+                meta = (rules.get('condition_meta') or {}).get(condition_key(condition)) or {}
+                if meta.get('due') is not None:
+                    items.append({'creature': token['id'], 'condition': condition['id'], 'instance': condition_key(condition),
+                                  'expires_at': condition.get('expires_at'), 'due': meta['due'],
+                                  'hidden': secret_due(token, meta)})
+        return {'items': items, 'clock': current['clock']['seconds'], 'version': current['version']}
+
+    async def end_concentration(self, actor, session_id, command, rid):
+        """Signal `concentration_ended` (RM-8): rpg-rules ends the conditions tied to it, on every creature (ET-7).
+
+        The GM, or the player of the caster (`user`), like any resolution; a GM-only caster stays with the GM."""
+        context = await self.rooms.hub.authorize(actor, session_id, rid, permission='read', running=False)
+        current = self.store.snapshot(session_id, context['campaign_ref'], role='gm')
+        token = next((t for t in current['tokens'] if t['id'] == command.token_id), None)
+        if token is None or token['visibility'] == 'gm' and context['role'] != 'gm':
+            raise TableError(404)
+        action = {'kind': 'condition_event', 'user': token['id'], 'label': 'concentration_ended',
+                  'event': {'type': 'concentration_ended', 'creature': token['id']}}
+        resolution = RulesCommand(operation_id=command.operation_id, expected_version=command.expected_version, action=action,
+                                  visibility='gm' if token['visibility'] == 'gm' else 'public', lang=command.lang)
+        return await self.resolve(actor, session_id, resolution, rid, whole=True)
+
     @staticmethod
     def place(state, token, command):
         """A GM's manual condition (rpg-rules unreachable): the contract's minimal record, keyed later by rpg-rules."""
@@ -851,7 +1168,7 @@ class Resolver:
         room = rooms.rooms.setdefault(session_id, Room())
         async with room.lock:
             context = await rooms.hub.authorize(actor, session_id, rid, permission='write', gm=True)
-            command_hash = digest(command.model_dump(mode='json') | {'kind': kind})
+            command_hash = digest(command.model_dump(mode='json', exclude={'expected_version'}) | {'kind': kind})
             previous = self.recorded(session_id, actor['sub'], str(command.operation_id), command_hash)
             if previous is not None:
                 return previous
@@ -919,7 +1236,7 @@ class Resolver:
         room = rooms.rooms.setdefault(session_id, Room())
         async with room.lock:
             context = await rooms.hub.authorize(actor, session_id, rid, permission='write', gm=True)
-            command_hash = digest(command.model_dump(mode='json') | {'kind': 'clock'})
+            command_hash = digest(command.model_dump(mode='json', exclude={'expected_version'}) | {'kind': 'clock'})
             previous = self.recorded(session_id, actor['sub'], str(command.operation_id), command_hash)
             if previous is not None:
                 return previous
@@ -945,11 +1262,11 @@ class Resolver:
                 seconds = await self.gateway.seconds(edition, command.rest + '_rest', rid)
                 if seconds is None:
                     return {'outcome': 'gm_referral', 'rules': None, 'version': current['version'], 'clock': state['clock']}
-            result = {'outcome': 'effects', 'estimate': estimate, 'expired': [], 'ended': []}
+            result = {'outcome': 'effects', 'estimate': estimate, 'expired': [], 'ended': [], 'due': []}
             masked, (secret_keys, _) = {t['id'] for t in state['tokens'] if t['visibility'] == 'gm'}, secrets(current)
 
             def hidden_rolls(roll):
-                return 'gm' if roll.get('creature') in masked or secret_roll(roll, secret_keys) else 'public'
+                return 'gm' if roll.get('creature') in masked or secret_keys.roll(roll) else 'public'
             if command.visible is not None:
                 state['clock']['visible'] = command.visible
             owners = await rooms.hub.owners(context, session_id, rid)
@@ -957,11 +1274,8 @@ class Resolver:
                                   action={'kind': 'expire_conditions'}, lang=command.lang)
             if seconds:
                 state['clock']['seconds'] += seconds
-                rules_context, sheets = await self.context(state, context, rid, command.lang)
-                data, _, _, _ = await self.run(state, context, {'context': rules_context, 'action': {'kind': 'expire_conditions'}},
-                                               server, actor, session_id, rid, step_prefix='expire:', visibility_of=hidden_rolls)
-                apply_response(state, data, sheets)
-                result['expired'] = [e for e in data.get('effects', []) if e.get('brick') == 'effect.remove_condition']
+                data, result['expired'], result['due'] = await self.expire(state, context, server, actor, session_id, rid,
+                    command.lang, step_prefix='expire:', visibility_of=hidden_rolls)
                 if data['outcome'] == 'gm_referral':
                     result['referral'] = data.get('referral')
             if command.rest:
@@ -983,6 +1297,7 @@ class Resolver:
                                     {'outcome': 'effects'}, {'kind': 'clock'})
             if created:
                 await rooms.broadcast(room, event)
+                await self.notify_due(room, result['due'], state['clock']['seconds'])
             return result
 
     async def turn_changed(self, actor, session_id, before, operation, rid, *, permission='write'):
@@ -1017,21 +1332,19 @@ class Resolver:
                 data, _, rolls, _ = await self.run(state, context, {'context': rules_context,
                     'action': {'kind': 'condition_event', 'event': event}}, command, actor, session_id, rid,
                     step_prefix=f'turn{index}:', visibility_of=lambda roll: 'gm' if roll.get('creature') in hidden
-                    or secret_roll(roll, secret_keys) else 'public')
+                    or secret_keys.roll(roll) else 'public')
                 for roll in rolls:
                     await rooms.broadcast(room, roll)
                 apply_response(state, data, sheets)
                 ended += [e for e in data.get('effects', []) if e.get('brick') == 'effect.remove_condition']
                 if data['outcome'] == 'gm_referral':
                     referrals.append(data)
+            due = []
             if any((t.get('rules') or {}).get('conditions') for t in state['tokens']):
-                rules_context, sheets = await self.context(state, context, rid, 'en')
-                data, _, _, _ = await self.run(state, context, {'context': rules_context, 'action': {'kind': 'expire_conditions'}},
-                                               command, actor, session_id, rid, step_prefix='expire:')
-                apply_response(state, data, sheets)
-                ended += [e for e in data.get('effects', []) if e.get('brick') == 'effect.remove_condition']
+                _, expired, due = await self.expire(state, context, command, actor, session_id, rid, 'en', step_prefix='expire:')
+                ended += expired
             if state == {k: v for k, v in current.items() if k in State.model_fields}:
-                return {'ended': [], 'referrals': len(referrals)}
+                return {'ended': [], 'referrals': len(referrals), 'due': []}
             secret, _ = secrets(current)
             owners = await rooms.hub.owners(context, session_id, rid)
             from rpg_table.battlemap import Versioned
@@ -1039,14 +1352,15 @@ class Resolver:
             event, created = self.store.update_state(session_id, context['campaign_ref'], actor['sub'], update, owners,
                 action='rules.turn', transform=lambda _: State.model_validate(clean(state)),
                 change={'type': 'rules.turn', 'ended': [{**{k: e.get(k) for k in ('creature', 'condition', 'instance')},
-                                                         **({'hidden': True} if e.get('instance') in secret else {})} for e in ended][:50]})
+                                                         **({'hidden': True} if secret.has(e.get('creature'), e.get('instance')) else {})} for e in ended][:50]})
             for data in referrals:
                 _, referral = self.record(session_id, actor['sub'], str(uuid4()), '', {}, data, {'kind': 'condition_event'})
                 if referral:
                     await rooms.broadcast(room, {'v': 1, 'type': 'rules.referral', 'visibility': 'gm', 'payload': referral})
             if created:
                 await rooms.broadcast(room, event)
-            return {'ended': ended, 'referrals': len(referrals)}
+                await self.notify_due(room, due, state['clock']['seconds'])
+            return {'ended': ended, 'referrals': len(referrals), 'due': due}
 
 
 def sheet_brick(effect):

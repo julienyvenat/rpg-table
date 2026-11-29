@@ -11,7 +11,8 @@ import {InitiativeBar} from '../components/InitiativeBar';
 import {PresentationView} from '../components/PresentationView';
 import {PresentationConsole} from '../components/PresentationConsole';
 import {GameClock,RulesPanel,TimePanel} from '../components/RulesPanel';
-import {PoseCondition,useConditionActions,useConditionCatalog} from '../components/Conditions';
+import {DueConditions,PoseCondition,useConditionActions,useConditionCatalog} from '../components/Conditions';
+import {RulesRoll} from '../components/RulesRolls';
 import {StoryStage} from '../components/StoryStage';
 import {GmZones,ZonePad} from '../components/Zones';
 import {Staging,FxSettings,useStaging} from '../components/Staging';
@@ -44,7 +45,7 @@ export function GmView({table}:{table:Table}){
   const members=[...context!.participants.filter(p=>p.role==='gm').map((p,i)=>({subject:p.subject,role:'gm',label:p.subject===me!.subject?'vous (hôte)':`MJ ${i+1}`})),...players.map(p=>({...p,role:'player'}))];
   const rolls=useHiddenRolls(table);
   const catalog=useConditionCatalog(table),conditionActions=useConditionActions(table);
-  const pose=host?null:<PoseCondition table={table} catalog={catalog} gm/>;
+  const pose=host?null:<><PoseCondition table={table} catalog={catalog} gm/><RulesRoll table={table} catalog={catalog} rollers={snapshot.tokens} targets={snapshot.tokens}/></>;
   const combat=snapshot.phase==='combat';
   const map=<section className="panel map-panel"><div className="section-title"><h2>Carte complète</h2><span className={'phase-tag '+(combat?'combat':'')}>{combat?'⚔ Combat · ':''}Vue MJ · tout est visible</span></div>
     {snapshot.combat&&<InitiativeBar snapshot={snapshot} subject={me!.subject} lang={table.lang} session={session}/>}
@@ -71,6 +72,7 @@ export function GmView({table}:{table:Table}){
       {!host&&<QuickBar table={table} players={players} send={send} audio={audio}/>}
       <GmHiddenRolls table={table} rolls={rolls} players={players} host={host}/>
       <RulesPanel table={table} readonly={host} steps={mode!=='narration'}/>
+      <DueConditions table={table} catalog={catalog} remove={host?undefined:conditionActions.remove}/>
       {mode==='narration'&&<div className="columns">
         <div className="column"><Notes snapshot={snapshot} send={send} readonly={host}/><Prepared/>
           <StoryStage events={game.events} scenes={table.publications.filter(item=>item.media?.kind==='scene').map(item=>({...item,payload:item.media}))} base={table.base} visual={staging.fx.visual} card={staging.sceneCard}/>
