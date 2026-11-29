@@ -13,6 +13,7 @@ import {TableRolls} from '../components/HiddenRolls';
 import {PresentationView} from '../components/PresentationView';
 import {StoryStage} from '../components/StoryStage';
 import {RecapPanel} from '../components/Recap';
+import {WaitingLine} from '../components/PreparedScenes';
 import {ActiveZones,MapScreen,ZonePad,useActiveZones} from '../components/Zones';
 import type {Zone} from '../components/Zones';
 import {Staging,FxSettings,useStaging} from '../components/Staging';
@@ -83,6 +84,7 @@ export function PlayerView({table}:{table:Table}){
       {whisper.unread>0&&<button className="whisper-banner private" onClick={()=>{setTab('recit');whisper.clear();}}>🔒 Message privé du MJ{whisper.unread>1?` (${whisper.unread})`:''} · Visible par toi seul — Lire</button>}
       {audio.enabled&&voice.speaking&&<p className="muted small" role="status">🎧 Lecture privée{voice.source==='browser'?' (voix du navigateur)':''}…</p>}
       {snapshot.scene?.title&&<p className="eyebrow">{snapshot.scene.title}</p>}
+      <WaitingLine events={game.events}/>
       {tab==='recit'&&<><RecapPanel table={table} events={game.events}/>
         <StoryStage events={game.events} scenes={table.publications.filter(item=>item.media?.kind==='scene').map(item=>({...item,payload:item.media}))} base={table.base} visual={staging.fx.visual} card={staging.sceneCard}/>
         <PresentationView session={table.session}/>

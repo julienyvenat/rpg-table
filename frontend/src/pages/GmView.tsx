@@ -11,6 +11,7 @@ import {GmHiddenRolls} from '../components/HiddenRolls';
 import {InitiativeBar} from '../components/InitiativeBar';
 import {PresentationView} from '../components/PresentationView';
 import {PresentationConsole} from '../components/PresentationConsole';
+import {Prepared} from '../components/PreparedScenes';
 import {GameClock,RulesPanel,TimePanel} from '../components/RulesPanel';
 import {DueConditions,PoseCondition,useConditionActions,useConditionCatalog} from '../components/Conditions';
 import {RulesRoll} from '../components/RulesRolls';
@@ -81,7 +82,7 @@ export function GmView({table}:{table:Table}){
       <DueConditions table={table} catalog={catalog} remove={host?undefined:conditionActions.remove}/>
       <RecapPanel table={table} events={game.events} canRead={context!.gm_type==='human'}/>
       {mode==='narration'&&<div className="columns">
-        <div className="column"><Notes snapshot={snapshot} send={send} readonly={host}/><Prepared/>
+        <div className="column"><Notes snapshot={snapshot} send={send} readonly={host}/><Prepared table={table} readonly={host} offScript={Boolean(snapshot.notes?.off_script)}/>
           <StoryStage events={game.events} scenes={table.publications.filter(item=>item.media?.kind==='scene').map(item=>({...item,payload:item.media}))} base={table.base} visual={staging.fx.visual} card={staging.sceneCard}/>
           {!host&&<Storyteller table={table} takenOver={aiTable}/>}
           <PresentationView session={session}/>{!host&&<PresentationConsole session={session} csrf={me!.csrf_token} npcs={choices.choices}/>}</div>
@@ -125,10 +126,10 @@ function Notes({snapshot,send,readonly=false}:{snapshot:Snapshot;send:(type:stri
   const notes={scenario:'',next_step:'',goal:'',current_scene:'',off_script:false,...snapshot.notes};
   const [draft,setDraft]=useState({...notes,title:snapshot.scene.title});
   useEffect(()=>{setDraft({...notes,title:snapshot.scene.title});},[snapshot.notes?.scenario,snapshot.notes?.next_step,snapshot.notes?.goal,snapshot.notes?.current_scene,snapshot.scene.title]);
-  // PS-18: the human GM declares "hors scénario" in one click; suggestions of unused elements come with the scenario preparation.
+  // PS-18: the human GM declares "hors scénario" in one click; the prepared-content panel then lists unused elements (PS-15).
   const title=<div className="section-title"><h2>Scénario</h2><span>Privé MJ</span>
     {!readonly&&<button className={'off-script '+(notes.off_script?'on':'secondary')} aria-pressed={notes.off_script} onClick={()=>send('notes.update',{notes:{...notes,off_script:!notes.off_script}})}>{notes.off_script?'Retour au scénario':'Hors scénario'}</button>}</div>;
-  const offScript=notes.off_script&&<p className="advice off-script-note" role="status"><strong>Hors scénario</strong> · les joueurs sont sortis du scénario prévu. Les suggestions d’éléments inutilisés arriveront avec la préparation du scénario.</p>;
+  const offScript=notes.off_script&&<p className="advice off-script-note" role="status"><strong>Hors scénario</strong> · les joueurs sont sortis du scénario prévu. Les éléments inutilisés de l’univers sont proposés dans le contenu préparé.</p>;
   const field=(key:keyof typeof draft)=>(e:React.ChangeEvent<HTMLInputElement|HTMLTextAreaElement>)=>setDraft({...draft,[key]:e.target.value});
   if(readonly)return <section className="panel">{title}{offScript}
     <dl className="notes"><dt>Lieu affiché</dt><dd>{snapshot.scene.title||'—'}</dd><dt>Scène en cours</dt><dd>{notes.current_scene||'—'}</dd><dt>Scénario</dt><dd>{notes.scenario||'—'}</dd><dt>Prochaine étape</dt><dd>{notes.next_step||'—'}</dd><dt>But du groupe</dt><dd>{notes.goal||'—'}</dd></dl></section>;
@@ -209,12 +210,6 @@ function Places({snapshot,send,readonly=false}:{snapshot:Snapshot;send:(type:str
     {!readonly&&places.length>left.length&&<details><summary className="small">Lieux visités</summary><ul className="list">{places.filter(e=>e.visited).map(e=><li key={e.id}><span>{label(e.label)}</span>
       <button className="quiet small" onClick={()=>send('element.update',{element_id:e.id,visited:false})}>Pas visité</button></li>)}</ul></details>}
   </section>;
-}
-
-/** MJ-6 attachment point: prepared scene content (narration, image, music, NPC lines) arrives with the scenario preparation. */
-function Prepared(){
-  return <section className="panel prepared" aria-label="Contenu préparé"><div className="section-title"><h2>Contenu préparé de la scène</h2><span>À déclencher</span></div>
-    <p className="muted small">Aucun contenu préparé pour cette scène. La préparation du scénario (narration, image, musique, répliques des PNJ) n’est pas encore branchée à la table.</p></section>;
 }
 
 function Tokens({table,choices}:{table:Table;choices:ReturnType<typeof useChoices>}){

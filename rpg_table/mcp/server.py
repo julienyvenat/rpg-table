@@ -437,6 +437,67 @@ def create_mcp(app_getter=None, *, transport='http') -> MCPServer:
     async def get_game_settings(session_id: UUID, ctx: Context) -> CallToolResult:
         return await call(ctx, 'GET', f'/api/v1/sessions/{session_id}/console/settings')
 
+    # ---- Préparation du scénario (lots 4 à 6) : contenu préparé, ajouts en direct, improvisation, hors scénario ----
+    @server.tool(description=('Scènes du scénario de la partie avec leur état de préparation, scène en cours et hors scénario '
+        '(off_script : active, since, minutes, return_delay_minutes, due = délai de retour atteint, PS-16). MJ courant ; lecture.'))
+    async def get_prepared_scenes(session_id: UUID, ctx: Context, lang: Literal['en', 'fr'] = 'fr') -> CallToolResult:
+        return await call(ctx, 'GET', f'/api/v1/sessions/{session_id}/scenes', params={'lang': lang})
+
+    @server.tool(description=('Contenu préparé d’une scène (PS-11) : narration, image, musique, répliques des PNJ, avec id, '
+        'texte et played. MJ seul, jamais montré aux joueurs ; à déclencher avec play_prepared_element, sans le regénérer.'))
+    async def get_prepared_scene(session_id: UUID, scene_id: Annotated[str, Field(pattern=r'^scene/[a-z0-9]+(?:[_-][a-z0-9]+)*$')],
+                                 ctx: Context, lang: Literal['en', 'fr'] = 'fr') -> CallToolResult:
+        return await call(ctx, 'GET', f'/api/v1/sessions/{session_id}/scenes/{scene_id.removeprefix("scene/")}', params={'lang': lang})
+
+    @server.tool(description=('Lancer une scène préparée (PS-9) : la table joue aussitôt sa narration, son image et sa musique, '
+        'sans appel IA. MJ courant + table:write ; operation_id stable (un retry ne rejoue rien).'))
+    async def launch_prepared_scene(session_id: UUID, operation_id: UUID,
+                                    scene_id: Annotated[str, Field(pattern=r'^scene/[a-z0-9]+(?:[_-][a-z0-9]+)*$')],
+                                    ctx: Context, lang: Literal['en', 'fr'] = 'fr') -> CallToolResult:
+        return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/scenes/{scene_id.removeprefix("scene/")}/launch',
+                          body={'operation_id': str(operation_id), 'lang': lang})
+
+    @server.tool(description=('Déclencher un élément préparé de la scène en cours ou du stock de l’univers (réplique d’un PNJ, '
+        'narration, image, musique ; PS-11). MJ courant + table:write ; operation_id stable.'))
+    async def play_prepared_element(session_id: UUID, operation_id: UUID,
+                                    element_id: Annotated[str, Field(pattern=r'^prepared/[a-z0-9]+(?:[_-][a-z0-9]+)*$')],
+                                    ctx: Context, lang: Literal['en', 'fr'] = 'fr') -> CallToolResult:
+        return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/scenes/play',
+                          body={'operation_id': str(operation_id), 'element_id': element_id, 'lang': lang})
+
+    @server.tool(description=('Ajouter en direct un texte du narrateur (kind=narration) ou une réplique d’un PNJ présent '
+        '(kind=npc_line + npc_id) : diffusé à la table puis réintégré dans l’univers, marqué « improvisé » (PS-12, PS-13). '
+        'MJ courant + table:write ; operation_id stable.'))
+    async def add_live_content(session_id: UUID, operation_id: UUID, kind: Literal['narration', 'npc_line'],
+                               text: Annotated[str, Field(min_length=1, max_length=4000)], ctx: Context,
+                               npc_id: Annotated[str | None, Field(pattern=r'^npc/[a-z0-9]+(?:[_-][a-z0-9]+)*$')] = None,
+                               lang: Literal['en', 'fr'] = 'fr') -> CallToolResult:
+        body = {'operation_id': str(operation_id), 'kind': kind, 'text': text, 'lang': lang}
+        if npc_id is not None:
+            body['npc_id'] = npc_id
+        return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/scenes/live', body=body)
+
+    @server.tool(description=('Improviser un PNJ, un lieu ou une scène (dans l’acte de la scène en cours) : créé dans la version '
+        'de la campagne et marqué « improvisé en partie » avec la session (PS-13). MJ courant + table:write ; operation_id stable.'))
+    async def improvise_element(session_id: UUID, operation_id: UUID, type: Literal['npc', 'location', 'scene'],
+                                name: Annotated[str, Field(min_length=1, max_length=200)], ctx: Context,
+                                description: Annotated[str, Field(max_length=4000)] = '',
+                                lang: Literal['en', 'fr'] = 'fr') -> CallToolResult:
+        return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/scenes/improvise', body={
+            'operation_id': str(operation_id), 'type': type, 'name': name, 'description': description, 'lang': lang})
+
+    @server.tool(description=('Signaler que les joueurs sortent du scénario (off_script=true, PS-18) ou y reviennent (false) : '
+        'le MJ humain est prévenu et reçoit les éléments inutilisés ; le délai de retour part de ce signal. '
+        'MJ courant + table:write ; operation_id stable.'))
+    async def set_off_script(session_id: UUID, operation_id: UUID, off_script: bool, ctx: Context) -> CallToolResult:
+        return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/scenes/off-script',
+                          body={'operation_id': str(operation_id), 'off_script': off_script})
+
+    @server.tool(description=('Éléments de l’univers inutilisés dans le scénario (PNJ, lieux, scènes ; ceux du scénario d’abord), '
+        'pour improviser hors scénario (PS-15). MJ courant ; lecture.'))
+    async def get_unused_elements(session_id: UUID, ctx: Context, lang: Literal['en', 'fr'] = 'fr') -> CallToolResult:
+        return await call(ctx, 'GET', f'/api/v1/sessions/{session_id}/scenes/suggestions', params={'lang': lang})
+
     async def call(ctx, method, path, *, body=None, params=None):
         rid = request_id()
         try:
