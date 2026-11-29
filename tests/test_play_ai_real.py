@@ -140,6 +140,4 @@ def test_real_browser_ai_action_two_recipients_effect_journal_and_replay(tmp_pat
             assert not any('access_token=' in url or 'token=' in url or 'authorization' in headers
                            for url, headers in browser_requests)
             browser.close()
-            # Checked last so the whole journey runs; only this known header overflow is reported as xfail.
-            if any(overflow):
-                pytest.xfail(f"En-tête v1.2 : débordement à 390 px {overflow} (défaut de l'application)")
+            assert not any(overflow), overflow

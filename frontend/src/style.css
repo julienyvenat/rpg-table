@@ -196,3 +196,4 @@ button.warn{background:var(--combat-bg);color:#1c130b}
 .status-tag.rolled{border-color:var(--gold);color:var(--gold)}.status-tag.revealed{border-color:var(--exploration);color:var(--exploration)}
 .status-tag.cancelled{border-color:var(--combat);color:var(--combat)}.hidden-roll-entry.cancelled .hidden-roll-detail{text-decoration:line-through;opacity:.75}
 .cancel-form{margin-top:.4rem;padding:.6rem;border:1px dashed var(--combat);border-radius:10px}
+@media(max-width:768px){.bar{flex-wrap:wrap;justify-content:flex-start}.bar .table-name{flex:1 1 6rem;min-width:0;max-width:none}.bar .connection{margin-left:auto}}

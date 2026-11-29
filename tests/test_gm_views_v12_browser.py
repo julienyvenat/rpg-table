@@ -145,3 +145,25 @@ def test_gm_view_and_player_phone_at_390_px(server, browser):
     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
     assert not table.errors, table.errors
     page.close()
+
+
+def with_clock(value):
+    return value | {'clock': {'seconds': 8 * 3600, 'visible': True}}
+
+
+def test_player_and_gm_headers_fit_at_390_px_with_everything_shown(server, browser):
+    """YVE-145: long table name, visible clock, effects and live pill must wrap, never push the page sideways."""
+    name = 'La table des chroniques oubliées du Val-de-Brume'
+    for role, subject, snapshot, bar in (('player', ALICE, with_clock(state('narration')), '.bar'),
+                                         ('gm', GM, gm_state(), '.gm-bar')):
+        page = browser.new_page(viewport={'width': 390, 'height': 844})
+        table = Table(page, role, subject, snapshot, name=name)
+        page.goto(f'{server}/sessions/{SESSION}')
+        page.locator(bar).locator('.mode-pill').wait_for()
+        page.locator(bar).locator('.connection.live').wait_for()
+        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), role
+        for selector in ('.mode-pill', '.game-clock', '.connection', '.fx-settings'):
+            box = page.locator(bar).locator(selector).first.bounding_box()
+            assert box and box['width'] > 0 and 0 <= box['x'] and box['x'] + box['width'] <= 390, (role, selector, box)
+        assert not table.errors, table.errors
+        page.close()
