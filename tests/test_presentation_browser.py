@@ -210,8 +210,6 @@ def test_gm_stage_player_screen_audio_consent_and_revocation(tmp_path):
                 expect(screen.locator('audio')).to_have_count(0)
                 screen.wait_for_function('() => window.retiredAudio.paused===true')
                 assert not errors,errors
-                # Checked last so the whole journey runs; only this known header overflow is reported as xfail.
-                if any(width for _,width in overflow):
-                    pytest.xfail(f"En-tête v1.2 : débordement à 390 px {overflow} (défaut de l'application)")
+                assert not any(width for _,width in overflow), overflow
             finally:
                 gm_context.close();player_context.close();browser.close()
