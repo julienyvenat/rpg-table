@@ -7,6 +7,7 @@ type Line={key:string;text:string;speaker:string;secret:boolean};
 
 const narrationOf=(event:Event):Line|null=>{
   if(event.type==='narration.published'&&typeof event.payload?.text==='string')return {key:event.event_id||String(event.seq),text:event.payload.text,speaker:'Le Maître de jeu',secret:event.payload.visibility==='gm'};
+  if(event.type==='recap.published'&&typeof event.payload?.text==='string')return {key:event.event_id||String(event.seq),text:event.payload.text,speaker:'Précédemment dans la campagne…',secret:false};
   if(event.type==='agent.narration'&&typeof event.payload?.data?.text==='string')return {key:event.event_id||String(event.seq),text:event.payload.data.text,speaker:'Le MJ IA',secret:false};
   return null;
 };
