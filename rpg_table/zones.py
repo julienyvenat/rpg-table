@@ -1,4 +1,5 @@
-"""Zones d'effet (CDC Zones d'effet, lots 0 à 3) : gabarit en direct, créatures touchées, correction du MJ.
+"""Zones d'effet (CDC Zones d'effet, lots 0 à 5) : gabarit en direct, créatures touchées, correction du MJ, zones
+durables et zones cachées.
 
 - Pendant le glissement, la table relaie le gabarit et les flèches à toute la salle (`zone.preview`, WebSocket),
   sans rien enregistrer et sans appeler rpg-rules (ZE-4, ZE-5b).
@@ -6,6 +7,11 @@
   seuil de couverture du système ou celui d'une règle maison de l'univers (ZE-6 à ZE-9).
 - Le lanceur valide un gabarit à portée ; le MJ corrige la liste puis applique : l'effet est résolu par le moteur de
   règles (ZE-10, ZE-11). Si rpg-rules ne répond pas, le MJ choisit lui-même les créatures, sans bloquer le tour.
+- Une zone durable reste active (ZE-12) : la table signale à rpg-rules qu'une créature y entre, y commence ou y finit
+  son tour, ou que la zone se déplace sur elle (`zone_trigger`, ZE-13, ZE-15), et la retire quand la concentration est
+  rompue ou la durée écoulée (ZE-14).
+- Une zone cachée du MJ (piège) n'est envoyée qu'au MJ, par aucun canal, jusqu'à sa découverte ou sa révélation
+  (ZE-16, ZE-17).
 
 Rien d'un système de jeu n'est codé ici : formes, tailles, portées et seuil viennent de rpg-rules.
 """
@@ -26,6 +32,8 @@ from rpg_table.schemas import Strict
 SLUG = r'[a-z0-9]+(?:[_-][a-z0-9]+)*'
 TOKEN = r'^token/[0-9a-f-]{36}$'
 GEOMETRIES = ('radius', 'cone', 'line', 'square_from_face', 'emanation')
+TRIGGERS = ('enter', 'turn_start', 'turn_end', 'moved_into')
+ABILITIES = ('str', 'dex', 'con', 'int', 'wis', 'cha')
 HOUSE_RULES_TTL = 30
 SPEC_TTL = 60
 # Well above the rules round trips of one application (5 s HTTP timeout × at most MAX_STEPS + 1 calls in rules.py):
@@ -85,6 +93,8 @@ class Preview(Strict):
     arrows: list[Arrow] = Field(default_factory=list, max_length=10)
     user: str | None = Field(default=None, pattern=TOKEN)
     label: str | None = Field(default=None, max_length=120, strict=True)
+    # A hidden zone of the GM (trap): its frames reach GM screens only (ZE-16).
+    hidden: StrictBool = False
 
 
 class TemplateQuery(Strict):
@@ -93,6 +103,35 @@ class TemplateQuery(Strict):
     spell: str = Field(pattern=r'^spell/' + SLUG + r'$', max_length=160)
     slot_level: StrictInt | None = Field(default=None, ge=0, le=20)
     lang: Literal['en', 'fr'] = 'en'
+
+
+class Save(Strict):
+    ability: Literal[ABILITIES]
+    dc: StrictInt = Field(ge=1, le=40)
+    on_success: Literal['none', 'half'] = 'none'
+
+
+class Damage(Strict):
+    dice: str = Field(pattern=r'^[1-9][0-9]?d(?:4|6|8|10|12|20)$')
+    bonus: StrictInt = Field(default=0, ge=-50, le=50)
+    damage_type: str = Field(pattern=r'^' + SLUG + r'$', max_length=40)
+
+
+class ZoneEffect(Strict):
+    """Effet d'une zone du MJ sans sort (piège, zone durable libre), résolu par rpg-rules à chaque déclenchement :
+    sauvegarde, puis dégâts ou état. Sans effet, le déclenchement est seulement signalé au MJ, qui tranche."""
+    triggers: list[Literal['enter', 'turn_start', 'turn_end']] = Field(default_factory=lambda: ['enter'], min_length=1, max_length=3)
+    save: Save | None = None
+    damage: list[Damage] = Field(default_factory=list, max_length=4)
+    condition: str | None = Field(default=None, pattern=r'^condition/' + SLUG + r'$', max_length=160)
+    # A single-use trap stops acting after its first trigger (it stays on the map, discovered).
+    single_use: StrictBool = True
+
+    @model_validator(mode='after')
+    def one_outcome(self):
+        if self.damage and self.condition or len(set(self.triggers)) != len(self.triggers):
+            raise ValueError('A zone effect deals damage or poses a condition, not both')
+        return self
 
 
 class Placement(Strict):
@@ -105,11 +144,16 @@ class Placement(Strict):
     range_feet: float | None = Field(default=None, ge=0, le=100000, allow_inf_nan=False)
     label: str | None = Field(default=None, max_length=120, strict=True)
     lang: Literal['en', 'fr'] = 'en'
+    # Zones of the GM only: hidden until discovered or revealed (ZE-16), and the effect of a zone without a spell.
+    hidden: StrictBool = False
+    effect: ZoneEffect | None = None
 
     @model_validator(mode='after')
     def caster(self):
         if self.spell and not self.user:
             raise ValueError('A spell needs its caster')
+        if self.spell and self.effect:
+            raise ValueError('A spell zone takes the effect of its recipe')
         return self
 
 
@@ -136,6 +180,19 @@ class Cancel(Strict):
     operation_id: UUID
 
 
+class MoveZone(Strict):
+    """A lingering zone moved by its caster when the rules allow it (ZE-15): same shape, new origin or direction."""
+    operation_id: UUID
+    template: Template
+    lang: Literal['en', 'fr'] = 'en'
+
+
+class Reveal(Strict):
+    """The GM shows a hidden zone: revealed at will, or discovered (successful Perception check, ZE-17)."""
+    operation_id: UUID
+    reason: Literal['revealed', 'discovered'] = 'revealed'
+
+
 class ZonePlacement(SQLModel, table=True):
     """Gabarit validé par son lanceur, en attente du MJ puis appliqué ou annulé (lot 3)."""
     __table_args__ = (UniqueConstraint('session_id', 'actor_sub', 'operation_id'),)
@@ -158,10 +215,26 @@ class ZonePlacement(SQLModel, table=True):
     decided_by: str | None = None
     created_at: str
     decided_at: str | None = None
+    # Zone durable ou cachée (lots 4 et 5) : visibilité, déclencheurs, fin, effet d'une zone du MJ, créatures déjà
+    # frappées ce tour. Absent pour un gabarit instantané.
+    durable: dict | None = SQLField(default=None, sa_column=Column(JSON, nullable=True))
+
+
+# What players and the TV may know of a visible lingering zone; the effect of a trap (DC, damage) stays with the GM.
+PUBLIC_DURABLE = ('visibility', 'triggers', 'once_per_turn', 'moves', 'concentration', 'expires_at', 'armed', 'revealed',
+                  'end_reason')
+
+
+def hidden(row):
+    return (row.durable or {}).get('visibility') == 'hidden'
 
 
 def view(row, gm):
-    """Vue d'un gabarit validé ; les joueurs ne voient que les créatures qu'ils voient sur la carte."""
+    """Vue d'un gabarit validé ; les joueurs ne voient que les créatures qu'ils voient sur la carte.
+
+    Une zone cachée n'a aucune vue pour les joueurs et la télé (None) : ni sa forme, ni sa position, ni son existence."""
+    if not gm and hidden(row):
+        return None
     check = deepcopy(row.check)
     public = check.pop('touched_public', [])
     # A zone cast from a GM-only token never tells players or the TV where that token stands (origin, cells, id).
@@ -184,7 +257,9 @@ def view(row, gm):
             'user': user, 'spell': row.spell, 'slot_level': row.slot_level, 'label': row.label,
             'template': template, 'check': check, 'targets': targets, 'outcome': row.outcome,
             'resolution_id': row.resolution_id, 'decided_by': row.decided_by if gm else None,
-            'created_at': row.created_at, 'decided_at': row.decided_at}
+            'created_at': row.created_at, 'decided_at': row.decided_at,
+            'durable': (deepcopy(row.durable) if gm else {k: deepcopy(v) for k, v in row.durable.items() if k in PUBLIC_DURABLE})
+            if row.durable else None}
 
 
 def public_tokens(state):
@@ -214,14 +289,16 @@ class Zones:
 
     async def preview(self, peer, actor, session_id, command):
         """Relais immédiat à la salle (télé, « Voir la carte », MJ) ; rien n'est vérifié par les règles ici."""
-        if actor.get('token_use') == 'tv':
+        if actor.get('token_use') == 'tv' or command.hidden and peer.role != 'gm':
             raise TableError(403)
         from rpg_table.realtime import Room
         room = self.rooms.rooms.setdefault(session_id, Room())
         self.claim(session_id, command.placement_id, actor, peer.role == 'gm')
-        payload = command.model_dump(mode='json', exclude_none=True) | {'actor_sub': actor['sub']}
+        payload = command.model_dump(mode='json', exclude_none=True, exclude={'hidden'}) | {'actor_sub': actor['sub']}
         event = {'v': 1, 'type': 'zone.preview', 'transient': True, 'payload': payload}
-        if peer.role == 'gm' and command.user:
+        if command.hidden:
+            event['visibility'] = 'gm'  # a hidden zone being placed: never on players' screens or the TV (ZE-16)
+        elif peer.role == 'gm' and command.user:
             # A template drawn from a GM-only token (a breath from a hidden dragon) stays on GM screens: its origin
             # would show where the token stands. A player's own caster is always a public token (checked at check time).
             state = self.store.snapshot(session_id, peer.campaign, role='gm')
@@ -435,6 +512,8 @@ class Zones:
     async def check(self, actor, session_id, command, rid):
         """Arrêt du doigt (ZE-5b, 3 à 5) : portée et créatures touchées, montrées à toute la salle."""
         context, current, gm, _ = await self.authorize(actor, session_id, rid, command.user)
+        if (command.hidden or command.effect) and not gm:
+            raise TableError(403)
         self.claim(session_id, command.placement_id, actor, gm)
         result = await self.evaluate(context, current, session_id, command, rid)
         await self.announce(session_id, actor, command, result, 'checked')
@@ -459,7 +538,7 @@ class Zones:
                    'in_range': result['in_range'], 'fallback': result['fallback'], 'cells': result['cells'],
                    'touched': result['touched'], 'touched_public': result['touched_public']}
         event = {'v': 1, 'type': 'zone.preview', 'transient': True, 'payload': {k: v for k, v in payload.items() if v is not None}}
-        if result.get('secret_user'):
+        if result.get('secret_user') or command.hidden:
             event['visibility'] = 'gm'  # cast from a GM-only token: GM screens only, until applied
         await self.rooms.broadcast(room, event)
 
@@ -476,6 +555,8 @@ class Zones:
         from rpg_table.realtime import Room
         from rpg_table.rules import digest
         context, current, gm, _ = await self.authorize(actor, session_id, rid, command.user)
+        if (command.hidden or command.effect) and not gm:
+            raise TableError(403)  # only the GM hides a zone or sets the effect of a zone without a spell
         self.claim(session_id, command.placement_id, actor, gm)
         self.store.assert_running(session_id)
         command_hash = digest(command.model_dump(mode='json'))
@@ -504,29 +585,57 @@ class Zones:
                     ZonePlacement.actor_sub == actor['sub'], ZonePlacement.placement_id == str(command.placement_id), ZonePlacement.status.in_(('pending', 'applying')))).first()
                 if twice is not None:
                     raise TableError(409)  # this template already waits for the GM
+                durable = None
+                if command.effect:
+                    # A zone of the GM without a spell (trap, lingering zone): armed at once, the GM placed it himself.
+                    durable = {'visibility': 'hidden' if command.hidden else 'public', 'triggers': list(command.effect.triggers),
+                               'once_per_turn': True, 'effect': command.effect.model_dump(mode='json', exclude_none=True),
+                               'concentration': False, 'expires_at': None, 'armed': True, 'hits': {}}
+                elif command.hidden:
+                    durable = {'visibility': 'hidden'}
                 row = ZonePlacement(id=str(uuid4()), session_id=session_id, placement_id=str(command.placement_id),
                     actor_sub=actor['sub'], operation_id=str(command.operation_id), user=command.user, spell=command.spell,
                     slot_level=command.slot_level, label=command.label, template=result['template'],
                     check={k: v for k, v in result.items() if k != 'template'} | {'command_hash': command_hash},
-                    created_at=now())
+                    status='active' if command.effect else 'pending', durable=durable, created_at=now())
+                if command.effect:
+                    row.decided_by, row.decided_at, row.outcome = actor['sub'], row.created_at, 'manual'
                 db.add(row)
                 db.commit()
                 db.refresh(row)
                 gm_view, public_view = view(row, True), view(row, False)
-            await self.rooms.broadcast(room, {'v': 1, 'type': 'zone.pending', 'visibility': 'gm', 'payload': gm_view})
-        await self.announce(session_id, actor, command, result, 'submitted')
+            if command.effect:
+                await self.publish(room, 'zone.active', row, gm_view, public_view)
+            else:
+                await self.rooms.broadcast(room, {'v': 1, 'type': 'zone.pending', 'visibility': 'gm', 'payload': gm_view})
+        if command.effect:
+            await self.clear(room, actor, row.placement_id, hidden(row))
+        else:
+            await self.announce(session_id, actor, command, result, 'submitted')
         return gm_view if gm else public_view
+
+    async def publish(self, room, kind, row, gm_view, public_view):
+        """A zone event for the whole room: GM screens only while the zone is hidden (ZE-16)."""
+        if public_view is None:
+            await self.rooms.broadcast(room, {'v': 1, 'type': kind, 'visibility': 'gm', 'payload': gm_view})
+        else:
+            await self.rooms.broadcast(room, {'v': 1, 'type': kind, 'visibility': 'public', 'payload': public_view,
+                                              'gm_payload': gm_view})
 
     def placements(self, actor_sub, session_id, gm, status=None, limit=50, offset=0):
         with self.store.lock, Session(self.store.engine) as db:
             statement = select(ZonePlacement).where(ZonePlacement.session_id == session_id)
-            if not gm:
+            if not gm and status not in ('active', 'ended'):
+                # Pending templates are their author's; lingering zones are on the map for everyone (ZE-12).
                 statement = statement.where(ZonePlacement.actor_sub == actor_sub)
             if status == 'pending':
                 # An application in progress (or interrupted) stays in the GM's list.
                 statement = statement.where(ZonePlacement.status.in_(('pending', 'applying')))
             elif status:
                 statement = statement.where(ZonePlacement.status == status)
+            if not gm:
+                rows = [row for row in db.exec(statement.order_by(ZonePlacement.created_at.desc())).all() if not hidden(row)]
+                return [view(row, gm) for row in rows[offset:offset + limit]]
             rows = db.exec(statement.order_by(ZonePlacement.created_at.desc()).offset(offset).limit(limit)).all()
             return [view(row, gm) for row in rows]
 
@@ -562,7 +671,7 @@ class Zones:
                 row.check = dict(row.check, applying_operation=str(command.operation_id), applying_targets=targets)
             db.add(row)
             db.commit()
-            spell, user, slot_level, label = row.spell, row.user, row.slot_level, row.label
+            spell, user, slot_level, label, secret = row.spell, row.user, row.slot_level, row.label, hidden(row)
         result = done
         try:
             if spell and not done:
@@ -573,7 +682,7 @@ class Zones:
                 if label:
                     action['label'] = label
                 rules = RulesCommand(operation_id=uuid5(command.operation_id, 'zone'), expected_version=command.expected_version,
-                                     action=action, lang=command.lang)
+                                     action=action, lang=command.lang, visibility='gm' if secret else 'public')
                 result = await self.resolver.resolve(actor, session_id, rules, rid)
         except BaseException:
             self.reset(session_id, ident)
@@ -585,11 +694,18 @@ class Zones:
             return {'status': 'pending', 'needs': 'confirmation' if 'spell.confirmation' in bricks else 'refusal',
                     'rules': result['rules']}
         room = self.rooms.rooms.setdefault(session_id, Room())
-        public = public_tokens(self.store.snapshot(session_id, context['campaign_ref'], role='gm'))
+        after = self.store.snapshot(session_id, context['campaign_ref'], role='gm')
+        public = public_tokens(after)
+        cast = next((e for e in ((result or {}).get('rules') or {}).get('effects') or []
+                     if e.get('brick') == 'spell.cast' and e.get('creature') == user and isinstance(e.get('lingering'), dict)), None)
         with self.store.lock, Session(self.store.engine) as db:
             self.store.transaction(db)
             row = self.row(db, session_id, ident)
             row.status, row.targets, row.decided_by, row.decided_at = 'applied', targets, actor['sub'], now()
+            if cast is not None:
+                # ZE-12: the zone stays on the map for the spell's duration; the creatures it just hit are not hit
+                # again this turn by a zone that acts once per turn.
+                row.status, row.durable = 'active', lingering_record(row, cast, after, targets)
             row.outcome = result['outcome'] if result else 'manual'
             row.resolution_id = result.get('resolution_id') if result else None
             row.check = dict(row.check, apply_operation=str(command.operation_id),
@@ -599,9 +715,11 @@ class Zones:
             db.refresh(row)
             gm_view, public_view = view(row, True), view(row, False)
         await self.rooms.broadcast(room, {'v': 1, 'type': 'zone.pending', 'visibility': 'gm', 'payload': gm_view})
-        await self.rooms.broadcast(room, {'v': 1, 'type': 'zone.applied', 'visibility': 'public', 'payload': public_view,
-                                          'gm_payload': gm_view})
-        await self.clear(room, actor, row.placement_id)
+        await self.publish(room, 'zone.applied', row, gm_view, public_view)
+        if row.status == 'active':
+            await self.publish(room, 'zone.active', row, gm_view, public_view)
+        await self.clear(room, actor, row.placement_id, hidden(row))
+        await self.sweep(session_id, context['campaign_ref'])
         return gm_view | ({'rules': result['rules'], 'applied': result['applied']} if result else {})
 
     @staticmethod
@@ -653,12 +771,329 @@ class Zones:
             result = view(row, gm)
         room = self.rooms.rooms.setdefault(session_id, Room())
         await self.rooms.broadcast(room, {'v': 1, 'type': 'zone.pending', 'visibility': 'gm', 'payload': gm_view})
-        await self.clear(room, actor, row.placement_id)
+        await self.clear(room, actor, row.placement_id, hidden(row))
         return result
 
-    async def clear(self, room, actor, placement_id):
-        await self.rooms.broadcast(room, {'v': 1, 'type': 'zone.preview', 'transient': True,
-                                          'payload': {'placement_id': placement_id, 'state': 'clear', 'actor_sub': actor['sub']}})
+    # Zones durables et cachées (lots 4 et 5, ZE-12 à ZE-17) ---------------------------------------------------
+
+    def active_rows(self, session_id):
+        with self.store.lock, Session(self.store.engine) as db:
+            return db.exec(select(ZonePlacement).where(ZonePlacement.session_id == session_id,
+                                                       ZonePlacement.status == 'active')).all()
+
+    async def sweep(self, session_id, campaign):
+        """ZE-14: a lingering zone ends with its spell, when the caster's concentration is broken (or it concentrates on
+        another spell) or when the game clock passes its duration. Called after every change of the rules state."""
+        rows = self.active_rows(session_id)
+        if not rows:
+            return []
+        state = self.store.snapshot(session_id, campaign, role='gm')
+        tokens = {t['id']: t for t in state['tokens']}
+        ending = []
+        for row in rows:
+            durable = row.durable or {}
+            caster = tokens.get(row.user) if row.user else None
+            if durable.get('concentration') and ((caster or {}).get('rules') or {}).get('concentrating_on') != row.spell:
+                ending.append((row.id, 'concentration'))
+            elif durable.get('expires_at') is not None and state['clock']['seconds'] >= durable['expires_at']:
+                ending.append((row.id, 'duration'))
+        return [await self.finish(session_id, ident, reason) for ident, reason in ending]
+
+    async def finish(self, session_id, ident, reason, actor_sub=None, operation=None):
+        from rpg_table.realtime import Room
+        with self.store.lock, Session(self.store.engine) as db:
+            self.store.transaction(db)
+            row = self.row(db, session_id, ident)
+            if row.status != 'active':
+                return view(row, True)
+            row.status = 'ended'
+            row.durable = dict(row.durable or {}, end_reason=reason, ended_at=now(),
+                               **({'end_operation': operation} if operation else {}))
+            if actor_sub:
+                row.decided_by = actor_sub
+            db.add(row)
+            db.commit()
+            db.refresh(row)
+            gm_view, public_view = view(row, True), view(row, False)
+        await self.publish(self.rooms.rooms.setdefault(session_id, Room()), 'zone.ended', row, gm_view, public_view)
+        return gm_view
+
+    async def end(self, actor, session_id, ident, command, rid):
+        """The GM, or the caster's player, ends a lingering zone by hand (spell dismissed, trap disarmed)."""
+        context = await self.rooms.hub.authorize(actor, session_id, rid, permission='state')
+        gm = context['role'] == 'gm'
+        with self.store.lock, Session(self.store.engine) as db:
+            row = self.row(db, session_id, ident)
+            if not gm and (row.actor_sub != actor['sub'] or hidden(row)):
+                raise TableError(404)
+            if row.status == 'ended' and (row.durable or {}).get('end_operation') == str(command.operation_id):
+                return view(row, gm)
+            if row.status != 'active':
+                raise TableError(409)
+        result = await self.finish(session_id, ident, 'manual', actor['sub'], str(command.operation_id))
+        return result if gm else view(self.get(session_id, ident), False)
+
+    def get(self, session_id, ident):
+        with self.store.lock, Session(self.store.engine) as db:
+            return self.row(db, session_id, ident)
+
+    async def reveal(self, actor, session_id, ident, command, rid):
+        """ZE-17: the GM shows a hidden zone, revealed or discovered; from then on everyone sees it."""
+        from rpg_table.realtime import Room
+        await self.rooms.hub.authorize(actor, session_id, rid, permission='write', gm=True, running=False)
+        with self.store.lock, Session(self.store.engine) as db:
+            self.store.transaction(db)
+            row = self.row(db, session_id, ident)
+            if not hidden(row):
+                if ((row.durable or {}).get('revealed') or {}).get('operation') == str(command.operation_id):
+                    return view(row, True)
+                raise TableError(409)
+            row.durable = dict(row.durable, visibility='revealed',
+                               revealed={'reason': command.reason, 'at': now(), 'operation': str(command.operation_id)})
+            db.add(row)
+            db.commit()
+            db.refresh(row)
+            gm_view, public_view = view(row, True), view(row, False)
+        await self.publish(self.rooms.rooms.setdefault(session_id, Room()), 'zone.revealed', row, gm_view, public_view)
+        return gm_view
+
+    async def move(self, actor, session_id, ident, command, rid):
+        """ZE-15: the caster moves a lingering zone the rules let move, with the same range check as when placing it;
+        a creature the zone moves onto is signalled to the rules (`moved_into`)."""
+        from rpg_table.realtime import Room
+        with self.store.lock, Session(self.store.engine) as db:
+            row = self.row(db, session_id, ident)
+            snapshot = deepcopy(row)
+        context, current, gm, _ = await self.authorize(actor, session_id, rid)
+        durable = snapshot.durable or {}
+        if not gm and (snapshot.actor_sub != actor['sub'] or hidden(snapshot)):
+            raise TableError(404)
+        if durable.get('move_operation') == str(command.operation_id):
+            return view(snapshot, gm)
+        if snapshot.status != 'active' or not gm and not durable.get('moves'):
+            raise TableError(409)  # only a zone the rules let move, unless the GM moves it
+        self.store.assert_running(session_id)
+        template = Template.model_validate({**{k: v for k, v in snapshot.template.items() if k in ('shape', 'size_feet', 'width_feet')},
+                                            **command.template.model_dump(mode='json', exclude_none=True, include={'origin', 'direction'})})
+        placement = Placement(placement_id=UUID(snapshot.placement_id), user=snapshot.user, spell=snapshot.spell,
+                              slot_level=snapshot.slot_level, template=template, label=snapshot.label, lang=command.lang,
+                              range_feet=snapshot.check.get('range_feet') if not snapshot.spell else None)
+        result = await self.evaluate(context, current, session_id, placement, rid)
+        if result['in_range'] is False or result['fallback'] not in (None, 'rules_unavailable'):
+            raise TableError(422)
+        before = snapshot.check.get('cells')
+        with self.store.lock, Session(self.store.engine) as db:
+            self.store.transaction(db)
+            row = self.row(db, session_id, ident)
+            if row.status != 'active':
+                raise TableError(409)
+            row.template = result['template']
+            row.check = dict(row.check, **{k: v for k, v in result.items() if k != 'template'})
+            row.durable = dict(row.durable or {}, move_operation=str(command.operation_id))
+            db.add(row)
+            db.commit()
+            db.refresh(row)
+            gm_view, public_view = view(row, True), view(row, False)
+        await self.publish(self.rooms.rooms.setdefault(session_id, Room()), 'zone.moved', row, gm_view, public_view)
+        moved = [(row.id, t['id'], 'moved_into') for t in current['tokens']
+                 if inside(t, result['cells']) and not inside(t, before)]
+        await self.fire(actor, session_id, moved, str(command.operation_id), rid)
+        return view(self.get(session_id, ident), gm)
+
+    async def after_move(self, actor, session_id, before, token_id, operation, rid):
+        """ZE-13: a creature moved into a lingering zone (or onto a trap)."""
+        old = next((t for t in before['tokens'] if t['id'] == token_id), None)
+        rows = self.active_rows(session_id)
+        if old is None or not rows:
+            return []
+        context = await self.rooms.hub.authorize(actor, session_id, rid, permission='read')
+        token = next((t for t in self.store.snapshot(session_id, context['campaign_ref'], role='gm')['tokens'] if t['id'] == token_id), None)
+        found = [(row.id, token_id, 'enter') for row in rows
+                 if token and inside(token, row.check.get('cells')) and not inside(old, row.check.get('cells'))]
+        return await self.fire(actor, session_id, found, operation, rid)
+
+    async def after_turn(self, actor, session_id, before, operation, rid):
+        """ZE-13: the creature whose turn ends, then the one whose turn starts, inside a lingering zone."""
+        previous = (before or {}).get('combat')
+        rows = self.active_rows(session_id)
+        if not previous or not rows:
+            return []
+        context = await self.rooms.hub.authorize(actor, session_id, rid, permission='read')
+        state = self.store.snapshot(session_id, context['campaign_ref'], role='gm')
+        combat = state.get('combat')
+        if not combat:
+            return []
+        tokens = {t['id']: t for t in state['tokens']}
+        found = []
+        for kind, creature in (('turn_end', previous['active_token_id']), ('turn_start', combat['active_token_id'])):
+            for row in rows:
+                if creature in tokens and inside(tokens[creature], row.check.get('cells')):
+                    found.append((row.id, creature, kind))
+        return await self.fire(actor, session_id, found, operation, rid)
+
+    async def fire(self, actor, session_id, found, operation, rid):
+        """Resolve what each lingering zone does to a creature, by the rules (`zone_trigger`), with the table's dice.
+
+        A zone of the GM without a spell resolves its own effect (save, damage or condition), or is only signalled
+        to the GM. A hidden trap that goes off is discovered (ZE-17). Never blocks the move or the turn."""
+        from rpg_table.realtime import Room
+        from rpg_table.rules import RulesCommand, apply_response, sheet_brick, clean
+        from rpg_table.state import State
+        from rpg_table.battlemap import Versioned
+        if not found:
+            return []
+        rooms, resolver = self.rooms, self.resolver
+        room = rooms.rooms.setdefault(session_id, Room())
+        writer = bool(actor['campaigns']) and 'table:write' in actor['scope']
+        fired, events = [], []
+        async with room.lock:
+            context = await rooms.hub.authorize(actor, session_id, rid, permission='write' if writer else 'state')
+            current = self.store.snapshot(session_id, context['campaign_ref'], role='gm')
+            state = {k: deepcopy(v) for k, v in current.items() if k in State.model_fields}
+            tokens = {t['id'] for t in state['tokens']}
+            masked = {t['id'] for t in state['tokens'] if t['visibility'] == 'gm'}
+            turn = turn_key(state)
+            combat = state.get('combat')
+            for ident, creature, kind in found:
+                row = self.get(session_id, ident)
+                durable = deepcopy(row.durable or {})
+                if (row.status != 'active' or not durable.get('armed', True) or creature not in tokens
+                        or kind not in durable.get('triggers', [])):
+                    continue
+                if durable.get('once_per_turn') and turn is not None and durable.get('hits', {}).get(creature) == turn:
+                    continue
+                # A hidden zone that acts on a visible creature is discovered at once (below): its effect is known.
+                secret = creature in masked
+                action = trigger_action(row, creature, kind)
+                command = RulesCommand(operation_id=uuid5(UUID(operation), f'zone:{row.id}:{creature}:{kind}'),
+                                       expected_version=current['version'], action=action or {'kind': 'zone_trigger'},
+                                       visibility='gm' if secret else 'public')
+                item = {'zone': 'zone/' + row.id, 'creature': creature, 'trigger': kind, 'outcome': 'manual', 'applied': []}
+                if action is not None:
+                    rules_context, sheets = await resolver.context(state, context, rid, 'en')
+                    data, _, rolls, _ = await resolver.run(state, context, {'contract_version': '1', 'context': rules_context,
+                        'action': action}, command, actor, session_id, rid, step_prefix=f'zone:{row.id}:{creature}:{kind}:',
+                        visibility_of=lambda roll: 'gm' if secret or roll.get('creature') in masked else 'public')
+                    events += rolls
+                    header = next((e for e in data.get('effects') or [] if e.get('brick') == 'outcome.zone_trigger'), None)
+                    if header is not None and header.get('triggered') is False:
+                        continue  # the rules say this zone does nothing on that event
+                    pose = {'visibility': 'hidden' if secret else 'known', 'posed_by': 'rules',
+                            'round': combat['round'] if combat else None, 'clock': state['clock']['seconds']}
+                    to_sheets, applied, unapplied = apply_response(state, data, sheets, pose)
+                    for ref, effects in to_sheets.items():
+                        try:
+                            await resolver.gateway.sheet_effects(ref, [sheet_brick(e) for e in effects],
+                                sheets[ref]['character_version'], str(uuid5(command.operation_id, 'sheet:' + ref)), False, rid)
+                        except (TableError, httpx.HTTPError, OSError, ValueError, AttributeError):
+                            unapplied += effects  # the sheet refused or is unreachable: the GM decides
+                    result, referral = resolver.record(session_id, actor['sub'], str(command.operation_id), '',
+                        {'outcome': data['outcome'], 'rules': data, 'applied': applied, 'unapplied': unapplied}, data, action)
+                    item.update(outcome=data['outcome'], applied=applied[:20], resolution_id=result['resolution_id'],
+                                unapplied=len(unapplied))
+                    if referral:
+                        events.append({'v': 1, 'type': 'rules.referral', 'visibility': 'gm', 'payload': referral})
+                durable.setdefault('hits', {})[creature] = turn
+                changed = {}
+                if durable.get('effect') and durable['effect'].get('single_use', True):
+                    durable['armed'] = False
+                if durable.get('visibility') == 'hidden' and creature not in masked:
+                    # A trap that goes off in front of the players is discovered (ZE-17).
+                    durable.update(visibility='revealed', revealed={'reason': 'triggered', 'at': now()})
+                    changed['revealed'] = True
+                with self.store.lock, Session(self.store.engine) as db:
+                    self.store.transaction(db)
+                    stored = self.row(db, session_id, ident)
+                    stored.durable = durable
+                    db.add(stored)
+                    db.commit()
+                    db.refresh(stored)
+                    gm_view, public_view = view(stored, True), view(stored, False)
+                fired.append(item | {'hidden': secret, 'label': row.label or row.spell})
+                if changed.get('revealed'):
+                    events.append(('zone.revealed', stored, gm_view, public_view))
+            state_event = None
+            if state != {k: v for k, v in current.items() if k in State.model_fields}:
+                owners = await rooms.hub.owners(context, session_id, rid)
+                update = Versioned(operation_id=uuid5(UUID(operation), 'zones'), expected_version=current['version'])
+                state_event, created = self.store.update_state(session_id, context['campaign_ref'], actor['sub'], update, owners,
+                    action='zones.triggered', transform=lambda _: State.model_validate(clean(state)),
+                    change={'type': 'zones.triggered', 'items': [{k: f[k] for k in ('zone', 'creature', 'trigger')}
+                                                                 | ({'hidden': True} if f['hidden'] else {}) for f in fired][:50]})
+                if not created:
+                    state_event = None
+            for event in events:
+                if isinstance(event, tuple):
+                    await self.publish(room, *event)
+                else:
+                    await rooms.broadcast(room, event)
+            if state_event is not None:
+                await rooms.broadcast(room, state_event)
+            for item in fired:
+                payload = {k: v for k, v in item.items() if k != 'hidden'}
+                public = {**payload, 'applied': [a for a in payload['applied'] if a.get('creature') not in masked]}
+                await rooms.broadcast(room, {'v': 1, 'type': 'zone.triggered', 'visibility': 'gm' if item['hidden'] else 'public',
+                                             'payload': public, 'gm_payload': payload})
+        if fired:
+            await self.sweep(session_id, context['campaign_ref'])
+        return fired
+
+    async def clear(self, room, actor, placement_id, gm_only=False):
+        event = {'v': 1, 'type': 'zone.preview', 'transient': True,
+                 'payload': {'placement_id': placement_id, 'state': 'clear', 'actor_sub': actor['sub']}}
+        await self.rooms.broadcast(room, event | ({'visibility': 'gm'} if gm_only else {}))
+
+
+def turn_key(state):
+    """The current turn (round and active creature) for zones that act once per turn; None outside combat."""
+    combat = state.get('combat')
+    return f"{combat['round']}:{combat['active_token_id']}" if combat else None
+
+
+def inside(token, cells):
+    """A creature is in a zone when one of the cells it occupies is one of the zone's cells (computed by the rules)."""
+    if not token or not isinstance(cells, list):
+        return False
+    size = max(1, int(token.get('size') or 1))
+    x, y = int(token['x'] // 1), int(token['y'] // 1)
+    zone = {(c[0], c[1]) for c in cells if isinstance(c, (list, tuple)) and len(c) == 2}
+    return any((x + i, y + j) in zone for i in range(size) for j in range(size))
+
+
+def lingering_record(row, cast, state, targets):
+    """What the table keeps of a lingering spell (`spell.cast`): triggers, once per turn, move, and its end."""
+    lingering, duration = cast['lingering'], cast.get('duration') or {}
+    seconds = duration.get('seconds')
+    turn = turn_key(state)
+    record = {'visibility': (row.durable or {}).get('visibility', 'public'),
+              'triggers': [t for t in lingering.get('triggers') or [] if t in TRIGGERS],
+              'once_per_turn': bool(lingering.get('once_per_turn')), 'concentration': bool(cast.get('concentration')),
+              'expires_at': state['clock']['seconds'] + seconds if type(seconds) is int else None,
+              'armed': True, 'hits': {t: turn for t in targets} if turn is not None else {}}
+    if isinstance(lingering.get('moves'), dict):
+        record['moves'] = lingering['moves']
+    return record
+
+
+def trigger_action(row, creature, kind):
+    """The rules action for a zone acting on a creature; None when only the GM decides (zone without effect)."""
+    if row.spell:
+        action = {'kind': 'zone_trigger', 'spell': row.spell, 'user': row.user, 'targets': [creature],
+                  'event': {'type': kind, 'creature': creature}, 'label': (row.label or row.spell)[:120]}
+        if row.slot_level is not None:
+            action['slot_level'] = row.slot_level
+        return action
+    effect = (row.durable or {}).get('effect') or {}
+    check = ({'test': 'saving_throw', 'ability': effect['save']['ability'], 'dc': effect['save']['dc']}
+             if effect.get('save') else None)
+    label = (row.label or 'zone')[:120]
+    if effect.get('damage'):
+        return {'kind': 'damage', 'targets': [creature], 'label': label, 'damage': deepcopy(effect['damage']),
+                **({'check': check | {'on_success': effect['save'].get('on_success', 'none')}} if check else {})}
+    if effect.get('condition'):
+        return {'kind': 'apply_condition', 'target': creature, 'condition': effect['condition'], 'label': label,
+                **({'check': check} if check else {})}
+    return None
 
 
 def project_zone_event(event, role):
@@ -668,7 +1103,7 @@ def project_zone_event(event, role):
         public = payload.pop('touched_public', None)
         if role != 'gm' and public is not None:
             payload['touched'] = public
-    elif event['type'] == 'zone.applied':
+    else:
         gm_payload = event.pop('gm_payload', None)
         if role == 'gm' and gm_payload is not None:
             event['payload'] = gm_payload
