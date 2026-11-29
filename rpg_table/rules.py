@@ -567,10 +567,106 @@ def redact(data, keys, ids):
             return {('hidden' if k in ids else k): walk(v, k) for k, v in value.items()}
         if isinstance(value, list):
             return [walk(v, key) for v in value if not secret(v)]
-        if isinstance(value, str) and value in ids and (key in ('from', 'cause', 'condition', 'conditions', 'ref') or (key or '').endswith('_sources')):
+        if isinstance(value, str) and value in ids and (key in ('from', 'cause', 'condition', 'conditions', 'ref', 'source') or (key or '').endswith('_sources')):
             return 'hidden'
         return value
     return walk(data)
+
+
+NOTICE_TEXT = {
+    'fr': {'advantage': 'Avantage appliqué', 'disadvantage': 'Désavantage appliqué', 'cancelled': 'Avantage et désavantage s’annulent',
+           'auto_fail': 'Échec automatique', 'modifier': 'Modificateur {value:+d}', 'critical': 'Coup critique',
+           'reroll': 'relance ton dé et saisis le second résultat', 'more': 'lance {count} dés et saisis chaque résultat',
+           'kept': 'dés {dice} : {kept} gardé', 'highest': 'le plus haut', 'lowest': 'le plus bas', 'hidden': 'état caché', 'and': ' et ', 'colon': ' : ', 'join': ' ; '},
+    'en': {'advantage': 'Advantage applied', 'disadvantage': 'Disadvantage applied', 'cancelled': 'Advantage and disadvantage cancel out',
+           'auto_fail': 'Automatic failure', 'modifier': 'Modifier {value:+d}', 'critical': 'Critical hit',
+           'reroll': 'roll your die again and enter the second result', 'more': 'roll {count} dice and enter each result',
+           'kept': 'dice {dice}: kept {kept}', 'highest': 'the highest', 'lowest': 'the lowest', 'hidden': 'hidden condition', 'and': ' and ', 'colon': ': ', 'join': '; '},
+}
+
+
+def notices(trace, data, names, lang, manual):
+    """What the rules changed on each d20 roll, said to the table (ET-4): mode and its causes, automatic failure,
+    condition modifiers, critical hit, the die kept; with real dice, the extra die to roll (ET-5).
+
+    Causes are those rpg-rules returned; `names` (the rules' condition catalog) gives their localized name, so
+    nothing here knows a condition (ET-0). A redacted cause (`hidden`) is said as a hidden condition."""
+    text = NOTICE_TEXT.get(lang, NOTICE_TEXT['en'])
+    specs = {}
+    for spec in trace.get('specs') or []:
+        if isinstance(spec.get('id'), str):
+            specs[spec['id']] = spec
+    outcomes = {e.get('roll_id'): e for e in data.get('effects') or [] if isinstance(e, dict) and e.get('brick') == 'outcome.d20_test'}
+    for rid, outcome in outcomes.items():
+        # Real dice sent at once: no roll was asked for, the outcome itself names its causes (rpg-rules contract).
+        if isinstance(rid, str):
+            known = {k: outcome[k] for k in ('creature', 'mode', 'advantage_sources', 'disadvantage_sources', 'modifier_breakdown',
+                                             'automatic', 'automatic_sources') if outcome.get(k) is not None}
+            dice = {'count': max(len(outcome.get('dice') or []), 1), 'keep': outcome.get('keep')}
+            specs[rid] = {'id': rid, **known, 'dice': dice} | specs.get(rid, {})
+    pending = {r.get('id') for r in data.get('rolls') or [] if isinstance(r, dict)} if data.get('outcome') == 'roll_required' else set()
+    rerolls = {r['id']: r for r in trace.get('reroll') or []}
+
+    def label(source):
+        return text['hidden'] if source == 'hidden' else str(names.get(source) or source)
+
+    items = []
+    for rid, spec in specs.items():
+        found = []
+        if spec.get('automatic'):
+            found.append(('auto_fail', spec.get('automatic_sources') or [], None))
+        else:
+            advantage, disadvantage = spec.get('advantage_sources') or [], spec.get('disadvantage_sources') or []
+            if spec.get('mode') in ('advantage', 'disadvantage'):
+                found.append((spec['mode'], advantage if spec['mode'] == 'advantage' else disadvantage, None))
+            elif advantage and disadvantage:
+                found.append(('cancelled', advantage + disadvantage, None))
+        for part in spec.get('modifier_breakdown') or []:
+            if isinstance(part, dict) and (part.get('source') in names or part.get('source') == 'hidden') and type(part.get('value')) is int:
+                found.append(('modifier', [part['source']], part['value']))
+        outcome = outcomes.get(rid) or {}
+        if outcome.get('critical') and outcome.get('critical_sources'):
+            found.append(('critical', outcome['critical_sources'], None))
+        dice = spec.get('dice') or {}
+        count = dice.get('count') if type(dice.get('count')) is int else 1
+        ask = manual and (rid in pending or rid in rerolls) and count > 1 and not spec.get('automatic')
+        kept = None
+        if outcome.get('kept') is not None and len(outcome.get('dice') or []) > 1 and dice.get('keep') in ('highest', 'lowest'):
+            kept = text['kept'].format(dice=text['and'].join(str(d) for d in outcome['dice']), kept=outcome['kept']) \
+                + ' (' + text[dice['keep']] + ')'
+        if not found and not ask and not kept:
+            continue
+        parts = [text[kind].format(value=value) + (text['colon'] + ', '.join(label(s) for s in sources) if sources else '')
+                 for kind, sources, value in found]
+        if ask:
+            parts.append(text['reroll'] if count == 2 else text['more'].format(count=count))
+        if kept:
+            parts.append(kept)
+        message = text['join'].join(parts)
+        items.append({'roll': rid, 'creature': spec.get('creature'), 'mode': spec.get('mode'),
+                      'effects': [{'kind': kind, 'sources': list(sources), **({'value': value} if value is not None else {})}
+                                  for kind, sources, value in found],
+                      'dice': {'count': count, 'keep': dice.get('keep')}, 'reroll': bool(ask),
+                      **({'entered': rerolls[rid]['entered']} if rid in rerolls else {}),
+                      **({'kept': outcome['kept']} if outcome.get('kept') is not None else {}),
+                      'message': message[:500]})
+    return items
+
+
+def effective_speed(base, effects):
+    """Walking speed under the conditions' `effect.speed` bricks (vocabulary: `set`, `delta`, `per_level`), ET-6.
+
+    Deltas add to the base, then the lowest `set` caps it; the bricks and their values come from rpg-rules."""
+    sets, delta = [], 0
+    for effect in effects:
+        if not isinstance(effect, dict) or effect.get('brick') != 'effect.speed':
+            continue
+        if type(effect.get('set')) in (int, float):
+            sets.append(effect['set'])
+        if type(effect.get('delta')) in (int, float):
+            level = effect.get('level') if type(effect.get('level')) is int and effect.get('per_level') else 1
+            delta += effect['delta'] * level
+    return float(min([max(0, base + delta), *sets]))
 
 
 def unseen(result, visible):
@@ -631,12 +727,21 @@ class Resolver:
             creatures.append(creature_of(token, state, lang, sheet, monster, overrides))
         return context_of(state, creatures, lang), sheets
 
-    async def run(self, state, context, request, command, actor, session_id, rid, *, step_prefix='', visibility_of=None):
-        """Round trips with rpg-rules (RM-5); the table rolls each required die itself in server mode."""
+    async def run(self, state, context, request, command, actor, session_id, rid, *, step_prefix='', visibility_of=None, trace=None):
+        """Round trips with rpg-rules (RM-5); the table rolls each required die itself in server mode.
+
+        `trace` collects every roll rpg-rules asked for (`specs`, with its mode and their sources) and, with real
+        dice, the rolls that need one more die than the player entered (`reroll`, ET-5)."""
         events, server_rolls = [], []
+        trace = {} if trace is None else trace
+        trace.setdefault('specs', []), trace.setdefault('reroll', [])
         edition = context['edition_id']
         data = await self.gateway.resolve(edition, request, command.lang, rid)
+        if command.dice == 'manual' and request.get('rolls') and (data.get('referral') or {}).get('reason') == 'invalid_request':
+            data = await self.short_dice(edition, request, command.lang, rid, trace) or data
         for step in range(MAX_STEPS):
+            if data['outcome'] == 'roll_required':
+                trace['specs'] += [r for r in data.get('rolls') or [] if isinstance(r, dict)]
             if data['outcome'] != 'roll_required' or command.dice != 'server':
                 break
             expressions = required_dice(data.get('rolls') or [])
@@ -659,6 +764,32 @@ class Resolver:
             request = dict(request, rolls=list(request.get('rolls', [])) + entered)
             data = await self.gateway.resolve(edition, request, command.lang, rid)
         return data, request, events, server_rolls
+
+    async def short_dice(self, edition, request, lang, rid, trace):
+        """Real dice refused: replay the round trips with the player's dice to find a roll that needs more dice than
+        entered (advantage, disadvantage: ET-5). Its answer asks for the missing dice; None if that is not the cause."""
+        entered = [r for r in request['rolls'] if isinstance(r, dict)]
+        by_id, given = {r.get('id'): r for r in entered}, []
+        for _ in range(MAX_STEPS):
+            data = await self.gateway.resolve(edition, dict(request, rolls=given), lang, rid)
+            if data['outcome'] != 'roll_required':
+                return None
+            short, more = [], False
+            for spec in data.get('rolls') or []:
+                roll, count = by_id.get(spec.get('id')), (spec.get('dice') or {}).get('count')
+                if roll is None:
+                    continue
+                if isinstance(roll.get('dice'), list) and type(count) is int and len(roll['dice']) < count:
+                    short.append({'id': spec['id'], 'entered': roll['dice'], 'count': count, 'keep': spec['dice'].get('keep')})
+                elif roll not in given:
+                    given.append(roll)
+                    more = True
+            if short:
+                trace['reroll'] += short
+                return data
+            if not more:
+                return None
+        return None
 
     async def expire(self, state, context, command, actor, session_id, rid, lang, *, step_prefix, visibility_of=None):
         """`expire_conditions` at the state's clock (RM-23). Rounds and minutes end on their own (ET-7); a duration of
@@ -762,11 +893,19 @@ class Resolver:
                 request['catalog_version'] = command.catalog_version
             hidden = {t['id'] for t in state['tokens'] if t['visibility'] == 'gm'}
             secret_keys, _ = secrets(current)
+            trace = {}
             data, request, roll_events, server_rolls = await self.run(state, context, request, command, actor, session_id, rid,
                 visibility_of=lambda roll: 'gm' if command.visibility == 'gm' or roll.get('creature') in hidden
-                or secret_roll(roll, secret_keys) else 'public')
+                or secret_roll(roll, secret_keys) else 'public', trace=trace)
+            names = {}
+            if trace['specs'] or any(isinstance(e, dict) and e.get('brick') == 'outcome.d20_test' for e in data.get('effects') or []):
+                catalog = await self.gateway.conditions(context['edition_id'], command.lang, rid)
+                names = {c['id']: c['name'] for c in (catalog or {}).get('conditions', [])}
+            manual = command.dice == 'manual'
             result = {'outcome': data['outcome'], 'rules': data, 'server_rolls': server_rolls, 'applied': [], 'unapplied': [],
-                      'sheets': {}, 'version': current['version']}
+                      'sheets': {}, 'version': current['version'], 'notices': notices(trace, data, names, command.lang, manual)}
+            if trace['reroll']:
+                result['reroll'] = trace['reroll']
             state_event = None
             if command.apply and data['outcome'] in ('effects', 'gm_referral'):
                 candidate = deepcopy(state)
@@ -812,7 +951,9 @@ class Resolver:
                 keys, ids = secrets(current, after)
                 asked = command.action.get('condition')
                 # What the player sent is theirs: hiding it would tell them the target carries it in secret.
-                result = redact(result, keys, ids - {asked, 'condition/' + str(asked)})
+                result = redact(result | {'notices': []}, keys, ids - {asked, 'condition/' + str(asked)})
+                result['notices'] = notices(redact(trace, keys, ids - {asked, 'condition/' + str(asked)}), result['rules'],
+                                            names, command.lang, manual)
                 if whole:
                     result = unseen(result, {t['id'] for t in project_state(current, 'player')['tokens']})
             result, referral = self.record(session_id, actor['sub'], operation, command_hash, result, data, command.action,
@@ -823,11 +964,13 @@ class Resolver:
                 await rooms.broadcast(room, state_event)
             shown = {t['id'] for t in project_state(current, 'player')['tokens']}
             payload = {'resolution_id': result['resolution_id'], 'outcome': data['outcome'], 'action': data.get('action'),
-                       'applied': result['applied'], 'actor_sub': actor['sub']}
-            # Players and the TV never learn that a GM-only token was hit (not even its opaque id).
+                       'applied': result['applied'], 'actor_sub': actor['sub'], 'notices': result['notices']}
+            # Players and the TV never learn that a GM-only token was hit (not even its opaque id), nor a hidden cause (ET-4, ET-11).
+            keys, ids = secrets(current, self.store.snapshot(session_id, context['campaign_ref'], role='gm') if state_event else current)
+            public = [n for n in notices(redact(trace, keys, ids), redact(data, keys, ids), names, command.lang, manual) if n.get('creature') in (None, *shown)]
             await rooms.broadcast(room, {'v': 1, 'type': 'rules.resolved', 'visibility': 'gm' if command.visibility == 'gm' else 'public',
-                'payload': payload | {'applied': [a for a in result['applied'] if a.get('creature') in (None, *shown)]},
-                'gm_payload': payload})
+                'payload': payload | {'applied': [a for a in result['applied'] if a.get('creature') in (None, *shown)], 'notices': public},
+                'gm_payload': payload | {'notices': notices(trace, data, names, command.lang, manual)}})
             if referral:
                 await rooms.broadcast(room, {'v': 1, 'type': 'rules.referral', 'visibility': 'gm', 'payload': referral})
             return result
@@ -908,6 +1051,18 @@ class Resolver:
         resolution = RulesCommand(operation_id=command.operation_id, expected_version=command.expected_version, action=action,
                                   visibility='gm' if hidden else 'public', lang=command.lang)
         return await self.resolve(actor, session_id, resolution, rid)
+
+    async def speed(self, state, context, token, base, rid):
+        """Speed of a token for a move in combat (ET-6): rpg-rules describes the active bricks of its conditions.
+        Unreachable or unsure rules keep the base speed: a turn is never blocked (CDC §7)."""
+        if not (token.get('rules') or {}).get('conditions'):
+            return base
+        rules_context, _ = await self.context(dict(state, tokens=[token]), context, rid, 'en')
+        data = await self.gateway.resolve(context['edition_id'], {'contract_version': '1', 'context': rules_context,
+            'action': {'kind': 'describe_conditions', 'target': token['id']}}, 'en', rid)
+        if data.get('outcome') != 'effects':
+            return base
+        return effective_speed(base, [e for e in data.get('effects') or [] if isinstance(e, dict) and e.get('creature') == token['id']])
 
     async def due(self, actor, session_id, rid):
         """Conditions whose duration of an hour or more ran out (ET-9), still active until the GM removes them."""

@@ -283,9 +283,13 @@ class Rooms:
                     if action == 'move' and current.get('combat') and not command.override_speed:
                         token = next(t for t in current['tokens'] if t['id'] == token_id)
                         metrics = await self.sources.combat_mechanics(token, context, rid, owners=owners)
+                        speed = metrics['walk_speed_ft']
+                        if getattr(self, 'resolver', None) is not None:
+                            # Conditions that change speed (grappled, exhaustion…), as the rules describe them (ET-6).
+                            speed = await self.resolver.speed(current, context, token, speed, rid)
                         for entry in current['combat']['order']:
                             if entry['token_id'] == token_id:
-                                entry['walk_speed_ft'] = metrics['walk_speed_ft']
+                                entry['walk_speed_ft'] = speed
                     candidate = change_state(current, action, command, token_id, actor=actor, role=context['role'], owners=owners)
                     if self.sources:
                         await self.sources.validate_state(candidate, context, rid, existing_tokens=current['tokens'])
