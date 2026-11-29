@@ -444,3 +444,20 @@ def test_configured_long_turn_still_stops_at_actor_expiration(bridge):
         assert b.remote.cancelled
         assert b.store.get_action(b.session,one['action_id'][7:]).status in ('cancelled','uncertain')
     asyncio.run(exercise())
+
+
+def test_hidden_roll_turn_tells_gm_agents_to_narrate_the_outcome(bridge):
+    """Jets cachés, lot 5: the turn queued after the player's roll carries the trigger; a player's action never does."""
+    from rpg_table.actions import HiddenRollTurn
+    b=bridge
+    b.remote.frames=[frame(str(uuid4()),1,'turn.completed')]
+    async def run():
+        await b.agents.enqueue(b.alice,b.session,HiddenRollTurn(operation_id=uuid4(),character_ref=b.ref,text='Jet lancé · Perception : 17'),'rid')
+        await b.agents.drain(b.session)
+        await b.agents.enqueue(b.alice,b.session,command(b),'rid')
+        await b.agents.drain(b.session)
+    asyncio.run(run())
+    assert b.remote.posts[0]['trigger']=='hidden_roll' and b.remote.posts[0]['text']=='Jet lancé · Perception : 17'
+    assert 'trigger' not in b.remote.posts[1]
+    with pytest.raises(ValueError):
+        ActionCommand(operation_id=uuid4(),character_ref=b.ref,text='x',trigger='hidden_roll')

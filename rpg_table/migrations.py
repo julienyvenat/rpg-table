@@ -3,9 +3,9 @@ from sqlalchemy import Column, Integer, MetaData, Table, inspect, select
 
 SCHEMA = MetaData()
 VERSION = Table('table_schema_version', SCHEMA, Column('id', Integer, primary_key=True), Column('version', Integer, nullable=False))
-LATEST = 13
+LATEST = 14
 # Columns added after their table's creation version; absent in legacy schemas until migrated.
-ADDED = {'chatevent': {'recipient'}}
+ADDED = {'chatevent': {'recipient'}, 'hiddenroll': {'group_id'}}
 
 
 def add_missing_columns(connection, tables):
@@ -120,6 +120,11 @@ def upgrade(engine, initial_tables, state_tables, roll_table, activity_tables=()
             for table in console_tables:
                 table.create(connection, checkfirst=True)
             connection.execute(VERSION.update().where(VERSION.c.id == 1).values(version=13))
+        if version < 14:
+            # Group rolls (CDC Jets cachés, lot 4): members point to their group row.
+            add_missing_columns(connection, hidden_roll_tables[:1])
+            connection.exec_driver_sql('CREATE INDEX IF NOT EXISTS ix_hiddenroll_group_id ON hiddenroll (group_id)')
+            connection.execute(VERSION.update().where(VERSION.c.id == 1).values(version=14))
         # Zones d'effet (lots 0 à 3) : table additive, créée si absente à chaque démarrage. Elle ne prend pas de
         # numéro de version, pour ne pas entrer en conflit avec les migrations des branches menées en parallèle.
         # Toute modification ultérieure de ses colonnes demandera une vraie étape versionnée.
