@@ -86,6 +86,10 @@ source, langues et informations légales sont conservées dans les sorties autor
 | `apply_zone`, `cancel_zone` | `session_id`, `zone_id`, `operation_id`, `expected_version` et `targets` (application) | write MJ ; annulation par l'auteur ou le MJ |
 | `move_zone`, `end_zone` | `session_id`, `zone_id`, `operation_id`, `template` (déplacement) | lanceur ou MJ |
 | `reveal_zone` | `session_id`, `zone_id`, `operation_id`, `reason?` revealed/discovered | write MJ |
+| `get_prepared_scenes`, `get_prepared_scene`, `get_unused_elements` | `session_id`, `scene_id` (`scene/<slug>`), `lang?` | read MJ ; contenu préparé MJ seul, voir [scenes.md](scenes.md) |
+| `launch_prepared_scene`, `play_prepared_element` | `session_id`, `operation_id`, `scene_id` / `element_id` (`prepared/<slug>`), `lang?` | write MJ (service gm-agents accepté) |
+| `add_live_content`, `improvise_element` | `session_id`, `operation_id`, `kind` narration/npc_line + `text` + `npc_id?` / `type` npc/location/scene + `name` + `description?` | write MJ ; réintégré dans le codex, marqué « improvisé » |
+| `set_off_script` | `session_id`, `operation_id`, `off_script` | write MJ ; même effet que le bouton « Hors scénario » |
 
 Un MJ IA suspendu par l'hôte (console, H-5) reçoit `isError:true` avec le code `ai_gm_suspended` pour toute
 écriture ; ses lectures restent permises.

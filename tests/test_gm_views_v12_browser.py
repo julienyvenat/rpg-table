@@ -64,7 +64,7 @@ def test_gm_narration_and_exploration_views_follow_the_validated_mockups(server,
     # MJ-6: scenario with the current scene and next step, prepared content and campaign memory slots.
     assert page.get_by_label('Scène en cours').input_value() == 'Acte 2 · La salle des urnes'
     assert page.get_by_label('Prochaine étape').input_value() == 'La salle des urnes'
-    page.get_by_role('region', name='Contenu préparé').get_by_text('Aucun contenu préparé').wait_for()
+    page.get_by_role('region', name='Contenu préparé').get_by_text('momentanément indisponible', exact=False).wait_for()  # voir test_scenes_browser
     # La mémoire est désormais le volet repliable du lot 3 (tests/test_memoire_browser.py).
     memory = page.locator('details.memory')
     memory.get_by_text('Mémoire de campagne').wait_for(); memory.get_by_text('Privé MJ').wait_for()

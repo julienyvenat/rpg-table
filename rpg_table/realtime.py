@@ -501,9 +501,13 @@ class Rooms:
                     action=action, token_id=element_id, transform=lambda state: candidate, change=change)
             if created:
                 await self.broadcast(room, event)
-            return {'operation_id': str(command.operation_id), 'event_id': event['event_id'],
-                'version': event['payload']['version'], 'seq': event['seq'],
-                'mode': event['payload']['state'].get('mode', 'narration')}
+        if created and action == 'notes.update' and getattr(self, 'scenes', None) is not None:
+            # PS-15, PS-18 : début ou fin du hors scénario, qu'il vienne du bouton du MJ ou de l'outil du MJ IA.
+            await self.scenes.notes_changed(session_id, (current.get('notes') or {}).get('off_script'),
+                                            (event['payload']['state'].get('notes') or {}).get('off_script'))
+        return {'operation_id': str(command.operation_id), 'event_id': event['event_id'],
+            'version': event['payload']['version'], 'seq': event['seq'],
+            'mode': event['payload']['state'].get('mode', 'narration')}
 
     async def roll(self, actor, session_id, command, rid, *, check_rate=True):
         if check_rate:
