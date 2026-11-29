@@ -402,6 +402,10 @@ def project_event(event: dict, role: str, subject: str | None = None):
             # The end of a hidden condition is as secret as the condition itself.
             change['ended'] = [{k: v for k, v in e.items() if k != 'hidden'} for e in change['ended']
                                if isinstance(e, dict) and not e.get('hidden')]
+        if role != 'gm' and isinstance(change, dict) and isinstance(change.get('items'), list) and change.get('type') == 'zones.triggered':
+            # A lingering zone acting on a GM-only token, or a hidden zone, is never named to players (ZE-16).
+            change['items'] = [{k: v for k, v in e.items() if k != 'hidden'} for e in change['items']
+                               if isinstance(e, dict) and not e.get('hidden')]
         if role != 'gm' and isinstance(change, dict) and change.get('type') in ('conditions.revealed', 'conditions.changed', 'rules.applied') and change.get('hidden'):
             result['payload']['change'] = {'type': change['type']}
     elif role != 'gm' and event.get('type') == 'agent.effect.applied':

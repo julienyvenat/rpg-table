@@ -8,6 +8,7 @@ bricks. Nothing about a game system is coded here: unknown bricks are reported, 
 interpreted, and any failure of rpg-rules becomes a referral to the GM, never a blocked
 turn (CDC §7). Limited-use counters and the clock in seconds are kept by the table.
 """
+from contextlib import suppress
 from copy import deepcopy
 from datetime import datetime, timezone
 import hashlib
@@ -1002,6 +1003,7 @@ class Resolver:
                 await rooms.broadcast(room, event)
             if state_event is not None:
                 await rooms.broadcast(room, state_event)
+                await self.zones_sweep(session_id, context['campaign_ref'])
             shown = {t['id'] for t in project_state(current, 'player')['tokens']}
             payload = {'resolution_id': result['resolution_id'], 'outcome': data['outcome'], 'action': data.get('action'),
                        'applied': result['applied'], 'actor_sub': actor['sub'], 'notices': result['notices']}
@@ -1298,6 +1300,7 @@ class Resolver:
             if created:
                 await rooms.broadcast(room, event)
                 await self.notify_due(room, result['due'], state['clock']['seconds'])
+                await self.zones_sweep(session_id, context['campaign_ref'])
             return result
 
     async def turn_changed(self, actor, session_id, before, operation, rid, *, permission='write'):
@@ -1360,7 +1363,15 @@ class Resolver:
             if created:
                 await rooms.broadcast(room, event)
                 await self.notify_due(room, due, state['clock']['seconds'])
+                await self.zones_sweep(session_id, context['campaign_ref'])
             return {'ended': ended, 'referrals': len(referrals), 'due': due}
+
+    async def zones_sweep(self, session_id, campaign):
+        """Lingering zones end with their spell: concentration broken, duration over (CDC Zones d'effet, ZE-14)."""
+        zones = getattr(self.rooms, 'zones', None)
+        if zones is not None:
+            with suppress(Exception):
+                await zones.sweep(session_id, campaign)
 
 
 def sheet_brick(effect):

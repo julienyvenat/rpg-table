@@ -2,11 +2,11 @@
 
 Le contrat de progression est celui de rpg-characters : on construit une demande qu'il accepte (sorts conservés,
 nouveaux sorts du grimoire, sous-classe et amélioration de caractéristique aux niveaux prévus), en privilégiant
-Boule de feu dès qu'elle est accessible.
+Boule de feu (puis Nuage puant, zone durable) dès qu'elles sont accessibles.
 """
 from uuid import uuid4
 
-PREFERRED = 'spell/fireball'
+PREFERRED = ('spell/fireball', 'spell/stinking-cloud')
 
 
 def wizard_advance(snapshot, current, level):
@@ -32,7 +32,7 @@ def wizard_advance(snapshot, current, level):
     spell_list = domains['spell_lists'][rule['list_ref']]
     options = sorted(ref for ref in spell_list if 1 <= entities[ref]['data']['level'] <= rule['maximum_spell_level'])
     book = list(old['spellbook'])
-    for ref in [PREFERRED, *options]:
+    for ref in [*PREFERRED, *options]:
         if len(book) >= len(old['spellbook']) + rule['spellbook_grants']:
             break
         if ref in options and ref not in book:
@@ -45,7 +45,7 @@ def wizard_advance(snapshot, current, level):
     cantrips = list(old['cantrips']) + [ref for ref in sorted(spell_list) if entities[ref]['data']['level'] == 0
                                         and ref not in old['cantrips']][:rule['cantrips'] - len(old['cantrips'])]
     prepared = list(old['prepared'])
-    for ref in [PREFERRED, *book]:
+    for ref in [*PREFERRED, *book]:
         if len(prepared) >= rule['prepared']:
             break
         if ref in book and ref not in prepared and ref in options:
