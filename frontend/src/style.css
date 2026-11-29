@@ -204,3 +204,12 @@ button.warn{background:var(--combat-bg);color:#1c130b}
 .memory-entry .memory-text{flex:1;min-width:0;overflow-wrap:anywhere;display:flex;flex-direction:column}.memory-entry small{color:var(--muted)}
 .memory-entry.removed{opacity:.6;text-decoration:line-through}.memory-entry.closed strong{color:var(--muted)}.memory-corrected{color:var(--gold)}
 @media (max-width:600px){.memory-entry{flex-direction:column}.memory-entry .row{flex-wrap:wrap}}
+
+/* États sur les jetons (CDC États, lot 2): list with detail on tap, pose form. */
+.conditions-list{list-style:none;margin:.3rem 0;padding:0;display:flex;flex-wrap:wrap;gap:.35rem}
+.conditions-list .condition details{border:1px solid #e7bc72;border-radius:.6rem;padding:.15rem .55rem;background:#e7bc7222}
+.conditions-list .condition.hidden details{border-style:dashed;opacity:.85}
+.conditions-list summary{cursor:pointer;min-height:1.6rem;line-height:1.6rem}
+.conditions-list details[open]{flex-basis:100%}
+.conditions-list p{margin:.2rem 0}
+.pose-condition .check{flex-direction:row;align-items:center;gap:.4rem}

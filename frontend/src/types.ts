@@ -4,7 +4,9 @@ export type Me={subject:string;expires_at:number;csrf_token:string;hub_origin:st
 export type Name={en?:string|null;fr?:string|null};
 export type Token={id:string;source_ref:string;name:Name;x:number;y:number;size:number;visibility:'public'|'gm';asset_ref:string|null;owner_sub?:string|null;
   // Rules engine data kept by the table (lot 9): conditions as returned by rpg-rules, NPC hit points, limited uses.
-  rules?:{conditions:{id:string;level?:number|null;instance?:string;expires_at?:number|null}[];hit_points?:{current:number;max:number;temp:number}|null;usages?:Record<string,{used:number;limit:any}>;concentrating_on?:string|null}};
+  rules?:{conditions:{id:string;level?:number|null;instance?:string;source?:string|null;parent?:string|null;expires_at?:number|null}[];
+    // Who posed each condition and who sees it (CDC États §9); hidden ones never reach players.
+    condition_meta?:Record<string,{condition:string;source?:string|null;visibility:'known'|'hidden'|'revealed';posed_by:'gm'|'player'|'rules';round?:number|null;clock:number}>;hit_points?:{current:number;max:number;temp:number}|null;usages?:Record<string,{used:number;limit:any}>;concentrating_on?:string|null}};
 export type Element={id:string;kind:'clue'|'item'|'trap'|'door'|'place'|'note';label:Name;detail:string;x:number|null;y:number|null;visibility:'public'|'gm';visited?:boolean};
 export type Rect={x:number;y:number;w:number;h:number};
 export type Combatant={token_id:string;initiative:number;bonus:number;walk_speed_ft:number;source_ref:string};

@@ -267,6 +267,47 @@ def create_mcp(app_getter=None, *, transport='http') -> MCPServer:
                 body[key] = value
         return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/clock', body=body)
 
+    @server.tool(description=('Lister les états du système de règles de la partie (nom, texte, effets et fins décrits par '
+        'rpg-rules) et la durée d’un round en secondes. Lecture pour tout participant.'))
+    async def list_conditions(session_id: UUID, ctx: Context, lang: Literal['en', 'fr'] = 'en') -> CallToolResult:
+        return await call(ctx, 'GET', f'/api/v1/sessions/{session_id}/conditions/catalog', params={'lang': lang})
+
+    @server.tool(description=('Poser un état sur un jeton (joueur, monstre ou PNJ), en combat ou non : condition = id des règles '
+        '(condition/prone), source = jeton qui le pose, save {ability, dc} = sauvegarde de la cible calculée par rpg-rules '
+        '(dés de la table, ou vrais dés avec dice=manual puis rolls). visibility known (annoncé) ou hidden (MJ seulement, '
+        'jamais envoyé aux joueurs avant reveal_condition). manual=true : décision du MJ quand rpg-rules ne répond pas. '
+        'MJ, ou joueur avec source = son personnage ; expected_version et operation_id stables.'))
+    async def pose_condition(session_id: UUID, operation_id: UUID,
+                             expected_version: Annotated[int, Field(ge=1, strict=True)], target: str, condition: str, ctx: Context,
+                             source: str | None = None, level: int | None = None, save: dict | None = None,
+                             end_triggers: list[dict] | None = None, label: str | None = None,
+                             visibility: Literal['known', 'hidden'] = 'known', manual: bool = False,
+                             rolls: Annotated[list[dict], Field(max_length=10)] | None = None,
+                             dice: Literal['server', 'manual'] = 'server', lang: Literal['en', 'fr'] = 'en') -> CallToolResult:
+        body = {'operation_id': str(operation_id), 'expected_version': expected_version, 'target': target, 'condition': condition,
+                'visibility': visibility, 'manual': manual, 'rolls': rolls or [], 'dice': dice, 'lang': lang,
+                'end_triggers': end_triggers or []}
+        for key, value in (('source', source), ('level', level), ('save', save), ('label', label)):
+            if value is not None:
+                body[key] = value
+        return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/conditions', body=body)
+
+    @server.tool(description=('Révéler aux joueurs un état caché (instance = clé de token.rules.condition_meta). MJ courant + '
+        'table:write ; expected_version et operation_id stables.'))
+    async def reveal_condition(session_id: UUID, operation_id: UUID, expected_version: Annotated[int, Field(ge=1, strict=True)],
+                               token_id: str, instance: str, ctx: Context) -> CallToolResult:
+        return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/conditions/reveal', body={
+            'operation_id': str(operation_id), 'expected_version': expected_version, 'token_id': token_id, 'instance': instance})
+
+    @server.tool(description=('Retirer un état d’un jeton : par rpg-rules (les états inclus suivent la règle), ou manual=true '
+        'quand rpg-rules ne répond pas. MJ courant + table:write ; expected_version et operation_id stables.'))
+    async def remove_condition(session_id: UUID, operation_id: UUID, expected_version: Annotated[int, Field(ge=1, strict=True)],
+                               token_id: str, instance: str, ctx: Context, manual: bool = False,
+                               lang: Literal['en', 'fr'] = 'en') -> CallToolResult:
+        return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/conditions/remove', body={
+            'operation_id': str(operation_id), 'expected_version': expected_version, 'token_id': token_id, 'instance': instance,
+            'manual': manual, 'lang': lang})
+
     @server.tool(description=('Réglages de la partie fixés par l’hôte : return_delay_minutes = délai avant de ramener les joueurs '
         'au scénario principal quand ils en sont sortis (PS-16/PS-17) ; assistance = aide du joueur activée pour tous (all) '
         'et exceptions par joueur, effective = valeur appliquée à chaque joueur (CM-24). MJ courant seulement, lecture seule.'))

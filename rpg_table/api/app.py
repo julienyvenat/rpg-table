@@ -33,7 +33,7 @@ from rpg_table.combat import Start
 from rpg_table.table_modes import ModeSet, FogUpdate, NotesUpdate, ElementCreate, ElementPatch
 from rpg_table.actions import AgentSetup, ActionCommand, Operation, RosterSync
 from rpg_table.preparation import Preparation, PrepareCommand
-from rpg_table.rules import RulesCommand, ReferralDecision, ClockCommand
+from rpg_table.rules import RulesCommand, ReferralDecision, ClockCommand, ConditionCommand, ConditionChange
 from rpg_table.zones import Apply, Cancel, Placement, Submit, TemplateQuery
 
 logger = logging.getLogger('rpg-table.requests')
@@ -381,6 +381,35 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
         principal = await actor(request)
         rooms.rate(principal['sub'])
         return await zones.cancel(principal, str(ident), str(zone), body, request.state.request_id)
+    @app.get('/api/v1/sessions/{ident}/conditions/catalog')
+    async def conditions_catalog(ident: UUID, request: Request, lang: Literal['en', 'fr'] = 'en'):
+        """États du système de règles de la partie (ET-0) : nom, texte, effets et fins décrits par rpg-rules."""
+        query(request, {'lang'})
+        return await resolver.condition_catalog(await actor(request), str(ident), lang, request.state.request_id)
+
+    @app.post('/api/v1/sessions/{ident}/conditions')
+    async def conditions_pose(ident: UUID, body: ConditionCommand, request: Request):
+        """Poser un état (ET-1 à ET-3) : MJ, ou joueur depuis son personnage ; sauvegarde et immunités par rpg-rules."""
+        query(request, set())
+        principal = await actor(request)
+        rooms.rate(principal['sub'])
+        return await resolver.pose(principal, str(ident), body, request.state.request_id)
+
+    @app.post('/api/v1/sessions/{ident}/conditions/reveal')
+    async def conditions_reveal(ident: UUID, body: ConditionChange, request: Request):
+        """Révéler un état caché aux joueurs (ET-11). MJ seulement."""
+        query(request, set())
+        principal = await actor(request)
+        rooms.rate(principal['sub'])
+        return await resolver.reveal(principal, str(ident), body, request.state.request_id)
+
+    @app.post('/api/v1/sessions/{ident}/conditions/remove')
+    async def conditions_remove(ident: UUID, body: ConditionChange, request: Request):
+        """Retirer un état : par rpg-rules (états inclus), ou à la main si rpg-rules ne répond pas. MJ seulement."""
+        query(request, set())
+        principal = await actor(request)
+        rooms.rate(principal['sub'])
+        return await resolver.remove(principal, str(ident), body, request.state.request_id)
 
     @app.get('/api/v1/sessions/{ident}/party')
     async def party(ident: UUID, request: Request, view: Literal['default', 'tv'] = 'default'):
