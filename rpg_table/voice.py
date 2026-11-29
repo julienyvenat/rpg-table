@@ -25,7 +25,7 @@ from rpg_table.realtime import Room
 from rpg_table.schemas import Strict
 from rpg_table.store import ChatEvent
 
-NARRATIONS = ('narration.published', 'agent.narration')
+NARRATIONS = ('narration.published', 'agent.narration', 'recap.published')  # recap : « Précédemment… » (mémoire, lot 2)
 AUDIO = ('audio/wav', 'audio/mpeg')
 MAXIMUM = 8 * 1024 * 1024
 LIMIT = 600
@@ -99,7 +99,7 @@ class Voice:
                 return chat.text, 'public'
         elif activity is not None and activity.session_id == session and activity.type in NARRATIONS and activity.visibility == 'public':
             payload = activity.payload or {}
-            text = payload.get('text') if activity.type == 'narration.published' else (payload.get('data') or {}).get('text')
+            text = (payload.get('data') or {}).get('text') if activity.type == 'agent.narration' else payload.get('text')
             if isinstance(text, str) and text.strip():
                 return text, 'public'
         raise TableError(404)

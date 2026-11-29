@@ -501,6 +501,12 @@ class Rooms:
                     action=action, token_id=element_id, transform=lambda state: candidate, change=change)
             if created:
                 await self.broadcast(room, event)
+            notices = getattr(self, 'memory_notices', None)
+            if created and action == 'notes.update' and notices is not None:
+                previous = (current.get('scene') or {}).get('title') or ''
+                scene = (event['payload']['state'].get('scene') or {}).get('title') or ''
+                if previous.strip() != scene.strip():  # fin de scène : la mémoire est relevée (mémoire, lot 1)
+                    notices.send(session_id, context, actor['sub'], rid, scene=previous, next_scene=scene)
         if created and action == 'notes.update' and getattr(self, 'scenes', None) is not None:
             # PS-15, PS-18 : début ou fin du hors scénario, qu'il vienne du bouton du MJ ou de l'outil du MJ IA.
             await self.scenes.notes_changed(session_id, (current.get('notes') or {}).get('off_script'),

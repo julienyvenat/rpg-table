@@ -16,6 +16,7 @@ import {GameClock,RulesPanel,TimePanel} from '../components/RulesPanel';
 import {DueConditions,PoseCondition,useConditionActions,useConditionCatalog} from '../components/Conditions';
 import {RulesRoll} from '../components/RulesRolls';
 import {StoryStage} from '../components/StoryStage';
+import {RecapPanel} from '../components/Recap';
 import {ActiveZones,GmZones,ZonePad,useActiveZones} from '../components/Zones';
 import type {Zone} from '../components/Zones';
 import {Staging,FxSettings,useStaging} from '../components/Staging';
@@ -79,6 +80,7 @@ export function GmView({table}:{table:Table}){
       <GmHiddenRolls table={table} rolls={rolls} players={players} host={host}/>
       <RulesPanel table={table} readonly={host} steps={mode!=='narration'}/>
       <DueConditions table={table} catalog={catalog} remove={host?undefined:conditionActions.remove}/>
+      <RecapPanel table={table} events={game.events} canRead={context!.gm_type==='human'}/>
       {mode==='narration'&&<div className="columns">
         <div className="column"><Notes snapshot={snapshot} send={send} readonly={host}/><Prepared table={table} readonly={host} offScript={Boolean(snapshot.notes?.off_script)}/>
           <StoryStage events={game.events} scenes={table.publications.filter(item=>item.media?.kind==='scene').map(item=>({...item,payload:item.media}))} base={table.base} visual={staging.fx.visual} card={staging.sceneCard}/>

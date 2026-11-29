@@ -14,6 +14,7 @@ export function speakable(event:Event,view:'default'|'tv',subject:string,gms:Set
   if(view==='tv'){
     if(event.type==='narration.published'&&event.visibility!=='gm')return p.text as string;
     if(event.type==='agent.narration'&&event.visibility!=='gm')return p.data?.text as string;
+    if(event.type==='recap.published'&&event.visibility!=='gm')return p.text as string;
     if(event.type==='chat.message'&&!p.to&&gms.has(p.actor_sub))return p.text as string;
     return '';
   }
