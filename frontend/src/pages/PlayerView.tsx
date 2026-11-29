@@ -12,7 +12,8 @@ import {InitiativeBar} from '../components/InitiativeBar';
 import {TableRolls} from '../components/HiddenRolls';
 import {PresentationView} from '../components/PresentationView';
 import {StoryStage} from '../components/StoryStage';
-import {MapScreen,ZonePad} from '../components/Zones';
+import {ActiveZones,MapScreen,ZonePad,useActiveZones} from '../components/Zones';
+import type {Zone} from '../components/Zones';
 import {Staging,FxSettings,useStaging} from '../components/Staging';
 import {useAiAction} from '../hooks/useAiAction';
 import {useChoices} from '../hooks/useChoices';
@@ -44,7 +45,9 @@ export function PlayerView({table}:{table:Table}){
   const staging=useStaging(table,choices.names);
   const ai=useAiAction(table);
   // ZE-1: the TV's public map on this phone; ZE-2: the touch pad of a zone of effect.
-  const [view,setView]=useState<'map'|'zone'|null>(null);
+  const [view,setView]=useState<'map'|'zone'|null>(null),[moving,setMoving]=useState<Zone|null>(null);
+  // ZE-12: lingering zones stay drawn on this phone's maps (« Voir la carte », touch pad).
+  const active=useActiveZones(table);
   const own=snapshot.tokens.find(t=>t.source_ref===mine?.ref||t.owner_sub===me!.subject&&t.source_ref.startsWith('characters:'));
   const spells=(mine?.detail?.spells||[]).map(s=>s.replace(/^rules:/,'')).filter(s=>s.startsWith('spell/'));
   const control=useAiControl(table);
@@ -65,6 +68,7 @@ export function PlayerView({table}:{table:Table}){
       <span className={'connection '+(game.connected?'live':'')}>{game.connected?'En direct':'En attente'}</span></header>
     {view==='map'&&<MapScreen table={table} onClose={()=>setView(null)}/>}
     {view==='zone'&&own&&<ZonePad table={table} caster={own.id} spells={spells} onClose={()=>setView(null)}/>}
+    {moving&&own&&<ZonePad table={table} caster={own.id} spells={moving.spell?[moving.spell]:[]} moving={moving} onClose={()=>setMoving(null)}/>}
     <main className="player-main">
       <Notice table={table}/>
       <div className="see-map-row"><button className="quiet small see-map" onClick={()=>setView('map')}>🗺 Voir la carte</button></div>
@@ -89,6 +93,7 @@ export function PlayerView({table}:{table:Table}){
       {tab==='combat'&&<CombatSheet table={table} character={mine} act={act} catalog={catalog}/>}
       {(tab==='combat'||tab==='actions')&&own&&<PoseCondition table={table} catalog={catalog} gm={false} source={own.id}/>}
       {(tab==='actions'||tab==='combat')&&own&&<section className="panel"><h2>Zone d’effet</h2><p className="muted small">Placez le gabarit de votre sort au doigt : la télé le montre en direct.</p><button className="secondary" onClick={()=>setView('zone')}>Placer une zone</button></section>}
+      {(tab==='actions'||tab==='combat')&&<ActiveZones table={table} zones={active.zones} onMove={setMoving}/>}
     </main>
     <nav className="tabs" aria-label="Sections">{TABS[mode].map(([key,name])=><button key={key} className={tab===key?'current':''} aria-current={tab===key?'page':undefined} onClick={()=>setTab(key)}>{name}</button>)}</nav>
   </div>;

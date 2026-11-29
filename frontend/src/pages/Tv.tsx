@@ -2,6 +2,7 @@
 import {useEffect,useRef,useState} from 'react';
 import {BattleMap} from '../components/BattleMap';
 import {useConditionCatalog} from '../components/Conditions';
+import {useActiveZones} from '../components/Zones';
 import {Initiative,MiniMap,ModePill,PartyBar,lastNarration} from '../components/Common';
 import {Gate} from '../components/Gate';
 import {TableRolls} from '../components/HiddenRolls';
@@ -29,6 +30,7 @@ function TvScreen({table}:{table:Table}){
   const audio=useRef<HTMLAudioElement|null>(null);
   useEffect(()=>{const node=audio.current;if(!node)return;if(sound&&mode==='exploration')node.play().catch(()=>{});else node.pause();},[sound,mode,ambience?.event_id]);
   const catalog=useConditionCatalog(table);
+  useActiveZones(table);  // ZE-12: lingering zones stay on the TV map
   const map=<BattleMap snapshot={snapshot} session={session} subject="" role="player" view="tv" readonly lang={table.lang} move={()=>{}} zones={game.zones} conditions={catalog.byId} roundSeconds={catalog.roundSeconds}/>;
   return <div className={'screen tv mode-'+mode}>
     <header className="tv-bar"><ModePill mode={mode}/>{snapshot.scene?.title&&<h1>{snapshot.scene.title}</h1>}

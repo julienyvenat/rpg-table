@@ -248,3 +248,124 @@ def test_gm_removes_a_creature_before_applying(server, browser):
     assert body['targets'] == [GOBLIN_ID] and body['expected_version'] == 5 and body['operation_id']
     assert not table.errors, table.errors
     page.close()
+
+
+CLOUD = {'id': 'zone/00000000-0000-4000-8000-0000000000c1', 'placement_id': 'c', 'status': 'active', 'actor_sub': ALICE,
+         'user': HERO_ID, 'spell': 'spell/stinking-cloud', 'label': 'Nuage puant',
+         'template': {'shape': 'sphere', 'geometry': 'radius', 'size_feet': 10, 'origin': {'x': 6, 'y': 4}},
+         'check': {'status': 'checked', 'touched': [], 'cells': [[5, 3], [6, 3], [5, 4], [6, 4]]}, 'targets': [], 'outcome': 'effects',
+         'durable': {'visibility': 'public', 'triggers': ['turn_start'], 'once_per_turn': False, 'concentration': True,
+                     'expires_at': 60, 'armed': True}}
+TRAP = {'id': 'zone/00000000-0000-4000-8000-0000000000c2', 'placement_id': 't', 'status': 'active', 'actor_sub': GM,
+        'user': None, 'spell': None, 'label': 'Piège à gaz',
+        'template': {'shape': 'sphere', 'geometry': 'radius', 'size_feet': 5, 'origin': {'x': 9, 'y': 2}},
+        'check': {'status': 'checked', 'touched': [], 'cells': [[8, 1], [9, 1], [8, 2], [9, 2]]}, 'targets': None, 'outcome': 'manual',
+        'durable': {'visibility': 'hidden', 'triggers': ['enter'], 'once_per_turn': True, 'concentration': False, 'expires_at': None,
+                    'armed': True, 'effect': {'save': {'ability': 'con', 'dc': 13}, 'condition': 'condition/poisoned'}}}
+
+
+def active_zones(page, items):
+    """Scripted zone list: `items` is mutable, so a test can end or reveal a zone and push the matching event."""
+    posted = []
+
+    def route(request_route):
+        if request_route.request.method == 'POST':
+            posted.append((request_route.request.url, request_route.request.post_data_json))
+            return request_route.fulfill(status=200, content_type='application/json', body=json.dumps(items[0] if items else {}))
+        from urllib.parse import parse_qs, urlparse
+        status = (parse_qs(urlparse(request_route.request.url).query).get('status') or [None])[0]
+        listed = [z for z in items if status is None or z['status'] == status]
+        request_route.fulfill(status=200, content_type='application/json', body=json.dumps({'items': listed}))
+    page.route('**/zones**', route)
+    page.route('**/party**', lambda r: r.fulfill(status=200, content_type='application/json', body=json.dumps(WIZARD)))
+    return posted
+
+
+def test_lingering_zone_stays_on_the_tv_and_the_phone_and_disappears_when_it_ends(server, browser):
+    """ZE-12, ZE-14 : le Nuage puant reste dessiné (couleur propre) sur la télé et « Voir la carte », puis disparaît."""
+    tv = browser.new_page(viewport={'width': 1920, 'height': 1080})
+    table = Table(tv, 'gm', GM, state('exploration'))
+    items = [CLOUD]
+    active_zones(tv, items)
+    tv.goto(f'{server}/sessions/{SESSION}/tv')
+    host = '.tv-map rpg-battlemap'
+    tv.locator(host).wait_for()
+    tv.wait_for_function(f"document.querySelector('{host}').shadowRoot.querySelectorAll('.zone-layer .zone.lingering').length === 1")
+    assert zone_tone(tv, host) == ['zone lingering']
+    cells = tv.evaluate(f"document.querySelector('{host}').shadowRoot.querySelectorAll('.zone-layer .lingering .cell').length")
+    assert cells == 4
+    table.shot('tv-lingering-zone')
+    items.clear()
+    table.push('zone.ended', CLOUD | {'status': 'ended', 'durable': CLOUD['durable'] | {'end_reason': 'concentration'}}, 4)
+    tv.wait_for_function(f"document.querySelector('{host}').shadowRoot.querySelectorAll('.zone-layer .zone').length === 0")
+    assert not table.errors, table.errors
+    tv.close()
+
+    phone = browser.new_page(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True)
+    table = Table(phone, 'player', ALICE, state('combat', combat=COMBAT))
+    items = [CLOUD]
+    posted = active_zones(phone, items)
+    phone.goto(f'{server}/sessions/{SESSION}')
+    panel = phone.locator('.zones-panel', has_text='Zones sur la carte')
+    panel.get_by_text('Nuage puant · Lyra').wait_for()
+    assert 'Finit si la concentration est rompue' in panel.inner_text()
+    assert panel.get_by_role('button', name='Déplacer').count() == 0  # the rules do not let this cloud move
+    phone.get_by_role('button', name='🗺 Voir la carte').click()
+    host = '.map-screen rpg-battlemap'
+    phone.wait_for_function(f"document.querySelector('{host}').shadowRoot.querySelectorAll('.zone-layer .zone.lingering').length === 1")
+    table.shot('see-the-map-390-lingering')
+    phone.get_by_role('button', name='Fermer la carte').click()
+    panel.get_by_role('button', name='Mettre fin').click()
+    for _ in range(40):
+        if posted:
+            break
+        phone.wait_for_timeout(50)
+    assert posted[0][0].endswith('/zones/00000000-0000-4000-8000-0000000000c1/end') and posted[0][1]['operation_id']
+    assert phone.evaluate('document.documentElement.scrollWidth <= innerWidth')
+    assert not table.errors, table.errors
+    phone.close()
+
+
+def test_gm_sees_the_hidden_trap_and_marks_it_discovered(server, browser):
+    """ZE-16, ZE-17 : le MJ voit le piège caché (pointillés), le déclare découvert ; il pose un piège depuis le pavé."""
+    page = browser.new_page(viewport={'width': 1180, 'height': 820})
+    table = Table(page, 'gm', GM, state('combat', gm=True, combat=COMBAT))
+    posted = active_zones(page, [CLOUD, TRAP])
+    page.goto(f'{server}/sessions/{SESSION}')
+    panel = page.locator('.zones-panel', has_text='Zones sur la carte')
+    panel.get_by_text('Piège à gaz · cachée').wait_for()
+    host = '.map-panel rpg-battlemap'
+    page.wait_for_function(f"document.querySelector('{host}').shadowRoot.querySelectorAll('.zone-layer .zone.lingering').length === 2")
+    assert sorted(zone_tone(page, host)) == ['zone lingering', 'zone lingering secret']
+    page.locator(host).scroll_into_view_if_needed()
+    table.shot('gm-hidden-trap')
+    panel.locator('article', has_text='Piège à gaz').get_by_role('button', name='Découverte').click()
+    for _ in range(40):
+        if posted:
+            break
+        page.wait_for_timeout(50)
+    url, body = posted[0]
+    assert url.endswith('/zones/00000000-0000-4000-8000-0000000000c2/reveal') and body['reason'] == 'discovered'
+
+    # The pad: a hidden lingering zone with its own effect; its frames are marked hidden (GM screens only).
+    calls = zones_api(page)
+    page.get_by_role('button', name='Placer une zone').click()
+    page.get_by_role('combobox', name='Zone').select_option('free')
+    page.get_by_label('Zone cachée : vous seul la voyez jusqu’à sa découverte').check()
+    page.get_by_label('Zone qui reste sur la carte (piège, zone durable)').check()
+    effect = page.locator('.zone-pad .zone-effect')
+    effect.get_by_label('Nom').fill('Piège à gaz')
+    effect.get_by_label('Sauvegarde').select_option('con')
+    pad = '.zone-pad rpg-battlemap'
+    page.locator(pad).scroll_into_view_if_needed()
+    drag(page, pad, [(4, 3), (4.2, 3.1), (4, 3)])
+    page.locator('.zone-result').get_by_text('Créatures touchées').wait_for()
+    assert all(c['payload'].get('hidden') is True for c in previews(table))
+    check = calls['check'][-1]
+    assert check['hidden'] is True and check['effect'] == {'triggers': ['enter'], 'single_use': True,
+        'save': {'ability': 'con', 'dc': 13, 'on_success': 'none'}, 'condition': 'condition/poisoned'}
+    assert check['label'] == 'Piège à gaz'
+    page.get_by_role('button', name='Valider').click()
+    assert calls['submit'][-1]['hidden'] is True
+    assert not table.errors, table.errors
+    page.close()
