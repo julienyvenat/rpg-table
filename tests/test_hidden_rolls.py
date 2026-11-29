@@ -474,6 +474,10 @@ def test_open_requests_survive_any_number_of_closed_rolls(live):
     assert gm['total'] == 3 and gm['items'][0]['difficulty'] == 15
     assert live.app.state.store.hidden_recent(live.session_id, 1)[0]['hidden_roll_id'] == asked['hidden_roll_id']
     assert live.client.get(path(live, 'hidden-rolls') + '?recent=true&offset=1', headers=auth(live)).status_code == 422
+    # The AI GM reads the same list over MCP (the default page is the 50 oldest rolls).
+    listed = mcp(live, 'list_hidden_rolls', {'session_id': live.session_id, 'recent': True})['structuredContent']
+    assert listed['limit'] == 200 and listed['total'] == 5 and listed['items'][0]['hidden_roll_id'] == asked['hidden_roll_id']
+    assert mcp(live, 'list_hidden_rolls', {'session_id': live.session_id, 'recent': True, 'status': 'requested'})['isError']
 
 
 def test_tv_socket_never_drives_a_hidden_roll(live):

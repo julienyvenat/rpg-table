@@ -123,11 +123,16 @@ def create_mcp(app_getter=None, *, transport='http') -> MCPServer:
 
     @server.tool(description=('Lister les jets cachés de la session. Le MJ voit tout (dé, bonus, total, difficulté, issue, '
         'raison, statut requested/rolled/resolved/revealed/cancelled ; un jet de groupe et ses membres via group_id) ; '
-        'un joueur ne voit que ce que la table peut voir. '
+        'un joueur ne voit que ce que la table peut voir. Par défaut les 50 plus anciens ; recent=true rend tous les jets '
+        'ouverts et les 200 derniers clos (sans status). '
         'table:read ; sans écriture.'))
     async def list_hidden_rolls(session_id: UUID, ctx: Context,
-                                status: Literal['requested', 'rolled', 'resolved', 'revealed', 'cancelled'] | None = None) -> CallToolResult:
-        return await call(ctx, 'GET', f'/api/v1/sessions/{session_id}/hidden-rolls', params={'status': status} if status else None)
+                                status: Literal['requested', 'rolled', 'resolved', 'revealed', 'cancelled'] | None = None,
+                                recent: bool = False) -> CallToolResult:
+        params = {'status': status} if status else {}
+        if recent:  # with a status, the REST route refuses it (422)
+            params |= {'recent': 'true', 'limit': 200}
+        return await call(ctx, 'GET', f'/api/v1/sessions/{session_id}/hidden-rolls', params=params)
 
     @server.tool(description=('Joueur : lancer le jet demandé par le MJ (hidden_roll_id). Le serveur tire le dé ; la réponse '
         'donne le dé et le total, jamais la difficulté ni l’issue. table:state, joueur visé seulement ; operation_id stable.'))
