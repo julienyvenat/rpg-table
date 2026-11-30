@@ -609,6 +609,8 @@ class ClaudeGm:
                 else:
                     if self.store.any_operation_used(db, session, actor['sub'], operation):
                         raise TableError(409)
+                    if self.role(self.console.read(db, session)[0], command.operator_sub) != 'principal':
+                        raise TableError(409, code='claude_not_designated')  # relevé entre-temps : une seule voix
                     self.store.require_running(db, session)
                     for ident in replies:
                         row = db.get(AgentAction, ident)

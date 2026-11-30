@@ -139,6 +139,18 @@ dés (CM-7) : la table les tire, ou le joueur visé les lance sur son téléphon
   - MJ humain : l'hôte « reprend la main » (`controller: human`). Les actions que Claude méditait sont closes.
   - Journal : `console.relief_applied` (ou `console.relief_failed`). Écrans : `console.driver` ou `console.taken_over`, puis
     `ai.handover applied`.
+- Une décision de l'hôte sur le MJ IA pendant le délai **annule** la relève annoncée : l'hôte a choisi
+  (`console.relief_cancelled`, `ai.handover cancelled`). Cela vaut pour reprendre la main, suspendre, reprendre ou confier la
+  partie.
+- Par sûreté, la relève n'est jamais appliquée si le MJ qui a la main a changé entre sa lecture et son écriture : la
+  vérification au hub est asynchrone.
+- Une narration de l'ancien principal qui arrive pendant la relève est refusée dans la transaction même
+  (`claude_not_designated`).
+- Limites connues :
+  - Une relève vers un MJ humain laisse `ai.driver` sur l'ancien Claude : si l'hôte clique ensuite « Rendre la main au
+    MJ IA », il la lui rend. L'hôte choisit d'abord un autre MJ IA s'il le faut.
+  - La relève automatique n'est tentée qu'au moment de l'alerte : un ordre complété après coup ne la relance pas, et
+    l'alerte reste à l'hôte.
 - Le Claude déclaré injoignable rappelle avant l'application : une relève automatique que l'hôte n'a pas choisie est
   retirée (`console.relief_withdrawn`, `ai.handover cancelled`).
 - Un Claude de relève qui ne vient jamais est déclaré injoignable à son tour, après `TABLE_CLAUDE_SILENCE_S` : la main

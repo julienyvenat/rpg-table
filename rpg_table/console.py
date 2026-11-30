@@ -206,6 +206,20 @@ def same(a, b):
     return bool(a and b) and a['kind'] == b['kind'] and a.get('subject') == b.get('subject')
 
 
+def drop_relief(data):
+    """Une décision de l'hôte sur le MJ IA (reprise en main, suspension, reprise, choix du MJ) annule la relève annoncée :
+    l'hôte a choisi. Rend vrai s'il y en avait une."""
+    if data['relief']['pending'] is None:
+        return False
+    data['relief']['pending'] = None
+    return True
+
+
+def control_key(ai):
+    """Qui a la main : la relève n'est appliquée que si rien n'a changé depuis son annonce."""
+    return current_entry(ai), ai['suspended'], ai['controller']
+
+
 def handover_public(phase, entry=None):
     """« Changement de MJ » sur tous les écrans (CM-21) : la phase et le genre de MJ suivant, sans autre détail."""
     return 'ai.handover', {'phase': phase, 'to': entry['kind'] if entry else None}, 'public'
@@ -419,9 +433,11 @@ class Console:
                 body={'subject_sub': actor['sub'], 'operation_id': agents.control_operation('ai-resume', session, actor['sub'], command.operation_id)})
             context = await self.host(actor, session, rid, write=True)
         stamp = now()
+        dropped = []
 
         def change(data):
             ai = data['ai']
+            dropped.append(drop_relief(data))
             if action == 'resume':
                 # resumed_at : les actions restées en file pendant la pause ne comptent leur attente qu'à partir d'ici.
                 ai.update(suspended=False, controller='ai', reason=None, resumed_at=time())
@@ -434,7 +450,10 @@ class Console:
         type_ = {'suspend': 'console.suspended', 'resume': 'console.resumed', 'take_over': 'console.taken_over'}[action]
         def event(data):
             # Public : les joueurs voient que le MJ IA est en pause ou que l'hôte a repris la main, rien d'autre.
-            return type_, public_control(data['ai']), 'public'
+            events = [(type_, public_control(data['ai']), 'public')]
+            if dropped[-1]:
+                events += [('console.relief_cancelled', {'pending': None}, 'gm'), handover_public('cancelled')]
+            return events
         response, activity = self.apply(session, context['campaign_ref'], actor['sub'], 'ai.' + action, command, change, event)
         await self.broadcast(session, activity)
         synced = bool(link and link.status == 'ready')
@@ -459,9 +478,11 @@ class Console:
         if old is not None:
             return old
         stamp = now()
+        dropped = []
 
         def change(data):
             ai = data['ai']
+            dropped.append(drop_relief(data))
             ai['driver'] = command.driver
             ai['claude'] = {'operator_sub': command.operator, 'since': stamp, 'by': actor['sub']} if command.driver == 'claude' else None
             # Une seule voix narrative (CM-19) : le nouveau principal n'est plus assistant.
@@ -469,7 +490,8 @@ class Console:
             ai.update(updated_by=actor['sub'], updated_at=stamp)
             return data
         response, activity = self.apply(session, context['campaign_ref'], actor['sub'], 'ai.driver', command, change,
-            lambda data: ('console.driver', public_control(data['ai']), 'public'))
+            lambda data: [('console.driver', public_control(data['ai']), 'public')]
+            + ([('console.relief_cancelled', {'pending': None}, 'gm'), handover_public('cancelled')] if dropped[-1] else []))
         await self.broadcast(session, activity)
         claude = getattr(self.rooms, 'claude', None)
         if claude is not None:
@@ -789,7 +811,7 @@ class Console:
         with self.store.lock, Session(self.store.engine) as db:
             room = db.get(RoomRecord, session)
             campaign = room.campaign_ref if room else None
-        data = self.data(session)
+        data = snapshot = self.data(session)
         pending = data['relief']['pending']
         if campaign is None or not pending or pending.get('apply_at', at + 1) > at:
             return False
@@ -804,6 +826,11 @@ class Console:
         def change(data):
             if data['relief']['pending'] != pending:
                 return None  # l'hôte a annulé ou redirigé entre-temps
+            if control_key(data['ai']) != control_key(snapshot['ai']):
+                # Le MJ qui a la main a changé depuis la lecture (hors des commandes de l'hôte) : relève périmée.
+                data['relief']['pending'] = None
+                data['relief']['last'] = {'to': None, 'from': current_entry(data['ai']), 'at': stamp, 'stale': True}
+                return data
             data['relief']['pending'] = None
             ai, previous = data['ai'], current_entry(data['ai'])
             data['relief']['last'] = {'to': target, 'from': previous, 'at': stamp, 'auto': bool(pending.get('auto'))}
@@ -821,13 +848,16 @@ class Console:
             return data
 
         def events(data):
+            if data['relief'].get('last', {}).get('stale'):
+                return [('console.relief_cancelled', {'pending': None}, 'gm'), handover_public('cancelled')]
             if target is None:
                 return [('console.relief_failed', {'last': data['relief']['last']}, 'gm'), handover_public('cancelled')]
             public = 'console.taken_over' if target['kind'] == 'human' else 'console.driver'
             return [('console.relief_applied', {'last': data['relief']['last']}, 'gm'),
                     (public, public_control(data['ai']), 'public'), handover_public('applied', target)]
         changed, views = self.system_apply(session, change, events)
-        if changed is None:
+        if changed is None or changed['relief']['last'].get('stale'):
+            await self.broadcast(session, views)
             return False
         await self.broadcast(session, views)
         claude = getattr(self.rooms, 'claude', None)

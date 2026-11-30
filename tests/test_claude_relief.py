@@ -266,3 +266,60 @@ def test_the_relief_script_sees_when_its_claude_is_awaited(crew):
         db.add(link); db.commit()
     found = tool(live, 'ai', 'claude_find_sessions', {'campaign_ref': live.campaign.id, 'operator_sub': live.gm.id})
     assert found['structuredContent']['items'][0]['idle_s'] >= 600
+
+
+@pytest.mark.parametrize('command', ['take-over', 'suspend', 'driver'])
+def test_a_host_decision_during_the_grace_period_cancels_the_announced_relief(crew, command):
+    """L'hôte garde la main : reprendre, suspendre ou confier la partie à quelqu'un pendant le délai annule la relève."""
+    live = crew
+    call(live, 'PUT', '/relief', order=[{'kind': 'claude', 'subject': live.carol.id}])
+    act(live)
+    vigil = live.app.state.claude
+    with ws(live, 'bob') as bob:
+        resume(bob, state(live)['last_seq'])
+        live.client.portal.call(vigil.check, later())
+        assert until(bob, 'ai.handover')['payload']['phase'] == 'announced'
+        if command == 'driver':
+            call(live, 'POST', '/ai/driver', driver='internal')
+        else:
+            call(live, 'POST', '/ai/' + command)
+        assert until(bob, 'ai.handover')['payload'] == {'phase': 'cancelled', 'to': None}
+    assert call(live, 'GET', '')['relief']['pending'] is None
+    before = call(live, 'GET', '')['ai']
+    live.client.portal.call(vigil.check, later(console_module.RELIEF_GRACE_S + 1))
+    after = call(live, 'GET', '')['ai']
+    assert {k: after[k] for k in ('controller', 'suspended', 'driver', 'claude')} == \
+        {k: before[k] for k in ('controller', 'suspended', 'driver', 'claude')}
+
+
+def test_a_stale_relief_never_overrides_a_changed_gm(crew, monkeypatch):
+    """Course : l'hôte reprend la main pendant que la vigie vérifie le MJ suivant au hub ; la relève n'écrase rien."""
+    live = crew
+    call(live, 'PUT', '/relief', order=[{'kind': 'claude', 'subject': live.carol.id}])
+    act(live)
+    vigil = live.app.state.claude
+    live.client.portal.call(vigil.check, later())
+    console = live.app.state.console
+
+    async def eligible(session, campaign, entry, data):
+        with Session(live.app.state.store.engine) as db:  # la prise de main arrive pendant l'appel au hub
+            row = db.get(console_module.ConsoleState, live.session_id)
+            row.data = dict(row.data, ai=dict(row.data['ai'], controller='human', suspended=True))
+            db.add(row); db.commit()
+        return True
+    monkeypatch.setattr(console, 'eligible', eligible)
+    assert live.client.portal.call(console.apply_due, later(console_module.RELIEF_GRACE_S + 1)) == []
+    current = call(live, 'GET', '')
+    assert current['ai']['controller'] == 'human' and current['ai']['claude']['operator_sub'] == live.gm.id
+    assert current['relief']['pending'] is None
+
+
+def test_the_former_principal_cannot_narrate_once_relieved(crew):
+    live = crew
+    call(live, 'PUT', '/relief', order=[{'kind': 'claude', 'subject': live.carol.id}])
+    act(live)
+    vigil = live.app.state.claude
+    live.client.portal.call(vigil.check, later())
+    live.client.portal.call(vigil.check, later(console_module.RELIEF_GRACE_S + 1))
+    failed, body = as_(live, live.gm.id, 'claude_narrate', operation_id=str(uuid4()), text='Je reviens.')
+    assert failed and body['error']['code'] == 'claude_not_designated'
