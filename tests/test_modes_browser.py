@@ -254,3 +254,29 @@ def test_tv_shows_public_view_subtitles_map_and_initiative(server, browser):
     table.shot('tv-combat')
     assert not table.errors, table.errors
     page.close()
+
+
+def test_text_only_universe_banner_on_gm_and_player_screens(server, browser):
+    """Lot 8 (univers par chat) : règles absentes signalées, renvoi au MJ annoncé, sur la tablette MJ et le téléphone."""
+    rules = {'rules': {'absent': True, 'system': 'Starfinder'}}
+    page = browser.new_page(viewport={'width': 1024, 'height': 768})
+    table = Table(page, 'gm', GM, state(gm=True), **rules)
+    page.goto(f'{server}/sessions/{SESSION}/gm')
+    banner = page.locator('.rules-absent')
+    banner.wait_for()
+    assert 'Règles absentes' in banner.inner_text() and '« Starfinder »' in banner.inner_text()
+    assert '« Renvoyé au MJ »' in banner.inner_text() and banner.get_attribute('role') == 'status'
+    table.shot('gm-text-only')
+    phone = browser.new_page(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True)
+    Table(phone, 'player', ALICE, state(), **rules)
+    phone.goto(f'{server}/sessions/{SESSION}')
+    phone.locator('.rules-absent').wait_for()
+    assert 'Le MJ tranche chaque action.' in phone.locator('.rules-absent').inner_text()
+    assert phone.evaluate('document.documentElement.scrollWidth <= innerWidth')
+    # Univers avec règles : aucun bandeau.
+    other = browser.new_page(viewport={'width': 390, 'height': 844})
+    Table(other, 'player', ALICE, state(), rules={'absent': False, 'system': None})
+    other.goto(f'{server}/sessions/{SESSION}')
+    other.get_by_text('Narration', exact=True).wait_for()
+    assert other.locator('.rules-absent').count() == 0
+    assert table.errors == []

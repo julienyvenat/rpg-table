@@ -3,7 +3,7 @@ import {useCallback,useEffect,useRef,useState} from 'react';
 import {api} from '../api';
 import {BattleMap} from '../components/BattleMap';
 import type {MapElement} from '../components/BattleMap';
-import {Feed,Initiative,ModePill,Notice,PartyBar} from '../components/Common';
+import {Feed,Initiative,ModePill,Notice,PartyBar,RulesAbsent} from '../components/Common';
 import {AiIndicator,HostConsole,useAiControl} from '../components/HostConsole';
 import {CampaignMemory} from '../components/CampaignMemory';
 import {GameEvent} from '../components/GameEvent';
@@ -74,6 +74,7 @@ export function GmView({table}:{table:Table}){
     </header>
     <main className="gm-main">
       <Notice table={table}/>
+      <RulesAbsent table={table} gm/>
       {aiTable&&<AiIndicator control={control}/>}
       {aiTable&&<HostConsole table={table} players={players} members={members}/>}
       <CampaignMemory table={table}/>

@@ -229,7 +229,8 @@ def attach_browser(app, browser):
         with Session(app.state.store.engine) as db:
             link = db.get(AgentLink, str(ident))
             agents_ready = link is not None and link.status == 'ready'
-        return {'table_ready': table_ready, 'agents_ready': agents_ready, 'agents_pending': link is not None and link.status != 'ready', 'session_id': str(ident), 'role': value['role'], 'subject': actor['sub'],
+        rules = await app.state.sources.rules_notice(value, request_id())
+        return {'table_ready': table_ready, 'agents_ready': agents_ready, 'rules': rules, 'agents_pending': link is not None and link.status != 'ready', 'session_id': str(ident), 'role': value['role'], 'subject': actor['sub'],
                 'session_state': value['session']['state'], 'gm_type': value['gm_type'],
                 'voice_enabled': value['session'].get('voice_enabled') is True,
                 'name': value['session'].get('name') or 'Table de jeu', 'character_ref': own,
