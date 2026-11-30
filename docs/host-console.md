@@ -63,8 +63,10 @@ MJ IA est en pause » ou « L'hôte mène la partie ».
 relève, de 6 entrées au plus. `ai` désigne le MJ IA interne, sans membre. `claude` et
 `human` désignent un membre de la session. Les doublons et les non-membres donnent 422.
 
-La bascule automatique (CM-21) est livrée par YVE-72. Ici, la table prévoit déjà les points
-suivants :
+La bascule automatique (CM-21) est livrée par YVE-72 : voir [claude-gm.md](claude-gm.md), section « Relève
+automatique annoncée ». La vigie annonce le suivant de l'ordre quand le Claude actif ne répond plus, et applique toute
+relève annoncée après `TABLE_RELIEF_GRACE_S` (30 s par défaut). Les joueurs voient seulement `ai.handover`
+(« Changement de MJ »). Les commandes :
 
 - `POST console/relief/announce` `{to?}` : par défaut, annonce le premier de l'ordre comme MJ
   suivant. Accessible au MJ IA (jeton de service `table:write`) ou à l'hôte.
@@ -74,7 +76,11 @@ suivants :
 
 Une relève déjà annoncée n'est jamais écrasée par une nouvelle annonce (409 `relief_pending`) : l'hôte l'annule
 ou la redirige d'abord. Un MJ IA suspendu n'annonce rien (409 `ai_gm_suspended`). Les événements de relève
-restent réservés au MJ (`visibility: gm`).
+(`console.relief_*`) restent réservés au MJ (`visibility: gm`). Les joueurs reçoivent seulement l'événement public
+`ai.handover`.
+
+MJ assistants (CM-19, YVE-72) : `POST console/ai/assistants {assistants: [sub…]}`. Ce sont les Claude d'autres MJ de la
+campagne : ils proposent au principal sans parler à la table.
 
 ## Réglages de la partie (H-7)
 

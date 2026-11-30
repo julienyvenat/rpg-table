@@ -118,5 +118,6 @@ La revue finale inclut l'interface SSO, les médias et un rebuild Docker du code
 ## Outils de la passerelle Claude MJ (YVE-71)
 
 `claude_find_sessions`, `claude_wait_for_event`, `claude_current_state`, `claude_session_summary`, `claude_narrate`,
-`claude_write_summary` et `claude_log_tool` sont appelés par la passerelle de gm-agents (jeton de service, MJ de la campagne).
-Chaque appel porte `operator_sub`, le membre que l'hôte a désigné. Voir [claude-gm.md](claude-gm.md).
+`claude_write_summary`, `claude_log_tool` et `claude_send_note` (YVE-72) sont appelés par la passerelle de gm-agents
+(jeton de service, MJ de la campagne). Chaque appel porte `operator_sub`, le membre que l'hôte a désigné, comme MJ
+principal ou comme MJ assistant. Voir [claude-gm.md](claude-gm.md).
