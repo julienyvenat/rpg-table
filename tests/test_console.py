@@ -74,7 +74,7 @@ def journal(live, who='gm', status=200):
 def test_console_is_reserved_to_the_host(console):
     live = console
     assert call(live, 'GET', '')['ai'] == {'suspended': False, 'controller': 'ai', 'updated_by': None, 'updated_at': None, 'reason': None,
-                                           'driver': 'internal', 'claude': None}
+                                           'driver': 'internal', 'claude': None, 'assistants': []}
     assert journal(live)['items'] == []
     for who, status in (('alice', 403), ('bob', 403), ('ai', 403), ('outsider', 404)):
         call(live, 'GET', '', who, status)

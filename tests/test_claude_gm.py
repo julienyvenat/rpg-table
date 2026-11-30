@@ -112,7 +112,7 @@ def test_only_the_host_hands_the_game_to_the_claude_of_a_gm_of_the_campaign(tabl
     failed, body = claude(live, 'claude_current_state', operator_sub=live.alice.id)
     assert failed and body['error']['code'] == 'claude_not_designated'
     found = tool(live, 'ai', 'claude_find_sessions', {'campaign_ref': live.campaign.id, 'operator_sub': live.gm.id})['structuredContent']
-    assert found['items'] == [{'session_id': live.session_id, 'status': 'active'}]
+    assert found['items'] == [{'session_id': live.session_id, 'status': 'active', 'role': 'principal', 'idle_s': found['items'][0]['idle_s']}]
     other = tool(live, 'ai', 'claude_find_sessions', {'campaign_ref': live.other_campaign.id, 'operator_sub': live.gm.id})
     assert other['structuredContent']['items'] == []
     call(live, 'POST', '/ai/driver', driver='internal')

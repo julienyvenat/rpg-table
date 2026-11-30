@@ -544,6 +544,18 @@ def create_mcp(app_getter=None, *, transport='http') -> MCPServer:
             body['speaker'] = speaker
         return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/ai-gm/narrations', body=body)
 
+    @server.tool(description=('Passerelle Claude MJ (CM-19) : note entre Claude MJ, jamais montrée aux joueurs. Un assistant '
+        'propose au principal (kind npc : réplique de PNJ avec speaker, monster, rules) ; le principal y répond ou donne une consigne.'))
+    async def claude_send_note(session_id: UUID, operator_sub: Operator, operation_id: UUID,
+                               text: Annotated[str, Field(min_length=1, max_length=2000, strict=True)], ctx: Context,
+                               kind: Literal['npc', 'monster', 'rules', 'note'] = 'note',
+                               speaker: Annotated[str, Field(min_length=1, max_length=80, strict=True)] | None = None,
+                               lang: Literal['fr', 'en'] = 'fr') -> CallToolResult:
+        body = {'operator_sub': operator_sub, 'operation_id': str(operation_id), 'text': text, 'kind': kind, 'lang': lang}
+        if speaker is not None:
+            body['speaker'] = speaker
+        return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/ai-gm/notes', body=body)
+
     @server.tool(description='Passerelle Claude MJ : écrire le résumé de session dans le journal (fin de session), réservé au MJ.')
     async def claude_write_summary(session_id: UUID, operator_sub: Operator, operation_id: UUID,
                                    text: Annotated[str, Field(min_length=1, max_length=8000, strict=True)], ctx: Context,
