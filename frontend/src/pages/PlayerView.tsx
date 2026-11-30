@@ -5,7 +5,7 @@ import {GameClock} from '../components/RulesPanel';
 import {Concentration,ConditionList,PoseCondition,useConditionCatalog} from '../components/Conditions';
 import {RollNotices,RulesRoll,useRollNotices} from '../components/RulesRolls';
 import type {Catalog} from '../components/Conditions';
-import {Feed,HpBar,Initiative,ModePill,Notice} from '../components/Common';
+import {Feed,HpBar,Initiative,ModePill,Notice,RulesAbsent} from '../components/Common';
 import {api} from '../api';
 import {AiIndicator,useAiControl} from '../components/HostConsole';
 import {InitiativeBar} from '../components/InitiativeBar';
@@ -74,6 +74,7 @@ export function PlayerView({table}:{table:Table}){
     {moving&&own&&<ZonePad table={table} caster={own.id} spells={moving.spell?[moving.spell]:[]} moving={moving} onClose={()=>setMoving(null)}/>}
     <main className="player-main">
       <Notice table={table}/>
+      <RulesAbsent table={table}/>
       <div className="see-map-row"><button className="quiet small see-map" onClick={()=>setView('map')}>🗺 Voir la carte</button></div>
       {context!.gm_type==='ai'&&(control.suspended||control.controller==='human')&&<p className="ai-banner" role="status">{control.controller==='human'?'L’hôte mène la partie : vos actions lui sont adressées.':'Le MJ IA est en pause. Vos actions attendent sa reprise.'}</p>}
       {context!.gm_type==='ai'&&control.driver==='claude'&&<p className="muted small claude-info">Le MJ de cette partie est le Claude d’un MJ de la table : vos actions et votre fiche passent par son compte Claude.</p>}
