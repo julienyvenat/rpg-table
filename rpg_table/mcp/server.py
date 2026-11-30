@@ -47,6 +47,9 @@ def roll_ref(value):
         return 'invalid'
 
 
+# Membre dont le Claude mène la partie, vérifié par la passerelle (YVE-71).
+Operator = Annotated[str, Field(min_length=1, max_length=200, strict=True)]
+
 STRICT_TOOLS = ('roll', 'get_table_state', 'move_token', 'start_combat', 'next_turn', 'end_combat',
     'set_mode', 'get_party', 'reveal_element')
 
@@ -498,7 +501,65 @@ def create_mcp(app_getter=None, *, transport='http') -> MCPServer:
     async def get_unused_elements(session_id: UUID, ctx: Context, lang: Literal['en', 'fr'] = 'fr') -> CallToolResult:
         return await call(ctx, 'GET', f'/api/v1/sessions/{session_id}/scenes/suggestions', params={'lang': lang})
 
-    async def call(ctx, method, path, *, body=None, params=None):
+    # ---- Claude comme MJ IA (YVE-71) : relais de la passerelle de gm-agents, pour le Claude désigné par l'hôte ----
+    @server.tool(description=('Passerelle Claude MJ : tables de la campagne confiées par l’hôte au Claude de ce membre '
+        '(operator_sub, vérifié par la passerelle). Jeton de service gm-agents, MJ de la campagne ; lecture seule.'))
+    async def claude_find_sessions(campaign_ref: Annotated[str, Field(pattern=r'^campaign/[A-Za-z0-9_-]{1,191}$')],
+                                   operator_sub: Operator, ctx: Context) -> CallToolResult:
+        return await call(ctx, 'GET', '/api/v1/ai-gm/sessions', params={'campaign_ref': campaign_ref, 'operator_sub': operator_sub})
+
+    @server.tool(description=('Passerelle Claude MJ (CM-9) : attendre le prochain événement de la table (action d’un joueur, '
+        'jet demandé lancé, message, intervention de l’hôte) ou le délai (timeout_s, borné par la table). Les actions et '
+        'les jets en attente sont redonnés à chaque appel tant que Claude n’y a pas répondu ; since_seq relit le journal.'))
+    async def claude_wait_for_event(session_id: UUID, operator_sub: Operator, ctx: Context,
+                                    timeout_s: Annotated[int, Field(ge=1, le=600, strict=True)] | None = None,
+                                    since_seq: Annotated[int, Field(ge=0, strict=True)] | None = None) -> CallToolResult:
+        from rpg_table.claude_gm import WAIT_MAX_S
+        body = {'operator_sub': operator_sub}
+        for key, value in (('timeout_s', timeout_s), ('since_seq', since_seq)):
+            if value is not None:
+                body[key] = value
+        return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/ai-gm/wait', body=body, timeout=WAIT_MAX_S + 15)
+
+    @server.tool(description='Passerelle Claude MJ (CM-10) : état courant de la table, vision MJ, et travaux en attente. Lecture seule.')
+    async def claude_current_state(session_id: UUID, operator_sub: Operator, ctx: Context) -> CallToolResult:
+        return await call(ctx, 'GET', f'/api/v1/sessions/{session_id}/ai-gm/state', params={'operator_sub': operator_sub})
+
+    @server.tool(description='Passerelle Claude MJ (CM-10) : résumé de la session (résumés écrits, narrations, actions, jets récents).')
+    async def claude_session_summary(session_id: UUID, operator_sub: Operator, ctx: Context) -> CallToolResult:
+        return await call(ctx, 'GET', f'/api/v1/sessions/{session_id}/ai-gm/summary', params={'operator_sub': operator_sub})
+
+    @server.tool(description=('Passerelle Claude MJ (CM-11) : narration publique, affichée et lue à voix haute par la table. '
+        'in_reply_to = actions des joueurs auxquelles elle répond, resolves = jets lancés dont elle narre l’issue. '
+        'Refusée si elle cite une difficulté (CM-8). operation_id stable : un retry ne publie rien deux fois.'))
+    async def claude_narrate(session_id: UUID, operator_sub: Operator, operation_id: UUID,
+                             text: Annotated[str, Field(min_length=1, max_length=8000, strict=True)], ctx: Context,
+                             lang: Literal['fr', 'en'] = 'fr',
+                             speaker: Annotated[str, Field(min_length=1, max_length=80, strict=True)] | None = None,
+                             in_reply_to: Annotated[list[str], Field(max_length=6)] | None = None,
+                             resolves: Annotated[list[str], Field(max_length=6)] | None = None) -> CallToolResult:
+        body = {'operator_sub': operator_sub, 'operation_id': str(operation_id), 'text': text, 'lang': lang,
+                'in_reply_to': in_reply_to or [], 'resolves': resolves or []}
+        if speaker is not None:
+            body['speaker'] = speaker
+        return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/ai-gm/narrations', body=body)
+
+    @server.tool(description='Passerelle Claude MJ : écrire le résumé de session dans le journal (fin de session), réservé au MJ.')
+    async def claude_write_summary(session_id: UUID, operator_sub: Operator, operation_id: UUID,
+                                   text: Annotated[str, Field(min_length=1, max_length=8000, strict=True)], ctx: Context,
+                                   lang: Literal['fr', 'en'] = 'fr') -> CallToolResult:
+        return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/ai-gm/summaries', body={
+            'operator_sub': operator_sub, 'operation_id': str(operation_id), 'text': text, 'lang': lang})
+
+    @server.tool(description='Passerelle Claude MJ (CM-12) : journaliser pour l’hôte une lecture faite par Claude (outil, arguments, code).')
+    async def claude_log_tool(session_id: UUID, operator_sub: Operator,
+                              tool: Annotated[str, Field(pattern=r'^gm_[a-z_]{1,60}$')], ctx: Context,
+                              arguments: Annotated[str, Field(max_length=300, strict=True)] = '',
+                              code: Annotated[str, Field(pattern=r'^[a-z_]{1,60}$')] = 'ok') -> CallToolResult:
+        return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/ai-gm/journal', body={
+            'operator_sub': operator_sub, 'tool': tool, 'arguments': arguments, 'code': code})
+
+    async def call(ctx, method, path, *, body=None, params=None, timeout=5):
         rid = request_id()
         try:
             if transport == 'stdio':
@@ -523,11 +584,12 @@ def create_mcp(app_getter=None, *, transport='http') -> MCPServer:
             if transport == 'stdio':
                 origin = os.environ.get('TABLE_SERVICE_ORIGIN', 'https://table.jdr.yvenat.eu')
                 trusted_url(origin, os.environ.get('TABLE_DEVELOPMENT') == 'true', origin=True)
-                async with httpx.AsyncClient(base_url=origin, timeout=10, trust_env=False, follow_redirects=False) as client:
+                async with httpx.AsyncClient(base_url=origin, timeout=max(10, timeout), trust_env=False, follow_redirects=False) as client:
                     payload = await bounded_json(client, method, path, maximum=1048576,
                         headers={'Authorization': 'Bearer ' + token, 'X-Request-ID': rid}, json=body, params=params)
                 return result(payload)
-            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=get_app()), base_url='http://localhost', trust_env=False) as client:
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=get_app()), base_url='http://localhost', trust_env=False,
+                                         timeout=timeout) as client:
                 response = await client.request(method, path,
                     headers={'Authorization': 'Bearer ' + token, 'X-Request-ID': rid},
                     json=body, params=params)

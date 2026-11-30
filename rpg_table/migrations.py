@@ -18,7 +18,7 @@ def add_missing_columns(connection, tables):
             connection.exec_driver_sql(f'ALTER TABLE {table.name} ADD COLUMN {name} {kind}')
 
 
-def upgrade(engine, initial_tables, state_tables, roll_table, activity_tables=(), preparation_tables=(), chat_tables=(), lifecycle_tables=(), rules_tables=(), hidden_roll_tables=(), console_tables=(), zone_tables=(), scene_tables=()):
+def upgrade(engine, initial_tables, state_tables, roll_table, activity_tables=(), preparation_tables=(), chat_tables=(), lifecycle_tables=(), rules_tables=(), hidden_roll_tables=(), console_tables=(), zone_tables=(), scene_tables=(), claude_tables=()):
     with engine.begin() as connection:
         if engine.dialect.name == 'sqlite':
             connection.exec_driver_sql('BEGIN IMMEDIATE')
@@ -131,6 +131,9 @@ def upgrade(engine, initial_tables, state_tables, roll_table, activity_tables=()
             table.create(connection, checkfirst=True)
         # Préparation du scénario (lots 4 et 6) : scène en cours et textes d'attente lus ; même règle additive.
         for table in scene_tables:
+            table.create(connection, checkfirst=True)
+        # Claude comme MJ IA (YVE-71) : boucle d'attente de Claude et actions qui lui sont remises ; même règle additive.
+        for table in claude_tables:
             table.create(connection, checkfirst=True)
         if version < 15:
             # Zones durables et cachées (lots 4 et 5) : colonne `durable` de la table des zones.

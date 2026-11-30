@@ -7,6 +7,7 @@ import pytest
 from sqlalchemy import create_engine, text
 from sqlmodel import Session, select
 
+from rpg_table.migrations import LATEST
 from rpg_table.api.app import create_app
 from rpg_table.errors import TableError
 from rpg_table.state import Update
@@ -138,7 +139,7 @@ def test_migration_adopts_02_data_and_rejects_future_schema(tmp_path):
     assert store.messages(ident)[0][0]['payload']['text'] == 'legacy message'
     assert store.snapshot(ident, 'campaign/old')['tokens'] == []
     with store.engine.begin() as connection:
-        assert connection.execute(text('SELECT version FROM table_schema_version')).scalar() == 15
+        assert connection.execute(text('SELECT version FROM table_schema_version')).scalar() == LATEST
         connection.execute(text('UPDATE table_schema_version SET version=999'))
     store.engine.dispose()
     with pytest.raises(RuntimeError, match='newer'):

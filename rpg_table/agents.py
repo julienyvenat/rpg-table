@@ -185,9 +185,11 @@ class Agents:
         async with self.room(session).lock:
             context, _ = await self.action_context(actor, session, command.model_dump(mode='json'), rid)
             link = self.store.agent_link(session)
-            if not link or link.status != 'ready':
+            control = self.store.ai_control(session)
+            # Claude MJ (YVE-71) prend les actions par son outil d'attente : aucune session du MJ IA interne n'est requise.
+            if control.get('driver') != 'claude' and (not link or link.status != 'ready'):
                 raise TableError(409, code='agent_session_required')
-            if self.store.ai_control(session)['controller'] == 'human':
+            if control['controller'] == 'human':
                 # L'hôte a repris la main en MJ humain (H-5) : les joueurs s'adressent à lui, plus au MJ IA.
                 raise TableError(409, code='human_gm_control')
             action, event = self.store.enqueue_action(session, context['campaign_ref'], actor, command)
@@ -221,6 +223,10 @@ class Agents:
             if event:
                 await self.rooms.broadcast(self.room(session), event)
         current = self.store.get_action(session, ident)
+        claude = getattr(self.rooms, 'claude', None)
+        if claude is not None and current.status == 'running' and claude.claimed(ident):
+            await claude.cancelled(session, ident)  # Claude y réfléchissait : rien n'est parti, l'action est close
+            return receipt
         if current.kind.startswith('consult.'):
             if current.status == 'uncertain':
                 await self.emit(current, status='cancelled')

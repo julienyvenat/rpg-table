@@ -63,6 +63,6 @@ export function MiniMap({snapshot}:{snapshot:Snapshot}){
 }
 
 export const lastNarration=(events:Event[])=>{
-  for(let i=events.length-1;i>=0;i--){const e=events[i];if(e.type==='narration.published'||e.type==='recap.published')return e.payload.text as string;if(e.type==='agent.narration')return e.payload.data?.text as string;}
+  for(let i=events.length-1;i>=0;i--){const e=events[i];if(e.type==='narration.published'&&!e.payload.retracted||e.type==='recap.published')return e.payload.text as string;if(e.type==='agent.narration')return e.payload.data?.text as string;}
   return '';
 };

@@ -1,0 +1,84 @@
+"""Parcours navigateur « Claude comme MJ IA » (YVE-71, CM-12 à CM-14) contre la table scriptée de test_modes_browser :
+l'hôte confie la partie au Claude d'un MJ, suit « réfléchit / ne répond plus » et retire une narration ; le joueur à
+390 px est informé, voit « Le MJ réfléchit… » puis une narration de PNJ retirée. Le serveur est couvert par
+test_claude_gm.py et test_claude_gm_gateway_real.py."""
+import json
+
+import pytest
+
+from tests.test_console_browser import Console, JOURNAL, console_state, host
+from tests.test_modes_browser import ALICE, GM, SESSION, Table, browser, server, state, touch_targets_ok  # noqa: F401 (fixtures)
+
+pytest.importorskip('playwright.sync_api')
+
+NARRATION = {'id': 'activity/00000000-0000-4000-8000-0000000000b1', 'at': '2026-11-28T20:05:00Z', 'actor': 'ai', 'kind': 'turn',
+             'type': 'narration.published', 'summary': 'Narration de Claude (Le gardien) : Le coupable est…', 'hidden': False,
+             'undone': False, 'undoable': True, 'undo_target': 'narration/00000000-0000-4000-8000-0000000000b1'}
+CLAUDE = {'suspended': False, 'controller': 'ai', 'driver': 'claude', 'operator': GM}
+
+
+def test_host_hands_the_game_to_claude_and_follows_it(server, browser, monkeypatch):
+    import tests.test_console_browser as scripted
+    monkeypatch.setattr(scripted, 'JOURNAL', [NARRATION, *JOURNAL])
+    page = browser.new_page(viewport={'width': 1180, 'height': 900})
+    table = host(page)
+    console = Console(page, console_state())
+    page.goto(f'{server}/sessions/{SESSION}')
+    root = page.get_by_role('region', name='Console de l’hôte')
+    root.get_by_text('MJ IA actif').wait_for()
+    commands = root.get_by_label('Commandes')
+    commands.get_by_label('MJ IA qui mène').select_option(label='Claude de vous (hôte)')
+    commands.get_by_role('button', name='Confier la partie').click()
+    assert console.last(page, '/ai/driver')[2] | {'operation_id': None} == {'operation_id': None, 'driver': 'claude', 'operator': GM}
+    console.value = console_state(driver='claude', claude={'operator_sub': GM, 'since': '2026-11-28T20:00:00Z'})
+    table.push('console.driver', CLAUDE, 6)
+    root.get_by_text('Claude de vous (hôte) attend la table').wait_for()
+    root.get_by_text('Claude (connecteur du membre)').wait_for()
+    # CM-14 : l'hôte voit lui aussi que Claude travaille.
+    table.push('ai.status', {'thinking': True, 'unresponsive': False}, 7)
+    root.get_by_text('Claude de vous (hôte) réfléchit').wait_for()
+    page.get_by_text('Le MJ réfléchit…').wait_for()
+    # CM-15 : Claude se tait en plein tour → alerte à l'hôte, qui garde la main sur la suite.
+    table.push('ai.status', {'thinking': True, 'unresponsive': True}, 8)
+    root.get_by_role('alert').filter(has_text='Claude ne répond plus').wait_for()
+    # CM-13 : retirer une narration de Claude depuis le journal (confirmée).
+    journal = root.get_by_label('Journal du MJ IA')
+    journal.get_by_text('Narration de Claude (Le gardien)').wait_for()
+    journal.locator('li', has_text='Narration de Claude').get_by_role('button', name='Annuler').click()
+    assert console.last(page, '/undo')[2]['entry_id'] == NARRATION['undo_target']
+    # Retour au MJ IA interne : un choix de la même liste.
+    commands.get_by_label('MJ IA qui mène').select_option(label='MJ IA interne')
+    commands.get_by_role('button', name='Confier la partie').click()
+    assert console.last(page, '/ai/driver')[2]['driver'] == 'internal'
+    table.shot('claude-host-console')
+    assert not table.errors, table.errors
+    page.close()
+
+
+def test_player_is_informed_sees_the_gm_thinking_and_a_retracted_line_disappears(server, browser):
+    page = browser.new_page(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True)
+    table = Table(page, 'player', ALICE, state(), gm_type='ai', agents_ready=False, ai_control=CLAUDE | {'thinking': False})
+    page.route('**/api/v1/sessions/*/console**', lambda route: route.fulfill(status=403, content_type='application/json', body='{}'))
+    page.route('**/api/v1/sessions/*/actions**', lambda route: route.fulfill(status=200, content_type='application/json',
+                                                                          body=json.dumps({'items': [], 'total': 0, 'limit': 200, 'offset': 0})))
+    page.goto(f'{server}/sessions/{SESSION}')
+    # Décision du 25/11 : les joueurs sont informés qu'un Claude mène, sans demande d'accord.
+    page.get_by_text('Le MJ de cette partie est le Claude d’un MJ de la table').wait_for()
+    assert page.locator('.ai-thinking').count() == 0
+    table.push('ai.status', {'thinking': True, 'unresponsive': False}, 6)
+    page.get_by_text('Le MJ réfléchit…').wait_for()
+    table.push('narration.published', {'text': 'Le coupable est le meunier.', 'by': 'claude', 'speaker': 'Le gardien', 'lang': 'fr'}, 7)
+    table.push('ai.status', {'thinking': False, 'unresponsive': False}, 8)
+    page.locator('.ai-thinking').wait_for(state='detached')
+    page.get_by_text('Le gardien').first.wait_for()
+    page.get_by_text('Le coupable est le meunier.').first.wait_for()
+    assert page.locator('.notice').count() == 0
+    page.wait_for_timeout(1500)  # la boîte de dialogue finit d'écrire la réplique
+    table.shot('claude-player-390')
+    table.push('narration.retracted', {'event_id': 'event-7'}, 9)
+    page.get_by_text('Le coupable est le meunier.').first.wait_for(state='detached')
+    assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+    table.push('ai.status', {'thinking': True, 'unresponsive': True}, 10)
+    page.get_by_text('Le MJ ne répond plus. L’hôte est prévenu : la partie continue.').wait_for()
+    assert not table.errors, table.errors
+    page.close()
