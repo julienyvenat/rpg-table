@@ -18,7 +18,7 @@ from sqlmodel import Session, select
 from rpg_table.actions import ActionCommand, Activity, AgentAction, AgentLink, AgentCancellation, AgentControl
 from rpg_table.dice import RollCommand
 from rpg_table.errors import TableError
-from rpg_table.migrations import VERSION
+from rpg_table.migrations import LATEST, VERSION
 from rpg_table.preparation import TablePreparation
 from rpg_table.state import State, Update
 from rpg_table.store import (ChatEvent, ChatDetails, JournalDelivery, PersistentState, RollRecord,
@@ -129,7 +129,7 @@ def test_postgres_migration_5_to_6_preserves_rows_and_json(postgres):
         assert upgraded.pending(41)==[]
         pending=upgraded.pending(42)
         assert len(pending)==1 and pending[0].attempts==3 and pending[0].entry['data']['nested']==[1,True,None]
-        with upgraded.engine.connect() as db:assert db.execute(select(VERSION.c.version)).scalar()==14
+        with upgraded.engine.connect() as db:assert db.execute(select(VERSION.c.version)).scalar()==LATEST
         assert {model.__tablename__ for model in ACTIVITY}<=set(inspect(upgraded.engine).get_table_names())
     finally:engine.dispose()
 
@@ -284,7 +284,7 @@ def test_postgres_unversioned_initial_schema_is_adopted_without_losing_chat(post
         assert adopted.messages(session)[0][0]['payload']['text']=='Legacy chat'
         assert adopted.snapshot(session,campaign)['last_seq']==1
         assert adopted.delivery_status(ident)=='sent' and adopted.pending(0)==[]
-        with adopted.engine.connect() as db:assert db.execute(select(VERSION.c.version)).scalar()==14
+        with adopted.engine.connect() as db:assert db.execute(select(VERSION.c.version)).scalar()==LATEST
     finally:engine.dispose()
 
 

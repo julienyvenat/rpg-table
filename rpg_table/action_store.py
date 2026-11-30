@@ -156,6 +156,9 @@ class ActionStore:
             # H-5 : MJ IA suspendu (ou hôte aux commandes) : les actions restent en file jusqu'à la reprise.
             if self.ai_suspended(db, session_id):
                 return None
+            # YVE-71 : Claude MJ prend lui-même les actions par son outil d'attente (claude_gm.py), jamais le MJ IA interne.
+            if self.ai_driver(db, session_id) == 'claude':
+                return None
             active = db.exec(select(AgentAction).where(AgentAction.session_id == session_id,
                 AgentAction.status.in_(['running', 'uncertain']))).first()
             if active:
@@ -170,7 +173,8 @@ class ActionStore:
     def pending_action_sessions(self):
         with self.lock, Session(self.engine) as db:
             ids = db.exec(select(AgentAction.session_id).where(AgentAction.status == 'queued').distinct()).all()
-            return [i for i in ids if self.lifecycle_status(db, i) == 'running' and not self.ai_suspended(db, i)]
+            return [i for i in ids if self.lifecycle_status(db, i) == 'running' and not self.ai_suspended(db, i)
+                    and self.ai_driver(db, i) == 'internal']
 
     def ai_suspended(self, db, session_id):
         from rpg_table.console import ConsoleState
@@ -184,18 +188,31 @@ class ActionStore:
             return float(row.data['ai'].get('resumed_at') or 0) if row else 0.0
 
     def ai_control(self, session_id):
-        """Contrôle public du MJ IA : en pause ou non, et qui a la main (affiché aux joueurs)."""
-        from rpg_table.console import ConsoleState
+        """Contrôle public du MJ IA : en pause ou non, qui a la main et quel MJ IA mène (affiché aux joueurs)."""
+        from rpg_table.console import ConsoleState, public_control
         with self.lock, Session(self.engine) as db:
             row = db.get(ConsoleState, session_id)
-            ai = row.data['ai'] if row else {'suspended': False, 'controller': 'ai'}
-            return {'suspended': ai['suspended'], 'controller': ai['controller']}
+            control = public_control(row.data['ai'] if row else {'suspended': False, 'controller': 'ai'})
+            if control.get('driver') == 'claude':
+                from rpg_table.claude_gm import ClaudeLink
+                link = db.get(ClaudeLink, session_id)
+                control |= {'thinking': bool(link and link.thinking), 'unresponsive': bool(link and link.alert == 'unresponsive')}
+            return control
+
+    def ai_driver(self, db, session_id):
+        """« internal » ou « claude » : avec Claude, la file attend Claude au lieu de partir vers le MJ IA interne."""
+        from rpg_table.console import ConsoleState
+        row = db.get(ConsoleState, session_id)
+        return row.data['ai'].get('driver', 'internal') if row else 'internal'
 
     def recover_actions(self):
         with self.lock, Session(self.engine) as db:
             self.transaction(db)
+            from rpg_table.claude_gm import ClaudeClaim
             rows = db.exec(select(AgentAction).where(AgentAction.status == 'running')).all()
             for row in rows:
+                if db.get(ClaudeClaim, row.id) is not None:
+                    continue  # remise à Claude : redonnée à son prochain appel d'attente, rien n'est parti ailleurs
                 row.status, row.error_code = 'uncertain', 'reconciliation_required'
                 db.add(row)
             db.commit()

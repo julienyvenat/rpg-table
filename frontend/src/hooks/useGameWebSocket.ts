@@ -58,6 +58,8 @@ export function useGameWebSocket(session:string,enabled:boolean,onExpire:()=>boo
           if(event.event_id){if(seen.current.has(event.event_id))return;seen.current.add(event.event_id);if(seen.current.size>2000)seen.current.delete(seen.current.values().next().value!);}
           sequence.current=Math.max(sequence.current,event.seq||0);
           if(event.type==='state.updated')setSnapshot(withDisplayDefaults({...event.payload.state,version:event.payload.version,last_seq:event.seq||0}));
+          // CM-13 : une narration retirée par l'hôte disparaît des écrans (et n'est plus lue) ; l'événement reste au journal.
+          if(event.type==='narration.retracted'){const target=event.payload?.event_id;setEvents(old=>[...old.map(e=>e.event_id===target?{...e,payload:{...e.payload,retracted:true}}:e),event].slice(-250));return;}
           setEvents(old=>[...old,event].slice(-250));
         }catch{setError('invalid_message');}
       };

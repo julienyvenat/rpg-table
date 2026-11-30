@@ -99,6 +99,8 @@ class Voice:
                 return chat.text, 'public'
         elif activity is not None and activity.session_id == session and activity.type in NARRATIONS and activity.visibility == 'public':
             payload = activity.payload or {}
+            if payload.get('retracted'):
+                raise TableError(404)  # narration retirée par l'hôte (CM-13) : plus jamais lue
             text = (payload.get('data') or {}).get('text') if activity.type == 'agent.narration' else payload.get('text')
             if isinstance(text, str) and text.strip():
                 return text, 'public'

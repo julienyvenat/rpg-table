@@ -114,3 +114,9 @@ persistants ; `tests/test_dice_stdio.py` prouve la diffusion auprès des vrais p
 HTTP via le transport stdio. Les intégrations réelles gm-agents utilisent ce même
 serveur pour les dés et les effets, et vérifient l'absence de doublon en reprise.
 La revue finale inclut l'interface SSO, les médias et un rebuild Docker du code final.
+
+## Outils de la passerelle Claude MJ (YVE-71)
+
+`claude_find_sessions`, `claude_wait_for_event`, `claude_current_state`, `claude_session_summary`, `claude_narrate`,
+`claude_write_summary` et `claude_log_tool` sont appelés par la passerelle de gm-agents (jeton de service, MJ de la campagne).
+Chaque appel porte `operator_sub`, le membre que l'hôte a désigné. Voir [claude-gm.md](claude-gm.md).

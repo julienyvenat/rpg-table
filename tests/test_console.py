@@ -12,6 +12,7 @@ from uuid import uuid4
 import pytest
 from sqlmodel import Session
 
+from rpg_table.migrations import LATEST
 from rpg_table.console import Console
 from rpg_table.errors import TableError
 from tests.test_battlemap import operation
@@ -72,7 +73,8 @@ def journal(live, who='gm', status=200):
 
 def test_console_is_reserved_to_the_host(console):
     live = console
-    assert call(live, 'GET', '')['ai'] == {'suspended': False, 'controller': 'ai', 'updated_by': None, 'updated_at': None, 'reason': None}
+    assert call(live, 'GET', '')['ai'] == {'suspended': False, 'controller': 'ai', 'updated_by': None, 'updated_at': None, 'reason': None,
+                                           'driver': 'internal', 'claude': None}
     assert journal(live)['items'] == []
     for who, status in (('alice', 403), ('bob', 403), ('ai', 403), ('outsider', 404)):
         call(live, 'GET', '', who, status)
@@ -365,7 +367,7 @@ def test_a_version_12_database_gains_the_console_tables(tmp_path):
     store.engine.dispose()
     upgraded = Store(url)
     with upgraded.engine.connect() as connection:
-        assert connection.execute(text('SELECT version FROM table_schema_version')).scalar() == 15
+        assert connection.execute(text('SELECT version FROM table_schema_version')).scalar() == LATEST
         assert {'consolestate', 'consolereceipt'} <= set(inspect(connection).get_table_names())
     upgraded.engine.dispose()
 

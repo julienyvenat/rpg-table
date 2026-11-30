@@ -196,6 +196,16 @@ button.warn{background:var(--combat-bg);color:#1c130b}
 .status-tag.rolled{border-color:var(--gold);color:var(--gold)}.status-tag.revealed{border-color:var(--exploration);color:var(--exploration)}
 .status-tag.cancelled{border-color:var(--combat);color:var(--combat)}.hidden-roll-entry.cancelled .hidden-roll-detail{text-decoration:line-through;opacity:.75}
 .cancel-form{margin-top:.4rem;padding:.6rem;border:1px dashed var(--combat);border-radius:10px}
+/* Claude comme MJ IA (YVE-71) : « Le MJ réfléchit… », « ne répond plus », choix du MJ IA dans la console. */
+.ai-thinking{display:flex;gap:.6rem;align-items:center;margin:.4rem 0;padding:.6rem .9rem;border:1px solid var(--line);border-radius:10px;background:var(--panel);color:var(--muted)}
+.ai-thinking.ko{border-color:var(--combat);color:#ffd7b5}
+.thinking-dots{display:inline-flex;gap:.2rem}.thinking-dots i{width:.45rem;height:.45rem;border-radius:50%;background:var(--gold);animation:thinking 1.2s ease-in-out infinite}
+.thinking-dots i:nth-child(2){animation-delay:.2s}.thinking-dots i:nth-child(3){animation-delay:.4s}
+@keyframes thinking{0%,80%,100%{opacity:.25;transform:translateY(0)}40%{opacity:1;transform:translateY(-3px)}}
+@media(prefers-reduced-motion:reduce){.thinking-dots i{animation:none;opacity:.8}}
+.tv-ai{position:fixed;left:50%;top:1rem;transform:translateX(-50%);z-index:20;font-size:1.3rem}
+.host-console .controls.driver{flex-wrap:wrap;align-items:end;margin:.4rem 0}
+.claude-info{margin:.2rem 0}
 .group-members{border:1px solid var(--line);border-radius:10px;padding:.5rem .8rem;margin:.4rem 0}.group-pick{display:flex;flex-wrap:wrap;gap:.3rem .8rem;align-items:center}
 .group-member-list{list-style:none;margin:.3rem 0;padding:0 0 0 .8rem;border-left:2px solid var(--line)}.group-member{display:flex;flex-wrap:wrap;gap:.3rem .8rem;align-items:center;padding:.15rem 0}
 .group-member b.ok{color:var(--exploration)}.group-member b.ko{color:var(--combat)}.group-member.cancelled>span:nth-child(2){text-decoration:line-through;opacity:.75}
