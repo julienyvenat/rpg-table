@@ -13,6 +13,10 @@ console (`ai.driver`, console.py) et le membre doit être MJ actif de la campagn
   une difficulté (CM-8). Elle répond aux actions (`in_reply_to`) et narre l'issue des jets (`resolves`), une seule fois.
 - Supervision (CM-12 à CM-14) : la console de l'hôte journalise tout (console.py), la suspension s'applique par
   `Hub.authorize`, l'indicateur public « Le MJ réfléchit… » et l'alerte « Le MJ ne répond plus » viennent d'ici.
+- Plusieurs Claude MJ (YVE-72, CM-19 à CM-21) : les assistants nommés par l'hôte suivent la partie (attente, état,
+  résumé) sans rien prendre ni jamais parler à la table ; ils proposent au principal par des notes entre MJ, que le
+  principal reçoit dans son attente et dont il fait ce qu'il veut. Quand la vigie déclare le principal injoignable, la
+  relève automatique s'annonce (console.py) et s'applique si l'hôte ne l'annule pas.
 """
 import asyncio
 import os
@@ -58,6 +62,8 @@ INSTRUCTIONS = {
     'active': 'Répondez aux actions et narrez l’issue des jets lancés (gm_narrate), puis rappelez gm_wait_for_event.',
     'suspended': 'L’hôte a suspendu le MJ IA : n’écrivez rien, rappelez seulement gm_wait_for_event.',
     'human': 'L’hôte a repris la main en MJ humain : n’écrivez rien ; rappelez gm_wait_for_event pour savoir s’il vous la rend.',
+    'assistant': ('Vous êtes MJ assistant : ne narrez jamais et ne demandez aucun jet. Proposez au MJ principal (gm_send_note : '
+                  'réplique de PNJ, tactique des monstres, point de règle) ; il garde le dernier mot. Puis rappelez gm_wait_for_event.'),
 }
 
 
@@ -86,6 +92,14 @@ class ClaudeClaim(SQLModel, table=True):
     deliveries: int = 1
 
 
+class ClaudeAssistantLink(SQLModel, table=True):
+    """Curseur du journal de table pour un MJ assistant (CM-19) : il suit la partie sans rien prendre ni signe de vie."""
+    session_id: str = Field(primary_key=True)
+    operator_sub: str = Field(primary_key=True)
+    cursor: int = 0
+    last_call_at: float = 0
+
+
 class Operator(Strict):
     operator_sub: str = InputField(min_length=1, max_length=200, strict=True)
 
@@ -111,6 +125,15 @@ class ToolLog(Operator):
     tool: str = InputField(pattern=r'^gm_[a-z_]{1,60}$')
     arguments: str = InputField(default='', max_length=300, strict=True)
     code: str = InputField(default='ok', pattern=r'^[a-z_]{1,60}$')
+
+
+class NoteCommand(Operator):
+    """Note entre Claude MJ, jamais montrée aux joueurs : proposition d'un assistant au principal, consigne du principal."""
+    operation_id: UUID
+    text: str = InputField(min_length=1, max_length=TEXT_MAX // 4, strict=True)
+    kind: Literal['npc', 'monster', 'rules', 'note'] = 'note'
+    speaker: str | None = InputField(default=None, min_length=1, max_length=80, strict=True)
+    lang: Literal['fr', 'en'] = 'fr'
 
 
 class SummaryCommand(Operator):
@@ -150,8 +173,19 @@ class ClaudeGm:
             return db.get(ClaudeClaim, action_id) is not None
 
     # ---- autorité ----
-    async def authority(self, actor, session, operator, rid, *, write=False):
-        """Jeton de service de gm-agents (la passerelle), Claude désigné par l'hôte, membre encore MJ de la campagne."""
+    @staticmethod
+    def role(data, operator):
+        """« principal » (le Claude qui mène), « assistant » (CM-19) ou None (ni l'un ni l'autre)."""
+        claude = data['ai'].get('claude') or {}
+        if data['ai'].get('driver') == 'claude' and claude.get('operator_sub') == operator:
+            return 'principal'
+        if any(a['operator_sub'] == operator for a in data['ai'].get('assistants', [])):
+            return 'assistant'
+        return None
+
+    async def authority(self, actor, session, operator, rid, *, write=False, assistant=False):
+        """Jeton de service de gm-agents (la passerelle), Claude désigné par l'hôte (principal, ou assistant quand
+        `assistant`), membre encore MJ de la campagne. Rend aussi le rôle du Claude à cette table."""
         if actor.get('token_use') != 'service':
             raise TableError(403)
         context = await self.hub.authorize(actor, session, rid, permission='write' if write else 'read', gm=True,
@@ -160,16 +194,22 @@ class ClaudeGm:
             raise TableError(409, code='human_gm_session')
         self.store.snapshot(session, context['campaign_ref'], role='gm')
         data = self.console.data(session)
-        claude = data['ai'].get('claude') or {}
-        if data['ai'].get('driver') != 'claude' or claude.get('operator_sub') != operator:
+        role = self.role(data, operator)
+        if role is None:
             raise TableError(409, code='claude_not_designated')
+        if role == 'assistant' and not assistant:
+            raise TableError(409, code='claude_assistant_only')  # une seule voix narrative : celle du principal
         membership = await self.hub.membership(operator, context['campaign_ref'], rid)
         if not membership.active or membership.role != 'gm':
             raise TableError(403, code='claude_operator_not_gm')
-        return context, data
+        return context, data, role
 
-    def status(self, data):
+    def status(self, data, role='principal'):
         ai = data['ai']
+        if role == 'assistant':
+            if ai['controller'] == 'human':
+                return 'human'
+            return 'suspended' if ai['suspended'] else 'assistant'
         if ai.get('driver') != 'claude':
             return 'released'
         if ai['controller'] == 'human':
@@ -198,6 +238,8 @@ class ClaudeGm:
             cleared = link.alert is not None
             link.alert = None
             db.add(link); db.commit()
+        if cleared:
+            await self.console.withdraw_auto(session, operator)
         await self.refresh(session, force=cleared)
 
     def thinking(self, db, session, link):
@@ -247,7 +289,9 @@ class ClaudeGm:
             return {'thinking': bool(link and link.thinking), 'unresponsive': bool(link and link.alert == 'unresponsive')}
 
     async def wait(self, actor, session, command, rid):
-        context, data = await self.authority(actor, session, command.operator_sub, rid)
+        context, data, role = await self.authority(actor, session, command.operator_sub, rid, assistant=True)
+        if role == 'assistant':
+            return await self.observe(session, command)
         operator = command.operator_sub
         timeout = min(command.timeout_s or WAIT_MAX_S, WAIT_MAX_S)
         deadline = monotonic() + timeout
@@ -271,6 +315,62 @@ class ClaudeGm:
         finally:
             await self.touch(session, operator, -1)
 
+    async def observe(self, session, command):
+        """Attente d'un MJ assistant : le journal (actions, narrations du principal, notes des autres MJ) et les travaux en
+        attente, en lecture seule. Il ne prend rien, ne lève aucune alerte et ne compte pas comme signe de vie du principal."""
+        operator = command.operator_sub
+        deadline = monotonic() + min(command.timeout_s or WAIT_MAX_S, WAIT_MAX_S)
+        since = command.since_seq
+        while True:
+            signal = self.signal(session)
+            signal.clear()
+            data = self.console.data(session)
+            if self.role(data, operator) != 'assistant':
+                raise TableError(409, code='claude_not_designated')
+            status = self.status(data, 'assistant')
+            with self.store.lock, Session(self.store.engine) as db:
+                self.store.transaction(db)
+                link = self.assistant_link(db, session, operator)
+                cursor = link.cursor if since is None else since
+                db.add(link); db.commit()
+            events, last = self.log_events(session, cursor, viewer=operator, assistant=True)
+            with self.store.lock, Session(self.store.engine) as db:
+                self.store.transaction(db)
+                link = self.assistant_link(db, session, operator)
+                link.cursor, link.last_call_at = max(link.cursor, last), time()
+                db.add(link); db.commit()
+            since = None
+            remaining = deadline - monotonic()
+            if events or remaining <= 0:
+                return {'events': events, 'cursor': max(cursor, last), 'pending': self.pending_view(session),
+                        'status': status, 'timed_out': not events, 'instructions': INSTRUCTIONS[status]}
+            with suppress(asyncio.TimeoutError):
+                await asyncio.wait_for(signal.wait(), timeout=min(POLL_S, remaining))
+
+    def assistant_link(self, db, session, operator):
+        from rpg_table.store import RoomRecord
+        link = db.get(ClaudeAssistantLink, (session, operator))
+        if link is None:
+            room = db.get(RoomRecord, session)  # comme le principal, il commence au présent (CM-10 pour le passé)
+            link = ClaudeAssistantLink(session_id=session, operator_sub=operator, cursor=room.seq if room else 0)
+        return link
+
+    def pending_view(self, session):
+        """Travaux en attente vus par un assistant : actions sans réponse, jets à narrer, jets attendus ; rien n'est pris."""
+        from rpg_table.actions import AgentAction
+        from rpg_table.hidden_rolls import HiddenRoll, hidden_view
+        with self.store.lock, Session(self.store.engine) as db:
+            names = self.names(db, session)
+            actions = db.exec(select(AgentAction).where(AgentAction.session_id == session, AgentAction.kind == 'action',
+                AgentAction.status.in_(['queued', 'running']), AgentAction.cancel_requested.is_(False))
+                .order_by(AgentAction.seq)).all()
+            rolls = db.exec(select(HiddenRoll).where(HiddenRoll.session_id == session, HiddenRoll.author_kind == 'ai',
+                HiddenRoll.status.in_(['requested', 'rolled'])).order_by(HiddenRoll.created_at)).all()
+            items = [self.roll_item(hidden_view(row), names) for row in rolls]
+            return {'actions': [self.action_item(row, names, redelivered=row.status == 'running') for row in actions][:20],
+                    'rolls_to_narrate': [i for i in items if i['status'] == 'rolled'][:20],
+                    'rolls_awaited': [i for i in items if i['status'] == 'requested'][:20]}
+
     async def collect(self, session, context, operator, *, since=None, claim=True):
         """Événements nouveaux (journal de table après le curseur) et travaux en attente (actions, jets lancés)."""
         from rpg_table.actions import AgentAction, action_view
@@ -279,7 +379,7 @@ class ClaudeGm:
         with self.store.lock, Session(self.store.engine) as db:
             link = self.link(db, session, operator)
             cursor = link.cursor if since is None else since
-        events, last = self.log_events(session, cursor)
+        events, last = self.log_events(session, cursor, viewer=operator)
         claimed, cancelled = [], []
         with self.store.lock, Session(self.store.engine) as db:
             self.store.transaction(db)
@@ -352,14 +452,14 @@ class ClaudeGm:
                 'difficulty': view['difficulty'], 'total': result.get('total'), 'natural': result.get('natural'),
                 'crit': result.get('crit'), 'outcome': view['outcome']}
 
-    def log_events(self, session, cursor):
+    def log_events(self, session, cursor, *, viewer=None, assistant=False):
         """Ce qui s'est passé à la table depuis le curseur et que Claude doit savoir (vue MJ, sans ses propres écritures)."""
         from rpg_table.console import ai_subject
         events, last, offset = [], cursor, 0
         while True:
             rows, total = self.store.messages(session, cursor, limit=100, offset=offset, role='gm')
             for event in rows:
-                item = self.log_item(event, ai_subject)
+                item = self.log_item(event, ai_subject, viewer, assistant)
                 if item and len(events) == LOG_BATCH:
                     return events, last  # la suite au prochain appel : le curseur ne dépasse rien de non remis
                 last = max(last, event.get('seq') or 0)
@@ -370,8 +470,16 @@ class ClaudeGm:
                 return events, last
 
     @staticmethod
-    def log_item(event, ai_subject):
+    def log_item(event, ai_subject, viewer=None, assistant=False):
         type_, payload, seq = event.get('type'), event.get('payload') or {}, event.get('seq')
+        if type_ == 'ai.note':
+            if payload.get('operator_sub') == viewer:
+                return None
+            return {'type': 'gm_note', 'seq': seq, 'from': payload.get('operator_sub'), 'role': payload.get('role'),
+                    'kind': payload.get('kind'), 'speaker': payload.get('speaker'), 'text': short(payload.get('text'), 2000)}
+        if assistant and type_ == 'narration.published' and payload.get('by') == 'claude':
+            # L'assistant suit ce que le principal a dit à la table, pour proposer juste.
+            return {'type': 'narration', 'seq': seq, 'speaker': payload.get('speaker'), 'text': short(payload.get('text'), 1000)}
         if type_ == 'chat.message' and not ai_subject(payload.get('actor_sub')):
             if payload.get('to') not in (None, 'gm') or payload.get('channel') not in ('adventure', None):
                 return None
@@ -386,7 +494,8 @@ class ClaudeGm:
                     and not ai_subject(payload.get('actor_sub')):
                 return {'type': 'table_changed', 'seq': seq, 'change': {k: change.get(k) for k in ('type', 'mode', 'undone_change')}}
             return None
-        if type_ in ('console.suspended', 'console.resumed', 'console.taken_over', 'console.driver', 'narration.retracted'):
+        if type_ in ('console.suspended', 'console.resumed', 'console.taken_over', 'console.driver', 'console.assistants',
+                     'narration.retracted'):
             return {'type': 'control', 'seq': seq, 'event': type_,
                     **({'retracted': payload.get('event_id')} if type_ == 'narration.retracted' else {})}
         if type_ == 'narration.published' and payload.get('by') != 'claude':
@@ -430,15 +539,16 @@ class ClaudeGm:
         await self.finish(session, ident, 'cancelled')
         await self.refresh(session)
 
-    async def release(self, session):
-        """L'hôte change de MJ IA : les actions remises à Claude sans réponse reviennent en file pour le Claude choisi ou pour le
-        MJ IA interne s'il est relié (jamais perdues) ; sans aucun des deux, elles sont closes plutôt que de bloquer la file
-        (CM-15). Le Claude choisi est guetté dès ce moment : s'il ne vient jamais attendre, la vigie alerte l'hôte."""
+    async def release(self, session, *, requeue=True):
+        """L'hôte (ou la relève) change de MJ IA : les actions remises à Claude sans réponse reviennent en file pour le Claude
+        choisi ou pour le MJ IA interne s'il est relié (jamais perdues) ; sans aucun des deux, ou quand un MJ humain reprend
+        la main (`requeue` faux), elles sont closes plutôt que de bloquer la file (CM-15). Le Claude choisi est guetté dès
+        ce moment : s'il ne vient jamais attendre, la vigie alerte l'hôte."""
         from rpg_table.actions import AgentAction
         link = self.store.agent_link(session)
         control = self.store.ai_control(session)
         claude = control.get('driver') == 'claude'
-        successor = claude or bool(link and link.status == 'ready')
+        successor = requeue and (claude or bool(link and link.status == 'ready'))
         with self.store.lock, Session(self.store.engine) as db:
             idents = [c.action_id for c in db.exec(select(ClaudeClaim).where(ClaudeClaim.session_id == session)).all()]
         for ident in idents:
@@ -481,7 +591,7 @@ class ClaudeGm:
             raise TableError(422, code='hidden_difficulty_cited')
         replies = [self.ref(value, 'action/') for value in command.in_reply_to]
         resolves = [self.ref(value, 'hidden-roll/') for value in command.resolves]
-        context, _ = await self.authority(actor, session, command.operator_sub, rid, write=True)
+        context, _, _ = await self.authority(actor, session, command.operator_sub, rid, write=True)
         await self.touch(session, command.operator_sub, 0)
         operation = str(command.operation_id)
         hashed = digest({'kind': 'claude.narration', 'body': command.model_dump(mode='json')})
@@ -499,6 +609,8 @@ class ClaudeGm:
                 else:
                     if self.store.any_operation_used(db, session, actor['sub'], operation):
                         raise TableError(409)
+                    if self.role(self.console.read(db, session)[0], command.operator_sub) != 'principal':
+                        raise TableError(409, code='claude_not_designated')  # relevé entre-temps : une seule voix
                     self.store.require_running(db, session)
                     for ident in replies:
                         row = db.get(AgentAction, ident)
@@ -547,8 +659,9 @@ class ClaudeGm:
     async def log_tool(self, actor, session, command, rid):
         from rpg_table.actions import activity_view
         from rpg_table.store import RoomRecord
-        await self.authority(actor, session, command.operator_sub, rid)
-        await self.touch(session, command.operator_sub, 0)
+        _, _, role = await self.authority(actor, session, command.operator_sub, rid, assistant=True)
+        if role == 'principal':
+            await self.touch(session, command.operator_sub, 0)
         with self.store.lock, Session(self.store.engine) as db:
             self.store.transaction(db)
             event = self.store._activity(db, db.get(RoomRecord, session), actor['sub'], 'ai.tool',
@@ -567,7 +680,7 @@ class ClaudeGm:
         from rpg_table.store import RoomRecord, JournalDelivery
         if not command.text.strip():
             raise TableError(422)
-        context, _ = await self.authority(actor, session, command.operator_sub, rid, write=True)
+        context, _, _ = await self.authority(actor, session, command.operator_sub, rid, write=True)
         operation = str(command.operation_id)
         hashed = digest({'kind': 'claude.summary', 'body': command.model_dump(mode='json')})
         with self.store.lock, Session(self.store.engine) as db:
@@ -598,7 +711,7 @@ class ClaudeGm:
         from rpg_table.actions import Activity, AgentAction
         from rpg_table.hidden_rolls import HiddenRoll, hidden_view
         from rpg_table.store import SessionSnapshot
-        context, _ = await self.authority(actor, session, operator, rid)
+        context, _, _ = await self.authority(actor, session, operator, rid, assistant=True)
         with self.store.lock, Session(self.store.engine) as db:
             names = self.names(db, session)
             saved = db.exec(select(Activity).where(Activity.session_id == session, Activity.type == 'ai.summary')
@@ -629,9 +742,12 @@ class ClaudeGm:
 
     async def current(self, actor, session, operator, rid):
         """État courant de la table, vision MJ (CM-5) : mode, scène, horloge, combat, pions, éléments, travaux en attente."""
-        context, data = await self.authority(actor, session, operator, rid)
+        context, data, role = await self.authority(actor, session, operator, rid, assistant=True)
         snapshot = self.store.snapshot(session, context['campaign_ref'], role='gm')
-        pending = await self.collect(session, context, operator, claim=False)
+        if role == 'assistant':  # l'assistant ne touche ni au curseur ni aux jets annoncés du principal
+            pending = {'pending': self.pending_view(session), 'cursor': None}
+        else:
+            pending = await self.collect(session, context, operator, claim=False)
         with self.store.lock, Session(self.store.engine) as db:
             lifecycle = self.store.lifecycle_status(db, session)
         tokens = []
@@ -641,7 +757,8 @@ class ClaudeGm:
                           | {'hit_points': rules.get('hit_points'),
                              'conditions': [c.get('condition') if isinstance(c, dict) else c for c in rules.get('conditions', [])][:10]})
         notes = snapshot.get('notes') or {}
-        return {'campaign_ref': context['campaign_ref'], 'session_state': lifecycle, 'status': self.status(data),
+        return {'campaign_ref': context['campaign_ref'], 'session_state': lifecycle, 'status': self.status(data, role),
+                'role': role, 'assistants': [a['operator_sub'] for a in data['ai'].get('assistants', [])],
                 'version': snapshot.get('version'), 'mode': snapshot.get('mode'), 'scene': snapshot.get('scene'),
                 'current_scene': notes.get('current_scene'), 'clock': snapshot.get('clock'), 'combat': snapshot.get('combat'),
                 'tokens': tokens,
@@ -651,7 +768,10 @@ class ClaudeGm:
                 'pending': pending['pending'], 'cursor': pending['cursor']}
 
     async def sessions(self, actor, campaign, operator, rid):
-        """Les tables de cette campagne où l'hôte a confié la partie au Claude de ce membre (lookup de la passerelle)."""
+        """Les tables de cette campagne où l'hôte a confié la partie au Claude de ce membre, comme principal ou comme
+        assistant (lookup de la passerelle). Pour le principal, `connected` : un appel d'attente est ouvert en ce moment ;
+        `idle_s` : secondes depuis son dernier appel (ou sa désignation). Le script local de relève lance Claude Code
+        quand son Claude est désigné et que personne ne mène."""
         from rpg_table.console import ConsoleState
         from rpg_table.store import RoomRecord
         if actor.get('token_use') != 'service':
@@ -659,15 +779,56 @@ class ClaudeGm:
         with self.store.lock, Session(self.store.engine) as db:
             rows = db.exec(select(ConsoleState, RoomRecord).join(RoomRecord, RoomRecord.id == ConsoleState.session_id)
                 .where(RoomRecord.campaign_ref == campaign)).all()
-            candidates = [state.session_id for state, _ in rows if state.data['ai'].get('driver') == 'claude'
-                          and (state.data['ai'].get('claude') or {}).get('operator_sub') == operator
+            candidates = [state.session_id for state, _ in rows if self.role(state.data, operator)
                           and self.store.lifecycle_status(db, state.session_id) != 'ended']
         items = []
         for session in candidates[:10]:
             with suppress(TableError):
-                _, data = await self.authority(actor, session, operator, rid)
-                items.append({'session_id': session, 'status': self.status(data)})
+                _, data, role = await self.authority(actor, session, operator, rid, assistant=True)
+                idle = connected = None
+                if role == 'principal':
+                    with self.store.lock, Session(self.store.engine) as db:
+                        link = db.get(ClaudeLink, session)
+                    if link is not None and link.operator_sub == operator:
+                        idle, connected = max(0, int(time() - link.last_call_at)), link.waiting > 0
+                items.append({'session_id': session, 'status': self.status(data, role), 'role': role, 'idle_s': idle,
+                              'connected': connected})
         return {'items': items}
+
+    async def send_note(self, actor, session, command, rid):
+        """Note entre Claude MJ (CM-19), au MJ seulement : l'assistant propose (réplique de PNJ, monstres, règles), le
+        principal décide et parle seul à la table ; le principal peut aussi confier une consigne à ses assistants."""
+        from rpg_table.actions import AgentControl, activity_view
+        from rpg_table.action_store import digest
+        from rpg_table.store import RoomRecord
+        if cites_difficulty(command.speaker or ''):
+            raise TableError(422, code='hidden_difficulty_cited')
+        _, _, role = await self.authority(actor, session, command.operator_sub, rid, write=True, assistant=True)
+        if role == 'principal':
+            await self.touch(session, command.operator_sub, 0)
+        operation = str(command.operation_id)
+        hashed = digest({'kind': 'claude.note', 'body': command.model_dump(mode='json')})
+        with self.store.lock, Session(self.store.engine) as db:
+            self.store.transaction(db)
+            old = db.get(AgentControl, (session, actor['sub'], operation))
+            if old:
+                if old.command_hash != hashed or old.response is None:
+                    raise TableError(409)
+                return old.response
+            if self.store.any_operation_used(db, session, actor['sub'], operation):
+                raise TableError(409)
+            event = self.store._activity(db, db.get(RoomRecord, session), actor['sub'], 'ai.note',
+                {'operator_sub': command.operator_sub, 'role': role, 'kind': command.kind, 'speaker': command.speaker,
+                 'text': command.text, 'lang': command.lang}, 'gm')
+            event.operation_id = operation
+            receipt = {'operation_id': operation, 'event_id': event.id, 'seq': event.seq, 'role': role}
+            db.add(AgentControl(session_id=session, actor_sub=actor['sub'], operation_id=operation, command_hash=hashed,
+                                response=receipt))
+            db.commit()
+            view = activity_view(event)
+        await self.rooms.broadcast(self.room(session), view)
+        self.signal(session).set()
+        return receipt
 
     # ---- vigie (CM-15) ----
     def start(self):
@@ -693,7 +854,8 @@ class ClaudeGm:
 
     async def check(self, at=None):
         """Claude avait du travail et ne rappelle plus (limite d'usage, conversation fermée, réseau) : la table l'indique et
-        l'hôte est alerté. La partie n'est jamais bloquée : l'hôte reprend la main ou choisit un autre MJ (relève, YVE-72)."""
+        l'hôte est alerté. La partie n'est jamais bloquée : la relève automatique annonce le suivant de l'ordre de l'hôte,
+        qui prend la main après le délai laissé à l'hôte pour annuler ou choisir quelqu'un d'autre (CM-21)."""
         from rpg_table.store import RoomRecord
         from rpg_table.actions import activity_view
         at = time() if at is None else at
@@ -708,12 +870,14 @@ class ClaudeGm:
                 event = self.store._activity(db, db.get(RoomRecord, link.session_id), 'service/table', 'ai.alert',
                     {'alert': 'unresponsive', 'operator_sub': link.operator_sub, 'silent_s': int(at - link.last_call_at)}, 'gm')
                 db.add(link)
-                alerted.append((link.session_id, activity_view(event)))
+                alerted.append((link.session_id, activity_view(event), link.operator_sub))
             db.commit()
-        for session, view in alerted:
+        for session, view, operator in alerted:
             await self.rooms.broadcast(self.room(session), view)
             await self.refresh(session, force=True)
-        return [session for session, _ in alerted]
+            await self.console.auto_relief(session, operator, at)  # CM-21 : le suivant de l'ordre est annoncé
+        await self.console.apply_due(at)
+        return [session for session, _, _ in alerted]
 
 
 def attach_claude(app, rooms, actor, query, claude):
@@ -751,6 +915,13 @@ def attach_claude(app, rooms, actor, query, claude):
     async def claude_log_tool(ident: UUID, body: ToolLog, request: Request):
         query(request, set())
         return await claude.log_tool(await actor(request), str(ident), body, request.state.request_id)
+
+    @app.post('/api/v1/sessions/{ident}/ai-gm/notes')
+    async def claude_send_note(ident: UUID, body: NoteCommand, request: Request):
+        query(request, set())
+        principal = await actor(request)
+        rooms.rate(principal['sub'])
+        return await claude.send_note(principal, str(ident), body, request.state.request_id)
 
     @app.post('/api/v1/sessions/{ident}/ai-gm/summaries')
     async def claude_write_summary(ident: UUID, body: SummaryCommand, request: Request):

@@ -21,7 +21,7 @@ from rpg_table.zones import ZonePlacement
 from rpg_table.hidden_rolls import HiddenRoll, HiddenRollOperation, HiddenRollStore
 from rpg_table.console import ConsoleState, ConsoleReceipt
 from rpg_table.scenes import SceneRecord
-from rpg_table.claude_gm import ClaudeLink, ClaudeClaim
+from rpg_table.claude_gm import ClaudeLink, ClaudeClaim, ClaudeAssistantLink
 
 
 class RoomRecord(SQLModel, table=True):
@@ -198,7 +198,7 @@ class Store(ActionStore, HiddenRollStore):
             [SessionLifecycle.__table__, SessionSnapshot.__table__], [RulesResolution.__table__, RulesReferral.__table__],
             [HiddenRoll.__table__, HiddenRollOperation.__table__],
             [ConsoleState.__table__, ConsoleReceipt.__table__], [ZonePlacement.__table__], [SceneRecord.__table__],
-            [ClaudeLink.__table__, ClaudeClaim.__table__])
+            [ClaudeLink.__table__, ClaudeClaim.__table__, ClaudeAssistantLink.__table__])
 
     def transaction(self, db):
         if self.engine.dialect.name == 'sqlite':

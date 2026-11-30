@@ -93,7 +93,68 @@ dés (CM-7) : la table les tire, ou le joueur visé les lance sur son téléphon
   `TABLE_CLAUDE_SILENCE_S` (180 s par défaut, compté dès sa désignation s'il ne s'est jamais connecté), elle écrit `ai.alert` (journal, MJ seulement) et passe
   `ai.status.unresponsive`. La table affiche « Le MJ ne répond plus. L'hôte est prévenu », et la console propose de
   reprendre la main ou de confier la partie à un autre MJ IA. La relève automatique selon l'ordre de l'hôte est livrée
-  par YVE-72 (lot 5). Le prochain appel de Claude lève l'alerte.
+  par YVE-72 (lot 5, ci-dessous). Le prochain appel de Claude lève l'alerte.
+
+## Plusieurs Claude MJ et relève (YVE-72, lot 5 : CM-15, CM-18 à CM-21)
+
+### MJ principal et assistants (CM-19)
+
+- L'hôte nomme les assistants dans sa console : `POST console/ai/assistants {operation_id, assistants: [sub…]}`, liste
+  complète, 4 au plus. Chacun doit être MJ de la campagne (422 `claude_operator_not_gm`) et jamais le principal (422
+  `claude_assistant_is_principal`). Désigner un assistant comme principal le retire des assistants.
+- **Une seule voix narrative** : la narration et le résumé d'un assistant sont refusés par la table (409
+  `claude_assistant_only`). La passerelle refuse en plus ses jets et ses changements de mode.
+- L'assistant suit la partie :
+  - `claude_wait_for_event` lui rend `status: assistant`. Il y voit les narrations du principal (`narration`) et les
+    notes des autres MJ (`gm_note`). Ses `pending` sont en lecture seule : il ne prend aucune action.
+  - `claude_current_state` et `claude_session_summary` lui sont ouverts.
+  - Ses appels ne comptent pas comme signe de vie du principal : ils ne lèvent pas l'alerte et ne déplacent pas son
+    curseur (table `ClaudeAssistantLink`).
+- Notes entre MJ : `POST /sessions/{id}/ai-gm/notes` (MCP `claude_send_note`)
+  `{operator_sub, operation_id, text, kind: npc|monster|rules|note, speaker?}`.
+  - Activité `ai.note`, visible du MJ seulement, jamais des joueurs, et inscrite au journal de la console.
+  - Elle est remise dans `claude_wait_for_event` aux autres Claude MJ de la table.
+  - Le principal en fait ce qu'il veut : il publie lui-même la réplique d'un PNJ avec `speaker`.
+- `claude_find_sessions` rend aussi les tables où le membre est assistant. Chaque élément porte `role`
+  (`principal` | `assistant`). Pour le principal, il porte aussi `connected` (un appel d'attente est ouvert) et `idle_s`
+  (secondes depuis son dernier appel ou sa désignation). Le script local de relève de gm-agents s'en sert.
+
+### Relève automatique annoncée (CM-21)
+
+- Quand la vigie déclare le principal injoignable (`ai.alert`), la console annonce le suivant de l'ordre de relève :
+  `relief.pending {to, auto: true, from, apply_at}`.
+  - Le suivant est l'entrée qui suit le MJ actif dans l'ordre, ou la première si le MJ actif n'y figure pas.
+  - Le MJ actif est sauté, ainsi que le MJ IA interne tant qu'il n'est pas relié.
+  - Sans ordre, ou au bout de l'ordre, rien n'est annoncé : l'alerte reste à l'hôte.
+- Les joueurs voient « Changement de MJ » : événement public `ai.handover {phase: announced|applied|cancelled, to}`, où
+  `to` est seulement le genre de MJ (`claude`, `ai` ou `human`). Il est aussi présent dans `browser-context.ai_control.handover`
+  pour qui arrive. Le bandeau reste affiché jusqu'à la première narration du nouveau MJ.
+- La vigie applique la relève après `TABLE_RELIEF_GRACE_S` (30 s par défaut, de 0 à 600) si l'hôte ne l'a ni annulée ni
+  redirigée. Une relève annoncée à la main par l'hôte ou par le MJ IA s'applique de la même façon.
+  - Avant d'appliquer, la table revérifie le MJ annoncé. Le Claude d'un membre doit être encore MJ au hub, et le MJ IA
+    interne relié. Sinon, la main passe au suivant de l'ordre.
+  - Claude : `ai.driver = claude` pour ce membre (`claude.by = relief`). Les actions remises au Claude précédent lui
+    reviennent en file, jamais appliquées deux fois. Il est guetté dès ce moment, comme après une désignation.
+  - MJ IA interne : `ai.driver = internal`.
+  - MJ humain : l'hôte « reprend la main » (`controller: human`). Les actions que Claude méditait sont closes.
+  - Journal : `console.relief_applied` (ou `console.relief_failed`). Écrans : `console.driver` ou `console.taken_over`, puis
+    `ai.handover applied`.
+- Une décision de l'hôte sur le MJ IA pendant le délai **annule** la relève annoncée : l'hôte a choisi
+  (`console.relief_cancelled`, `ai.handover cancelled`). Cela vaut pour reprendre la main, suspendre, reprendre ou confier la
+  partie.
+- Par sûreté, la relève n'est jamais appliquée si le MJ qui a la main a changé entre sa lecture et son écriture : la
+  vérification au hub est asynchrone.
+- Une narration de l'ancien principal qui arrive pendant la relève est refusée dans la transaction même
+  (`claude_not_designated`).
+- Limites connues :
+  - Une relève vers un MJ humain laisse `ai.driver` sur l'ancien Claude : si l'hôte clique ensuite « Rendre la main au
+    MJ IA », il la lui rend. L'hôte choisit d'abord un autre MJ IA s'il le faut.
+  - La relève automatique n'est tentée qu'au moment de l'alerte : un ordre complété après coup ne la relance pas, et
+    l'alerte reste à l'hôte.
+- Le Claude déclaré injoignable rappelle avant l'application : une relève automatique que l'hôte n'a pas choisie est
+  retirée (`console.relief_withdrawn`, `ai.handover cancelled`).
+- Un Claude de relève qui ne vient jamais est déclaré injoignable à son tour, après `TABLE_CLAUDE_SILENCE_S` : la main
+  descend l'ordre. Au bout de l'ordre, l'hôte garde l'alerte. La partie n'est jamais bloquée (CM-15).
 
 ## Données
 
@@ -102,7 +163,11 @@ scènes) :
 
 - `ClaudeLink` : curseur, jets annoncés, signes de vie et alerte ;
 - `ClaudeClaim` : actions remises à Claude. Au redémarrage, elles ne deviennent pas « à vérifier » : elles lui sont
-  redonnées.
+  redonnées ;
+- `ClaudeAssistantLink` (YVE-72) : curseur de chaque MJ assistant.
+
+Les assistants, la relève annoncée (`apply_at`, `auto`, `from`) et la dernière relève (`relief.last`) sont stockés dans
+`ConsoleState` : c'est du JSON, sans migration de schéma.
 
 La branche fusionne `main` (jets cachés, schéma 12). La console passe donc en version 13.
 
@@ -124,3 +189,15 @@ La branche fusionne `main` (jets cachés, schéma 12). La console passe donc en 
 - `tests/test_claude_gm_gateway_real.py` : client MCP de test → vraie passerelle rpg-gm-agents → vraie table → vrai hub.
   C'est le scénario d'acceptation complet.
 - `tests/test_claude_gm_browser.py` : console de l'hôte et téléphone à 390 px. Captures dans `docs/proofs/claude-mj/`.
+  YVE-72 ajoute le choix des assistants, la relève annoncée annulable et le bandeau « Changement de MJ »
+  (`claude-handover-390.png`).
+- `tests/test_claude_relief.py` (YVE-72, vrai hub) :
+  - assistants (droits, une seule voix narrative, notes, journal) ;
+  - relève annoncée puis appliquée ;
+  - annulation ou redirection par l'hôte ;
+  - retrait quand le principal revient ;
+  - sauts dans l'ordre et Claude de relève silencieux ;
+  - absence d'ordre.
+- `tests/test_claude_relief_gateway_real.py` (YVE-72) : acceptation de bout en bout, avec deux Claude MJ, la vraie
+  passerelle, la vraie table et le vrai hub. L'assistant joue le tavernier sans narrer. Une coupure du principal donne la
+  main au suivant de l'ordre, annoncée sur la table. Le script local de relève lance (en simulation) Claude Code.

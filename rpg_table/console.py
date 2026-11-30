@@ -1,5 +1,10 @@
 """Console de l'hôte (H-4 à H-7) : journal du MJ IA, commandes, relève et réglages de la partie.
 
+Plusieurs Claude MJ (YVE-72, CM-19 à CM-21) : l'hôte nomme des MJ assistants (le Claude d'autres MJ de la campagne, qui
+aident le principal sans jamais parler à la table) et un ordre de relève. Une relève annoncée (par la vigie quand le
+Claude actif ne répond plus, par le MJ IA ou par l'hôte) est affichée sur la table, puis appliquée après
+`RELIEF_GRACE_S` si l'hôte ne l'a pas annulée : la main passe au suivant de l'ordre qui peut la prendre.
+
 Un seul journal et un seul jeu de commandes, quel que soit le MJ IA : l'interne (gm-agents, jeton de service) et
 Claude MJ (YVE-71, le Claude d'un MJ de la campagne relayé par la passerelle de gm-agents, même jeton de service) passent
 par `ai_actor`. L'hôte choisit lequel mène la partie (`ai.driver`, voir `claude_gm.py`). Le journal ne copie rien : il relit les écritures déjà durables de la
@@ -24,6 +29,16 @@ from rpg_table.schemas import Strict
 RETURN_DELAY_DEFAULT = 15  # PS-16 : « de l'ordre de 15 à 20 minutes de jeu »
 RETURN_DELAY_RANGE = (5, 120)
 RELIEF_MAX = 6
+ASSISTANTS_MAX = 4
+
+
+def _grace():
+    from rpg_table.claude_gm import bounded_env
+    return bounded_env('TABLE_RELIEF_GRACE_S', 30, 0, 600)
+
+
+# Délai laissé à l'hôte pour annuler ou rediriger un changement de MJ annoncé, avant qu'il ne s'applique (CM-21).
+RELIEF_GRACE_S = _grace()
 
 
 class ConsoleState(SQLModel, table=True):
@@ -122,6 +137,18 @@ class ReliefDecision(Operation):
         return self
 
 
+class Assistants(Operation):
+    """MJ assistants (CM-19) : le Claude d'autres MJ de la campagne, désignés par leur sujet ; liste complète à chaque fois."""
+    assistants: list[str] = InputField(max_length=ASSISTANTS_MAX)
+
+    @model_validator(mode='after')
+    def checked(self):
+        if len(set(self.assistants)) != len(self.assistants) or any(
+                not isinstance(sub, str) or not 1 <= len(sub) <= 200 for sub in self.assistants):
+            raise ValueError('Assistants are distinct member subjects')
+        return self
+
+
 class SettingsUpdate(Operation):
     return_delay_minutes: StrictInt | None = InputField(default=None, ge=RETURN_DELAY_RANGE[0], le=RETURN_DELAY_RANGE[1])
     assistance_all: StrictBool | None = None
@@ -161,8 +188,41 @@ def console_view(row_data, revision, *, link_ready=False):
     data = row_data
     driver, claude = ai_driver(data['ai'])
     return {'revision': revision, 'ai': {k: data['ai'][k] for k in ('suspended', 'controller', 'updated_by', 'updated_at', 'reason')}
-            | {'driver': driver, 'claude': deepcopy(claude)},
+            | {'driver': driver, 'claude': deepcopy(claude), 'assistants': deepcopy(data['ai'].get('assistants', []))},
         'relief': deepcopy(data['relief']), 'settings': settings_view(data), 'agents_ready': link_ready}
+
+
+def current_entry(ai):
+    """Le MJ qui a la main, sous la forme d'une entrée de l'ordre de relève (None : un MJ humain sans sujet connu)."""
+    driver, claude = ai_driver(ai)
+    if ai['controller'] == 'human':
+        return None
+    if driver == 'claude' and claude:
+        return {'kind': 'claude', 'subject': claude['operator_sub']}
+    return {'kind': 'ai', 'subject': None}
+
+
+def same(a, b):
+    return bool(a and b) and a['kind'] == b['kind'] and a.get('subject') == b.get('subject')
+
+
+def drop_relief(data):
+    """Une décision de l'hôte sur le MJ IA (reprise en main, suspension, reprise, choix du MJ) annule la relève annoncée :
+    l'hôte a choisi. Rend vrai s'il y en avait une."""
+    if data['relief']['pending'] is None:
+        return False
+    data['relief']['pending'] = None
+    return True
+
+
+def control_key(ai):
+    """Qui a la main : la relève n'est appliquée que si rien n'a changé depuis son annonce."""
+    return current_entry(ai), ai['suspended'], ai['controller']
+
+
+def handover_public(phase, entry=None):
+    """« Changement de MJ » sur tous les écrans (CM-21) : la phase et le genre de MJ suivant, sans autre détail."""
+    return 'ai.handover', {'phase': phase, 'to': entry['kind'] if entry else None}, 'public'
 
 
 def assistance_enabled(data, subject):
@@ -189,7 +249,9 @@ COMMAND_LABELS = {'console.suspended': 'MJ IA suspendu', 'console.resumed': 'MJ 
     'console.driver': 'MJ IA choisi', 'ai.alert': 'Le MJ IA ne répond plus', 'ai.summary': 'Résumé de session écrit',
     'console.relief': 'Ordre de relève modifié', 'console.relief_announced': 'Changement de MJ annoncé',
     'console.relief_cancelled': 'Changement de MJ annulé', 'console.relief_chosen': 'Autre MJ choisi pour la relève',
-    'console.settings': 'Réglages de la partie modifiés'}
+    'console.relief_applied': 'Changement de MJ appliqué', 'console.relief_withdrawn': 'Changement de MJ retiré : le MJ actif est revenu',
+    'console.relief_failed': 'Relève impossible : personne dans l’ordre ne peut prendre la main',
+    'console.assistants': 'MJ assistants choisis', 'console.settings': 'Réglages de la partie modifiés'}
 # A state change whose effects also live outside the table (character sheets) cannot be undone from here.
 NOT_UNDOABLE = {'rules.applied', 'zones.triggered', 'console.undo', 'session.pause', 'session.resume', 'session.end'}
 
@@ -250,15 +312,37 @@ class Console:
             row = db.get(ConsoleState, session) or ConsoleState(session_id=session, data=data)
             row.data, row.revision = data, revision + 1
             response = console_view(data, row.revision) | {'operation_id': operation}
-            activity = None
-            if event:
-                type_, payload, visibility = event(data)
-                activity = self.store._activity(db, room, actor_sub, type_, payload, visibility)
+            activities = self.activities(db, room, actor_sub, event(data) if event else [])
             db.add_all([row, ConsoleReceipt(session_id=session, actor_sub=actor_sub, operation_id=operation,
                 command_hash=hashed, response=response)])
             db.commit()
             from rpg_table.actions import activity_view
-            return response, activity_view(activity) if activity else None
+            return response, [activity_view(a) for a in activities]
+
+    def activities(self, db, room, actor_sub, events):
+        """Un événement (type, payload, visibilité) ou plusieurs : journal de la console et écrans des joueurs."""
+        events = [events] if isinstance(events, tuple) else events
+        return [self.store._activity(db, room, actor_sub, type_, payload, visibility) for type_, payload, visibility in events]
+
+    def system_apply(self, session, change, event):
+        """Changement décidé par la table elle-même (vigie, relève) : pas d'opération ni de reçu. `change` rend None
+        quand il n'y a rien à faire ; rien n'est alors écrit."""
+        from rpg_table.actions import activity_view
+        from rpg_table.store import RoomRecord
+        with self.store.lock, Session(self.store.engine) as db:
+            self.store.transaction(db)
+            room = db.get(RoomRecord, session)
+            if room is None:
+                return None, []
+            data, revision = self.read(db, session)
+            data = change(data)
+            if data is None:
+                return None, []
+            row = db.get(ConsoleState, session) or ConsoleState(session_id=session, data=data)
+            row.data, row.revision = data, revision + 1
+            activities = self.activities(db, room, 'service/table', event(data))
+            db.add(row); db.commit()
+            return data, [activity_view(a) for a in activities]
 
     def replay(self, session, actor_sub, kind, command):
         """Reçu d'une commande déjà appliquée (même opération, même contenu), sans rien rejouer ; 409 si l'opération
@@ -328,10 +412,11 @@ class Console:
         return settings_view(data) | {'effective': {sub: assistance_enabled(data, sub) for sub in players}}
 
     # ---- commandes du MJ IA (H-5) ----
-    async def broadcast(self, session, event):
-        if event:
-            from rpg_table.realtime import Room
-            await self.rooms.broadcast(self.rooms.rooms.setdefault(session, Room()), event)
+    async def broadcast(self, session, events):
+        from rpg_table.realtime import Room
+        for event in events if isinstance(events, list) else [events]:
+            if event:
+                await self.rooms.broadcast(self.rooms.rooms.setdefault(session, Room()), event)
 
     async def ai_command(self, actor, session, command, rid, *, action):
         context = await self.host(actor, session, rid, write=True)
@@ -348,9 +433,11 @@ class Console:
                 body={'subject_sub': actor['sub'], 'operation_id': agents.control_operation('ai-resume', session, actor['sub'], command.operation_id)})
             context = await self.host(actor, session, rid, write=True)
         stamp = now()
+        dropped = []
 
         def change(data):
             ai = data['ai']
+            dropped.append(drop_relief(data))
             if action == 'resume':
                 # resumed_at : les actions restées en file pendant la pause ne comptent leur attente qu'à partir d'ici.
                 ai.update(suspended=False, controller='ai', reason=None, resumed_at=time())
@@ -363,7 +450,10 @@ class Console:
         type_ = {'suspend': 'console.suspended', 'resume': 'console.resumed', 'take_over': 'console.taken_over'}[action]
         def event(data):
             # Public : les joueurs voient que le MJ IA est en pause ou que l'hôte a repris la main, rien d'autre.
-            return type_, public_control(data['ai']), 'public'
+            events = [(type_, public_control(data['ai']), 'public')]
+            if dropped[-1]:
+                events += [('console.relief_cancelled', {'pending': None}, 'gm'), handover_public('cancelled')]
+            return events
         response, activity = self.apply(session, context['campaign_ref'], actor['sub'], 'ai.' + action, command, change, event)
         await self.broadcast(session, activity)
         synced = bool(link and link.status == 'ready')
@@ -388,19 +478,57 @@ class Console:
         if old is not None:
             return old
         stamp = now()
+        dropped = []
 
         def change(data):
             ai = data['ai']
+            dropped.append(drop_relief(data))
             ai['driver'] = command.driver
             ai['claude'] = {'operator_sub': command.operator, 'since': stamp, 'by': actor['sub']} if command.driver == 'claude' else None
+            # Une seule voix narrative (CM-19) : le nouveau principal n'est plus assistant.
+            ai['assistants'] = [a for a in ai.get('assistants', []) if a['operator_sub'] != command.operator]
             ai.update(updated_by=actor['sub'], updated_at=stamp)
             return data
         response, activity = self.apply(session, context['campaign_ref'], actor['sub'], 'ai.driver', command, change,
-            lambda data: ('console.driver', public_control(data['ai']), 'public'))
+            lambda data: [('console.driver', public_control(data['ai']), 'public')]
+            + ([('console.relief_cancelled', {'pending': None}, 'gm'), handover_public('cancelled')] if dropped[-1] else []))
         await self.broadcast(session, activity)
         claude = getattr(self.rooms, 'claude', None)
         if claude is not None:
             await claude.release(session)
+        return response
+
+    async def assistants_command(self, actor, session, command, rid):
+        """MJ assistants (CM-19) : le Claude d'autres MJ de la campagne joue des PNJ, gère des monstres ou surveille les
+        règles en proposant au principal ; il ne parle jamais à la table (la table le refuse) et le principal garde le
+        dernier mot."""
+        context = await self.host(actor, session, rid, write=True)
+        if context['gm_type'] != 'ai':
+            raise TableError(409, code='human_gm_session')
+        if command.assistants:
+            members = await self.members(context, session, rid)
+            if any(members.get(sub) != 'gm' for sub in command.assistants):
+                raise TableError(422, code='claude_operator_not_gm')
+        old = self.replay(session, actor['sub'], 'ai.assistants', command)
+        if old is not None:
+            return old
+        stamp = now()
+
+        def change(data):
+            ai = data['ai']
+            driver, claude = ai_driver(ai)
+            if driver == 'claude' and claude and claude['operator_sub'] in command.assistants:
+                raise TableError(422, code='claude_assistant_is_principal')
+            kept = {a['operator_sub']: a for a in ai.get('assistants', [])}
+            ai['assistants'] = [kept.get(sub) or {'operator_sub': sub, 'since': stamp, 'by': actor['sub']}
+                                for sub in command.assistants]
+            return data
+        response, activity = self.apply(session, context['campaign_ref'], actor['sub'], 'ai.assistants', command, change,
+            lambda data: ('console.assistants', {'assistants': [a['operator_sub'] for a in data['ai']['assistants']]}, 'gm'))
+        await self.broadcast(session, activity)
+        claude = getattr(self.rooms, 'claude', None)
+        if claude is not None:
+            claude.signal(session).set()  # un assistant retiré l'apprend à son appel d'attente en cours
         return response
 
     async def stop_turns(self, actor, session, command, rid, link):
@@ -566,10 +694,12 @@ class Console:
             target = command.to.model_dump(mode='json') if command.to else (data['relief']['order'] or [None])[0]
             if target is None:
                 raise TableError(409, code='relief_order_empty')
-            data['relief']['pending'] = {'to': target, 'announced_by': actor['sub'], 'announced_at': stamp, 'chosen': False}
+            data['relief']['pending'] = {'to': target, 'announced_by': actor['sub'], 'announced_at': stamp, 'chosen': False,
+                                         'auto': False, 'apply_at': time() + RELIEF_GRACE_S}
             return data
         response, activity = self.apply(session, context['campaign_ref'], actor['sub'], 'relief.announce', command, change,
-            lambda data: ('console.relief_announced', {'pending': data['relief']['pending']}, 'gm'))
+            lambda data: [('console.relief_announced', {'pending': data['relief']['pending']}, 'gm'),
+                          handover_public('announced', data['relief']['pending']['to'])])
         await self.broadcast(session, activity)
         return response
 
@@ -591,9 +721,149 @@ class Console:
             return data
         kind = 'console.relief_cancelled' if command.decision == 'cancel' else 'console.relief_chosen'
         response, activity = self.apply(session, context['campaign_ref'], actor['sub'], 'relief.decision', command, change,
-            lambda data: (kind, {'pending': data['relief']['pending']}, 'gm'))
+            lambda data: [(kind, {'pending': data['relief']['pending']}, 'gm'),
+                          handover_public('cancelled') if command.decision == 'cancel'
+                          else handover_public('announced', data['relief']['pending']['to'])])
         await self.broadcast(session, activity)
         return response
+
+    # ---- relève automatique annoncée (CM-15, CM-21, YVE-72) ----
+    def successor(self, data, session, start=None):
+        """Le suivant de l'ordre après `start` (par défaut après le MJ qui a la main ; s'il n'est pas dans l'ordre, le
+        premier). Le MJ actif est sauté, et le MJ IA interne tant qu'il n'est pas relié à la table."""
+        order = data['relief']['order']
+        current = current_entry(data['ai'])
+        anchor = start or current
+        index = next((i for i, entry in enumerate(order) if same(entry, anchor)), None)
+        for entry in order[0 if index is None else index + 1:]:
+            if same(entry, current) or entry['kind'] == 'ai' and not self.link_ready(session):
+                continue
+            return entry
+        return None
+
+    async def auto_relief(self, session, operator, at):
+        """La vigie a déclaré le Claude actif injoignable : le suivant de l'ordre est annoncé, sur la table aussi. Sans ordre
+        (ou au bout de l'ordre), rien : l'alerte reste à l'hôte, qui reprend la main ou choisit un autre MJ."""
+        stamp = now()
+
+        def change(data):
+            driver, claude = ai_driver(data['ai'])
+            if data['relief']['pending'] is not None or driver != 'claude' or (claude or {}).get('operator_sub') != operator:
+                return None
+            target = self.successor(data, session)
+            if target is None:
+                return None
+            data['relief']['pending'] = {'to': target, 'announced_by': 'service/table', 'announced_at': stamp, 'chosen': False,
+                                         'auto': True, 'apply_at': at + RELIEF_GRACE_S, 'from': current_entry(data['ai'])}
+            return data
+        _, events = self.system_apply(session, change, lambda data: [
+            ('console.relief_announced', {'pending': data['relief']['pending']}, 'gm'),
+            handover_public('announced', data['relief']['pending']['to'])])
+        await self.broadcast(session, events)
+        return bool(events)
+
+    async def withdraw_auto(self, session, operator):
+        """Le Claude déclaré injoignable rappelle avant le changement : la relève automatique (non choisie par l'hôte) est
+        retirée. Une relève annoncée ou redirigée par l'hôte reste la sienne."""
+        def change(data):
+            pending = data['relief']['pending']
+            if not pending or not pending.get('auto') or pending.get('chosen') \
+                    or not same(pending.get('from'), {'kind': 'claude', 'subject': operator}):
+                return None
+            data['relief']['pending'] = None
+            return data
+        _, events = self.system_apply(session, change, lambda data: [
+            ('console.relief_withdrawn', {'operator_sub': operator}, 'gm'), handover_public('cancelled')])
+        await self.broadcast(session, events)
+
+    async def eligible(self, session, campaign, entry, data):
+        """Peut-il prendre la main maintenant ? Le Claude d'un membre encore MJ de la campagne, le MJ IA interne relié,
+        ou un MJ humain (membre de la session, vérifié à l'enregistrement de l'ordre)."""
+        if same(entry, current_entry(data['ai'])):
+            return False
+        if entry['kind'] == 'ai':
+            return self.link_ready(session)
+        if entry['kind'] == 'claude':
+            try:
+                membership = await self.hub.membership(entry['subject'], campaign, str(uuid4()))
+            except TableError:
+                return False
+            return bool(membership.active and membership.role == 'gm')
+        return True
+
+    async def apply_due(self, at=None):
+        """La vigie applique les relèves annoncées dont le délai laissé à l'hôte est écoulé."""
+        at = time() if at is None else at
+        with self.store.lock, Session(self.store.engine) as db:
+            due = [row.session_id for row in db.exec(select(ConsoleState)).all()
+                   if (row.data.get('relief') or {}).get('pending') and row.data['relief']['pending'].get('apply_at', at + 1) <= at]
+        applied = []
+        for session in due:
+            if await self.handover(session, at):
+                applied.append(session)
+        return applied
+
+    async def handover(self, session, at):
+        """Changement de MJ (CM-21) : la main passe au MJ annoncé ou, s'il ne peut plus la prendre, au suivant de l'ordre.
+        Le MJ qui reprend repart du résumé et de l'état courant (CM-10) ; les actions remises au Claude précédent lui sont
+        redonnées (ou closes si un MJ humain reprend la main), jamais appliquées deux fois."""
+        from rpg_table.store import RoomRecord
+        with self.store.lock, Session(self.store.engine) as db:
+            room = db.get(RoomRecord, session)
+            campaign = room.campaign_ref if room else None
+        data = snapshot = self.data(session)
+        pending = data['relief']['pending']
+        if campaign is None or not pending or pending.get('apply_at', at + 1) > at:
+            return False
+        target, candidate = None, pending['to']
+        while candidate is not None:
+            if await self.eligible(session, campaign, candidate, data):
+                target = candidate
+                break
+            candidate = self.successor(data, session, start=candidate)
+        stamp = now()
+
+        def change(data):
+            if data['relief']['pending'] != pending:
+                return None  # l'hôte a annulé ou redirigé entre-temps
+            if control_key(data['ai']) != control_key(snapshot['ai']):
+                # Le MJ qui a la main a changé depuis la lecture (hors des commandes de l'hôte) : relève périmée.
+                data['relief']['pending'] = None
+                data['relief']['last'] = {'to': None, 'from': current_entry(data['ai']), 'at': stamp, 'stale': True}
+                return data
+            data['relief']['pending'] = None
+            ai, previous = data['ai'], current_entry(data['ai'])
+            data['relief']['last'] = {'to': target, 'from': previous, 'at': stamp, 'auto': bool(pending.get('auto'))}
+            if target is None:
+                return data
+            if target['kind'] == 'claude':
+                ai.update(driver='claude', claude={'operator_sub': target['subject'], 'since': stamp, 'by': 'relief'},
+                          suspended=False, controller='ai', reason=None)
+                ai['assistants'] = [a for a in ai.get('assistants', []) if a['operator_sub'] != target['subject']]
+            elif target['kind'] == 'ai':
+                ai.update(driver='internal', claude=None, suspended=False, controller='ai', reason=None)
+            else:
+                ai.update(suspended=True, controller='human', reason='relief')
+            ai.update(updated_by='service/table', updated_at=stamp)
+            return data
+
+        def events(data):
+            if data['relief'].get('last', {}).get('stale'):
+                return [('console.relief_cancelled', {'pending': None}, 'gm'), handover_public('cancelled')]
+            if target is None:
+                return [('console.relief_failed', {'last': data['relief']['last']}, 'gm'), handover_public('cancelled')]
+            public = 'console.taken_over' if target['kind'] == 'human' else 'console.driver'
+            return [('console.relief_applied', {'last': data['relief']['last']}, 'gm'),
+                    (public, public_control(data['ai']), 'public'), handover_public('applied', target)]
+        changed, views = self.system_apply(session, change, events)
+        if changed is None or changed['relief']['last'].get('stale'):
+            await self.broadcast(session, views)
+            return False
+        await self.broadcast(session, views)
+        claude = getattr(self.rooms, 'claude', None)
+        if target is not None and claude is not None:
+            await claude.release(session, requeue=target['kind'] != 'human')
+        return target is not None
 
     # ---- réglages (H-7) ----
     async def update_settings(self, actor, session, command, rid):
@@ -690,7 +960,7 @@ class Console:
             actions = {}
             retracted = {(row.payload or {}).get('event_id') for row in activities if row.type == 'narration.retracted'}
             for row in activities:
-                if row.type in ('narration.published', 'ai.summary', 'ai.alert', 'ai.tool', 'narration.retracted'):
+                if row.type in ('narration.published', 'ai.summary', 'ai.alert', 'ai.tool', 'ai.note', 'narration.retracted'):
                     if row.type == 'narration.published' and not ai_subject(row.actor_sub):
                         continue  # narration d'un MJ humain : la sienne, hors du journal du MJ IA
                     items.append(self.claude_entry(row, retracted))
@@ -781,6 +1051,10 @@ class Console:
                 ('' if payload.get('code') in (None, 'ok') else f" — refusé ({payload.get('code')})")
         elif row.type == 'ai.summary':
             summary = COMMAND_LABELS['ai.summary'] + ' : ' + short(payload.get('text'))
+        elif row.type == 'ai.note':
+            # Note entre Claude MJ (CM-19) : proposition d'un assistant au principal, ou consigne du principal.
+            who = 'de l’assistant' if payload.get('role') == 'assistant' else 'du MJ principal'
+            summary = f"Note {who}" + (f" ({payload['speaker']})" if payload.get('speaker') else '') + ' : ' + short(payload.get('text'))
         else:
             summary = 'Narration retirée par l’hôte'
         actor = 'host' if row.type == 'narration.retracted' else 'ai'
@@ -850,6 +1124,11 @@ def attach_console(app, rooms, actor, query, console):
     async def console_driver(ident: UUID, body: Driver, request: Request):
         query(request, set())
         return await write(request, console.driver_command, str(ident), body)
+
+    @app.post(path('/ai/assistants'))
+    async def console_assistants(ident: UUID, body: Assistants, request: Request):
+        query(request, set())
+        return await write(request, console.assistants_command, str(ident), body)
 
     @app.post(path('/undo'))
     async def console_undo(ident: UUID, body: Undo, request: Request):

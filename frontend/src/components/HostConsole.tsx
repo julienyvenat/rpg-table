@@ -7,10 +7,12 @@ import {messages} from '../hooks/useTable';
 import type {Table} from '../hooks/useTable';
 
 /** driver : MJ IA qui mène (l'interne, ou le Claude d'un MJ de la campagne, YVE-71) ; thinking/unresponsive : indicateur public. */
-export type AiControl={suspended:boolean;controller:'ai'|'human';driver?:'internal'|'claude';operator?:string|null;thinking?:boolean;unresponsive?:boolean};
+/** handover : « Changement de MJ » (CM-21) annoncé, ou appliqué et pas encore suivi d'une narration. */
+type Handover={phase:'announced'|'applied';to:'ai'|'claude'|'human'|null};
+export type AiControl={suspended:boolean;controller:'ai'|'human';driver?:'internal'|'claude';operator?:string|null;thinking?:boolean;unresponsive?:boolean;handover?:Handover|null};
 type ReliefEntry={kind:'ai'|'claude'|'human';subject:string|null};
-type Pending={to:ReliefEntry;announced_by:string;announced_at:string;chosen:boolean}|null;
-type ConsoleState={revision:number;ai:AiControl&{updated_by:string|null;updated_at:string|null;reason:string|null;claude:{operator_sub:string;since:string}|null};
+type Pending={to:ReliefEntry;announced_by:string;announced_at:string;chosen:boolean;auto?:boolean;apply_at?:number}|null;
+type ConsoleState={revision:number;ai:AiControl&{updated_by:string|null;updated_at:string|null;reason:string|null;claude:{operator_sub:string;since:string}|null;assistants?:{operator_sub:string}[]};
   relief:{order:ReliefEntry[];pending:Pending};settings:{return_delay_minutes:number;assistance:{all:boolean;players:Record<string,boolean>}};agents_ready:boolean};
 type Entry={id:string;at:string;actor:'ai'|'host'|'player';kind:string;type:string;summary:string;hidden:boolean;undone:boolean;undoable:boolean;undo_target:string|null};
 
@@ -26,12 +28,23 @@ export function useAiControl(table:Table):AiControl{
     driver:last.payload.driver==='claude'?'claude':'internal',operator:last.payload.operator??null}:initial||{suspended:false,controller:'ai'};
   // CM-14/CM-15 : « Le MJ réfléchit… » et « ne répond plus », poussés par la table pendant que Claude mène.
   const status=[...events].reverse().find(e=>e.type==='ai.status');
-  return {...base,thinking:status?Boolean(status.payload.thinking):Boolean(initial?.thinking),
+  // CM-21 : « Changement de MJ » annoncé, puis appliqué jusqu'à la première narration du nouveau MJ.
+  const index=events.map(e=>e.type).lastIndexOf('ai.handover');
+  const change=index>=0?events[index]:null;
+  const told=index>=0&&events.slice(index+1).some(e=>e.type==='narration.published');
+  const handover:Handover|null=change?(change.payload.phase==='announced'||change.payload.phase==='applied'&&!told?{phase:change.payload.phase,to:change.payload.to??null}:null)
+    :(initial as any)?.handover?{phase:'announced',to:(initial as any).handover}:null;
+  return {...base,handover,thinking:status?Boolean(status.payload.thinking):Boolean(initial?.thinking),
     unresponsive:status?Boolean(status.payload.unresponsive):Boolean(initial?.unresponsive)};
 }
 
+const NEXT_GM:Record<string,string>={claude:'le Claude d’un autre MJ',ai:'le MJ IA de la plateforme',human:'un MJ humain'};
+
 /** Indicateur public quand Claude mène la partie : il réfléchit, ou il ne répond plus (l'hôte est prévenu). */
 export function AiIndicator({control}:{control:AiControl}){
+  const next=control.handover?.to?NEXT_GM[control.handover.to]:'';
+  if(control.handover?.phase==='announced')return <p className="ai-thinking handover" role="status">🔁 Changement de MJ : {next||'un autre MJ'} va reprendre la partie.</p>;
+  if(control.handover?.phase==='applied')return <p className="ai-thinking handover" role="status">🔁 Changement de MJ : {next||'un autre MJ'} reprend la partie là où elle en était.</p>;
   if(control.driver!=='claude'||control.suspended||control.controller==='human')return null;
   if(control.unresponsive)return <p className="ai-thinking ko" role="status">Le MJ ne répond plus. L’hôte est prévenu : la partie continue.</p>;
   if(control.thinking)return <p className="ai-thinking" role="status"><span className="thinking-dots" aria-hidden="true"><i/><i/><i/></span>Le MJ réfléchit…</p>;
@@ -41,7 +54,8 @@ export function AiIndicator({control}:{control:AiControl}){
 export const consoleMessages:Record<string,string>={ai_gm_suspended:'Le MJ IA est suspendu.',human_gm_control:'L’hôte a repris la main : adressez-vous à lui dans le récit.',
   undo_superseded:'Un changement plus récent a eu lieu : cette action ne peut plus être annulée.',undo_unavailable:'Cette action ne peut pas être annulée depuis la console.',
   relief_not_pending:'Aucun changement de MJ n’est annoncé.',relief_order_empty:'Définissez d’abord un ordre de relève.',human_gm_session:'Cette partie est menée par un MJ humain.',
-  claude_operator_not_gm:'Seul le Claude d’un MJ de la campagne peut mener la partie.',claude_not_designated:'Ce Claude n’est pas le MJ IA choisi pour cette partie.'};
+  claude_operator_not_gm:'Seul le Claude d’un MJ de la campagne peut mener la partie.',claude_not_designated:'Ce Claude n’est pas le MJ IA choisi pour cette partie.',
+  claude_assistant_is_principal:'Ce Claude mène déjà la partie : il ne peut pas être aussi assistant.'};
 
 export function useHostConsole(table:Table){
   const {base,me,game}=table;
@@ -102,6 +116,7 @@ export function HostConsole({table,players,members}:{table:Table;players:{subjec
             if(await hc.send('/ai/driver',body))setDriver('');}}>Confier la partie</button>
         </div>
         {claude&&<p className="muted small">Le Claude de ce membre mène la partie avec son abonnement : il attend les actions par son connecteur. Les joueurs en sont informés.</p>}
+        <Assistants state={hc.state} busy={hc.busy} members={members} principal={claude?control.operator??null:null} send={hc.send}/>
         <div className="controls stack">
           {!control.suspended&&<><label>Motif (facultatif)<input value={reason} maxLength={200} onChange={e=>setReason(e.target.value)} placeholder="Le MJ IA tourne en rond…"/></label>
             <button className="warn" disabled={hc.busy} onClick={async()=>{if(await hc.send('/ai/suspend',reason.trim()?{reason:reason.trim()}:{}))setReason('');}}>⏸ Suspendre le MJ IA</button></>}
@@ -157,7 +172,8 @@ function Relief({state,busy,members,send}:{state:ConsoleState|null;busy:boolean;
   const dirty=JSON.stringify(order)!==JSON.stringify(saved);
   return <div className="host-block relief" aria-label="Relève des MJ">
     <div className="section-title"><h3>Relève des MJ</h3><span>Si le MJ actif ne répond plus</span></div>
-    {pending&&<div className="relief-pending" role="status"><strong>Changement de MJ annoncé</strong> → {entryName(pending.to,members)}{pending.chosen?' (choisi par l’hôte)':''}
+    {pending&&<div className="relief-pending" role="status"><strong>Changement de MJ annoncé{pending.auto?' (le MJ actif ne répond plus)':''}</strong> → {entryName(pending.to,members)}{pending.chosen?' (choisi par l’hôte)':''}
+      {pending.apply_at&&<p className="muted small">Appliqué vers {time(new Date(pending.apply_at*1000).toISOString())} sauf si vous l’annulez. Les joueurs voient « Changement de MJ ».</p>}
       <div className="controls"><button className="secondary small" disabled={busy} onClick={()=>send('/relief/decision',{decision:'cancel'})}>Annuler la relève</button>
         <label className="inline">Choisir quelqu’un d’autre<select value={other} onChange={e=>setOther(e.target.value)}><option value="">…</option>{options.filter(o=>key(o)!==key(pending.to)).map(o=><option key={key(o)} value={key(o)}>{entryName(o,members)}</option>)}</select></label>
         <button className="small" disabled={busy||!other} onClick={async()=>{if(await send('/relief/decision',{decision:'choose',to:parse(other)}))setOther('');}}>Confirmer</button></div></div>}
@@ -169,6 +185,18 @@ function Relief({state,busy,members,send}:{state:ConsoleState|null;busy:boolean;
       <button className="secondary small" disabled={!adding} onClick={()=>{setOrder([...order,parse(adding)]);setAdding('');}}>Ajouter</button></>}
       <button className="small" disabled={busy||!dirty} onClick={()=>send('/relief',{order},'PUT')}>Enregistrer l’ordre</button></div>
   </div>;
+}
+
+/** CM-19 : le Claude d'autres MJ de la campagne aide le principal (PNJ, monstres, règles) sans parler à la table. */
+function Assistants({state,busy,members,principal,send}:{state:ConsoleState|null;busy:boolean;members:{subject:string;label:string;role:string}[];principal:string|null;send:(path:string,body?:Record<string,unknown>,method?:string)=>Promise<any>}){
+  const chosen=(state?.ai.assistants||[]).map(a=>a.operator_sub);
+  const gms=members.filter(m=>m.role==='gm'&&m.subject!==principal);
+  if(!gms.length&&!chosen.length)return null;
+  const toggle=(sub:string,on:boolean)=>send('/ai/assistants',{assistants:on?[...chosen,sub]:chosen.filter(s=>s!==sub)});
+  return <fieldset className="assistants"><legend>MJ assistants (Claude)</legend>
+    {gms.map(m=><label key={m.subject} className="check"><input type="checkbox" checked={chosen.includes(m.subject)} disabled={busy||!chosen.includes(m.subject)&&chosen.length>=4} onChange={e=>toggle(m.subject,e.target.checked)}/>Claude de {m.label}</label>)}
+    <p className="muted small">Un assistant joue des PNJ, gère des monstres ou surveille les règles en proposant au MJ principal ; il ne parle jamais à la table.</p>
+  </fieldset>;
 }
 
 function Settings({state,busy,players,send}:{state:ConsoleState|null;busy:boolean;players:{subject:string;label:string}[];send:(path:string,body?:Record<string,unknown>,method?:string)=>Promise<any>}){

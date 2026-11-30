@@ -82,3 +82,58 @@ def test_player_is_informed_sees_the_gm_thinking_and_a_retracted_line_disappears
     page.get_by_text('Le MJ ne répond plus. L’hôte est prévenu : la partie continue.').wait_for()
     assert not table.errors, table.errors
     page.close()
+
+
+CAROL = 'user/carol'
+PARTICIPANTS = [{'subject': GM, 'role': 'gm', 'character_ref': None}, {'subject': CAROL, 'role': 'gm', 'character_ref': None},
+                {'subject': ALICE, 'role': 'player', 'character_ref': 'characters:character/hero'},
+                {'subject': 'user/bob', 'role': 'player', 'character_ref': 'characters:character/bram'}]
+
+
+def test_host_names_an_assistant_and_follows_an_automatic_relief(server, browser):
+    """YVE-72 (CM-19, CM-21) : l'hôte nomme le Claude d'un autre MJ assistant ; une relève automatique annoncée s'affiche
+    avec son heure d'application, annulable."""
+    page = browser.new_page(viewport={'width': 1180, 'height': 900})
+    host(page, participants=PARTICIPANTS, ai_control=CLAUDE)
+    value = console_state(driver='claude', claude={'operator_sub': GM, 'since': '2026-11-30T20:00:00Z'}, assistants=[])
+    console = Console(page, value)
+    page.goto(f'{server}/sessions/{SESSION}')
+    root = page.get_by_role('region', name='Console de l’hôte')
+    assistants = root.get_by_role('group', name='MJ assistants (Claude)')
+    assistants.get_by_label('Claude de MJ 2').click()  # case contrôlée : l'état vient du serveur scripté
+    assert console.last(page, '/ai/assistants')[2]['assistants'] == [CAROL]
+    assert assistants.get_by_label('Claude de vous (hôte)').count() == 0  # le principal n'est jamais assistant
+    console.value = value | {'relief': {'order': [{'kind': 'claude', 'subject': CAROL}, {'kind': 'ai', 'subject': None}],
+        'pending': {'to': {'kind': 'claude', 'subject': CAROL}, 'announced_by': 'service/table', 'chosen': False,
+                    'announced_at': '2026-11-30T20:10:00Z', 'auto': True, 'apply_at': 1_900_000_000}}}
+    root.get_by_role('button', name='Actualiser l’état').click()
+    relief = root.get_by_label('Relève des MJ')
+    relief.get_by_text('Changement de MJ annoncé (le MJ actif ne répond plus)').wait_for()
+    relief.get_by_text('sauf si vous l’annulez').wait_for()
+    relief.get_by_role('button', name='Annuler la relève').click()
+    assert console.last(page, '/relief/decision')[2]['decision'] == 'cancel'
+    page.close()
+
+
+def test_player_sees_the_change_of_gm_until_the_new_gm_speaks(server, browser):
+    page = browser.new_page(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True)
+    table = Table(page, 'player', ALICE, state(), gm_type='ai', agents_ready=False, ai_control=CLAUDE | {'handover': 'claude'})
+    page.route('**/api/v1/sessions/*/console**', lambda route: route.fulfill(status=403, content_type='application/json', body='{}'))
+    page.route('**/api/v1/sessions/*/actions**', lambda route: route.fulfill(status=200, content_type='application/json',
+                                                                          body=json.dumps({'items': [], 'total': 0, 'limit': 200, 'offset': 0})))
+    page.goto(f'{server}/sessions/{SESSION}')
+    # Arrivé pendant l'annonce : il la voit aussi.
+    page.get_by_text('Changement de MJ : le Claude d’un autre MJ va reprendre la partie.').wait_for()
+    table.push('ai.handover', {'phase': 'cancelled', 'to': None}, 6)
+    page.locator('.handover').wait_for(state='detached')
+    table.push('ai.handover', {'phase': 'announced', 'to': 'ai'}, 7)
+    page.get_by_text('Changement de MJ : le MJ IA de la plateforme va reprendre la partie.').wait_for()
+    table.push('console.driver', {'suspended': False, 'controller': 'ai'}, 8)
+    table.push('ai.handover', {'phase': 'applied', 'to': 'ai'}, 9)
+    page.get_by_text('Changement de MJ : le MJ IA de la plateforme reprend la partie là où elle en était.').wait_for()
+    assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+    table.shot('claude-handover-390')
+    table.push('narration.published', {'text': 'La brume se lève sur le phare.', 'lang': 'fr'}, 10)
+    page.locator('.handover').wait_for(state='detached')
+    assert not table.errors, table.errors
+    page.close()

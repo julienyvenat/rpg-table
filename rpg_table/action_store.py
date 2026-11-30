@@ -193,6 +193,9 @@ class ActionStore:
         with self.lock, Session(self.engine) as db:
             row = db.get(ConsoleState, session_id)
             control = public_control(row.data['ai'] if row else {'suspended': False, 'controller': 'ai'})
+            pending = (row.data.get('relief') or {}).get('pending') if row else None
+            if pending:
+                control['handover'] = pending['to']['kind']  # « Changement de MJ » annoncé (CM-21), pour qui arrive
             if control.get('driver') == 'claude':
                 from rpg_table.claude_gm import ClaudeLink
                 link = db.get(ClaudeLink, session_id)
