@@ -67,7 +67,7 @@ def test_only_gms_of_the_campaign_become_assistants_and_never_the_principal(crew
     assert [a['operator_sub'] for a in chosen['ai']['assistants']] == [live.carol.id]
     found = tool(live, 'ai', 'claude_find_sessions', {'campaign_ref': live.campaign.id, 'operator_sub': live.carol.id})
     assert found['structuredContent']['items'] == [{'session_id': live.session_id, 'status': 'assistant', 'role': 'assistant',
-                                                     'idle_s': None}]
+                                                     'idle_s': None, 'connected': None}]
     # Désigné principal, l'assistant quitte la liste des assistants : une seule voix narrative.
     designated = designate(live, live.carol.id)
     assert designated['ai']['assistants'] == []
@@ -259,7 +259,7 @@ def test_the_relief_script_sees_when_its_claude_is_awaited(crew):
     live = crew
     found = tool(live, 'ai', 'claude_find_sessions', {'campaign_ref': live.campaign.id, 'operator_sub': live.gm.id})
     item = found['structuredContent']['items'][0]
-    assert item['role'] == 'principal' and 0 <= item['idle_s'] < 30
+    assert item['role'] == 'principal' and 0 <= item['idle_s'] < 30 and item['connected'] is False
     with Session(live.app.state.store.engine) as db:
         link = db.get(claude_gm.ClaudeLink, live.session_id)
         link.last_call_at -= 600

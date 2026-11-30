@@ -767,8 +767,9 @@ class ClaudeGm:
 
     async def sessions(self, actor, campaign, operator, rid):
         """Les tables de cette campagne où l'hôte a confié la partie au Claude de ce membre, comme principal ou comme
-        assistant (lookup de la passerelle). `idle_s` : secondes depuis le dernier appel du principal (0 s'il attend en
-        ce moment) ; le script local de relève lance Claude Code quand son Claude est désigné et que personne ne mène."""
+        assistant (lookup de la passerelle). Pour le principal, `connected` : un appel d'attente est ouvert en ce moment ;
+        `idle_s` : secondes depuis son dernier appel (ou sa désignation). Le script local de relève lance Claude Code
+        quand son Claude est désigné et que personne ne mène."""
         from rpg_table.console import ConsoleState
         from rpg_table.store import RoomRecord
         if actor.get('token_use') != 'service':
@@ -782,13 +783,14 @@ class ClaudeGm:
         for session in candidates[:10]:
             with suppress(TableError):
                 _, data, role = await self.authority(actor, session, operator, rid, assistant=True)
-                idle = None
+                idle = connected = None
                 if role == 'principal':
                     with self.store.lock, Session(self.store.engine) as db:
                         link = db.get(ClaudeLink, session)
                     if link is not None and link.operator_sub == operator:
-                        idle = 0 if link.waiting else max(0, int(time() - link.last_call_at))
-                items.append({'session_id': session, 'status': self.status(data, role), 'role': role, 'idle_s': idle})
+                        idle, connected = max(0, int(time() - link.last_call_at)), link.waiting > 0
+                items.append({'session_id': session, 'status': self.status(data, role), 'role': role, 'idle_s': idle,
+                              'connected': connected})
         return {'items': items}
 
     async def send_note(self, actor, session, command, rid):
