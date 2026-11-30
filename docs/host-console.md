@@ -22,7 +22,7 @@ d'abord. Le journal ne copie rien : il relit les écritures déjà durables de l
 | `message` | `ChatEvent` du MJ IA | Messages privés (`detail.to`) |
 | `turn` | `Activity` `agent.*` et `action.*` | Tour du MJ IA interne : intention, règle citée, effets, narration, erreurs, file des actions |
 | `rules` | `RulesResolution` du MJ IA | Issue et effets appliqués par le moteur de règles |
-| `state` (`zone.<statut>`) | `ZonePlacement` du MJ IA | Zones d'effet et pièges posés par le MJ IA ou Claude : en attente, appliquée, active, terminée ; `hidden: true` pour un piège caché (YVE-73) |
+| `state` (`zone.placed`, `zone.applied`, `zone.cancelled`, `zone.revealed`, `zone.ended`) | `ZonePlacement` du MJ IA | Zones d'effet et pièges du MJ IA ou de Claude, une entrée par geste à sa date ; `hidden: true` pour un piège encore caché (YVE-73) |
 | `referral` | `RulesReferral` | Effets renvoyés au MJ (RM-31), avec leur statut |
 | `command` | `Activity` `console.*`, `StateEvent` `console.undo`, mode forcé | Interventions de l'hôte |
 | `turn`, `roll`, `command` | `narration.published` du MJ IA, `HiddenRoll` du MJ IA, `ai.tool`, `ai.summary`, `ai.alert`, `narration.retracted` | Claude MJ (YVE-71) : narrations (retirables par `entry_id: narration/…`), jets demandés, lectures, résumé, alerte |
