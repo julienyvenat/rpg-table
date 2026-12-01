@@ -6,6 +6,7 @@ test_zones_durable_real.py.
 """
 import json
 import math
+import time
 from uuid import uuid4
 
 import httpx
@@ -455,3 +456,28 @@ def test_a_lingering_zone_from_a_hidden_token_is_drawn_without_naming_it(table):
     post(live, f'zones/{zone["id"][5:]}/apply', operation(version(live)) | {'targets': []})
     [shown] = zones(live, 'alice')
     assert shown['check']['cells'] and shown['user'] is None and dragon not in json.dumps(shown)
+
+
+def test_the_host_journal_lists_the_zones_the_ai_gm_placed_and_ended(table):
+    """CM-12 (recette Claude MJ, YVE-73) : les zones et pièges posés par le MJ IA, Claude compris, sont au journal de
+    l'hôte, comme ses jets et ses effets de règles ; le piège caché y est marqué caché et n'atteint pas les joueurs."""
+    from tests.test_console import ai_campaign, journal
+    from tests.test_voice_private import gm_agents_token
+    live, _, _, _ = table
+    ai_campaign(live)
+    live.tokens['ai'] = gm_agents_token(live)
+    trap = post(live, 'zones', gas_trap(), who='ai', status=201)
+    cloud = post(live, 'zones', {'placement_id': str(uuid4()), 'operation_id': str(uuid4()), 'template': sphere(6, 6, 10),
+                                 'label': 'Nuage de goudron', 'effect': {'triggers': ['turn_start'],
+                                 'save': {'ability': 'con', 'dc': 12}, 'condition': 'condition/poisoned'}}, who='ai', status=201)
+    time.sleep(0.01)
+    post(live, f"zones/{cloud['id'].removeprefix('zone/')}/end", {'operation_id': str(uuid4())}, who='ai')
+    post(live, 'zones', gas_trap(x=2, y=2, label='Piège du MJ humain'), status=201)  # hors du journal du MJ IA
+    items = [item for item in journal(live)['items'] if item['type'].startswith('zone.')]
+    assert [(item['summary'], item['hidden'], item['actor']) for item in items] == [
+        ('Zone d’effet terminée : Nuage de goudron', False, 'ai'), ('Zone d’effet posée : Nuage de goudron', False, 'ai'),
+        ('Zone d’effet posée : Piège à gaz (cachée)', True, 'ai')]
+    assert items[2]['detail']['zone_id'] == trap['id'] and items[2]['detail']['visibility'] == 'hidden'
+    assert items[0]['at'] > items[1]['at']  # chaque geste à sa date
+    events = live.client.get(path(live, 'events'), headers=auth(live, 'alice')).text
+    assert 'Piège à gaz' not in events

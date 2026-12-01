@@ -238,6 +238,7 @@ STATE_LABELS = {'mode.set': 'Mode', 'notes.update': 'Notes du scénario', 'fog.u
     'combat.end_turn': 'Fin de tour', 'clock.advanced': 'Horloge avancée', 'rules.applied': 'Effets des règles appliqués',
     'rules.turn': 'Fin d’états en début de tour', 'zones.triggered': 'Zone d’effet déclenchée', 'console.undo': 'Action annulée par l’hôte',
     'session.pause': 'Partie en pause', 'session.resume': 'Partie reprise', 'session.end': 'Partie terminée'}
+ZONE_STEPS = {'placed': 'posée', 'applied': 'appliquée', 'cancelled': 'annulée', 'revealed': 'révélée', 'ended': 'terminée'}
 TURN_LABELS = {'agent.turn.started': 'Tour du MJ IA commencé', 'agent.intent': 'Intention comprise', 'agent.rule.cited': 'Règle citée',
     'agent.effect.proposed': 'Effet proposé', 'agent.effect.applied': 'Effet appliqué', 'agent.effect.rejected': 'Effet refusé',
     'agent.resolution.warning': 'Avertissement de résolution', 'agent.resolution.refused': 'Résolution refusée',
@@ -1018,6 +1019,32 @@ class Console:
                     'summary': f"Règles : {result.get('outcome', 'résolu')}" + (f' · {len(applied)} effet(s) appliqué(s)' if applied else ''),
                     'hidden': False, 'detail': {k: result.get(k) for k in ('outcome', 'applied', 'unapplied', 'referral_id')},
                     'undone': False, 'undoable': False, 'undo_target': None})
+            from rpg_table.zones import ZonePlacement
+            zones = db.exec(select(ZonePlacement).where(ZonePlacement.session_id == session)
+                .order_by(ZonePlacement.created_at.desc()).limit(limit)).all()
+            for row in zones:
+                # Zones et pièges du MJ IA, Claude compris (CM-12, YVE-73) : une entrée par geste (posée, appliquée ou annulée,
+                # révélée, terminée), à sa date ; au MJ seulement.
+                if not ai_subject(row.actor_sub):
+                    continue
+                durable = row.durable or {}
+                revealed = durable.get('revealed') if isinstance(durable.get('revealed'), dict) else None
+                secret = durable.get('visibility') == 'hidden' or revealed is not None
+                name = (row.label or row.spell or (row.template or {}).get('shape') or 'zone') + (' (cachée)' if secret else '')
+                steps = [('placed', row.created_at)]
+                if row.status in ('applied', 'cancelled') and row.decided_at:
+                    steps.append((row.status, row.decided_at))
+                if revealed and revealed.get('at'):
+                    steps.append(('revealed', revealed['at']))
+                if row.status == 'ended' and durable.get('ended_at'):
+                    steps.append(('ended', durable['ended_at']))
+                for step, at in steps:
+                    items.append({'id': f'zone/{row.id}#{step}', 'seq': None, 'at': at, 'actor_sub': row.actor_sub, 'actor': 'ai',
+                        'kind': 'state', 'type': 'zone.' + step, 'summary': f'Zone d’effet {ZONE_STEPS[step]} : {name}',
+                        'hidden': secret and step != 'revealed',
+                        'detail': {'zone_id': 'zone/' + row.id, 'label': row.label, 'spell': row.spell, 'status': row.status,
+                                   'visibility': durable.get('visibility'), 'targets': row.targets},
+                        'undone': False, 'undoable': False, 'undo_target': None})
             referrals = db.exec(select(RulesReferral).where(RulesReferral.session_id == session)
                 .order_by(RulesReferral.seq.desc()).limit(limit)).all()
             for row in referrals:
