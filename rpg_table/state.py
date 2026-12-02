@@ -1,9 +1,9 @@
 """Validated table state and audience-specific projections."""
 from copy import deepcopy
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import Field, StrictBool, StrictInt, field_validator, model_serializer, model_validator
+from pydantic import Field, StrictBool, StrictInt, StringConstraints, field_validator, model_serializer, model_validator
 from rpg_table.schemas import Strict
 
 REF = r'[a-z0-9]+(?:[_-][a-z0-9]+)*'
@@ -29,13 +29,22 @@ class Map(Strict):
     unit: Literal['ft', 'm'] = 'ft'
     # Carte sans quadrillage (ZE-5) : gabarits posés librement, sans aimantation. Absent = quadrillée.
     grid: StrictBool = True
+    # Carte d'exploration (CDC Direction artistique, EX-DA-1/2/4) : niveau de la carte (grille hexagonale sur une
+    # région) et fil d'Ariane monde › région › lieu choisi par le MJ. Publics : le groupe sait où il se trouve.
+    kind: Literal['world', 'region', 'place'] | None = None
+    path: list[Annotated[str, StringConstraints(strict=True, strip_whitespace=True, min_length=1, max_length=80)]] = Field(
+        default_factory=list, max_length=3)
 
     @model_serializer(mode='wrap')
     def omit_default_grid(self, handler):
-        # A gridded map keeps the exact shape it had before the zones of effect.
+        # A gridded map keeps the exact shape it had before the zones of effect and the exploration map.
         value = handler(self)
         if value.get('grid') is True:
             value.pop('grid')
+        if value.get('kind') is None:
+            value.pop('kind', None)
+        if not value.get('path'):
+            value.pop('path', None)
         return value
 
 
@@ -276,15 +285,18 @@ def overlaps(r: dict, x: int, y: int, size: int = 1):
     return r['x'] < x + size and x < r['x'] + r['w'] and r['y'] < y + size and y < r['y'] + r['h']
 
 
+def cell_fogged(fog: dict, x: int, y: int, size: int = 1) -> bool:
+    """True when the footprint touches a painted hidden area, or lies outside every revealed area of an active fog."""
+    if any(overlaps(r, x, y, size) for r in fog['hidden']):
+        return True
+    return fog['enabled'] and not revealed(fog, x, y, size)
+
+
 def fogged(token: dict, fog) -> bool:
     """Creatures touching a hidden area stay secret; the party's own characters never do."""
     if token['source_ref'].startswith('characters:'):
         return False
-    fog = normalize_fog(fog)
-    x, y, size = token['x'], token['y'], token.get('size', 1)
-    if any(overlaps(r, x, y, size) for r in fog['hidden']):
-        return True
-    return fog['enabled'] and not revealed(fog, x, y, size)
+    return cell_fogged(normalize_fog(fog), token['x'], token['y'], token.get('size', 1))
 
 
 def clip_rects(rects: list, width: int, height: int) -> list:
@@ -315,8 +327,10 @@ def project_state(state: dict, role: str):
         # Player characters stay visible; other public tokens must also be outside the fog.
         result['tokens'] = [token for token in result.get('tokens', [])
             if token['visibility'] == 'public' and not fogged(token, fog)]
+        # A public element standing in an undiscovered area (place, clue…) stays hidden like the creatures there.
         result['elements'] = [{k: v for k, v in element.items() if k != 'visited'}
-            for element in result['elements'] if element['visibility'] == 'public']
+            for element in result['elements'] if element['visibility'] == 'public'
+            and (element.get('x') is None or not cell_fogged(fog, element['x'], element['y']))]
         result.pop('notes', None)
         if not result['clock']['visible']:
             result['clock'] = {'seconds': None, 'visible': False}

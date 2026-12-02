@@ -51,6 +51,30 @@ leurs commandes `combat.*`. Le MJ passe en mode combat puis lance l'initiative.
   révéler, message privé, jet secret (voir [hidden-rolls.md](hidden-rolls.md)). Dans les trois modes, le panneau
   « Jets cachés » gère jets secrets, jets demandés à difficulté cachée, révélation et annulation.
 
+### Carte d'exploration (CDC Direction artistique, lot 2)
+
+EX-DA-1, EX-DA-2 et EX-DA-4, rendus par `<rpg-battlemap>` en mode exploration (TV, vue MJ) :
+
+- **Niveau de la carte** `map.kind` : `world` (vue aérienne, sans grille), `region` (grille hexagonale très
+  discrète, purement visuelle : positions, déplacements et gabarits restent aimantés aux cases) ou `place`
+  (vue de dessus, grille carrée).
+  Absent : grille carrée, comme avant. En combat, la grille est toujours carrée, quel que soit le niveau.
+- **Fil d'Ariane** `map.path` : monde › région › lieu (1 à 3 noms), affiché au-dessus de la carte, le dernier
+  marqué `aria-current="location"`, sur la TV, la vue MJ et l'écran « Voir la carte » du joueur. Le MJ règle niveau et fil d'Ariane dans le panneau « Carte d'exploration »
+  (`map.update` avec la carte entière). Ils sont publics : le groupe sait où il se trouve.
+- **Lieux d'intérêt** : les éléments `place` sont dessinés en losanges or avec leur nom ; un lieu caché
+  (`visibility: gm`) n'apparaît qu'au MJ, en pointillés violets, et n'est jamais envoyé aux joueurs ni à la TV.
+  Comme les créatures, un élément public (lieu, indice…) situé dans une zone non découverte (hors des zones
+  révélées d'un brouillard actif, ou dans une zone toujours cachée) n'est pas envoyé non plus.
+- **Épingle or du groupe** : au centre des personnages des joueurs, pointe sur le bord haut du plus haut d'entre eux.
+- **Image peinte** : l'asset de la carte (`asset_ref`), bords assombris. **Repli** : sans image, fond neutre
+  de la charte (`--da-surface`) et grille seule.
+
+Les nuages du brouillard relèvent du lot 4 ; le brouillard actuel (lot 1) reste inchangé. Le MJ IA n'a pas
+encore d'outil MCP pour modifier la carte : niveau et fil d'Ariane se règlent depuis la tablette MJ ou par
+REST/WS. Preuves : `tests/test_exploration_map.py` (modèle, projection par rôle), `tests/test_exploration_browser.py`
+(TV et vue MJ, captures dans `docs/proofs/da-lot2/` ; l'image « peinte » des captures est synthétique).
+
 ## Visibilité côté serveur
 
 Le serveur projette l'état pour chaque destinataire à l'envoi, au snapshot et au
@@ -58,7 +82,8 @@ rejeu ; le client joueur ou TV ne reçoit jamais :
 
 - les notes MJ (`notes` : scénario, prochaine étape, but, scène en cours, hors scénario) ;
 - le suivi des lieux visités (`visited`), retiré même des éléments révélés ;
-- les éléments `visibility: gm` (indices, objets, pièges, passages… non révélés) ;
+- les éléments `visibility: gm` (indices, objets, pièges, passages… non révélés), ni les éléments publics
+  situés dans une zone non découverte (lot 2 de la direction artistique) ;
 - les pions `gm`, ni, quand le brouillard est actif, les pions non-PJ situés hors des
   zones révélées (ils disparaissent aussi de l'ordre d'initiative projeté) ;
 - les pixels hors zones révélées : `GET /assets/{uuid}/file` renvoie pour la carte une

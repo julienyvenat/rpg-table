@@ -113,6 +113,15 @@ export class BattleMap extends HTMLElement {
       .element span { width:60%; height:60%; transform:rotate(45deg); border:2px solid #f6c66d; background:#f6c66d55; }
       .element.hidden span { border-style:dashed; border-color:#c59cff; background:#c59cff33; }
       :host([gridless]) .grid { display:none; }
+      /* Carte d'exploration (DA lot 2) : image peinte assombrie sur les bords, fond neutre de la charte si elle manque,
+         grille hexagonale très discrète sur une région (EX-DA-1, EX-DA-2), lieux en losanges et épingle or du groupe (EX-DA-4). */
+      :host([exploration]) .viewport { background:radial-gradient(circle at 50% 40%,#1f1f25,#0b0b0e 80%); border-color:var(--da-line,#3a3944); }
+      :host([exploration]) .board { background-color:var(--da-surface,#1f1f25); box-shadow:inset 0 0 140px 40px #0b0b0ecc, 0 10px 40px #0009; }
+      :host([hexgrid]) .grid { background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 173.2 300' preserveAspectRatio='none'%3E%3Cpath d='M86.6 0L173.2 50V150L86.6 200L0 150V50ZM86.6 200V300' fill='none' stroke='%23ecebf1' stroke-opacity='.11' stroke-width='1' vector-effect='non-scaling-stroke'/%3E%3C/svg%3E"); }
+      .element.place span { border-color:var(--da-gold,#d4af64); background:#16161acc; box-shadow:0 0 0 2px #16161a99; }
+      .element.place.hidden span { border-color:#c59cff; }
+      .element.place b { position:absolute; top:100%; left:50%; transform:translateX(-50%); white-space:nowrap; font:600 13px var(--da-font-title,serif); letter-spacing:.04em; color:#ecebf1; text-shadow:0 1px 3px #000, 0 0 6px #000; }
+      .party-pin { position:absolute; z-index:4; width:30px; height:42px; transform:translate(-50%,-100%); pointer-events:none; color:var(--da-gold,#d4af64); filter:drop-shadow(0 3px 4px #000c); }
       .zone-layer { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; overflow:visible; }
       .zone-layer .shape { fill:#e7bc7233; stroke:#e7bc72; stroke-width:.08; stroke-dasharray:.25 .15; }
       .zone-layer .valid .shape { fill:#4fd18b38; stroke:#4fd18b; stroke-dasharray:none; }
@@ -194,21 +203,27 @@ export class BattleMap extends HTMLElement {
     if (!this.state) return;
     const map = this.state.map, cell = map.cell_size;
     this.toggleAttribute('gm', this.role === 'gm');
-    this.toggleAttribute('gridless', map.grid === false);
+    // Exploration (DA lot 2): hexagons on a region, nothing on the world map; combat always keeps the square grid.
+    const kind = this.state.mode === 'exploration' ? map.kind || null : null;
+    this.toggleAttribute('exploration', this.state.mode === 'exploration');
+    this.toggleAttribute('hexgrid', kind === 'region');
+    this.toggleAttribute('gridless', map.grid === false || kind === 'world');
     if (this.role !== 'gm' && this.fogMode) this.setFogMode(null);
     this.board.style.width = `${map.width * cell}px`;
     this.board.style.height = `${map.height * cell}px`;
     const url = this.assetURL(map.asset_ref);
     this.board.style.backgroundImage = url ? `url("${url}")` : 'none';
-    this.board.querySelector('.grid').style.backgroundSize = `${cell}px ${cell}px`;
-    this.board.querySelectorAll('.element,.reveal-fog').forEach(n => n.remove());
+    this.board.querySelector('.grid').style.backgroundSize = kind === 'region' ? `${cell * Math.sqrt(3)}px ${cell * 3}px` : `${cell}px ${cell}px`;
+    this.board.querySelectorAll('.element,.reveal-fog,.party-pin').forEach(n => n.remove());
     for (const element of this.state.elements || []) {
       if (element.x == null || this.role !== 'gm' && element.visibility !== 'public') continue;
       const node = document.createElement('div');
-      node.className = 'element' + (element.visibility === 'public' ? '' : ' hidden');
+      node.className = 'element' + (element.kind === 'place' ? ' place' : '') + (element.visibility === 'public' ? '' : ' hidden');
       node.title = element.label[this.lang || 'en'] || element.label.en || element.label.fr || '';
       Object.assign(node.style, {left:`${element.x * cell}px`, top:`${element.y * cell}px`, width:`${cell}px`, height:`${cell}px`});
-      node.append(document.createElement('span')); this.fogLayer.before(node);
+      node.append(document.createElement('span'));
+      if (element.kind === 'place') { const name = document.createElement('b'); name.textContent = node.title; node.append(name); }
+      this.fogLayer.before(node);
     }
     const active = this.state.combat?.active_token_id;
     const fighting = new Set((this.state.combat?.order || []).map(entry => entry.token_id));
@@ -244,6 +259,7 @@ export class BattleMap extends HTMLElement {
       node.querySelector('.label').textContent = name;
     }
     for (const [id, node] of this.nodes) if (!seen.has(id)) { node.remove(); this.nodes.delete(id); }
+    if (this.state.mode === 'exploration') this.renderPartyPin(cell);
     this.renderConditions(cell, seen);
     this.renderFog();
     this.renderZones();
@@ -252,6 +268,18 @@ export class BattleMap extends HTMLElement {
     if (fog && !Array.isArray(fog) && fog.enabled) this.board.querySelector('.grid').after(this.revealLayer(map, fog.revealed || []));
     if (this.hasAttribute('readonly')) this.control('reset');
     else this.transform();
+  }
+  /** EX-DA-4: one gold pin above the middle of the party's characters (always visible to everyone, server-side too). */
+  renderPartyPin(cell) {
+    const party = this.state.tokens.filter(t => t.source_ref.startsWith('characters:') && (this.role === 'gm' || t.visibility === 'public'));
+    if (!party.length) return;
+    const middle = key => party.reduce((sum, t) => sum + t[key] + t.size / 2, 0) / party.length * cell;
+    const pin = document.createElement('div');
+    pin.className = 'party-pin'; pin.setAttribute('role', 'img'); pin.setAttribute('aria-label', 'Position du groupe');
+    // Tip on the top edge of the highest character, so the pin never covers a lone character's face.
+    Object.assign(pin.style, {left:`${middle('x')}px`, top:`${Math.min(...party.map(t => t.y)) * cell}px`});
+    pin.innerHTML = '<svg viewBox="0 0 30 42" width="100%" height="100%" aria-hidden="true"><path d="M15 1C7.3 1 1 7.2 1 14.9 1 25.3 15 41 15 41s14-15.7 14-26.1C29 7.2 22.7 1 15 1z" fill="currentColor" stroke="#16161a" stroke-width="2"/><path d="M15 8l5 7-5 7-5-7z" fill="#16161a"/></svg>';
+    this.board.append(pin);
   }
   /** Condition catalog from the rules system (`{id: {name, text_md, effects, end_triggers}}`) and the round length. */
   set conditions(value) { this.catalog = value || {}; if (this.state) this.render(); }
