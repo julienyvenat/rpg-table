@@ -285,15 +285,18 @@ def overlaps(r: dict, x: int, y: int, size: int = 1):
     return r['x'] < x + size and x < r['x'] + r['w'] and r['y'] < y + size and y < r['y'] + r['h']
 
 
+def cell_fogged(fog: dict, x: int, y: int, size: int = 1) -> bool:
+    """True when the footprint touches a painted hidden area, or lies outside every revealed area of an active fog."""
+    if any(overlaps(r, x, y, size) for r in fog['hidden']):
+        return True
+    return fog['enabled'] and not revealed(fog, x, y, size)
+
+
 def fogged(token: dict, fog) -> bool:
     """Creatures touching a hidden area stay secret; the party's own characters never do."""
     if token['source_ref'].startswith('characters:'):
         return False
-    fog = normalize_fog(fog)
-    x, y, size = token['x'], token['y'], token.get('size', 1)
-    if any(overlaps(r, x, y, size) for r in fog['hidden']):
-        return True
-    return fog['enabled'] and not revealed(fog, x, y, size)
+    return cell_fogged(normalize_fog(fog), token['x'], token['y'], token.get('size', 1))
 
 
 def clip_rects(rects: list, width: int, height: int) -> list:
@@ -324,8 +327,10 @@ def project_state(state: dict, role: str):
         # Player characters stay visible; other public tokens must also be outside the fog.
         result['tokens'] = [token for token in result.get('tokens', [])
             if token['visibility'] == 'public' and not fogged(token, fog)]
+        # A public element standing in an undiscovered area (place, clue…) stays hidden like the creatures there.
         result['elements'] = [{k: v for k, v in element.items() if k != 'visited'}
-            for element in result['elements'] if element['visibility'] == 'public']
+            for element in result['elements'] if element['visibility'] == 'public'
+            and (element.get('x') is None or not cell_fogged(fog, element['x'], element['y']))]
         result.pop('notes', None)
         if not result['clock']['visible']:
             result['clock'] = {'seconds': None, 'visible': False}

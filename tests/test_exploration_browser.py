@@ -67,9 +67,9 @@ def test_tv_region_map_has_hex_grid_places_pin_and_breadcrumb(server, browser):
     # EX-DA-1: the painted image; EX-DA-2: a very discreet hexagonal grid over the region.
     assert seen['exploration'] and seen['hex'] and PAINTED.split('/')[1] in seen['image']
     assert 'data:image/svg+xml' in seen['grid'] and 'linear-gradient' not in seen['grid']
-    # EX-DA-4: public places in diamonds with their name; the gold party pin between Lyra (2,3) and Bram (4,5).
+    # EX-DA-4: public places in diamonds with their name; the gold party pin between Lyra (2,3) and Bram (4,5), above Lyra.
     assert seen['places'] == ['Le moulin']
-    assert seen['pin'] == {'left': '140px', 'top': '180px', 'color': 'rgb(212, 175, 100)', 'label': 'Position du groupe'}
+    assert seen['pin'] == {'left': '140px', 'top': '120px', 'color': 'rgb(212, 175, 100)', 'label': 'Position du groupe'}
     table.shot('tv-exploration-region')
     # Combat keeps the square grid, even on the same map (Julien, 01/12/2026).
     table.push('state.updated', {'state': region('combat', combat=COMBAT, version=7), 'version': 7}, 5)
@@ -124,5 +124,20 @@ def test_gm_sets_map_level_and_breadcrumb_and_sees_hidden_places(server, browser
     assert seen['hex'] and seen['places'] == ['Le moulin', 'Ruines cachées']
     assert page.evaluate("document.querySelector('rpg-battlemap').shadowRoot.querySelector('.element.place.hidden').textContent") == 'Ruines cachées'
     table.shot('gm-exploration-region')
+    assert not table.errors, table.errors
+    page.close()
+
+
+def test_player_phone_map_shows_breadcrumb_without_overflow(server, browser):
+    from tests.test_modes_browser import ALICE
+    page = browser.new_page(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True)
+    table = Table(page, 'player', ALICE, region(version=5))
+    page.goto(f'{server}/sessions/{SESSION}')
+    page.get_by_role('button', name='Voir la carte').click()
+    crumbs = page.locator('.map-screen nav.breadcrumb')
+    crumbs.wait_for()
+    assert [item.inner_text() for item in crumbs.locator('li').all()] == PATH
+    assert board(page)['hex'] and page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+    table.shot('player-carte-390')
     assert not table.errors, table.errors
     page.close()

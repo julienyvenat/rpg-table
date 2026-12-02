@@ -269,14 +269,15 @@ export class BattleMap extends HTMLElement {
     if (this.hasAttribute('readonly')) this.control('reset');
     else this.transform();
   }
-  /** EX-DA-4: one gold pin at the middle of the party's characters (always visible to everyone, server-side too). */
+  /** EX-DA-4: one gold pin above the middle of the party's characters (always visible to everyone, server-side too). */
   renderPartyPin(cell) {
     const party = this.state.tokens.filter(t => t.source_ref.startsWith('characters:') && (this.role === 'gm' || t.visibility === 'public'));
     if (!party.length) return;
     const middle = key => party.reduce((sum, t) => sum + t[key] + t.size / 2, 0) / party.length * cell;
     const pin = document.createElement('div');
     pin.className = 'party-pin'; pin.setAttribute('role', 'img'); pin.setAttribute('aria-label', 'Position du groupe');
-    Object.assign(pin.style, {left:`${middle('x')}px`, top:`${middle('y')}px`});
+    // Tip on the top edge of the highest character, so the pin never covers a lone character's face.
+    Object.assign(pin.style, {left:`${middle('x')}px`, top:`${Math.min(...party.map(t => t.y)) * cell}px`});
     pin.innerHTML = '<svg viewBox="0 0 30 42" width="100%" height="100%" aria-hidden="true"><path d="M15 1C7.3 1 1 7.2 1 14.9 1 25.3 15 41 15 41s14-15.7 14-26.1C29 7.2 22.7 1 15 1z" fill="currentColor" stroke="#16161a" stroke-width="2"/><path d="M15 8l5 7-5 7-5-7z" fill="#16161a"/></svg>';
     this.board.append(pin);
   }
