@@ -55,7 +55,7 @@ export function GmView({table}:{table:Table}){
   const pose=host?null:<><PoseCondition table={table} catalog={catalog} gm/><RulesRoll table={table} catalog={catalog} rollers={snapshot.tokens} targets={snapshot.tokens}/></>;
   const combat=snapshot.phase==='combat';
   const map=<section className="panel map-panel"><div className="section-title"><h2>Carte complète</h2><span className={'phase-tag '+(combat?'combat':'')}>{combat?'⚔ Combat · ':''}Vue MJ · tout est visible</span></div>
-    {snapshot.combat&&<InitiativeBar snapshot={snapshot} subject={me!.subject} lang={table.lang} session={session}/>}
+    {snapshot.combat&&<InitiativeBar snapshot={snapshot} subject={me!.subject} lang={table.lang} session={session} gm/>}
     <TurnEconomy snapshot={snapshot} token={snapshot.tokens.find(t=>t.id===snapshot.combat?.active_token_id)} lang={table.lang} editable={!host} titled send={send}/>
     <BattleMap snapshot={snapshot} session={session} subject={me!.subject} role="gm" lang={table.lang} move={move} readonly={host} fog={host?undefined:fogChange} fx={staging.fx.visual} handle={mapHandle} zones={game.zones}
       conditions={catalog.byId} roundSeconds={catalog.roundSeconds} reveal={host?undefined:conditionActions.reveal} remove={host?undefined:conditionActions.remove}/>

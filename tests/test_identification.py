@@ -107,6 +107,9 @@ def test_mcp_identify_token_and_filtered_table_state(live):
     result = tool(live, 'gm', 'identify_token', {'session_id': live.session_id, 'token_id': goblin[6:],
         'operation_id': str(uuid4()), 'expected_version': snapshot(live)['version'], 'identified': True})
     assert not result.get('isError'), result
+    strict = tool(live, 'gm', 'identify_token', {'session_id': live.session_id, 'token_id': goblin[6:], 'operation_id': str(uuid4()),
+        'expected_version': snapshot(live)['version'], 'name': 'Chef'})
+    assert strict.get('isError')  # unexpected arguments are refused, like the other table tools
     assert 'Chef gobelin' in json.dumps(tool(live, 'alice', 'get_table_state', {'session_id': live.session_id}))
 
 
@@ -134,7 +137,7 @@ def test_action_economy_three_resources_per_turn(live, monkeypatch):
     assert spend(live, hero, 'action', 'alice').status_code == 409  # not her turn
     assert spend(live, hero, 'reaction', 'alice').status_code == 200  # a reaction is taken on someone else's turn
     assert spend(live, hero, 'reaction', 'bob').status_code == 403
-    assert spend(live, wolf, 'bonus', 'alice').status_code == 403
+    assert spend(live, wolf, 'bonus', 'alice').status_code == 404  # hidden from her: as absent as any GM-only token
     assert spend(live, wolf, 'action').status_code == 200
     assert spend(live, wolf, 'unknown').status_code == 422
     gm = snapshot(live)['combat']['spent']

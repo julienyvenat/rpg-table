@@ -51,7 +51,7 @@ def roll_ref(value):
 Operator = Annotated[str, Field(min_length=1, max_length=200, strict=True)]
 
 STRICT_TOOLS = ('roll', 'get_table_state', 'move_token', 'start_combat', 'next_turn', 'end_combat',
-    'set_mode', 'get_party', 'reveal_element')
+    'set_mode', 'get_party', 'reveal_element', 'identify_token', 'spend_action')
 
 
 async def normalize_errors(ctx, call_next):
@@ -72,6 +72,10 @@ async def normalize_errors(ctx, call_next):
             allowed = {'session_id'}
         if (ctx.params or {}).get('name') == 'reveal_element':
             allowed = {'session_id', 'element_id', 'operation_id', 'expected_version', 'visibility'}
+        if (ctx.params or {}).get('name') == 'identify_token':
+            allowed = {'session_id', 'token_id', 'operation_id', 'expected_version', 'identified'}
+        if (ctx.params or {}).get('name') == 'spend_action':
+            allowed = {'session_id', 'token_id', 'operation_id', 'expected_version', 'resource', 'used'}
         if not isinstance(arguments, dict) or set(arguments) - allowed:
             return result(envelope(TableError(422), request_id()), True)
     value = await call_next(ctx)

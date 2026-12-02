@@ -40,8 +40,9 @@ def spend(state, command, *, role, actor_sub, owners):
     token = next((t for t in state['tokens'] if t['id'] == token_id), None)
     if token is None or token_id not in {e['token_id'] for e in combat['order']}:
         raise TableError(404)
-    if role != 'gm' and (token['visibility'] != 'public' or not token['source_ref'].startswith('characters:')
-                         or owners.get(token['source_ref']) != actor_sub):
+    if role != 'gm' and token['visibility'] != 'public':
+        raise TableError(404)  # a hidden combatant does not exist for players, as for every token command
+    if role != 'gm' and (not token['source_ref'].startswith('characters:') or owners.get(token['source_ref']) != actor_sub):
         raise TableError(403)
     if command.resource != 'reaction' and combat['active_token_id'] != token_id:
         raise TableError(409)

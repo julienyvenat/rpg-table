@@ -10,13 +10,14 @@ export const Shade=()=><svg className="shade" viewBox="0 0 40 40" aria-hidden="t
 export function tokenName(token:Token|undefined,lang:'en'|'fr'){return token?.name?.[lang]||token?.name?.fr||token?.name?.en||'Combattant caché';}
 
 /** Round portrait (initials without one), or the silhouette of an unidentified creature. */
-export function Portrait({token,session,lang}:{token?:Token;session:string;lang:'en'|'fr'}){
+export function Portrait({token,session,lang,gm=false}:{token?:Token;session:string;lang:'en'|'fr';gm?:boolean}){
   const match=/^media:asset\/([0-9a-f-]{36})$/.exec(token?.asset_ref||'');
-  if(unidentified(token))return <Shade/>;
+  // The GM always sees the creature itself; players' copy carries neither its name nor its portrait anyway.
+  if(unidentified(token)&&!gm)return <Shade/>;
   return match?<img src={`/api/v1/sessions/${session}/assets/${match[1]}/file`} alt=""/>:<>{initials(tokenName(token,lang))}</>;
 }
 
-export function InitiativeBar({snapshot,subject,lang,session}:{snapshot:Snapshot;subject:string;lang:'en'|'fr';session:string}){
+export function InitiativeBar({snapshot,subject,lang,session,gm=false}:{snapshot:Snapshot;subject:string;lang:'en'|'fr';session:string;gm?:boolean}){
   const combat=snapshot.combat,list=useRef<HTMLOListElement>(null);
   useEffect(()=>{list.current?.querySelector('.active')?.scrollIntoView({block:'nearest',inline:'center',behavior:'smooth'});},[combat?.active_token_id,combat?.round]);
   if(!combat)return null;
@@ -34,8 +35,8 @@ export function InitiativeBar({snapshot,subject,lang,session}:{snapshot:Snapshot
         const kind=token?.source_ref?.startsWith('characters:')?'ally':'foe',own=token?.owner_sub===subject&&kind==='ally';
         return <li key={entry.token_id} className={['combatant',kind,isActive?'active':'',own?'own':'',token?.visibility==='gm'?'secret':'',unidentified(token)?'unknown':''].filter(Boolean).join(' ')} aria-current={isActive?'true':undefined}>
           <span className="order">{index+1}</span>
-          <span className={'avatar'+(isActive?' da-hex-frame':'')}><Portrait token={token} session={session} lang={lang}/></span>
-          <span className="who">{name(token)}{own&&<em> · vous</em>}{token?.visibility==='gm'&&<em> · caché</em>}</span>
+          <span className={'avatar'+(isActive?' da-hex-frame':'')}><Portrait token={token} session={session} lang={lang} gm={gm}/></span>
+          <span className="who">{name(token)}{own&&<em> · vous</em>}{token?.visibility==='gm'&&<em> · caché</em>}{gm&&unidentified(token)&&<em> · non identifié</em>}</span>
           <span className="score" title="Initiative">{entry.initiative}</span>
         </li>;})}
     </ol>

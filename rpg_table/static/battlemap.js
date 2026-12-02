@@ -106,7 +106,7 @@ export class BattleMap extends HTMLElement {
       .token.secret[disabled] { opacity:.75; }
       .token .face { position:absolute; inset:0; border-radius:50%; overflow:hidden; }
       .token img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; }
-            .token.active { z-index:3; box-shadow:0 0 0 2px var(--ink), 0 0 18px 4px var(--gold); }
+      .token.active { z-index:3; box-shadow:0 0 0 2px var(--ink), 0 0 18px 4px var(--gold); }
       .token.active::before { content:''; position:absolute; inset:-9px; border-radius:50%; border:3px solid var(--gold); animation:pulse 1.4s ease-in-out infinite; pointer-events:none; }
       .token.active::after { content:'▼'; position:absolute; top:-1.6em; left:50%; transform:translateX(-50%); color:var(--gold); font-size:1.1em; text-shadow:0 0 6px #000; animation:bob 1s ease-in-out infinite; pointer-events:none; }
       .token.dragging { z-index:4; opacity:.85; transition:none !important; box-shadow:0 10px 24px #000c; }
