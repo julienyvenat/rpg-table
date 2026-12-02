@@ -54,7 +54,7 @@ button.small{min-height:44px;padding:.3rem .7rem}
 .initiative li.active{outline:2px solid var(--gold)}.initiative li.hidden{border-left:3px solid var(--private)}.initiative .score{font-weight:800;min-width:2ch;text-align:right;color:var(--gold)}
 .initiative .who{display:flex;flex-direction:column;flex:1;min-width:0}.initiative small{color:var(--muted)}.initiative .turn{font-size:.75rem;color:var(--da-on-gold);background:var(--gold);padding:.1rem .5rem;border-radius:999px}
 /* GM tablet */
-.gm-bar{flex-wrap:wrap}.mode-switch{display:flex;gap:.4rem}.mode-button{background:transparent;border:1px solid var(--gold);color:var(--gold);font-weight:600;letter-spacing:.08em;text-transform:uppercase}
+.gm-bar{flex-wrap:wrap}.mode-switch{display:flex;flex-wrap:wrap;gap:.4rem}.mode-button{background:transparent;border:1px solid var(--gold);color:var(--gold);font-weight:600;letter-spacing:.08em;text-transform:uppercase}
 .mode-button.current{background:var(--gold);color:var(--da-on-gold)}
 .link{padding:.6rem .9rem;text-decoration:none;border:1px solid #4a4955;border-radius:8px;font-size:.85rem;min-height:44px;display:inline-flex;align-items:center}
 .gm-main{padding:1rem;max-width:1500px;margin:0 auto}.columns{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(320px,1fr);gap:1rem}
