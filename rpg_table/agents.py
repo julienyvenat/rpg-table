@@ -9,6 +9,7 @@ from rpg_table.actions import action_view
 from rpg_table.config import DEFAULT_AGENT_TURN_TIMEOUT_S
 from rpg_table.auth import scope
 from rpg_table.errors import TableError, request_id
+from rpg_table.logging_utils import CONTEXT, begin
 from rpg_table.realtime import Room
 
 
@@ -22,6 +23,9 @@ class Agents:
         self.hub, self.store, self.sources = rooms.hub, rooms.store, rooms.sources
         self.workers = {}
         self.dispatcher = None
+        # action id -> request id of the command that queued it, so the AI turn keeps that id (SA-7). In memory only:
+        # after a restart a recovered action gets a fresh id.
+        self.origins = {}
 
     def room(self, session):
         return self.rooms.rooms.setdefault(session, Room())
@@ -194,6 +198,9 @@ class Agents:
                 # L'hôte a repris la main en MJ humain (H-5) : les joueurs s'adressent à lui, plus au MJ IA.
                 raise TableError(409, code='human_gm_control')
             action, event = self.store.enqueue_action(session, context['campaign_ref'], actor, command)
+            self.origins[action.id] = rid
+            while len(self.origins) > 1000:
+                self.origins.pop(next(iter(self.origins)))
             if event:
                 await self.rooms.broadcast(self.room(session), event)
         return action_view(action)
@@ -421,6 +428,7 @@ class Agents:
             action = self.store.claim_action(session)
             if not action:
                 return
+            token = begin(self.origins.pop(action.id, None) or request_id(), session_id=session, user_id=action.actor_sub)
             try:
                 await self.execute(action)
             except asyncio.CancelledError:
@@ -429,6 +437,8 @@ class Agents:
                 # Unexpected failures after claim also forbid automatically replaying side effects.
                 await self.emit(action, status='uncertain', error_code='reconciliation_required')
                 return
+            finally:
+                CONTEXT.reset(token)
 
     async def dispatch(self):
         while True:
