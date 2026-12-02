@@ -83,6 +83,8 @@ button.small{min-height:44px;padding:.3rem .7rem}
 .notes dt{color:var(--muted);font-size:.85rem;margin-top:.5rem}.notes dd{margin:0;white-space:pre-wrap}
 
 /* NAS staging, presentation stage and party chat (merged 2026-11-24). */
+/* Liens seuls sur leur ligne : zone tactile de 44 px (DA-7). */
+.stage-controls>a,.broadcast-console>a{display:inline-flex;align-items:center;min-height:44px}
 .stage{position:relative;background:#16161a;color:#ecebf1;overflow:hidden;border-radius:14px;min-height:240px}.stage-image{display:block;width:100%;height:100%;object-fit:contain}.stage.embedded .stage-image{max-height:55vh}.stage-empty{min-height:240px;display:grid;place-items:center;padding:2rem;text-align:center;color:#a3a2ad}.stage-card{position:relative;background:#16161aed;border:1px solid #4a495555;border-radius:12px;margin:1rem;padding:1rem;white-space:pre-wrap;overflow-wrap:anywhere}.stage-card p{max-width:70ch}.stage-controls{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center;background:#16161ae8;padding:.8rem;font-size:.85rem}.stage-controls label{margin:0;max-width:260px}.stage-controls input[type=range]{min-width:100px}.stage-credit{padding:.3rem .8rem;font-size:.7rem;color:#a3a2ad;overflow-wrap:anywhere}.stage.immersive{position:fixed;inset:0;width:100vw;height:100dvh;border-radius:0}.immersive .stage-empty{height:100%}.immersive .stage-card{position:absolute;bottom:7rem;left:3vw;max-width:min(650px,90vw);max-height:40vh;overflow:auto}.immersive .stage-controls{position:absolute;bottom:0;left:0;right:0;opacity:.08;transition:opacity .2s}.immersive:hover .stage-controls,.immersive:focus-within .stage-controls{opacity:1}.immersive .stage-credit{position:absolute;top:0;left:0;background:#16161aaa}.broadcast-console form{border-top:1px solid #4a495533;padding-top:1rem;margin-top:1rem}.broadcast-console button{margin:.3rem .3rem .3rem 0}.broadcast-console details{margin-top:1rem}.broadcast-console input[type=file]{max-width:100%}
 
 .immersive.awaiting-consent .stage-controls{opacity:1}
@@ -90,7 +92,7 @@ button.small{min-height:44px;padding:.3rem .7rem}
 .chat-channels{display:flex;gap:.5rem;flex-wrap:wrap;margin:.5rem 0}.chat-channels .selected{background:#29292f;color:#ecebf1}.chat-description{color:#a3a2ad;font-size:.85rem;margin:.7rem 0}.chat-members{display:flex;gap:.4rem;flex-wrap:wrap;margin-bottom:.8rem}.online-dot,.offline-dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:.4rem;background:#4a4955}.online-dot{background:#5fc98a}.unread{margin-left:.5rem;min-width:22px;border-radius:12px;background:#1f1f25;color:#ecebf1;padding:0 .3rem}.message-heading{display:flex;gap:.55rem;align-items:center;flex-wrap:wrap}.message-heading strong{font-size:.88rem;color:#ecebf1}.message-heading time{font-size:.7rem;color:#a3a2ad;margin-left:auto}.role-badge{font-size:.65rem;border-radius:4px;background:#29292f;color:#a3a2ad;padding:0 .3rem}.chat-message.own{border-left:2px solid #29292f;padding-left:.65rem}.party-chat .events{min-height:220px;max-height:55vh}.party-chat textarea:disabled{opacity:.7}
 
 /* Game feel layer: presentation only, the table stays the authority. */
-.fx-settings{position:relative;font-size:.8rem;color:#a3a2ad}.fx-settings summary{cursor:pointer;min-height:36px;display:flex;align-items:center;padding:0 .6rem;border:1px solid #4a4955;border-radius:8px}.fx-settings[open]>label{display:flex}.fx-settings>label{position:absolute;right:0;z-index:30;background:#1f1f25;border:1px solid #4a4955;padding:.5rem .7rem;margin:0;white-space:nowrap;width:max-content}.fx-settings>label:nth-of-type(1){top:42px;border-radius:8px 8px 0 0}.fx-settings>label:nth-of-type(2){top:84px;border-top:0;border-radius:0 0 8px 8px}
+.fx-settings{position:relative;font-size:.8rem;color:#a3a2ad}.fx-settings summary{cursor:pointer;min-height:44px;display:flex;align-items:center;padding:0 .6rem;border:1px solid #4a4955;border-radius:8px}.fx-settings[open]>label{display:flex}.fx-settings>label{position:absolute;right:0;z-index:30;background:#1f1f25;border:1px solid #4a4955;padding:.5rem .7rem;margin:0;white-space:nowrap;width:max-content}.fx-settings>label:nth-of-type(1){top:48px;border-radius:8px 8px 0 0}.fx-settings>label:nth-of-type(2){top:92px;border-top:0;border-radius:0 0 8px 8px}
 .phase-tag{padding:.15rem .6rem;border-radius:999px;background:#29292f;font-size:.8rem}.phase-tag.combat{background:var(--da-gold-soft);color:var(--gold);box-shadow:0 0 0 1px var(--gold)}
 .play.in-combat .map-column>.panel:first-child,.in-combat .map-panel{border-color:var(--gold);box-shadow:0 0 0 1px #d4af6455,0 0 32px #d4af6422}
 .initiative-bar{margin:0 0 .75rem;padding:.6rem;border-radius:12px;background:var(--panel);border:1px solid var(--line)}
@@ -132,7 +134,7 @@ button.small{min-height:44px;padding:.3rem .7rem}
 .dialogue .speaker{position:absolute;top:-.85rem;left:.9rem;padding:.15rem .7rem;border-radius:6px;background:#d4af64;color:#16161a;font-weight:800;font-size:.8rem}
 .dialogue p{margin:0 0 .4rem;font-size:1.02rem;line-height:1.6;white-space:pre-wrap;max-height:40vh;overflow:auto}.dialogue p.waiting{color:#a3a2ad;font-style:italic}
 .caret{animation:blink .8s steps(1) infinite;color:#d4af64}@keyframes blink{50%{opacity:0}}
-.dialogue-nav{display:flex;align-items:center;gap:.4rem;flex-wrap:wrap;font-size:.75rem;color:#a3a2ad}.dialogue-nav button{min-height:32px;padding:.2rem .6rem}.dialogue-nav .hint{margin-left:auto}
+.dialogue-nav{display:flex;align-items:center;gap:.4rem;flex-wrap:wrap;font-size:.75rem;color:#a3a2ad}.dialogue-nav button{min-height:44px;padding:.2rem .6rem}.dialogue-nav .hint{margin-left:auto}
 @media(prefers-reduced-motion:reduce){.fx *,.fx *::before,.fx *::after{animation:none!important;transition:none!important}}
 @media(max-width:540px){.movement{margin-left:0}.story-stage{min-height:240px}.dice-tray{left:16px;right:16px;max-width:none}}
 .table-name{margin:0;font-size:1rem;line-height:1.2;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:40vw}
@@ -210,7 +212,7 @@ button.warn{background:var(--danger);color:var(--da-on-gold)}
 .group-member b.ok{color:var(--ok)}.group-member b.ko{color:var(--danger)}.group-member.cancelled>span:nth-child(2){text-decoration:line-through;opacity:.75}
 
 /* Mémoire de campagne (MC-5) : volet repliable de la vue MJ, lisible à 390 px. */
-.memory>summary{cursor:pointer;list-style:none}.memory-filters{align-items:flex-end}.memory-filters label{min-width:0}.memory-form{display:grid;gap:.5rem;margin:.6rem 0}
+.memory>summary{cursor:pointer;list-style:none;min-height:44px}.memory-filters{align-items:flex-end}.memory-filters label{min-width:0}.memory-form{display:grid;gap:.5rem;margin:.6rem 0}
 .memory-form textarea{width:100%;box-sizing:border-box}.memory-list{padding:0;margin:.6rem 0;list-style:none}
 .memory-entry{display:flex;gap:.6rem;align-items:flex-start;justify-content:space-between;padding:.5rem 0;border-top:1px solid #3a3944}
 .memory-entry .memory-text{flex:1;min-width:0;overflow-wrap:anywhere;display:flex;flex-direction:column}.memory-entry small{color:var(--muted)}
@@ -221,7 +223,7 @@ button.warn{background:var(--danger);color:var(--da-on-gold)}
 .conditions-list{list-style:none;margin:.3rem 0;padding:0;display:flex;flex-wrap:wrap;gap:.35rem}
 .conditions-list .condition details{border:1px solid #d4af64;border-radius:.6rem;padding:.15rem .55rem;background:#d4af6422}
 .conditions-list .condition.hidden details{border-style:dashed;opacity:.85}
-.conditions-list summary{cursor:pointer;min-height:1.6rem;line-height:1.6rem}
+.conditions-list summary{cursor:pointer;min-height:44px;padding:.55rem 0;line-height:1.6rem}
 .conditions-list details[open]{flex-basis:100%}
 .conditions-list p{margin:.2rem 0}
 .roll-notices{list-style:none;margin:.35rem 0;padding:0;display:grid;gap:.3rem}
