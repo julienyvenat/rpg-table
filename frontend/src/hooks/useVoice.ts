@@ -7,6 +7,7 @@ import type {Table} from './useTable';
 
 export type VoiceSource='piper'|'browser'|'';
 const TIMEOUT=5000;
+const NPC_WHISPER=/^[^\n]{1,200} : « [\s\S]+ »$/;
 
 /** The GM lines this screen may voice; the server re-checks every request. */
 export function speakable(event:Event,view:'default'|'tv',subject:string,gms:Set<string>){
@@ -41,8 +42,8 @@ function prefetch(url:string,signal:AbortSignal){
   return result;
 }
 
-async function fetchAudio(url:string,signal:AbortSignal){
-  const timeout=new AbortController(),timer=setTimeout(()=>timeout.abort(),TIMEOUT);
+async function fetchAudio(url:string,signal:AbortSignal,limit=TIMEOUT){
+  const timeout=new AbortController(),timer=setTimeout(()=>timeout.abort(),limit);
   const abort=()=>timeout.abort();signal.addEventListener('abort',abort);
   try{
     const response=await fetch(url,{credentials:'same-origin',headers:{'X-Voice-Consent':'true'},signal:timeout.signal});
@@ -91,6 +92,13 @@ export function useVoice(table:Table,view:'default'|'tv',enabled:boolean){
           const event=queue.current.shift()!,text=speakable(event,view,subject,gms);
           setSpeaking(true);
           const suffix=view==='tv'?'?view=tv':'';
+          // Identité des PNJ (S-1 à S-6) : la voix du PNJ (réplique enregistrée, cri, voix clonée attendue au plus
+          // wait_ms) ; un chuchotement d'un PNJ s'écrit « Nom : « … » ». Sinon, ou en cas d'échec : voix du narrateur (S-4).
+          const npc=event.payload?.npc,whisper=event.type==='chat.message'&&event.payload?.to&&NPC_WHISPER.test(text);
+          if(npc&&['line','cry','live'].includes(npc.voice)||whisper){
+            try{const blob=await fetchAudio(`${base}/npc/${event.event_id}/audio${suffix}`,signal,(Number(npc?.wait_ms)||0)+TIMEOUT);setSource('piper');await play(blob,signal);continue;}
+            catch{/* pas de voix du PNJ pour cet appareil : voix du narrateur ci-dessous */}
+          }
           // Préparation du scénario (PS-2, PS-9) : une narration ou une réplique préparée a sa voix enregistrée.
           const recorded=event.payload?.prepared?.voice;
           if(recorded&&typeof recorded.element_id==='string'){

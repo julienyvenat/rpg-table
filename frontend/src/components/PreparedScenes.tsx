@@ -75,6 +75,10 @@ export function Prepared({table,readonly=false,offScript}:{table:Table;readonly?
   const launch=async(id:string)=>{if(await table.mutate(`/scenes/${id.replace('scene/','')}/launch`,{lang}))load();};
   const play=(id:string)=>table.mutate('/scenes/play',{element_id:id,lang});
   const npcs=[...new Set((content?.elements||[]).filter(e=>e.npc_id).map(e=>e.npc_id!))];
+  // Identité des PNJ (lot 5) : répliques fétiches du PNJ choisi, jouées avec sa voix enregistrée.
+  const [signature,setSignature]=useState<{speaks:boolean;cry:boolean;lines:{key:string;text:string;ready:boolean}[]}|null>(null);
+  useEffect(()=>{if(!speaker){setSignature(null);return;}api(`${table.base}/npc/lines?npc_id=${encodeURIComponent(speaker)}&lang=${lang}`).then(value=>setSignature(Array.isArray(value?.lines)?value:null)).catch(()=>setSignature(null));},[speaker,table.base,lang]);
+  const speak=(key?:string)=>table.mutate('/npc/say',{npc_id:speaker,lang,...(key?{key}:{})});
   const say=async(e:React.FormEvent)=>{e.preventDefault();const body=speaker?{kind:'npc_line',npc_id:speaker,text:live,lang}:{kind:'narration',text:live,lang};if(await table.mutate('/scenes/live',body))setLive('');};
   const improvise=async(e:React.FormEvent)=>{e.preventDefault();const result=await table.mutate('/scenes/improvise',{type:kind,name,description,lang});if(result){setDone(`${name} : ajouté à l’univers, marqué « improvisé ».`);setName('');setDescription('');}};
   const off=catalog?.off_script;
@@ -95,6 +99,11 @@ export function Prepared({table,readonly=false,offScript}:{table:Table;readonly?
     {!readonly&&<><form className="live-form" onSubmit={say}><label>Ajouter en direct<textarea rows={2} maxLength={4000} required value={live} onChange={e=>setLive(e.target.value)}/></label>
       <label>Voix<select value={speaker} onChange={e=>setSpeaker(e.target.value)}><option value="">Narrateur</option>{npcs.map(n=><option key={n} value={n}>{n.replace('npc/','')}</option>)}</select></label>
       <button className="secondary" disabled={table.busy||!live.trim()}>Diffuser et garder dans l’univers</button></form>
+    {signature&&<div className="signature-lines" aria-label="Répliques fétiches"><p className="small">Répliques fétiches de {speaker.replace('npc/','')} :</p>
+      {!signature.speaks&&signature.cry&&<button className="secondary small" disabled={table.busy} onClick={()=>speak()}>Faire entendre son cri</button>}
+      <ul className="list">{signature.lines.map(line=><li key={line.key}><span><small>{line.key}{line.ready?' · voix prête':' · voix du narrateur'}</small> {line.text}</span>
+        <button className="secondary small" disabled={table.busy} onClick={()=>speak(line.key)}>Faire dire</button></li>)}</ul>
+      {!signature.lines.length&&signature.speaks&&<p className="muted small">Pas encore de répliques fétiches (générées après la confirmation de sa voix dans le Studio).</p>}</div>}
     <form className="improvise-form" onSubmit={improvise}><div className="fields"><label>Improviser<select value={kind} onChange={e=>setKind(e.target.value as 'npc'|'location'|'scene')}><option value="npc">PNJ</option><option value="location">Lieu</option><option value="scene">Scène</option></select></label>
       <label>Nom<input required maxLength={200} value={name} onChange={e=>setName(e.target.value)}/></label></div>
       <label>Description (MJ seul)<textarea rows={2} maxLength={4000} value={description} onChange={e=>setDescription(e.target.value)}/></label>

@@ -425,12 +425,13 @@ class Scenes:
         return response
 
     @staticmethod
-    def line(item, lang, *, speaker=None, scene_id=None):
+    def line(item, lang, *, speaker=None, scene_id=None, npc=None):
         """Narration ou réplique préparée, comme une narration publiée (fil, sous-titre, voix de la TV)."""
         voice = {'element_id': item['id'], 'index': 0} if assets(item) else None
         return ('narration.published', {'actor_sub': None, 'text': pick(item.get('text'), lang)[:16000], 'lang': lang,
                                         'speaker': speaker, 'prepared': {'element_id': item['id'], 'scene_id': scene_id,
-                                                                         'kind': item['kind'], 'voice': voice}})
+                                                                         'kind': item['kind'], 'voice': voice}}
+                | ({'npc': npc} if npc else {}))
 
     async def launch(self, actor, session, scene_id, command, rid):
         """PS-9 : la scène joue sa narration, son image et sa musique préparées. Aucun appel IA."""
@@ -493,11 +494,14 @@ class Scenes:
                 break
         if item is None or item.get('kind') == 'waiting_text':
             raise TableError(404)
-        speaker = None
+        speaker = npc = None
         if item['kind'] == 'npc_line' and item.get('npc_id'):
             with suppress(TableError):
                 speaker = pick((await self.entities(context, rid, 'npc', command.lang)).get(item['npc_id'], {}).get('name'),
                                command.lang) or None
+            voices = getattr(self.rooms, 'npc_voices', None)
+            if voices is not None and re.fullmatch('npc/' + SLUG, item['npc_id']):
+                npc = await voices.card(context, item['npc_id'], rid)  # portrait du PNJ (identité des PNJ, lot 5)
         if item['kind'] in ('image', 'music') and not assets(item) or item['kind'] in ('narration', 'npc_line') and not pick(item.get('text'), command.lang):
             raise TableError(422)
 
@@ -515,8 +519,10 @@ class Scenes:
         def events(data):
             if item['kind'] in ('image', 'music'):
                 return [('scene.stage', public_stage(data['stage']))]
-            return [self.line(item, command.lang, speaker=speaker, scene_id=data['scene_id'])]
+            return [self.line(item, command.lang, speaker=speaker, scene_id=data['scene_id'], npc=npc)]
         response = await self.publish(session, context, actor, 'scene.play', command, events, change)
+        if npc is not None and response.get('event_ids'):
+            self.rooms.npc_voices.record(session, response['event_ids'][0], npc['id'], 'scenario', npc['portrait'])
         if assets(item):
             await self.prefetch(context, [(item['id'], 0)], rid)
         await self.usage(context, [item['id'], *([item['npc_id']] if item.get('npc_id') else [])], rid)
@@ -532,7 +538,7 @@ class Scenes:
         if old is not None:
             return old
         data = self.read(session)
-        speaker = None
+        speaker = npc = None
         if command.kind == 'npc_line':
             if command.npc_id is None:
                 raise TableError(422)
@@ -540,6 +546,8 @@ class Scenes:
                            command.lang)
             if not speaker:
                 raise TableError(422)
+            voices = getattr(self.rooms, 'npc_voices', None)
+            npc = await voices.card(context, command.npc_id, rid, 'narrator') if voices is not None else None
         owner = data['scene_id'] or 'universe/' + self.universe(context)
         if command.kind == 'npc_line' and owner.startswith('universe/'):
             raise TableError(409)  # une réplique appartient à une scène : lancer la scène d'abord
@@ -549,8 +557,12 @@ class Scenes:
             kind, payload = self.line(item, command.lang, speaker=speaker, scene_id=data['scene_id'])
             payload['prepared'] = None
             payload['live'] = {'kind': command.kind, 'npc_id': command.npc_id}
+            if command.kind == 'npc_line' and npc:
+                payload['npc'] = npc
             return [(kind, payload)]
         response = await self.publish(session, context, actor, 'scene.live', command, events, lambda data: data)
+        if command.kind == 'npc_line' and npc and response.get('event_ids'):
+            self.rooms.npc_voices.record(session, response['event_ids'][0], npc['id'], 'narrator', npc['portrait'])
         element = None
         with suppress(TableError):
             element = await self.codex_write('POST', '/prepared', context, rid, {

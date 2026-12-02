@@ -129,7 +129,8 @@ def upgrade(engine, initial_tables, state_tables, roll_table, activity_tables=()
         # numéro de version, pour ne pas entrer en conflit avec les migrations des branches menées en parallèle.
         for table in zone_tables:
             table.create(connection, checkfirst=True)
-        # Préparation du scénario (lots 4 et 6) : scène en cours et textes d'attente lus ; même règle additive.
+        # Préparation du scénario (lots 4 et 6) : scène en cours et textes d'attente lus ; paroles des PNJ (CDC
+        # Identité des PNJ, lot 5) ; même règle additive.
         for table in scene_tables:
             table.create(connection, checkfirst=True)
         # Claude comme MJ IA (YVE-71) : boucle d'attente de Claude et actions qui lui sont remises ; même règle additive.

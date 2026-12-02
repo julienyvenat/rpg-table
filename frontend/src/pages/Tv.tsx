@@ -14,6 +14,7 @@ import {AiIndicator,useAiControl} from '../components/HostConsole';
 import {useHiddenRolls} from '../hooks/useHiddenRolls';
 import {useTable} from '../hooks/useTable';
 import {useVoice} from '../hooks/useVoice';
+import {NpcPortrait,lastNpcLine} from '../components/NpcPortrait';
 import type {Table} from '../hooks/useTable';
 
 export function Tv(){
@@ -49,6 +50,7 @@ function TvScreen({table}:{table:Table}){
       <figure className="tv-scene">{sceneImage?<img src={sceneImage} alt="Illustration de la scène"/>:<div className="placeholder">Le MJ plante le décor…</div>}
         <aside className="tv-minimap"><MiniMap snapshot={snapshot}/><small>Position du groupe</small></aside></figure>
       <WaitingLine events={game.events} className="subtitle waiting"/>
+      <NpcPortrait base={table.base} event={lastNpcLine(game.events)} view="tv"/>
       {subtitle&&<p className="subtitle" aria-live="polite">{subtitle}</p>}
     </main>}
     {mode==='exploration'&&<main className="tv-exploration">

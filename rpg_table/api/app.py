@@ -188,6 +188,10 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
     from rpg_table.scenes import attach_scenes
     attach_scenes(app, rooms, actor, query, scenes)
 
+    from rpg_table.npc_speech import NpcVoices, attach_npc_speech
+    rooms.npc_voices = NpcVoices(rooms, scenes, app.state.voice)
+    attach_npc_speech(app, rooms, actor, query, rooms.npc_voices)
+
     @app.get('/healthz', include_in_schema=False)
     def healthz():
         return {'status': 'ok', 'service': 'rpg-table'}

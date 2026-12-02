@@ -91,6 +91,8 @@ source, langues et informations légales sont conservées dans les sorties autor
 | `get_prepared_scenes`, `get_prepared_scene`, `get_unused_elements` | `session_id`, `scene_id` (`scene/<slug>`), `lang?` | read MJ ; contenu préparé MJ seul, voir [scenes.md](scenes.md) |
 | `launch_prepared_scene`, `play_prepared_element` | `session_id`, `operation_id`, `scene_id` / `element_id` (`prepared/<slug>`), `lang?` | write MJ (service gm-agents accepté) |
 | `add_live_content`, `improvise_element` | `session_id`, `operation_id`, `kind` narration/npc_line + `text` + `npc_id?` / `type` npc/location/scene + `name` + `description?` | write MJ ; réintégré dans le codex, marqué « improvisé » |
+| `say_npc_line` | `session_id`, `operation_id`, `npc_id` (`npc/<slug>` ou `monster/<slug>`), `key?` (réplique fétiche) ou `text?`, `to?`, `lang?` | write MJ ; portrait et voix du PNJ, rend `event_id`, `voice` (line, cry, live, narrator…), `wait_ms`, voir [npc-speech.md](npc-speech.md) |
+| `attach_npc_voice` | `session_id`, `event_id`, `operation_id`, `asset_ref` (voix rpg-media de la campagne) | write MJ ; voix clonée d'une réplique improvisée (`voice: live`) |
 | `set_off_script` | `session_id`, `operation_id`, `off_script` | write MJ ; même effet que le bouton « Hors scénario » |
 
 Un MJ IA suspendu par l'hôte (console, H-5) reçoit `isError:true` avec le code `ai_gm_suspended` pour toute

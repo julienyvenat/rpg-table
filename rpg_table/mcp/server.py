@@ -504,6 +504,31 @@ def create_mcp(app_getter=None, *, transport='http') -> MCPServer:
             body['npc_id'] = npc_id
         return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/scenes/live', body=body)
 
+    @server.tool(description=('Faire parler un PNJ (npc/<slug>) ou un type de créature (monster/<slug>) avec son portrait et sa '
+        'voix (identité des PNJ, S-1 à S-6) : key = réplique fétiche enregistrée (greeting, farewell, threat, refusal, '
+        'bargain, fear, thanks, anger, rumor, dont_know…), jouée sans délai ; ou text = réplique improvisée (voice=live : '
+        'rattacher ensuite sa voix clonée par attach_npc_voice avant wait_ms, sinon voix du narrateur) ; une créature muette '
+        'joue son cri. to = référence characters:character/<uuid> ou sujet d’un joueur : message privé, lu par lui seul. '
+        'MJ courant + table:write ; operation_id stable.'))
+    async def say_npc_line(session_id: UUID, operation_id: UUID,
+                           npc_id: Annotated[str, Field(pattern=r'^(npc|monster)/[a-z0-9]+(?:[_-][a-z0-9]+)*$')], ctx: Context,
+                           key: Annotated[str | None, Field(pattern=r'^[a-z0-9]+(?:[_-][a-z0-9]+)*$', max_length=60)] = None,
+                           text: Annotated[str | None, Field(min_length=1, max_length=4000)] = None,
+                           to: Annotated[str | None, Field(min_length=1, max_length=200)] = None,
+                           lang: Literal['en', 'fr'] = 'fr') -> CallToolResult:
+        body = {'operation_id': str(operation_id), 'npc_id': npc_id, 'lang': lang}
+        body.update({name: value for name, value in (('key', key), ('text', text), ('to', to)) if value is not None})
+        return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/npc/say', body=body)
+
+    @server.tool(description=('Rattacher la voix clonée (asset rpg-media de type voice de la campagne) d’une réplique '
+        'improvisée dite par say_npc_line (voice=live) ; après wait_ms, la table a déjà lu la réplique avec la voix du '
+        'narrateur. MJ courant + table:write ; operation_id stable.'))
+    async def attach_npc_voice(session_id: UUID, event_id: UUID, operation_id: UUID,
+                               asset_ref: Annotated[str, Field(pattern=r'^media:asset/[0-9a-f-]{36}$')],
+                               ctx: Context) -> CallToolResult:
+        return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/npc/{event_id}/voice',
+                          body={'operation_id': str(operation_id), 'asset_ref': asset_ref})
+
     @server.tool(description=('Improviser un PNJ, un lieu ou une scène (dans l’acte de la scène en cours) : créé dans la version '
         'de la campagne et marqué « improvisé en partie » avec la session (PS-13). MJ courant + table:write ; operation_id stable.'))
     async def improvise_element(session_id: UUID, operation_id: UUID, type: Literal['npc', 'location', 'scene'],

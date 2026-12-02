@@ -191,13 +191,14 @@ class Store(ActionStore, HiddenRollStore):
                 options['poolclass'] = StaticPool
         self.engine = create_engine(database_url, **options)
         self.lock = RLock()
+        from rpg_table.npc_speech import NpcSpeech  # paroles des PNJ (identité des PNJ, lot 5) : table additive
         upgrade(self.engine, [RoomRecord.__table__, ChatEvent.__table__, JournalDelivery.__table__],
             [PersistentState.__table__, StateEvent.__table__, TokenIdentity.__table__], RollRecord.__table__,
             [AgentLink.__table__, AgentAction.__table__, Activity.__table__, AgentCancellation.__table__, AgentControl.__table__],
             [TablePreparation.__table__], [ChatDetails.__table__],
             [SessionLifecycle.__table__, SessionSnapshot.__table__], [RulesResolution.__table__, RulesReferral.__table__],
             [HiddenRoll.__table__, HiddenRollOperation.__table__],
-            [ConsoleState.__table__, ConsoleReceipt.__table__], [ZonePlacement.__table__], [SceneRecord.__table__],
+            [ConsoleState.__table__, ConsoleReceipt.__table__], [ZonePlacement.__table__], [SceneRecord.__table__, NpcSpeech.__table__],
             [ClaudeLink.__table__, ClaudeClaim.__table__, ClaudeAssistantLink.__table__])
 
     def transaction(self, db):
