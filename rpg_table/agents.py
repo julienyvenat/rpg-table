@@ -1,5 +1,6 @@
 """Durable, single-session FIFO bridge. Network turns never hold the room lock."""
 import asyncio
+import re
 from contextlib import suppress
 from time import monotonic, time
 from uuid import UUID, uuid5, NAMESPACE_URL
@@ -329,18 +330,24 @@ class Agents:
             'text': action.payload['text'], 'lang': action.payload['lang'], 'mode': 'ai_gm'}
         if action.payload.get('trigger') == 'hidden_roll':
             body['trigger'] = 'hidden_roll'  # gm-agents narrates the outcome of the AI GM's hidden roll
-        terminal = None
+        terminal, error_code = None, None
         # PS-10 : pendant la réflexion du MJ IA, musique et textes d'attente préparés ; arrêtés dès sa réponse.
         scenes = getattr(self.rooms, 'scenes', None)
         waiting, filler = scenes.thinking(action.session_id, context, rid) if scenes is not None else (asyncio.Event(), None)
         async def consume():
-            nonlocal terminal
+            nonlocal terminal, error_code
             async for frame in self.client.stream(link.gm_session_id, body, rid):
                 if frame['event'] in ('narration', 'error', 'turn.completed', 'turn.cancelled'):
                     waiting.set()
                 await self.emit(action, frame=frame)
                 if frame['event'] in ('turn.completed', 'turn.cancelled'):
                     terminal = 'completed' if frame['event'] == 'turn.completed' else 'cancelled'
+                elif frame['event'] == 'error':
+                    # gm-agents ends a failed turn with `error`, even when its guard refuses any later lookup (YVE-167).
+                    error = frame['data'].get('error')
+                    code = error.get('code') if isinstance(error, dict) else None
+                    terminal = 'failed'
+                    error_code = code if isinstance(code, str) and re.fullmatch(r'[a-z_]{1,64}', code) else 'service_unavailable'
         stream = asyncio.create_task(consume())
         deadline = monotonic() + min(self.turn_timeout, max(0, action.actor['exp'] - time()))
         cancel_sent = False
@@ -364,7 +371,7 @@ class Agents:
                 with suppress(asyncio.CancelledError):
                     await stream
             if terminal:
-                await self.emit(action, status=terminal)
+                await self.emit(action, status=terminal, error_code=error_code)
                 return
             # Broken SSE is reconciled through the durable upstream operation, never a second POST.
             while monotonic() < deadline:
