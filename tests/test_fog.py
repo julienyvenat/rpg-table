@@ -33,7 +33,8 @@ def test_fog_must_fit_the_map_and_is_clipped_when_the_map_shrinks():
 
 def test_gm_only_fog_command_hides_creatures_and_retries(live):
     setup(live)
-    create = operation(2) | {'source_ref': 'codex:npc/tavern-keeper', 'name': {'en': 'Keeper'}, 'x': 6, 'y': 6, 'visibility': 'public'}
+    create = operation(2) | {'source_ref': 'codex:npc/tavern-keeper', 'name': {'en': 'Keeper'}, 'x': 6, 'y': 6, 'visibility': 'public',
+                             'identified': True}
     assert live.client.post(path(live, 'tokens'), headers=auth(live), json=create).status_code == 200
     snapshot = live.client.get(path(live, 'state'), headers=auth(live)).json()
     keeper = next(t for t in snapshot['tokens'] if t['source_ref'] == 'codex:npc/tavern-keeper')

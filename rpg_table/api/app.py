@@ -29,7 +29,7 @@ from rpg_table.store import Store
 from rpg_table.state import Update
 from rpg_table.dice import RollCommand
 from rpg_table.battlemap import MapPatch, FogPatch, TokenCreate, TokenPatch, Versioned, Move
-from rpg_table.combat import Start
+from rpg_table.combat import Start, Spend
 from rpg_table.table_modes import ModeSet, FogUpdate, NotesUpdate, ElementCreate, ElementPatch
 from rpg_table.actions import AgentSetup, ActionCommand, Operation, RosterSync
 from rpg_table.preparation import Preparation, PrepareCommand
@@ -280,6 +280,10 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
     @app.post('/api/v1/sessions/{ident}/combat/end-turn')
     async def combat_end_turn(ident: UUID, body: Versioned, request: Request):
         return await combat_command(ident, body, request, 'combat.end_turn')
+
+    @app.post('/api/v1/sessions/{ident}/combat/spend')
+    async def combat_spend(ident: UUID, body: Spend, request: Request):
+        return await combat_command(ident, body, request, 'combat.spend')
 
     async def display_command(ident, body, request, action, element=None):
         query(request, set())

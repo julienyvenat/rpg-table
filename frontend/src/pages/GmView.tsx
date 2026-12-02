@@ -7,8 +7,10 @@ import {Feed,Initiative,ModePill,Notice,PartyBar,RulesAbsent} from '../component
 import {AiIndicator,HostConsole,useAiControl} from '../components/HostConsole';
 import {CampaignMemory} from '../components/CampaignMemory';
 import {GameEvent} from '../components/GameEvent';
+import {Breadcrumb,MapLevel} from '../components/Exploration';
 import {GmHiddenRolls} from '../components/HiddenRolls';
 import {InitiativeBar} from '../components/InitiativeBar';
+import {TurnEconomy} from '../components/TurnEconomy';
 import {PresentationView} from '../components/PresentationView';
 import {PresentationConsole} from '../components/PresentationConsole';
 import {Prepared} from '../components/PreparedScenes';
@@ -53,7 +55,8 @@ export function GmView({table}:{table:Table}){
   const pose=host?null:<><PoseCondition table={table} catalog={catalog} gm/><RulesRoll table={table} catalog={catalog} rollers={snapshot.tokens} targets={snapshot.tokens}/></>;
   const combat=snapshot.phase==='combat';
   const map=<section className="panel map-panel"><div className="section-title"><h2>Carte complète</h2><span className={'phase-tag '+(combat?'combat':'')}>{combat?'⚔ Combat · ':''}Vue MJ · tout est visible</span></div>
-    {snapshot.combat&&<InitiativeBar snapshot={snapshot} subject={me!.subject} lang={table.lang} session={session}/>}
+    {snapshot.combat&&<InitiativeBar snapshot={snapshot} subject={me!.subject} lang={table.lang} session={session} gm/>}
+    <TurnEconomy snapshot={snapshot} token={snapshot.tokens.find(t=>t.id===snapshot.combat?.active_token_id)} lang={table.lang} editable={!host} titled send={send}/>
     <BattleMap snapshot={snapshot} session={session} subject={me!.subject} role="gm" lang={table.lang} move={move} readonly={host} fog={host?undefined:fogChange} fx={staging.fx.visual} handle={mapHandle} zones={game.zones}
       conditions={catalog.byId} roundSeconds={catalog.roundSeconds} reveal={host?undefined:conditionActions.reveal} remove={host?undefined:conditionActions.remove}/>
     {!host&&<div className="controls"><button className="secondary" onClick={()=>setPlacing(true)}>Placer une zone</button>
@@ -91,7 +94,7 @@ export function GmView({table}:{table:Table}){
         <div className="column"><section className="panel"><h2>État des joueurs</h2><PartyBar table={table}/></section>{!host&&<TimePanel table={table}/>}{pose}{feed}</div>
       </div>}
       {mode==='exploration'&&<div className="columns">
-        <div className="column">{map}<GmZones table={table} readonly={host}/><ActiveZones table={table} zones={active.zones} gm readonly={host} onMove={setMoving}/>{!host&&<Fog snapshot={snapshot} send={send}/>}</div>
+        <div className="column"><Breadcrumb map={snapshot.map}/>{map}<GmZones table={table} readonly={host}/><ActiveZones table={table} zones={active.zones} gm readonly={host} onMove={setMoving}/>{!host&&<><MapLevel snapshot={snapshot} send={send}/><Fog snapshot={snapshot} send={send}/></>}</div>
         <div className="column"><Elements snapshot={snapshot} send={send} readonly={host}/><Places snapshot={snapshot} send={send} readonly={host}/>{!host&&<><Tokens table={table} choices={choices}/><Publish table={table}/></>}{pose}{feed}</div>
       </div>}
       {mode==='combat'&&<div className="columns">
@@ -216,18 +219,23 @@ function Places({snapshot,send,readonly=false}:{snapshot:Snapshot;send:(type:str
 
 function Tokens({table,choices}:{table:Table;choices:ReturnType<typeof useChoices>}){
   const snapshot=table.game.snapshot!,context=table.context!;
-  const [source,setSource]=useState(''),[name,setName]=useState(''),[x,setX]=useState(1),[y,setY]=useState(1),[secret,setSecret]=useState(true);
+  const [source,setSource]=useState(''),[name,setName]=useState(''),[x,setX]=useState(1),[y,setY]=useState(1),[secret,setSecret]=useState(true),[known,setKnown]=useState(false);
   const pick=(value:string)=>{setSource(value);const choice=choices.choices.find((c:Choice)=>c.ref===value);if(choice)setName(choice.label);};
   return <section className="panel"><h2>Pions</h2>
-    <ul className="list">{snapshot.tokens.map(t=><li key={t.id} className={t.visibility==='gm'?'hidden':''}><span>{label(t.name)} <small>{t.x},{t.y}{t.visibility==='gm'?' · caché':''}</small></span><button className="secondary small" onClick={()=>table.game.send('token.update',{operation_id:op(),expected_version:snapshot.version,token_id:t.id.slice(6),visibility:t.visibility==='gm'?'public':'gm'})}>{t.visibility==='gm'?'Révéler':'Cacher'}</button></li>)}</ul>
-    <form onSubmit={async e=>{e.preventDefault();await table.mutate('/tokens',{expected_version:snapshot.version,source_ref:source||choices.choices[0]?.ref||context.participants.find(p=>p.character_ref)?.character_ref,name:{fr:name||choices.choices.find(c=>c.ref===source)?.label||choices.choices[0]?.label||''},x,y,visibility:secret?'gm':'public'});}}>
+    <ul className="list">{snapshot.tokens.map(t=>{const update=(change:Record<string,unknown>)=>table.game.send('token.update',{operation_id:op(),expected_version:snapshot.version,token_id:t.id.slice(6),...change});
+      const unknown=t.identified===false&&!t.source_ref.startsWith('characters:');
+      return <li key={t.id} className={t.visibility==='gm'?'hidden':''}><span>{label(t.name)} <small>{t.x},{t.y}{t.visibility==='gm'?' · caché':''}{unknown?' · silhouette (non identifié)':''}</small></span>
+        <button className="secondary small" onClick={()=>update({visibility:t.visibility==='gm'?'public':'gm'})}>{t.visibility==='gm'?'Révéler':'Cacher'}</button>
+        {!t.source_ref.startsWith('characters:')&&<button className="secondary small" aria-pressed={!unknown} onClick={()=>update({identified:unknown})}>{unknown?'Identifier':'Masquer l’identité'}</button>}</li>;})}</ul>
+    <form onSubmit={async e=>{e.preventDefault();await table.mutate('/tokens',{expected_version:snapshot.version,source_ref:source||choices.choices[0]?.ref||context.participants.find(p=>p.character_ref)?.character_ref,name:{fr:name||choices.choices.find(c=>c.ref===source)?.label||choices.choices[0]?.label||''},x,y,visibility:secret?'gm':'public',...(known?{identified:true}:{})});}}>
       <label>Personnage ou créature<select value={choices.choices.some(c=>c.ref===source)?source:''} onChange={e=>pick(e.target.value)}><option value="">Choisir…</option>{choices.choices.map(c=><option key={c.ref} value={c.ref}>{c.label}{c.kind==='npc'?' · PNJ':''}</option>)}</select></label>
       {choices.error&&<p role="alert">Les personnages et créatures sont indisponibles.</p>}
       <div className="controls"><button type="button" className="quiet small" onClick={()=>{setSource('');setName('');void choices.load();}}>Actualiser les choix</button>{choices.more!==null&&<button type="button" className="quiet small" onClick={()=>void choices.load(choices.more!)}>Afficher davantage de créatures</button>}</div>
       <div className="fields"><label>Source<input list="token-sources" value={source} onChange={e=>pick(e.target.value)} placeholder="codex:npc/…"/></label><label>Nom<input required maxLength={200} value={name} onChange={e=>setName(e.target.value)}/></label></div>
       <datalist id="token-sources">{[...new Set([...choices.choices.map(c=>c.ref),...context.participants.filter(p=>p.character_ref).map(p=>p.character_ref!)])].map(ref=><option key={ref} value={ref}>{choices.names[ref]||''}</option>)}</datalist>
       <div className="fields"><label>Colonne<input type="number" min={0} max={snapshot.map.width-1} value={x} onChange={e=>setX(Number(e.target.value))}/></label><label>Ligne<input type="number" min={0} max={snapshot.map.height-1} value={y} onChange={e=>setY(Number(e.target.value))}/></label></div>
-      <label className="check"><input type="checkbox" checked={secret} onChange={e=>setSecret(e.target.checked)}/>Caché aux joueurs</label><button className="secondary" disabled={table.busy}>Ajouter le pion</button></form>
+      <label className="check"><input type="checkbox" checked={secret} onChange={e=>setSecret(e.target.checked)}/>Caché aux joueurs</label>
+      <label className="check"><input type="checkbox" checked={known} onChange={e=>setKnown(e.target.checked)}/>Déjà connu du groupe (nom et portrait visibles)</label><button className="secondary" disabled={table.busy}>Ajouter le pion</button></form>
   </section>;
 }
 

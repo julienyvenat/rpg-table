@@ -51,7 +51,7 @@ def roll_ref(value):
 Operator = Annotated[str, Field(min_length=1, max_length=200, strict=True)]
 
 STRICT_TOOLS = ('roll', 'get_table_state', 'move_token', 'start_combat', 'next_turn', 'end_combat',
-    'set_mode', 'get_party', 'reveal_element')
+    'set_mode', 'get_party', 'reveal_element', 'identify_token', 'spend_action')
 
 
 async def normalize_errors(ctx, call_next):
@@ -72,6 +72,10 @@ async def normalize_errors(ctx, call_next):
             allowed = {'session_id'}
         if (ctx.params or {}).get('name') == 'reveal_element':
             allowed = {'session_id', 'element_id', 'operation_id', 'expected_version', 'visibility'}
+        if (ctx.params or {}).get('name') == 'identify_token':
+            allowed = {'session_id', 'token_id', 'operation_id', 'expected_version', 'identified'}
+        if (ctx.params or {}).get('name') == 'spend_action':
+            allowed = {'session_id', 'token_id', 'operation_id', 'expected_version', 'resource', 'used'}
         if not isinstance(arguments, dict) or set(arguments) - allowed:
             return result(envelope(TableError(422), request_id()), True)
     value = await call_next(ctx)
@@ -212,6 +216,26 @@ def create_mcp(app_getter=None, *, transport='http') -> MCPServer:
                          expected_version: Annotated[int, Field(ge=1, strict=True)], ctx: Context) -> CallToolResult:
         return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/combat/end', body={
             'operation_id': str(operation_id), 'expected_version': expected_version})
+
+    @server.tool(description=('Identifier une créature (identified=true) : les joueurs et la TV voient enfin son nom et son portrait '
+        'au lieu d\'une silhouette sans nom ; false la remasque. À utiliser quand un joueur réussit son jet d\'identification '
+        '(nature, arcanes…) ou quand le groupe la connaît déjà (CB-DA-4). MJ courant + table:write ; operation_id stable.'))
+    async def identify_token(session_id: UUID, token_id: UUID, operation_id: UUID,
+                             expected_version: Annotated[int, Field(ge=1, strict=True)], ctx: Context,
+                             identified: Annotated[bool, Field(strict=True)] = True) -> CallToolResult:
+        return await call(ctx, 'PATCH', f'/api/v1/sessions/{session_id}/tokens/{token_id}', body={
+            'operation_id': str(operation_id), 'expected_version': expected_version, 'identified': identified})
+
+    @server.tool(description=('Marquer utilisée (used=true) ou rendre (false) l\'action, l\'action bonus ou la réaction d\'un '
+        'combattant (CB-DA-5). Action et bonus pendant son tour ; réaction à tout moment, rendue au début de son tour suivant. '
+        'MJ courant + table:write, ou joueur pour son propre personnage ; opération/version obligatoires.'))
+    async def spend_action(session_id: UUID, token_id: UUID, operation_id: UUID,
+                           expected_version: Annotated[int, Field(ge=1, strict=True)],
+                           resource: Literal['action', 'bonus', 'reaction'], ctx: Context,
+                           used: Annotated[bool, Field(strict=True)] = True) -> CallToolResult:
+        return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/combat/spend', body={
+            'operation_id': str(operation_id), 'expected_version': expected_version, 'token_id': str(token_id),
+            'resource': resource, 'used': used})
 
     @server.tool(description=('Changer le mode affiché par toute la table : narration (récit, image de scène), exploration '
         '(carte avec brouillard, actions rapides) ou combat (battlemap, initiative). Seul le MJ courant (table:write) décide ; '

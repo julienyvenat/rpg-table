@@ -52,6 +52,17 @@ privés de fiche ni référence du stat-block secret. Historique, reconnexion, M
 et livraison WS appliquent la même projection. Chaque jet est une seule entrée
 hub, sous le même event_id/roll_id et visibilité public/gm que le reçu table.
 
+## Économie d'action (CDC Direction artistique, CB-DA-5)
+
+`combat.spent` = `{token_id: ["action"|"bonus"|"reaction", …]}` : ce qu'un combattant a déjà utilisé.
+POST `/combat/spend` (WS `combat.spend`, MCP `spend_action`) : operation_id, expected_version,
+token_id (UUID nu), resource, used (défaut true ; false rend une ressource touchée par erreur).
+Action et bonus seulement pendant le tour du combattant (sinon 409) ; réaction à tout moment.
+Le MJ marque n'importe quel combattant ; un joueur seulement son PJ public assigné (sinon 403).
+Au début du tour d'un combattant, ses trois ressources reviennent (rebouclage compris) ; un
+combattant retiré perd son entrée. La table n'applique aucune règle : elle garde ce que le
+joueur ou le MJ déclare, et la projection joueur ne garde que les jetons visibles.
+
 Migration5 ajoute combat=null aux états historiques. L'ancienne phase combat
 advisoire de la v04 (sans initiative) est remise en narrative, avec incrément de
 version ; carte, jetons, événements et dés sont préservés. Les empreintes des

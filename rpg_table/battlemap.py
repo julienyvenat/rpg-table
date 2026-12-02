@@ -26,6 +26,8 @@ class TokenCreate(Versioned):
     size: StrictInt = Field(default=1, ge=1, le=4)
     visibility: Literal['public', 'gm'] = 'gm'
     asset_ref: str | None = Field(default=None, pattern=r'^media:asset/[a-z0-9]+(?:[_-][a-z0-9]+)*$', max_length=160)
+    # Absent: a creature appears as a silhouette until the GM or a roll identifies it (CB-DA-4).
+    identified: StrictBool | None = None
 
 
 class TokenPatch(Versioned):
@@ -33,12 +35,13 @@ class TokenPatch(Versioned):
     size: StrictInt | None = Field(default=None, ge=1, le=4)
     visibility: Literal['public', 'gm'] | None = None
     asset_ref: str | None = Field(default=None, pattern=r'^media:asset/[a-z0-9]+(?:[_-][a-z0-9]+)*$', max_length=160)
+    identified: StrictBool | None = None
 
     @model_validator(mode='after')
     def valid_patch(self):
         if not self.model_fields_set - {'operation_id', 'expected_version'}:
             raise ValueError('Empty patch')
-        if any(getattr(self, k) is None for k in self.model_fields_set & {'name', 'size', 'visibility'}):
+        if any(getattr(self, k) is None for k in self.model_fields_set & {'name', 'size', 'visibility', 'identified'}):
             raise ValueError('Null value')
         return self
 
@@ -73,6 +76,8 @@ def change_state(state, action, command, token_id, *, actor, role, owners):
             raise TableError(403)
         state['fog'] = dict(normalize_fog(state.get('fog')), hidden=[rect.model_dump(mode='json') for rect in command.fog])
     elif action == 'create':
+        if payload.get('identified') is None:
+            payload['identified'] = command.source_ref.startswith('characters:')
         state['tokens'].append(Token.model_validate(payload | {'id': 'token/' + str(uuid4())}).model_dump(mode='json'))
     else:
         token = next((t for t in state['tokens'] if t['id'] == token_id), None)
