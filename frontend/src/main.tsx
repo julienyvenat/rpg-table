@@ -1,6 +1,7 @@
 import {createRoot} from 'react-dom/client';
 import {Play} from './pages/Play';
 import {Tv} from './pages/Tv';
+import './charte.css';
 import './style.css';
 import {PresentationView} from './components/PresentationView';
 // Runtime import is local and remains a separately reusable package asset.

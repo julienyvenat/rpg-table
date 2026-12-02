@@ -1,5 +1,5 @@
 import type {Mode,Name} from './types';
-/** PI-5: blue narration, green exploration, orange combat; violet (PI-6) is reserved for private content. */
+/** DA-2b (CDC Direction artistique) : plus de couleur par mode, l'or partout ; violet (PI-6) pour le privé. */
 export const MODES:Record<Mode,{label:string;hint:string}>={
   narration:{label:'Narration',hint:'Le MJ raconte'},
   exploration:{label:'Exploration',hint:'Le groupe explore'},
