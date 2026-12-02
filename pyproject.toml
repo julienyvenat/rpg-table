@@ -33,7 +33,7 @@ rpg-table = "rpg_table.cli:main"
 include = ["rpg_table*"]
 
 [tool.setuptools.package-data]
-rpg_table = ["static/*.js", "static/*.css", "static/*.html", "static/play/*.js", "static/play/*.css", "static/play/*.txt"]
+rpg_table = ["static/*.js", "static/*.css", "static/*.html", "static/play/*.js", "static/play/*.css", "static/play/*.txt", "static/play/fonts/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -209,8 +209,8 @@ GOLD = 'rgb(212, 175, 100)'
 
 
 def charte_of(page):
-    return page.evaluate("""() => { const pill = document.querySelector('.mode-pill'), name = pill.querySelector('.da-mode-name');
-        return {pill: getComputedStyle(pill).color, name: getComputedStyle(name).fontFamily, body: getComputedStyle(document.body).fontFamily,
+    return page.evaluate("""() => { const pill = document.querySelector('.mode-pill'), name = pill.querySelector('.da-mode-name'), look = getComputedStyle(pill);
+        return {pill: look.color, box: [look.borderLeft, look.borderBottom, look.padding, look.background].join(' | '), name: getComputedStyle(name).fontFamily, body: getComputedStyle(document.body).fontFamily,
                 background: getComputedStyle(document.documentElement).backgroundColor, fonts: document.fonts.check('16px Geist') && document.fonts.check('16px Cinzel')}; }""")
 
 
@@ -227,12 +227,14 @@ def test_charte_keeps_gold_in_every_mode(server, browser):
     table.push('state.updated', {'state': state('combat', combat=COMBAT), 'version': 7, 'change': {'type': 'mode.set', 'mode': 'combat'}}, 5)
     page.locator('.mode-pill', has_text='Combat').wait_for()
     seen.append(charte_of(page))
+    assert len({charte['box'] for charte in seen}) == 1, [charte['box'] for charte in seen]
     for charte in seen:
         assert charte['pill'] == GOLD and charte['background'] == 'rgb(22, 22, 26)' and charte['fonts']
         assert charte['body'].startswith('Geist') and charte['name'].startswith('Cinzel')
     page.goto(f'{server}/static/charte.html')
     page.locator('.da-button.da-hex', has_text='Fin du tour').first.wait_for()
-    assert page.evaluate("document.fonts.ready.then(() => document.fonts.check('italic 16px Spectral'))")
+    loaded = page.evaluate("document.fonts.ready.then(() => [...document.fonts].filter(f => f.status === 'loaded').map(f => f.family + ' ' + f.style))")
+    assert {'Cinzel normal', 'Spectral italic', 'Geist normal'} <= set(loaded), loaded
     assert not table.errors, table.errors
     page.close()
 

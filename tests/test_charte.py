@@ -63,3 +63,13 @@ def test_style_uses_the_charte_palette_only():
     css = (SOURCE / 'style.css').read_text()
     for old in ('#0f1a1f', '#172a31', '#132228', '#0f2026', '#112027', '#06090b', 'Georgia', 'Inter'):
         assert old not in css, old
+
+
+def test_wheel_ships_the_fonts_and_their_licences():
+    """Le Dockerfile installe le wheel : chaque fichier de static/play doit être couvert par package-data."""
+    from fnmatch import fnmatch
+    globs = re.findall(r'"(static/[^"]+)"', (ROOT / 'pyproject.toml').read_text())
+    package = ROOT / 'rpg_table'
+    for file in (PLAY / 'fonts').iterdir():
+        relative = file.relative_to(package).as_posix()
+        assert any(fnmatch(relative, pattern) for pattern in globs), relative

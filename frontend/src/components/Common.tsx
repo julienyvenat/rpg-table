@@ -14,7 +14,7 @@ const MODE_ICONS:Record<Mode,string>={
 
 /** Indicateur de mode : toujours en or, le mode se reconnaît à son icône et à son nom (DA-2b). */
 export function ModePill({mode}:{mode:Mode}){
-  return <span className={'mode-pill da-mode '+mode} role="status" aria-live="polite">
+  return <span className="mode-pill da-mode" data-mode={mode} role="status" aria-live="polite">
     <span className="da-hex-frame" aria-hidden="true"><svg viewBox="0 0 24 24"><path d={MODE_ICONS[mode]}/></svg></span>
     <b className="da-mode-name">{MODES[mode].label}</b><span className="hint">{MODES[mode].hint}</span></span>;
 }
