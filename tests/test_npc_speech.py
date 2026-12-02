@@ -48,6 +48,7 @@ class IdentityCodex(FakeCodex):
         self.revealed = ['npc/mara']
         self.down = False
         self.campaign = None
+        self.files_version = 1
 
     def __call__(self, request):
         route = request.url.path
@@ -74,7 +75,8 @@ class IdentityCodex(FakeCodex):
                 if parts[6] == 'confirmed' and not self.identities[owner]['effective'][parts[5]]:
                     return httpx.Response(404, json={})  # aucun choix confirmé
                 mime = 'image/png' if parts[5] == 'portrait' else 'audio/mpeg'
-                return httpx.Response(200, content=f'{parts[5]}:{owner}:{parts[6]}'.encode(), headers={'content-type': mime})
+                version = f':v{self.files_version}' if self.files_version > 1 else ''
+                return httpx.Response(200, content=f'{parts[5]}:{owner}:{parts[6]}{version}'.encode(), headers={'content-type': mime})
             return httpx.Response(404, json={})
         return super().__call__(request)
 
@@ -169,7 +171,7 @@ def test_an_improvised_line_waits_briefly_for_its_cloned_voice_then_falls_back(n
     said = say(live, {'npc_id': 'npc/mara', 'text': 'Vous cherchez un passeur ?'}, token=token)
     assert said.status_code == 200, said.text
     receipt = said.json()
-    assert receipt['voice'] == 'live' and 0 < receipt['wait_ms'] <= 5000
+    assert receipt['voice'] == 'live' and 0 < receipt['wait_ms'] <= 5000 and receipt['text'] == 'Vous cherchez un passeur ?'
     event = next(e for e in events(live) if e['event_id'] == receipt['event_id'])
     assert event['payload']['npc'] == {'id': 'npc/mara', 'portrait': True, 'voice': 'live', 'wait_ms': 5000}
     attach = lambda ident, who_token=token: live.client.post(
@@ -190,7 +192,8 @@ def test_an_improvised_line_waits_briefly_for_its_cloned_voice_then_falls_back(n
     assert narrator.status_code == 200 and narrator.json()['sentences'] == ['Trop tard pour reculer.']
     # mot pour mot une réplique fétiche prête : son audio enregistré, sans attente
     assert say(live, {'npc_id': 'npc/mara', 'text': 'Bienvenue au port, étrangers.'}, token=token).json()['voice'] == 'line'
-    assert say(live, {'npc_id': 'npc/mara', 'key': 'rumor'}, token=token).json()['voice'] == 'live'  # texte seul : clonage
+    rumor = say(live, {'npc_id': 'npc/mara', 'key': 'rumor'}, token=token).json()
+    assert rumor['voice'] == 'live' and rumor['text'] == 'On dit que le phare est hanté.'  # pas encore enregistrée : clonage
 
 
 def test_a_private_npc_line_is_heard_only_by_its_recipient(npc):
@@ -253,3 +256,22 @@ class _Any:
 
 
 ANY = _Any()
+
+
+def test_a_re_recorded_line_never_replays_the_old_file_and_a_codex_blip_is_not_remembered(npc):
+    live, codex = npc.live, npc.codex
+    first = say(live, {'npc_id': 'npc/mara', 'key': 'greeting'}).json()
+    assert heard(live, first['event_id']).content == b'line:npc/mara:greeting'
+    codex.down = True
+    voices = live.app.state.rooms.npc_voices
+    voices.cache.clear()
+    assert say(live, {'npc_id': 'npc/mara', 'text': 'Un instant.'}).json()['voice'] == 'narrator'
+    codex.down = False  # le codex revient : la réplique suivante retrouve la voix du PNJ, sans attendre 60 s
+    # nouvelle voix confirmée, répliques réenregistrées : nouvel asset, nouveau fichier
+    line = codex.identities['npc/mara']['lines'][0]
+    line['asset_ref'] = 'media:asset/3'
+    codex.files_version = 2
+    second = say(live, {'npc_id': 'npc/mara', 'key': 'greeting'}).json()
+    assert second['voice'] == 'line'
+    assert heard(live, second['event_id']).content == b'line:npc/mara:greeting:v2'
+    assert heard(live, first['event_id']).content == b'line:npc/mara:greeting'  # la réplique d'avant garde son fichier

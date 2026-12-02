@@ -51,7 +51,9 @@ class NpcSpeech(SQLModel, table=True):
     owner_id: str
     source: str  # line | cry | live | narrator | none
     line_key: str | None = None
-    asset_ref: str | None = None  # voix improvisée rattachée par le MJ IA (media:asset/<uuid>)
+    # Audio de la réplique : celui de la réplique fétiche ou du cri au moment où elle est dite (clé du cache des fichiers),
+    # ou la voix improvisée rattachée par le MJ IA (media:asset/<uuid>).
+    asset_ref: str | None = None
     portrait: bool = False
     deadline: float = 0.0  # epoch : au-delà, la voix improvisée n'est plus attendue (S-4)
 
@@ -98,12 +100,13 @@ class NpcVoices:
         return value
 
     async def identity(self, context, owner, rid):
-        """Bloc identité (vue MJ), ou None : un codex indisponible ne bloque jamais la réplique (texte seul)."""
+        """Bloc identité (vue MJ), ou None : un codex indisponible ne bloque jamais la réplique (texte seul). Un échec
+        n'est pas gardé : la réplique suivante redemande."""
         async def read():
-            with suppress(TableError):
-                return await self.scenes.codex('/identities/' + owner, context, rid)
-            return None
-        return await self.cached(context, 'identity:' + owner, read)
+            return await self.scenes.codex('/identities/' + owner, context, rid)
+        with suppress(TableError):
+            return await self.cached(context, 'identity:' + owner, read)
+        return None
 
     async def revealed(self, context, owner, rid):
         """Présence du PNJ révélée aux joueurs dans cette campagne (ID-2). Dans le doute, non."""
@@ -168,15 +171,18 @@ class NpcVoices:
             event_id = await self.whisper(actor, session, command, speaker, text, rid)
         else:
             event_id = await self.publish(actor, session, context, command, speaker, text, source, portrait, wait)
-        row = self.record(session, event_id, command.npc_id, source, portrait, key if source == 'line' else None, wait)
-        return self.receipt(command, row)
+        played = (lines[key].get('asset_ref') if source == 'line' else
+                  (effective.get('cry') or {}).get('asset_ref') if source == 'cry' else None)
+        row = self.record(session, event_id, command.npc_id, source, portrait, key if source == 'line' else None, wait,
+                          played)
+        return self.receipt(command, row) | ({'text': text} if source == 'live' else {})
 
-    def record(self, session, event_id, owner, source, portrait, key=None, wait=0.0):
+    def record(self, session, event_id, owner, source, portrait, key=None, wait=0.0, played=None):
         with self.store.lock, Session(self.store.engine) as db:
             row = db.get(NpcSpeech, event_id)
             if row is None:
                 row = NpcSpeech(event_id=event_id, session_id=session, owner_id=owner, source=source, line_key=key,
-                                portrait=portrait, deadline=time() + wait)
+                                portrait=portrait, deadline=time() + wait, asset_ref=played)
                 db.add(row)
                 db.commit()
                 db.refresh(row)
@@ -231,7 +237,7 @@ class NpcVoices:
             row = db.get(NpcSpeech, event_id)
             if row is None or row.session_id != session or row.source != 'live':
                 raise TableError(404)
-            if row.asset_ref == command.asset_ref:
+            if row.asset_ref == command.asset_ref and row.asset_ref is not None:
                 return {'event_id': event_id, 'asset_ref': row.asset_ref, 'in_time': row.deadline >= time()}
             if row.asset_ref is not None:
                 raise TableError(409)
@@ -244,7 +250,9 @@ class NpcVoices:
                 db.add(row)
                 db.commit()
             in_time = row.deadline >= time()
-        self.attached.setdefault(event_id, asyncio.Event()).set()
+        waiting = self.attached.get(event_id)  # un écran attend cette voix : il la reçoit tout de suite
+        if waiting is not None:
+            waiting.set()
         return {'event_id': event_id, 'asset_ref': command.asset_ref, 'in_time': in_time}
 
     async def asset(self, ref, context, rid):
@@ -301,10 +309,13 @@ class NpcVoices:
                     await asyncio.wait_for(self.attached.setdefault(event_id, asyncio.Event()).wait(), remaining)
             row = self.speech(session, event_id)
         kind, name = row.owner_id.split('/', 1)
+        self.attached.pop(event_id, None)
         if row.source == 'line' and row.line_key:
-            raw, mime = await self.codex_file(context, f'/identities/{kind}/{name}/media/line/{row.line_key}', rid, AUDIO)
+            raw, mime = await self.codex_file(context, f'/identities/{kind}/{name}/media/line/{row.line_key}', rid, AUDIO,
+                                              row.asset_ref)
         elif row.source == 'cry':
-            raw, mime = await self.codex_file(context, f'/identities/{kind}/{name}/media/cry/confirmed', rid, AUDIO)
+            raw, mime = await self.codex_file(context, f'/identities/{kind}/{name}/media/cry/confirmed', rid, AUDIO,
+                                              row.asset_ref)
         elif row.source == 'live' and row.asset_ref:
             raw, mime = await self.media_file(context, row.asset_ref, rid)
         else:
@@ -320,21 +331,23 @@ class NpcVoices:
         if not row.portrait and not gm:
             raise TableError(404)
         kind, name = row.owner_id.split('/', 1)
-        raw, mime = await self.codex_file(context, f'/identities/{kind}/{name}/media/portrait/confirmed', rid, IMAGE)
+        raw, mime = await self.codex_file(context, f'/identities/{kind}/{name}/media/portrait/confirmed', rid, IMAGE, None)
         context = await self.scenes.member(actor, session, rid)
         self.seen(session, event_id, context, actor, view)
         return raw, mime
 
-    async def codex_file(self, context, route, rid, mimes):
-        key = (context['universe_ref'], route)
-        if key in self.files:
+    async def codex_file(self, context, route, rid, mimes, asset):
+        """Fichier relayé par le codex. Gardé par asset : une réplique réenregistrée ou un nouveau cri ne rejoue jamais
+        l'ancien fichier ; sans asset connu (portrait, qui peut changer à tout moment), jamais gardé."""
+        key = (context['universe_ref'], route, asset)
+        if asset is not None and key in self.files:
             self.files.move_to_end(key)
             return self.files[key]
         token = await self.scenes.sources._token('codex', rid)
         url = self.scenes.sources.origins['codex'] + '/api/v1/universes/' + self.scenes.universe(context) + route
         value = await self.download(url, token, rid, mimes, 'codex', {'campaign_ref': context['campaign_ref']})
-        if route.endswith('/confirmed') and '/portrait/' in route:
-            return value  # un portrait peut être remplacé à tout moment : jamais gardé
+        if asset is None:
+            return value
         self.files[key] = value
         while len(self.files) > 32:
             self.files.popitem(last=False)
