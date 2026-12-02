@@ -1,9 +1,9 @@
 """Validated table state and audience-specific projections."""
 from copy import deepcopy
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import Field, StrictBool, StrictInt, field_validator, model_serializer, model_validator
+from pydantic import Field, StrictBool, StrictInt, StringConstraints, field_validator, model_serializer, model_validator
 from rpg_table.schemas import Strict
 
 REF = r'[a-z0-9]+(?:[_-][a-z0-9]+)*'
@@ -29,13 +29,22 @@ class Map(Strict):
     unit: Literal['ft', 'm'] = 'ft'
     # Carte sans quadrillage (ZE-5) : gabarits posés librement, sans aimantation. Absent = quadrillée.
     grid: StrictBool = True
+    # Carte d'exploration (CDC Direction artistique, EX-DA-1/2/4) : niveau de la carte (grille hexagonale sur une
+    # région) et fil d'Ariane monde › région › lieu choisi par le MJ. Publics : le groupe sait où il se trouve.
+    kind: Literal['world', 'region', 'place'] | None = None
+    path: list[Annotated[str, StringConstraints(strict=True, strip_whitespace=True, min_length=1, max_length=80)]] = Field(
+        default_factory=list, max_length=3)
 
     @model_serializer(mode='wrap')
     def omit_default_grid(self, handler):
-        # A gridded map keeps the exact shape it had before the zones of effect.
+        # A gridded map keeps the exact shape it had before the zones of effect and the exploration map.
         value = handler(self)
         if value.get('grid') is True:
             value.pop('grid')
+        if value.get('kind') is None:
+            value.pop('kind', None)
+        if not value.get('path'):
+            value.pop('path', None)
         return value
 
 

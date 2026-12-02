@@ -4,6 +4,7 @@ import {BattleMap} from '../components/BattleMap';
 import {useConditionCatalog} from '../components/Conditions';
 import {useActiveZones} from '../components/Zones';
 import {Initiative,MiniMap,ModePill,PartyBar,lastNarration} from '../components/Common';
+import {Breadcrumb} from '../components/Exploration';
 import {Gate} from '../components/Gate';
 import {Credit,SceneMusic,WaitingLine,useSceneStage} from '../components/PreparedScenes';
 import {TableRolls} from '../components/HiddenRolls';
@@ -49,7 +50,7 @@ function TvScreen({table}:{table:Table}){
       {subtitle&&<p className="subtitle" aria-live="polite">{subtitle}</p>}
     </main>}
     {mode==='exploration'&&<main className="tv-exploration">
-      <section className="tv-map">{map}</section>
+      <section className="tv-map"><Breadcrumb map={snapshot.map}/>{map}</section>
       <aside className="tv-side">{scene&&<img className="tv-place" src={file(scene.media.asset_ref)} alt="Le lieu"/>}
         {ambience&&<audio ref={audio} src={file(ambience.media.asset_ref)} loop preload="none"/>}
         {snapshot.elements.filter(e=>e.visibility==='public').slice(-4).map(e=><p key={e.id} className="found">◆ {e.label.fr||e.label.en}</p>)}

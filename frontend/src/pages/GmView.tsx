@@ -7,6 +7,7 @@ import {Feed,Initiative,ModePill,Notice,PartyBar,RulesAbsent} from '../component
 import {AiIndicator,HostConsole,useAiControl} from '../components/HostConsole';
 import {CampaignMemory} from '../components/CampaignMemory';
 import {GameEvent} from '../components/GameEvent';
+import {Breadcrumb,MapLevel} from '../components/Exploration';
 import {GmHiddenRolls} from '../components/HiddenRolls';
 import {InitiativeBar} from '../components/InitiativeBar';
 import {PresentationView} from '../components/PresentationView';
@@ -91,7 +92,7 @@ export function GmView({table}:{table:Table}){
         <div className="column"><section className="panel"><h2>État des joueurs</h2><PartyBar table={table}/></section>{!host&&<TimePanel table={table}/>}{pose}{feed}</div>
       </div>}
       {mode==='exploration'&&<div className="columns">
-        <div className="column">{map}<GmZones table={table} readonly={host}/><ActiveZones table={table} zones={active.zones} gm readonly={host} onMove={setMoving}/>{!host&&<Fog snapshot={snapshot} send={send}/>}</div>
+        <div className="column"><Breadcrumb map={snapshot.map}/>{map}<GmZones table={table} readonly={host}/><ActiveZones table={table} zones={active.zones} gm readonly={host} onMove={setMoving}/>{!host&&<><MapLevel snapshot={snapshot} send={send}/><Fog snapshot={snapshot} send={send}/></>}</div>
         <div className="column"><Elements snapshot={snapshot} send={send} readonly={host}/><Places snapshot={snapshot} send={send} readonly={host}/>{!host&&<><Tokens table={table} choices={choices}/><Publish table={table}/></>}{pose}{feed}</div>
       </div>}
       {mode==='combat'&&<div className="columns">
