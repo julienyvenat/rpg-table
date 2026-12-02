@@ -244,3 +244,22 @@ p.waiting{color:var(--muted,#a3a2ad);font-style:italic;margin:.3rem 0}
 .credit{position:fixed;right:1rem;bottom:.4rem;font-size:.72rem;opacity:.7}
 .off-script-alert{border-color:#d4af64}
 .prepared-elements li.played{opacity:.65}
+/* CDC Direction artistique, lot 3 (battlemap) : barre d'initiative en haut, personnage actif dans un grand hexagone or (CB-DA-3),
+   silhouette des ennemis non identifiés (CB-DA-4), trois losanges et déplacement restant en mètres (CB-DA-5), « Fin du tour » (CB-DA-6). */
+.combatant .avatar.da-hex-frame{--da-size:52px;width:var(--da-size);height:calc(var(--da-size) * 1.1547);border:0;border-radius:0;overflow:visible;background:var(--da-gold);font-family:var(--da-font-title);font-size:.95rem}
+.combatant .avatar .shade{width:72%;height:72%;fill:#0b0b0e;stroke:#ecebf140;stroke-width:1.2}
+.combatant.unknown .avatar:not(.da-hex-frame){background:radial-gradient(circle at 50% 35%,#3b3b44,#1a1a1f 70%)}
+.combatant.unknown .who{font-style:italic;color:var(--muted)}
+.turn-economy{display:flex;flex-wrap:wrap;align-items:center;gap:.6rem 1.2rem;margin:0 0 .75rem;padding:.6rem .8rem;border:1px solid var(--line);border-radius:12px;background:var(--panel)}
+.turn-economy.active{border-color:var(--gold)}
+.economy{display:flex;gap:.3rem}
+.economy .resource{flex-direction:column;gap:.2rem;min-width:64px;padding:.2rem .3rem;border:0;background:transparent;color:var(--text);font:600 .68rem/1.1 var(--da-font-ui);letter-spacing:.1em;text-transform:uppercase}
+.economy .resource:disabled{opacity:1}.economy .resource .da-diamond{--da-size:38px;font-size:1rem}
+.economy .resource.used .name{color:var(--muted);text-decoration:line-through}
+.move-left{display:flex;align-items:center;gap:.5rem;flex:1 1 180px;min-width:0}.move-left .meter{flex:1;width:auto;min-width:70px;height:10px}
+.move-left .meter>span{background:var(--da-move)}.move-left strong{color:var(--da-move);white-space:nowrap}
+.turn-economy .end-turn{margin-left:auto}
+.tv-combat{grid-template-rows:auto 1fr}.tv-initiative{grid-column:1/-1}.tv-initiative .initiative-bar{margin:0}.tv-combat .tv-map rpg-battlemap{--map-height:60vh}
+.tv .turn-economy{flex-direction:column;align-items:stretch;font-size:1.1rem}.tv .economy{justify-content:space-around}.tv .economy .resource .da-diamond{--da-size:54px}
+.turn-economy .whose{flex-basis:100%;font:600 1.05rem var(--da-font-title);color:var(--gold)}.tv-combat .tv-side{align-self:start}
+.tv .combatant{min-width:150px;max-width:220px}.tv .combatant .who{font-size:1rem}.tv .combatant .avatar{width:48px;height:48px;font-size:1rem}.tv .combatant .avatar.da-hex-frame{--da-size:68px;width:var(--da-size);height:calc(var(--da-size) * 1.1547)}.tv .move-left{flex:0 0 auto}

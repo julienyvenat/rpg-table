@@ -6,6 +6,14 @@ const SVG = 'http://www.w3.org/2000/svg';
 const ZONE_TTL = {drag: 45000, idle: 45000, checked: 600000, submitted: 1800000, active: Infinity};
 const STOP_DELAY = 350;
 
+// A hooded figure drawn in the browser: a silhouette never needs the creature's portrait (CB-DA-4).
+const SHADE = '<svg class="shade" viewBox="0 0 40 40" aria-hidden="true"><path d="M20 5c-5.5 0-9 4.6-9 10.2 0 3.4 1.4 6.2 3.4 8-4.9 1.6-8.4 5.9-8.4 11.8h28c0-5.9-3.5-10.2-8.4-11.8 2-1.8 3.4-4.6 3.4-8C29 9.6 25.5 5 20 5z"/></svg>';
+
+/** Up to two initials of a name, shown on a token without a portrait (CB-DA-2). */
+export function initials(name) {
+  return (name || '').split(/\s+/).filter(Boolean).slice(0, 2).map(part => part[0].toUpperCase()).join('') || '?';
+}
+
 /** Feet per cell of the map grid; metres convert with the rules engine's 0.3 m per foot. */
 export function cellFeet(map) {
   return map.unit === 'm' ? map.distance_per_cell / 0.3 : map.distance_per_cell;
@@ -61,33 +69,46 @@ export class BattleMap extends HTMLElement {
     this.fogMode = null;
     this.effects = true;
     this.shadowRoot.innerHTML = `<style>
-      :host { display:block; min-width:0; font:14px system-ui; color:#e8edf1; }
+      :host { display:block; min-width:0; font:14px var(--da-font-ui, system-ui); color:var(--da-text, #ecebf1);
+        --gold:var(--da-gold, #d4af64); --foe:var(--da-danger, #e5675a); --hp:var(--da-move, #5fc98a); --ink:var(--da-bg, #16161a); }
       * { box-sizing:border-box; }
       nav { display:flex; gap:6px; flex-wrap:wrap; align-items:center; margin-bottom:8px; }
       nav .fog-tools { display:none; gap:6px; flex-wrap:wrap; align-items:center; margin-left:auto; }
       :host([gm]) nav .fog-tools { display:flex; }
-      button { background:#213746; color:inherit; border:1px solid #78909c; border-radius:5px; min-width:36px; min-height:36px; }
-      button[aria-pressed="true"] { background:#e7bc72; color:#17272d; border-color:#e7bc72; }
-      button:focus-visible,.token:focus-visible { outline:3px solid #f6c66d; outline-offset:2px; }
-      .viewport { position:relative; width:100%; height: var(--map-height, min(65vh,560px)); min-height:260px; overflow:hidden; background:radial-gradient(circle at 50% 40%,#18303d,#0b141a 80%); border:1px solid #526575; border-radius:8px; touch-action:none; }
+      nav button { background:transparent; color:var(--gold); border:1px solid var(--gold); border-radius:var(--da-radius, 8px); min-width:44px; min-height:44px; font:600 13px var(--da-font-ui, system-ui); }
+      nav button[aria-pressed="true"] { background:var(--gold); color:var(--ink); }
+      button:focus-visible,.token:focus-visible { outline:3px solid var(--gold); outline-offset:2px; }
+      .viewport { position:relative; width:100%; height: var(--map-height, min(65vh,560px)); min-height:260px; overflow:hidden; background:radial-gradient(circle at 50% 40%,#24232b,var(--ink) 80%); border:1px solid var(--da-line, #3a3944); border-radius:8px; touch-action:none; }
       .viewport.fog-mode { cursor:crosshair; }
-      .board { position:absolute; transform-origin:0 0; background-color:#263640; background-repeat:no-repeat; background-size:100% 100%; box-shadow:0 10px 40px #0009; }
-      .grid { position:absolute; inset:0; pointer-events:none; background-image:linear-gradient(to right,#ffffff30 1px,transparent 1px),linear-gradient(to bottom,#ffffff30 1px,transparent 1px); }
+      .board { position:absolute; transform-origin:0 0; background-color:#1f1f25; background-repeat:no-repeat; background-size:100% 100%; box-shadow:0 10px 40px #0009; }
+      .grid { position:absolute; inset:0; pointer-events:none; background-image:linear-gradient(to right,#ecebf124 1px,transparent 1px),linear-gradient(to bottom,#ecebf124 1px,transparent 1px); }
       .fog { position:absolute; pointer-events:none; background:#05080b; box-shadow:0 0 18px 6px #05080b; }
       :host([gm]) .fog { background:repeating-linear-gradient(45deg,#05080bb0 0 8px,#0d1a22b0 8px 16px); box-shadow:none; outline:1px dashed #8fb3c0; }
       .fog-draft { position:absolute; pointer-events:none; border:2px dashed #e7bc72; background:#e7bc7233; }
       .fog-draft.reveal { border-color:#8fe0c0; background:#8fe0c033; }
-      .token { position:absolute; display:flex; align-items:center; justify-content:center; overflow:visible; border:2px solid #f6c66d; border-radius:50%; background:#254e63; color:#fff; font:inherit; padding:2px; text-align:center; overflow-wrap:anywhere; box-shadow:0 3px 8px #000a; }
-      .token.npc { border-color:#e0705c; background:#5a2b2b; }
+      .token { position:absolute; display:flex; align-items:center; justify-content:center; overflow:visible; border:3px solid var(--gold); border-radius:50%; background:#2a2a31; color:var(--da-text, #ecebf1); font:inherit; padding:0; text-align:center; box-shadow:0 0 0 1px var(--ink), 0 3px 10px #000c; }
+      .token.npc { border-color:var(--foe); background:#3a2226; }
+      .token .label { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; }
+      .token .initials { position:relative; font-family:var(--da-font-title, serif); font-weight:700; line-height:1; letter-spacing:.04em; }
+      .token.portrait .initials { display:none; }
+      .token .hp { position:absolute; left:12%; right:12%; bottom:-7px; height:5px; border-radius:3px; background:#000c; box-shadow:0 0 0 1px var(--ink); overflow:hidden; pointer-events:none; }
+      .token .hp i { display:block; height:100%; background:var(--hp); }
+      .token .hp.low i { background:var(--foe); }
+      /* CB-DA-4: a spotted creature nobody identified is a dark nameless silhouette (players get no name nor portrait). */
+      .token .shade { display:none; position:absolute; inset:8%; fill:#0b0b0e; stroke:#ecebf140; stroke-width:1.2; }
+      .token.silhouette { background:radial-gradient(circle at 50% 35%,#3b3b44,#1a1a1f 70%); }
+      .token.silhouette .shade { display:block; }
+      .token.silhouette .initials, .token.silhouette .face { display:none; }
+      :host([gm]) .token.silhouette .face { display:block; opacity:.35; filter:grayscale(1); }
+      :host([gm]) .token.silhouette .shade { opacity:.75; }
       .token.secret { border-style:dashed; opacity:.75; }
       .token[disabled] { opacity:1; cursor:default; }
       .token.secret[disabled] { opacity:.75; }
       .token .face { position:absolute; inset:0; border-radius:50%; overflow:hidden; }
       .token img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; }
-      .token span { position:relative; background:#112331bf; border-radius:3px; padding:0 2px; font-size:.85em; line-height:1.2; }
-      .token.active { border-color:#fff3c4; z-index:3; }
-      .token.active::before { content:''; position:absolute; inset:-9px; border-radius:50%; border:3px solid #f6c66d; animation:pulse 1.4s ease-in-out infinite; pointer-events:none; }
-      .token.active::after { content:'▼'; position:absolute; top:-1.6em; left:50%; transform:translateX(-50%); color:#f6c66d; font-size:1.1em; text-shadow:0 0 6px #000; animation:bob 1s ease-in-out infinite; pointer-events:none; }
+            .token.active { z-index:3; box-shadow:0 0 0 2px var(--ink), 0 0 18px 4px var(--gold); }
+      .token.active::before { content:''; position:absolute; inset:-9px; border-radius:50%; border:3px solid var(--gold); animation:pulse 1.4s ease-in-out infinite; pointer-events:none; }
+      .token.active::after { content:'▼'; position:absolute; top:-1.6em; left:50%; transform:translateX(-50%); color:var(--gold); font-size:1.1em; text-shadow:0 0 6px #000; animation:bob 1s ease-in-out infinite; pointer-events:none; }
       .token.dragging { z-index:4; opacity:.85; transition:none !important; box-shadow:0 10px 24px #000c; }
       :host([effects]) .token { transition:left .45s cubic-bezier(.2,.9,.3,1.2), top .45s cubic-bezier(.2,.9,.3,1.2), transform .12s; }
       :host([effects]) .token.hit { animation:shake .4s; }
@@ -237,26 +258,43 @@ export class BattleMap extends HTMLElement {
         node = document.createElement('button');
         node.type = 'button'; node.className = 'token'; node.dataset.id = token.id;
         const face = document.createElement('span'); face.className = 'face'; node.append(face);
+        node.insertAdjacentHTML('beforeend', SHADE);
+        const initials = document.createElement('span'); initials.className = 'initials'; initials.setAttribute('aria-hidden', 'true'); node.append(initials);
         const label = document.createElement('span'); label.className = 'label'; node.append(label);
+        const hp = document.createElement('span'); hp.className = 'hp'; hp.setAttribute('aria-hidden', 'true'); hp.append(document.createElement('i')); node.append(hp);
         this.nodes.set(token.id, node); this.board.append(node);
       }
       const name = this.name(token);
+      const ally = token.source_ref.startsWith('characters:');
+      // Players only ever receive « Créature inconnue » here; the GM sees the real creature, marked as unidentified.
+      const unknown = !ally && token.identified === false;
       const turn = token.id === active ? ', à son tour' : '';
-      node.setAttribute('aria-label', `${name}, ${token.x}, ${token.y}${turn}`);
+      const hp = token.rules?.hit_points, max = hp?.max || 0, health = max > 0 ? Math.max(0, Math.min(1, hp.current / max)) : null;
+      const status = (unknown && this.role === 'gm' ? ', non identifié' : '') + (health === null ? '' : `, ${hp.current} PV sur ${max}`);
+      node.setAttribute('aria-label', `${name}, ${token.x}, ${token.y}${status}${turn}`);
+      node.title = unknown && this.role !== 'gm' ? '' : name;
       node.disabled = !this.editable(token);
-      node.classList.toggle('npc', !token.source_ref.startsWith('characters:'));
+      node.classList.toggle('npc', !ally);
+      node.classList.toggle('silhouette', unknown);
       node.classList.toggle('secret', token.visibility !== 'public');
       node.classList.toggle('active', token.id === active);
       node.classList.toggle('in-combat', fighting.has(token.id));
+      // CB-DA-2: the token's footprint follows the creature's size (cells of the rules grid).
       const size = token.size * cell;
-      Object.assign(node.style, {left:`${token.x * cell}px`, top:`${token.y * cell}px`, width:`${size}px`, height:`${size}px`});
+      Object.assign(node.style, {left:`${token.x * cell}px`, top:`${token.y * cell}px`, width:`${size}px`, height:`${size}px`, fontSize:`${Math.max(10, Math.round(size * .34))}px`});
       const face = node.querySelector('.face');
       const portrait = this.assetURL(token.asset_ref);
       if ((face.dataset.src || '') !== (portrait || '')) {
         face.replaceChildren(); face.dataset.src = portrait || '';
         if (portrait) { const img = document.createElement('img'); img.src = portrait; img.alt = ''; img.draggable = false; face.append(img); }
       }
+      node.classList.toggle('portrait', Boolean(portrait));
+      node.querySelector('.initials').textContent = initials(name);
       node.querySelector('.label').textContent = name;
+      const bar = node.querySelector('.hp');
+      bar.hidden = health === null;
+      bar.classList.toggle('low', health !== null && health <= .25);
+      bar.firstChild.style.width = `${Math.round((health || 0) * 100)}%`;
     }
     for (const [id, node] of this.nodes) if (!seen.has(id)) { node.remove(); this.nodes.delete(id); }
     if (this.state.mode === 'exploration') this.renderPartyPin(cell);

@@ -71,6 +71,26 @@ rattachement characters14 et l'assignation hub corrigée13 ; aucun seed de campa
 PJ n'est nécessaire. Les jetons existants persistent en cas d'absence du roster,
 sans conférer de droit de déplacement à un sujet non assigné actuellement.
 
+## Identité des créatures (CDC Direction artistique, CB-DA-4)
+
+Un jeton porte `identified` (absent = vrai, forme historique inchangée). Rien d'un jeton `gm`
+n'est envoyé aux joueurs ; un jeton public non identifié (`identified: false`, hors PJ) leur
+arrive en silhouette : nom `Créature inconnue` / `Unknown creature`, `asset_ref` null,
+`source_ref` `codex:npc/unknown` (aussi dans l'ordre d'initiative). Le portrait n'est donc pas
+servi par `/assets/{uuid}/file`. REST, historique, reprise WS, TV et MCP passent par la même
+projection. Le MJ voit toujours tout.
+
+Création : `identified` absent vaut faux pour une créature (silhouette automatique), vrai pour
+un PJ ; le MJ envoie `identified: true` pour un ennemi déjà connu du groupe. PATCH
+`/tokens/{uuid}` (WS `token.update`) `{identified}` révèle ou remasque ; MCP
+`identify_token` fait de même pour le MJ IA, après un jet d'identification réussi (nature,
+arcanes…) : la table ne juge pas quel jet identifie quelle créature, c'est le MJ qui tranche.
+
+Rendu (lot 3) : grille carrée fine, jetons ronds à portrait (anneau or pour le groupe, rouge
+pour les créatures), taille selon la créature, mini-barre de PV quand la table les envoie
+(PJ ; toutes les créatures pour le MJ), initiales sans portrait, silhouette dessinée par le
+navigateur pour une créature non identifiée.
+
 ## Brouillard de guerre
 
 Deux outils MJ complémentaires partagent `state.fog = {enabled, revealed, hidden}`

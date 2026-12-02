@@ -4,9 +4,9 @@ from decimal import Decimal
 import math
 import json
 import re
-from typing import Annotated
+from typing import Annotated, Literal
 
-from pydantic import Field, field_validator
+from pydantic import Field, StrictBool, field_validator
 
 from rpg_table.battlemap import Versioned
 from rpg_table.errors import TableError
@@ -22,6 +22,35 @@ class Start(Versioned):
         if len(set(value)) != len(value) or any(str(UUID(v[6:])) != v[6:] for v in value):
             raise ValueError('Canonical unique identifiers required')
         return value
+
+
+class Spend(Versioned):
+    """Marks an action, a bonus action or a reaction used (or unused after a mistaken tap), CB-DA-5."""
+    token_id: str = Field(pattern=r'^[0-9a-f-]{36}$')
+    resource: Literal['action', 'bonus', 'reaction']
+    used: StrictBool = True
+
+
+def spend(state, command, *, role, actor_sub, owners):
+    """Action and bonus action on the combatant's own turn; a reaction at any time, once until its next turn."""
+    combat = state.get('combat')
+    if not combat:
+        raise TableError(409)
+    token_id = 'token/' + command.token_id
+    token = next((t for t in state['tokens'] if t['id'] == token_id), None)
+    if token is None or token_id not in {e['token_id'] for e in combat['order']}:
+        raise TableError(404)
+    if role != 'gm' and (token['visibility'] != 'public' or not token['source_ref'].startswith('characters:')
+                         or owners.get(token['source_ref']) != actor_sub):
+        raise TableError(403)
+    if command.resource != 'reaction' and combat['active_token_id'] != token_id:
+        raise TableError(409)
+    used = set(combat.setdefault('spent', {}).get(token_id, []))
+    (used.add if command.used else used.discard)(command.resource)
+    if used:
+        combat['spent'][token_id] = [r for r in ('action', 'bonus', 'reaction') if r in used]
+    else:
+        combat['spent'].pop(token_id, None)
 
 
 def insufficient():
@@ -82,6 +111,7 @@ def next_combat(state):
     if index == 0:
         combat['round'] += 1
     combat['moved_ft'] = 0
+    combat.setdefault('spent', {}).pop(ids[index], None)  # its action, bonus action and reaction come back
 
 
 def remove_combatant(state, token_id):
@@ -92,6 +122,7 @@ def remove_combatant(state, token_id):
     index = ids.index(token_id)
     active = combat['active_token_id'] == token_id
     combat['order'] = [e for e in combat['order'] if e['token_id'] != token_id]
+    combat.get('spent', {}).pop(token_id, None)
     if not combat['order']:
         state.update(phase='narrative', combat=None)
     elif active:
@@ -100,6 +131,7 @@ def remove_combatant(state, token_id):
             index = 0
         combat['active_token_id'] = combat['order'][index]['token_id']
         combat['moved_ft'] = 0
+        combat.get('spent', {}).pop(combat['active_token_id'], None)
 
 
 def move_in_combat(state, token, command, role):

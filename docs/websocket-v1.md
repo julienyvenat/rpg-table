@@ -54,6 +54,7 @@ aussi à l'auteur et dédupliqué. Un ack perdu ne justifie pas un nouvel effet.
 | roll.request | operation_id,expression,visibility,reason ; roll.result |
 | combat.start/next/end | opération/version,token_ids pour start ; combat.updated |
 | combat.end_turn | opération/version ; propriétaire du jeton actif ou MJ ; state.updated |
+| combat.spend | opération/version, token_id, resource, used ; propriétaire du PJ ou MJ ; state.updated |
 | mode.set | opération/version,mode ; state.updated (change.type mode.set) |
 | fog.update / notes.update | opération/version, champs fournis ; state.updated |
 | element.create/update/delete | mêmes données REST, element_id pour update/delete ; state.updated |

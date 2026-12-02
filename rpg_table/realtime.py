@@ -20,7 +20,7 @@ PREVIEW_RECHECK = 2
 
 class Command(Strict):
     v: StrictInt = Field(ge=1, le=1)
-    type: Literal['resume', 'ping', 'chat.send', 'state.replace', 'roll.request', 'map.update', 'token.create', 'token.update', 'token.delete', 'token.move', 'combat.start', 'combat.next', 'combat.end', 'combat.end_turn', 'mode.set', 'fog.update', 'element.create', 'element.update', 'element.delete', 'notes.update', 'action.submit', 'action.cancel', 'narration.publish', 'consult.request', 'hidden_roll.create', 'hidden_roll.roll', 'hidden_roll.resolve', 'hidden_roll.reveal', 'hidden_roll.cancel', 'zone.preview']
+    type: Literal['resume', 'ping', 'chat.send', 'state.replace', 'roll.request', 'map.update', 'token.create', 'token.update', 'token.delete', 'token.move', 'combat.start', 'combat.next', 'combat.end', 'combat.end_turn', 'combat.spend', 'mode.set', 'fog.update', 'element.create', 'element.update', 'element.delete', 'notes.update', 'action.submit', 'action.cancel', 'narration.publish', 'consult.request', 'hidden_roll.create', 'hidden_roll.roll', 'hidden_roll.resolve', 'hidden_roll.reveal', 'hidden_roll.cancel', 'zone.preview']
     request_id: UUID
     payload: dict
 
@@ -326,7 +326,8 @@ class Rooms:
         from rpg_table.auth import scope
         room = self.rooms.setdefault(session_id, Room())
         # A player may end only the turn of the character they currently own; the GM may end any.
-        own_turn = action == 'combat.end_turn'
+        # Players also mark their own character's action, bonus action and reaction (CB-DA-5).
+        own_turn = action in ('combat.end_turn', 'combat.spend')
         writer = bool(actor['campaigns']) and 'table:write' in actor['scope']
         permission = 'write' if not own_turn or writer else 'state'
         async with room.lock:
@@ -351,7 +352,7 @@ class Rooms:
                 elif not current.get('combat'):
                     raise TableError(409)
                 def check_turn(state, current_owners):
-                    if own_turn and context['role'] != 'gm':
+                    if action == 'combat.end_turn' and context['role'] != 'gm':
                         active = next((t for t in state['tokens'] if t['id'] == state['combat']['active_token_id']), None)
                         if (active is None or active['visibility'] != 'public' or not active['source_ref'].startswith('characters:')
                                 or current_owners.get(active['source_ref']) != actor['sub']):
@@ -381,6 +382,9 @@ class Rooms:
                         next_combat(state)
                     elif action == 'combat.end':
                         state.update(phase='narrative', combat=None)
+                    elif action == 'combat.spend':
+                        from rpg_table.combat import spend
+                        spend(state, command, role=context['role'], actor_sub=actor['sub'], owners=owners)
                     return state
                 from pydantic import ValidationError
                 def validated(state):
@@ -672,9 +676,9 @@ class Rooms:
                             result = await self.agents.cancel(actor, session_id, ident, Operation.model_validate(payload), rid)
                         await self.queue(peer, {'v': 1, 'type': 'ack', 'request_id': rid, 'payload': result})
                     elif command.type.startswith('combat.'):
-                        from rpg_table.combat import Start
+                        from rpg_table.combat import Start, Spend
                         from rpg_table.battlemap import Versioned
-                        model = Start if command.type == 'combat.start' else Versioned
+                        model = {'combat.start': Start, 'combat.spend': Spend}.get(command.type, Versioned)
                         result = await self.combat(actor, session_id, model.model_validate(command.payload), rid, action=command.type)
                         await self.queue(peer, {'v': 1, 'type': 'ack', 'request_id': rid, 'payload': result})
                     elif command.type in ('mode.set', 'notes.update') or command.type.startswith('element.') or (

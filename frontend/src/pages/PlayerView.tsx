@@ -9,6 +9,7 @@ import {Feed,HpBar,Initiative,ModePill,Notice,RulesAbsent} from '../components/C
 import {api} from '../api';
 import {AiIndicator,useAiControl} from '../components/HostConsole';
 import {InitiativeBar} from '../components/InitiativeBar';
+import {TurnEconomy,metres,shown} from '../components/TurnEconomy';
 import {TableRolls} from '../components/HiddenRolls';
 import {PresentationView} from '../components/PresentationView';
 import {StoryStage} from '../components/StoryStage';
@@ -157,7 +158,9 @@ function CombatSheet({table,character,act,catalog}:{table:Table;character?:Chara
       {character&&<HpBar character={character}/>}
       <ConditionList token={own} snapshot={snapshot} catalog={catalog}/>
       <Concentration table={table} token={own}/>
-      <dl className="stats-grid"><div><dt>CA</dt><dd>{character?.ac??'—'}</dd></div><div><dt>Déplacement</dt><dd>{entry?`${active?Math.max(0,entry.walk_speed_ft-combat!.moved_ft):entry.walk_speed_ft} / ${entry.walk_speed_ft} ft`:character?.speed_ft?`${character.speed_ft} ft`:'—'}</dd></div></dl>
+      <TurnEconomy snapshot={snapshot} token={own} lang={table.lang} editable send={(type,payload)=>table.game.send(type,{operation_id:op(),expected_version:snapshot.version,...payload})}
+        onEndTurn={()=>table.game.send('combat.end_turn',{operation_id:op(),expected_version:snapshot.version})}/>
+      <dl className="stats-grid"><div><dt>CA</dt><dd>{character?.ac??'—'}</dd></div>{!entry&&<div><dt>Déplacement</dt><dd>{character?.speed_ft?shown(metres(character.speed_ft)):'—'}</dd></div>}</dl>
       {character?.detail&&<Resources detail={character.detail}/>}
     </section>
     <section className="panel"><h2>Attaques et sorts</h2>
@@ -165,7 +168,7 @@ function CombatSheet({table,character,act,catalog}:{table:Table;character?:Chara
       <label>Action<select value={attack} onChange={e=>setAttack(e.target.value)}>{attacks.map(a=><option key={a}>{a}</option>)}</select></label>
       <p className="muted small">Les dégâts sont calculés par le MJ à partir de votre fiche.</p>
       <div className="controls"><button disabled={!active||!chosen||table.busy} onClick={()=>act(`${attack} contre ${label(chosen!.name)}.`)}>Attaquer</button>
-        <button className="end-turn da-button da-hex da-primary" disabled={!active} onClick={()=>table.game.send('combat.end_turn',{operation_id:op(),expected_version:snapshot.version})}>Finir mon tour</button></div>
+</div>
     </section>
     {own&&<RulesRoll table={table} catalog={catalog} rollers={[own]} targets={targets} kinds={['attack_roll']} title="Jet d’attaque"/>}
     {recent.length>0&&<section className="panel"><h2>Derniers jets</h2><RollNotices notices={recent}/></section>}

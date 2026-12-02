@@ -213,6 +213,26 @@ def create_mcp(app_getter=None, *, transport='http') -> MCPServer:
         return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/combat/end', body={
             'operation_id': str(operation_id), 'expected_version': expected_version})
 
+    @server.tool(description=('Identifier une créature (identified=true) : les joueurs et la TV voient enfin son nom et son portrait '
+        'au lieu d\'une silhouette sans nom ; false la remasque. À utiliser quand un joueur réussit son jet d\'identification '
+        '(nature, arcanes…) ou quand le groupe la connaît déjà (CB-DA-4). MJ courant + table:write ; operation_id stable.'))
+    async def identify_token(session_id: UUID, token_id: UUID, operation_id: UUID,
+                             expected_version: Annotated[int, Field(ge=1, strict=True)], ctx: Context,
+                             identified: Annotated[bool, Field(strict=True)] = True) -> CallToolResult:
+        return await call(ctx, 'PATCH', f'/api/v1/sessions/{session_id}/tokens/{token_id}', body={
+            'operation_id': str(operation_id), 'expected_version': expected_version, 'identified': identified})
+
+    @server.tool(description=('Marquer utilisée (used=true) ou rendre (false) l\'action, l\'action bonus ou la réaction d\'un '
+        'combattant (CB-DA-5). Action et bonus pendant son tour ; réaction à tout moment, rendue au début de son tour suivant. '
+        'MJ courant + table:write, ou joueur pour son propre personnage ; opération/version obligatoires.'))
+    async def spend_action(session_id: UUID, token_id: UUID, operation_id: UUID,
+                           expected_version: Annotated[int, Field(ge=1, strict=True)],
+                           resource: Literal['action', 'bonus', 'reaction'], ctx: Context,
+                           used: Annotated[bool, Field(strict=True)] = True) -> CallToolResult:
+        return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/combat/spend', body={
+            'operation_id': str(operation_id), 'expected_version': expected_version, 'token_id': str(token_id),
+            'resource': resource, 'used': used})
+
     @server.tool(description=('Changer le mode affiché par toute la table : narration (récit, image de scène), exploration '
         '(carte avec brouillard, actions rapides) ou combat (battlemap, initiative). Seul le MJ courant (table:write) décide ; '
         'TV et écrans joueurs basculent immédiatement. expected_version vient de get_table_state ; operation_id stable.'))

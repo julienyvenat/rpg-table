@@ -193,11 +193,13 @@ def test_player_phone_follows_gm_modes_without_big_map(server, browser):
 
     table.push('state.updated', {'state': state('combat', combat=COMBAT), 'version': 7, 'change': {'type': 'mode.set', 'mode': 'combat'}}, 5)
     page.get_by_text('C’est votre tour').wait_for()
-    assert page.locator('.stats-grid').first.inner_text().count('20 / 30 ft') == 1
+    # CB-DA-5: movement left in metres (30 ft = 9 m, 10 ft used), three action diamonds, hexagonal « Fin du tour » (CB-DA-6).
+    assert '6 m / 9 m' in page.locator('.turn-economy').inner_text()
+    assert page.get_by_role('group', name='Économie d’action').get_by_role('button').count() == 3
     page.get_by_role('radio', name='Gobelin').check()
     page.get_by_role('button', name='Attaquer').click()
     assert table.command('chat.send')['payload']['text'] == 'Attaque au corps à corps contre Gobelin.'
-    page.get_by_role('button', name='Finir mon tour').click()
+    page.get_by_role('button', name='Fin du tour').click()
     assert table.command('combat.end_turn')['payload']['expected_version'] == 7
     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
     table.shot('player-combat-390')
@@ -257,6 +259,10 @@ def test_gm_tablet_switches_modes_and_reveals_hidden_elements(server, browser):
     assert reveal['visibility'] == 'public' and reveal['element_id'].endswith('e2')
     page.get_by_role('button', name='Révéler autour du groupe').click()
     assert table.command('fog.update')['payload']['revealed'][-1] == {'x': 0, 'y': 0, 'w': 6, 'h': 7}
+    # CB-DA-4: the GM masks or reveals a creature's identity; players then get a silhouette or its name and portrait.
+    page.locator('.list li', has_text='Gobelin').get_by_role('button', name='Masquer l’identité').click()
+    change = table.command('token.update')['payload']
+    assert change['identified'] is False and change['token_id'] == GOBLIN['id'][6:]
     table.shot('gm-exploration')
     table.push('state.updated', {'state': state('combat', gm=True, combat=COMBAT), 'version': 7}, 5)
     page.get_by_role('button', name='Tour suivant').wait_for()
@@ -283,8 +289,11 @@ def test_tv_shows_public_view_subtitles_map_and_initiative(server, browser):
     assert page.locator('rpg-battlemap .token', has_text='Espion').count() == 0
     table.shot('tv-exploration')
     table.push('state.updated', {'state': state('combat', combat=COMBAT), 'version': 7}, 6)
-    page.locator('.initiative li.active', has_text='Lyra').wait_for()
-    assert 'Ennemi' in page.locator('.initiative').inner_text()
+    # CB-DA-3: the turn order runs across the top of the TV, the active hero in the gold hexagon.
+    page.locator('.tv-initiative .combatant.active .da-hex-frame').wait_for()
+    assert 'Lyra' in page.locator('.tv-initiative .combatant.active').inner_text()
+    assert page.locator('.tv-initiative .combatant.foe', has_text='Gobelin').count() == 1
+    assert '6 m / 9 m' in page.locator('.tv-side .turn-economy').inner_text()
     table.shot('tv-combat')
     assert not table.errors, table.errors
     page.close()

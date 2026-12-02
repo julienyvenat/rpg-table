@@ -7,6 +7,9 @@ from pydantic import Field, StrictBool, StrictInt, StringConstraints, field_vali
 from rpg_table.schemas import Strict
 
 REF = r'[a-z0-9]+(?:[_-][a-z0-9]+)*'
+# What players and the TV receive instead of an unidentified creature's identity (CB-DA-4).
+UNKNOWN = {'en': 'Unknown creature', 'fr': 'Créature inconnue'}
+UNKNOWN_REF = 'codex:npc/unknown'
 
 
 class Name(Strict):
@@ -113,13 +116,17 @@ class Token(Strict):
     visibility: Literal['public', 'gm'] = 'gm'
     asset_ref: str | None = Field(default=None, pattern=r'^media:asset/' + REF + r'$', max_length=160)
     rules: TokenRules | None = None
+    # CB-DA-4: a spotted creature the party has not identified reaches players as a nameless silhouette.
+    identified: StrictBool = True
 
     @model_serializer(mode='wrap')
     def omit_empty_rules(self, handler):
-        # Tokens without rules data keep the exact shape they had before the rules engine.
+        # Tokens without rules data, or already identified, keep the exact shape they had before.
         value = handler(self)
         if value.get('rules') is None:
             value.pop('rules', None)
+        if value.get('identified') is True:
+            value.pop('identified', None)
         return value
 
     @field_validator('id')
@@ -145,6 +152,8 @@ class CombatState(Strict):
     active_token_id: str
     order: list[Combatant] = Field(min_length=1, max_length=200)
     moved_ft: float = Field(default=0, ge=0, le=1000000, strict=True, allow_inf_nan=False)
+    # CB-DA-5: action, bonus action and reaction used, per combatant, until the start of its next turn.
+    spent: dict[str, list[Literal['action', 'bonus', 'reaction']]] = Field(default_factory=dict, max_length=200)
 
 
 MODES = ('narration', 'exploration', 'combat')
@@ -353,10 +362,19 @@ def project_state(state: dict, role: str):
                     # An absolute expiry would reveal the hidden clock and the state's duration.
                     token['rules']['conditions'] = [{k: v for k, v in condition.items() if k != 'expires_at'}
                         for condition in token['rules']['conditions']]
+        anonymous = set()
+        for token in result['tokens']:
+            if not token.get('identified', True) and not token['source_ref'].startswith('characters:'):
+                # CB-DA-4: a silhouette, never the creature's name, portrait or codex reference (§7, filtered here).
+                anonymous.add(token['id'])
+                token.update(name=dict(UNKNOWN), asset_ref=None, source_ref=UNKNOWN_REF)
         if result.get('combat'):
             visible = {t['id'] for t in result['tokens']}
             result['combat']['order'] = [entry for entry in result['combat']['order'] if entry['token_id'] in visible]
+            result['combat']['spent'] = {k: v for k, v in result['combat'].get('spent', {}).items() if k in visible}
             for entry in result['combat']['order']:
+                if entry['token_id'] in anonymous:
+                    entry['source_ref'] = UNKNOWN_REF
                 provenance = entry['provenance']
                 sources = provenance.get('sources', {})
                 def legal(source):

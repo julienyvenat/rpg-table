@@ -3,8 +3,10 @@ import {useEffect,useRef,useState} from 'react';
 import {BattleMap} from '../components/BattleMap';
 import {useConditionCatalog} from '../components/Conditions';
 import {useActiveZones} from '../components/Zones';
-import {Initiative,MiniMap,ModePill,PartyBar,lastNarration} from '../components/Common';
+import {MiniMap,ModePill,PartyBar,lastNarration} from '../components/Common';
 import {Breadcrumb} from '../components/Exploration';
+import {InitiativeBar} from '../components/InitiativeBar';
+import {TurnEconomy} from '../components/TurnEconomy';
 import {Gate} from '../components/Gate';
 import {Credit,SceneMusic,WaitingLine,useSceneStage} from '../components/PreparedScenes';
 import {TableRolls} from '../components/HiddenRolls';
@@ -57,8 +59,11 @@ function TvScreen({table}:{table:Table}){
         {ambience&&!sound&&<p className="muted">Ambiance sonore disponible : activez le son.</p>}</aside>
     </main>}
     {mode==='combat'&&<main className="tv-combat">
+      {/* CB-DA-3: the turn order runs across the top of the battlemap; CB-DA-5: the active combatant's resources beside it. */}
+      <div className="tv-initiative"><InitiativeBar snapshot={snapshot} subject="" lang={table.lang} session={session}/></div>
       <section className="tv-map">{map}</section>
-      <aside className="tv-side"><h2>Initiative{snapshot.combat?` · round ${snapshot.combat.round}`:''}</h2><Initiative snapshot={snapshot}/></aside>
+      <aside className="tv-side">{snapshot.combat?<TurnEconomy snapshot={snapshot} token={snapshot.tokens.find(t=>t.id===snapshot.combat?.active_token_id)} lang={table.lang} titled/>
+        :<p className="muted">L’initiative n’est pas encore lancée.</p>}</aside>
     </main>}
     <div className="tv-ai"><AiIndicator control={control}/></div>
     {stage?.music&&<><SceneMusic src={prepared.file(stage.music)} enabled={sound&&!(mode==='exploration'&&ambience)}/><Credit music={stage.music}/></>}
