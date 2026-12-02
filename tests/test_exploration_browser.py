@@ -73,7 +73,7 @@ def test_tv_region_map_has_hex_grid_places_pin_and_breadcrumb(server, browser):
     table.shot('tv-exploration-region')
     # Combat keeps the square grid, even on the same map (Julien, 01/12/2026).
     table.push('state.updated', {'state': region('combat', combat=COMBAT, version=7), 'version': 7}, 5)
-    page.locator('.initiative li.active', has_text='Lyra').wait_for()
+    page.locator('.initiative-list li.active', has_text='Lyra').wait_for()
     seen = board(page)
     assert not seen['hex'] and 'linear-gradient' in seen['grid'] and seen['pin'] is None
     assert page.locator('nav.breadcrumb').count() == 0
