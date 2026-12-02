@@ -2,18 +2,20 @@
 import {useEffect,useMemo,useRef,useState} from 'react';
 import type {Event} from '../types';
 import {prefersReducedMotion} from '../fx';
+import {NpcPortrait} from './NpcPortrait';
 
-type Line={key:string;text:string;speaker:string;secret:boolean};
+type Line={key:string;text:string;speaker:string;secret:boolean;event?:Event};
 
 const narrationOf=(event:Event):Line|null=>{
   if(event.type==='narration.published'&&typeof event.payload?.text==='string'&&!event.payload.retracted)return {key:event.event_id||String(event.seq),text:event.payload.text,
-    speaker:typeof event.payload.speaker==='string'&&event.payload.speaker?event.payload.speaker:'Le Maître de jeu',secret:event.payload.visibility==='gm'};
+    speaker:typeof event.payload.speaker==='string'&&event.payload.speaker?event.payload.speaker:'Le Maître de jeu',secret:event.payload.visibility==='gm',
+    event:event.payload.npc?event:undefined};
   if(event.type==='recap.published'&&typeof event.payload?.text==='string')return {key:event.event_id||String(event.seq),text:event.payload.text,speaker:'Précédemment dans la campagne…',secret:false};
   if(event.type==='agent.narration'&&typeof event.payload?.data?.text==='string')return {key:event.event_id||String(event.seq),text:event.payload.data.text,speaker:'Le MJ IA',secret:false};
   return null;
 };
 
-export function StoryStage({events,scenes,base,visual,card}:{events:Event[];scenes:any[];base:string;visual:boolean;card:{key:string;title:string}|null}){
+export function StoryStage({events,scenes,base,visual,card,gm=false}:{events:Event[];scenes:any[];base:string;visual:boolean;card:{key:string;title:string}|null;gm?:boolean}){
   const lines=useMemo(()=>events.map(narrationOf).filter((line):line is Line=>Boolean(line)),[events]);
   const [index,setIndex]=useState<number|null>(null); // null follows the latest line
   const [typed,setTyped]=useState(0),[showCard,setShowCard]=useState<{key:string;title:string}|null>(null);
@@ -40,6 +42,7 @@ export function StoryStage({events,scenes,base,visual,card}:{events:Event[];scen
     <div className={'dialogue'+(line?.secret?' secret':'')} onClick={advance} onKeyDown={event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();advance();}}} tabIndex={line?0:-1} role="group" aria-roledescription="boîte de dialogue">
       {line?<>
         <span className="speaker">{line.speaker}{line.secret?' · réservé au MJ':''}</span>
+        <NpcPortrait base={base} event={line.event} gm={gm}/>
         <p aria-live={index===null?'polite':'off'}><span className="sr-only">{line.text}</span><span className="typed" aria-hidden="true">{line.text.slice(0,typed)}</span>{!done&&<span className="caret" aria-hidden="true">▍</span>}</p>
         <div className="dialogue-nav" onClick={event=>event.stopPropagation()}>
           <button type="button" className="quiet" disabled={shownIndex<=0} onClick={()=>setIndex(Math.max(0,shownIndex-1))} aria-label="Passage précédent">◀</button>

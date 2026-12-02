@@ -136,6 +136,8 @@ button.small{min-height:44px;padding:.3rem .7rem}
 .dialogue{position:relative;z-index:1;margin:.75rem;padding:1.4rem 1rem .6rem;border-radius:12px;background:#16161aeb;border:1px solid #d4af6499;box-shadow:0 8px 24px #16161aaa;cursor:pointer;outline-offset:3px}
 .dialogue.secret{border-style:dashed;border-color:#4a4955}
 .dialogue .speaker{position:absolute;top:-.85rem;left:.9rem;padding:.15rem .7rem;border-radius:6px;background:#d4af64;color:#16161a;font-weight:800;font-size:.8rem}
+.dialogue .npc-portrait{float:right;width:88px;height:88px;object-fit:cover;border-radius:10px;border:2px solid #d4af64;margin:0 0 .4rem .6rem}
+.tv-narration .npc-portrait{display:block;margin:0 auto .6rem;width:clamp(120px,14vw,220px);aspect-ratio:1;object-fit:cover;border-radius:16px;border:3px solid #d4af64}
 .dialogue p{margin:0 0 .4rem;font-size:1.02rem;line-height:1.6;white-space:pre-wrap;max-height:40vh;overflow:auto}.dialogue p.waiting{color:#a3a2ad;font-style:italic}
 .caret{animation:blink .8s steps(1) infinite;color:#d4af64}@keyframes blink{50%{opacity:0}}
 .dialogue-nav{display:flex;align-items:center;gap:.4rem;flex-wrap:wrap;font-size:.75rem;color:#a3a2ad}.dialogue-nav button{min-height:44px;padding:.2rem .6rem}.dialogue-nav .hint{margin-left:auto}
