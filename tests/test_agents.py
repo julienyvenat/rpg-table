@@ -200,6 +200,41 @@ def test_stream_disconnect_reconciles_without_replaying_or_reapplying(bridge):
     asyncio.run(run())
 
 
+def test_upstream_error_frame_ends_the_turn_as_failed_with_its_code(bridge):
+    """YVE-167 : gm-agents termine le flux par une trame `error` (garde échouée en cours de tour) et refuse la relecture ;
+    l'action est en échec avec le code amont, pas incertaine, et la file continue."""
+    b=bridge
+    turn=str(uuid4())
+    b.remote.frames=[frame(turn,1,'turn.started'),
+        frame(turn,2,'error',error={'code':'not_found','message':'Not found','details':[]},request_id='rid')]
+    b.remote.missing=True  # turn-operations : 404 par la même garde
+    async def run():
+        first=await b.agents.enqueue(b.alice,b.session,command(b),'rid')
+        await b.agents.drain(b.session)
+        result=await b.agents.read(b.alice,b.session,first['action_id'][7:],'rid')
+        assert result['status']=='failed' and result['error_code']=='not_found' and result['last_upstream_seq']==2
+        assert not b.remote.lookups
+        b.remote.missing=False
+        b.remote.frames=[frame(str(uuid4()),1,'turn.completed')]
+        second=await b.agents.enqueue(b.alice,b.session,command(b),'rid')  # la file n'est pas bloquée
+        await b.agents.drain(b.session)
+        assert b.store.get_action(b.session,second['action_id'][7:]).status=='completed'
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize('error',[None,'x',{'code':'Not Found'},{'code':'a'*65},{'code':7}])
+def test_malformed_upstream_error_code_is_replaced(bridge,error):
+    b=bridge
+    turn=str(uuid4())
+    b.remote.frames=[frame(turn,1,'error',error=error)]
+    async def run():
+        row=await b.agents.enqueue(b.alice,b.session,command(b),'rid')
+        await b.agents.drain(b.session)
+        result=b.store.get_action(b.session,row['action_id'][7:])
+        assert result.status=='failed' and result.error_code=='service_unavailable'
+    asyncio.run(run())
+
+
 def test_unknown_remote_outcome_blocks_fifo_and_requires_authorized_reconciliation(bridge):
     b=bridge
     async def run():

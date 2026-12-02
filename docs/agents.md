@@ -41,6 +41,12 @@ avec le chat, l'état et les jets. Chaque opération utilise un UUID stable. Les
 identique et même corps retourne le reçu ; changement de corps ou réutilisation
 pour une autre commande donne409. L'autorisation actuelle précède toute relecture.
 
+Le flux d'un tour se termine par `turn.completed`, `turn.cancelled` ou `error`.
+Une trame `error` termine l'action en `failed` avec le code amont
+(`error.code`, sinon `service_unavailable`), sans relecture : gm-agents l'envoie
+aussi quand sa garde d'autorité échoue en cours de tour, et refuse alors la
+relecture du reçu.
+
 Une coupure SSE déclenche la lecture du reçu de tour existant. Aucun second POST
 n'est envoyé. Les événements sont dédupliqués par tour/séquence et identifiés par
 UUID5 stable. Après un crash, les tours `running` deviennent `uncertain` : la file
