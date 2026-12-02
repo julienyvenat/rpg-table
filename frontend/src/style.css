@@ -247,6 +247,7 @@ p.waiting{color:var(--muted,#a3a2ad);font-style:italic;margin:.3rem 0}
 /* CDC Direction artistique, lot 3 (battlemap) : barre d'initiative en haut, personnage actif dans un grand hexagone or (CB-DA-3),
    silhouette des ennemis non identifiés (CB-DA-4), trois losanges et déplacement restant en mètres (CB-DA-5), « Fin du tour » (CB-DA-6). */
 .combatant .avatar.da-hex-frame{--da-size:52px;width:var(--da-size);height:calc(var(--da-size) * 1.1547);border:0;border-radius:0;overflow:visible;background:var(--da-gold);font-family:var(--da-font-title);font-size:.95rem}
+.combatant .avatar.da-hex-frame .initials{background:var(--da-bg)}
 .combatant .avatar .shade{width:72%;height:72%;fill:#0b0b0e;stroke:#ecebf140;stroke-width:1.2}
 .combatant.unknown .avatar:not(.da-hex-frame){background:radial-gradient(circle at 50% 35%,#3b3b44,#1a1a1f 70%)}
 .combatant.unknown .who{font-style:italic;color:var(--muted)}

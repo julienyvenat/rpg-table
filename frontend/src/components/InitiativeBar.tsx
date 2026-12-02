@@ -14,7 +14,7 @@ export function Portrait({token,session,lang,gm=false}:{token?:Token;session:str
   const match=/^media:asset\/([0-9a-f-]{36})$/.exec(token?.asset_ref||'');
   // The GM always sees the creature itself; players' copy carries neither its name nor its portrait anyway.
   if(unidentified(token)&&!gm)return <Shade/>;
-  return match?<img src={`/api/v1/sessions/${session}/assets/${match[1]}/file`} alt=""/>:<>{initials(tokenName(token,lang))}</>;
+  return match?<img src={`/api/v1/sessions/${session}/assets/${match[1]}/file`} alt=""/>:<span className="initials">{initials(tokenName(token,lang))}</span>;
 }
 
 export function InitiativeBar({snapshot,subject,lang,session,gm=false}:{snapshot:Snapshot;subject:string;lang:'en'|'fr';session:string;gm?:boolean}){
