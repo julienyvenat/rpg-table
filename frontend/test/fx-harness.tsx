@@ -7,6 +7,7 @@ import {DiceTray,useDiceTray} from '../src/components/DiceTray';
 import {StoryStage} from '../src/components/StoryStage';
 import {useFreshEvents} from '../src/fx';
 import type {Event,Snapshot} from '../src/types';
+import '../src/charte.css';
 import '../src/style.css';
 
 const tokens=[

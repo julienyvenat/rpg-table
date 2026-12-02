@@ -20,7 +20,7 @@ def harness(tmp_path_factory):
         pytest.skip('frontend toolchain not installed')
     out = tmp_path_factory.mktemp('fx')
     subprocess.run(['node', '-e', "require('esbuild').build({entryPoints:['test/fx-harness.tsx'],bundle:true,format:'esm',"
-        "outdir:process.argv[1],define:{'process.env.NODE_ENV':'\"development\"'}})", str(out)], cwd=FRONTEND, check=True)
+        "outdir:process.argv[1],loader:{'.woff2':'file'},define:{'process.env.NODE_ENV':'\"development\"'}})", str(out)], cwd=FRONTEND, check=True)
     (out / 'index.html').write_text('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
         '<link rel="stylesheet" href="/fx-harness.css"><div id="root"></div><script type="module" src="/fx-harness.js"></script>')
 

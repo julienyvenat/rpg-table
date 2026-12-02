@@ -5,8 +5,18 @@ export {Feed} from './Feed';
 import type {Table} from '../hooks/useTable';
 import {messages} from '../hooks/useTable';
 
+/** Tracés des icônes de mode (DA-2b) : livre, boussole, épées croisées. */
+const MODE_ICONS:Record<Mode,string>={
+  narration:'M4 6c3-1 6-1 8 1c2-2 5-2 8-1v12c-3-1-6-1-8 1c-2-2-5-2-8-1z M12 7v12',
+  exploration:'M12 3a9 9 0 1 0 0.01 0z M12 6l2.5 6L12 18l-2.5-6z',
+  combat:'M5 5l10 10 M19 5L9 15 M13 17l4-4 M7 13l4 4 M16 16l3 3 M8 16l-3 3',
+};
+
+/** Indicateur de mode : toujours en or, le mode se reconnaît à son icône et à son nom (DA-2b). */
 export function ModePill({mode}:{mode:Mode}){
-  return <span className={'mode-pill '+mode} role="status" aria-live="polite"><b>{MODES[mode].label}</b> · {MODES[mode].hint}</span>;
+  return <span className="mode-pill da-mode" data-mode={mode} role="status" aria-live="polite">
+    <span className="da-hex-frame" aria-hidden="true"><svg viewBox="0 0 24 24"><path d={MODE_ICONS[mode]}/></svg></span>
+    <b className="da-mode-name">{MODES[mode].label}</b><span className="hint">{MODES[mode].hint}</span></span>;
 }
 
 export function Notice({table}:{table:Table}){

@@ -165,7 +165,7 @@ function CombatSheet({table,character,act,catalog}:{table:Table;character?:Chara
       <label>Action<select value={attack} onChange={e=>setAttack(e.target.value)}>{attacks.map(a=><option key={a}>{a}</option>)}</select></label>
       <p className="muted small">Les dégâts sont calculés par le MJ à partir de votre fiche.</p>
       <div className="controls"><button disabled={!active||!chosen||table.busy} onClick={()=>act(`${attack} contre ${label(chosen!.name)}.`)}>Attaquer</button>
-        <button className="end-turn" disabled={!active} onClick={()=>table.game.send('combat.end_turn',{operation_id:op(),expected_version:snapshot.version})}>Finir mon tour</button></div>
+        <button className="end-turn da-button da-hex da-primary" disabled={!active} onClick={()=>table.game.send('combat.end_turn',{operation_id:op(),expected_version:snapshot.version})}>Finir mon tour</button></div>
     </section>
     {own&&<RulesRoll table={table} catalog={catalog} rollers={[own]} targets={targets} kinds={['attack_roll']} title="Jet d’attaque"/>}
     {recent.length>0&&<section className="panel"><h2>Derniers jets</h2><RollNotices notices={recent}/></section>}

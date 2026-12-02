@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Charte JDR 4.0 · planche des composants</title>
+<link rel="stylesheet" href="/static/play/app.css">
+<style>
+main{max-width:1000px;margin:0 auto;padding:1.5rem 1rem 3rem}section{margin:2rem 0}h1{font-size:2rem}h2{font-size:1.2rem;margin:0 0 .8rem}
+.row{display:flex;flex-wrap:wrap;gap:1rem;align-items:center}.swatch{width:8.5rem}.swatch i{display:block;height:3rem;border-radius:8px;border:1px solid var(--da-line)}.swatch small{display:block;color:var(--da-muted);font-size:.75rem;margin-top:.3rem}
+</style></head>
+<body><main>
+<p class="da-label">CDC Direction artistique · lot 0 (DA-1 à DA-5)</p>
+<h1 class="da-title">Charte de JDR 4.0</h1>
+<p>Planche de référence des composants partagés par rpg-table, rpg-hub et rpg-characters : à comparer aux captures du Vault (<code>assets/direction-artistique/</code>).</p>
+
+<section><h2 class="da-title">Couleurs (DA-1, DA-2, DA-5)</h2><div class="row">
+<div class="swatch"><i style="background:var(--da-bg)"></i>Fond<small>#16161a</small></div>
+<div class="swatch"><i style="background:var(--da-surface)"></i>Surface<small>#1f1f25</small></div>
+<div class="swatch"><i style="background:var(--da-text)"></i>Texte<small>#ecebf1</small></div>
+<div class="swatch"><i style="background:var(--da-gold)"></i>Or (accent unique)<small>#d4af64</small></div>
+<div class="swatch"><i style="background:var(--da-danger)"></i>Ennemi, danger<small>#e5675a</small></div>
+<div class="swatch"><i style="background:var(--da-move)"></i>Déplacement, PV<small>#5fc98a</small></div>
+<div class="swatch"><i style="background:var(--da-bonus)"></i>Action bonus<small>#4cc9e0</small></div>
+<div class="swatch"><i style="background:var(--da-reaction)"></i>Réaction<small>#e070c8</small></div>
+<div class="swatch"><i style="background:var(--da-private)"></i>Privé<small>#b99cff</small></div>
+</div></section>
+
+<section><h2 class="da-title">Typographie (DA-3)</h2>
+<p class="da-title" style="font-size:1.8rem;margin:.2rem 0">Les Mines de Phandelver</p>
+<p class="da-story">Le vent siffle entre les pierres levées ; au loin, une lueur vacille sur la colline.</p>
+<p class="da-aloud">« Approchez, voyageurs. Ce cœur d'œuvre n'attend que vous. »</p>
+<p class="da-label">Points de vie 24 / 31 · Classe d'armure 16 · 1 2 3 4 5 6 7 8 9 0</p>
+</section>
+
+<section><h2 class="da-title">Indicateur de mode (DA-2b)</h2><div class="row">
+<span class="da-mode"><span class="da-hex-frame"><svg viewBox="0 0 24 24"><path d="M4 6c3-1 6-1 8 1c2-2 5-2 8-1v12c-3-1-6-1-8 1c-2-2-5-2-8-1z M12 7v12"/></svg></span><b class="da-mode-name">Narration</b></span>
+<span class="da-mode"><span class="da-hex-frame"><svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0.01 0z M12 6l2.5 6L12 18l-2.5-6z"/></svg></span><b class="da-mode-name">Exploration</b></span>
+<span class="da-mode"><span class="da-hex-frame"><svg viewBox="0 0 24 24"><path d="M5 5l10 10 M19 5L9 15 M13 17l4-4 M7 13l4 4 M16 16l3 3 M8 16l-3 3"/></svg></span><b class="da-mode-name">Combat</b></span>
+</div></section>
+
+<section><h2 class="da-title">Boutons</h2><div class="row">
+<button class="da-button">Contour or</button><button class="da-button da-primary">Valider</button><button class="da-button da-danger">Quitter</button><button class="da-button" disabled>Indisponible</button>
+<button class="da-button da-hex">Fin du tour</button><button class="da-button da-hex da-primary">Fin du tour</button>
+</div></section>
+
+<section><h2 class="da-title">Hexagones et losanges (DA-4)</h2><div class="row">
+<span class="da-hex-frame" style="--da-size:4.5rem">MA</span>
+<span class="da-hex-frame da-filled" style="--da-size:3rem">3</span>
+<span class="da-hex-frame da-danger-edge" style="--da-size:3rem">G</span>
+<span class="da-diamond da-filled">A</span><span class="da-diamond da-bonus-edge">B</span><span class="da-diamond da-reaction-edge">R</span><span class="da-diamond da-reaction-edge da-used">R</span>
+<span class="da-diamond" style="--da-size:2rem"></span>
+</div></section>
+
+<section><h2 class="da-title">Puces</h2><div class="row">
+<span class="da-chip">Neutre</span><span class="da-chip da-on">Actif</span><span class="da-chip da-danger">Ennemi</span><span class="da-chip da-move">9 m</span><span class="da-chip da-bonus">Bonus</span><span class="da-chip da-reaction">Réaction</span><span class="da-chip da-private">Privé</span>
+</div></section>
+
+<section><h2 class="da-title">Onglets</h2>
+<nav class="da-tabs" role="tablist"><button role="tab" aria-selected="true">Fiche</button><button role="tab" aria-selected="false">Sorts</button><button role="tab" aria-selected="false">Sac</button><button role="tab" aria-selected="false">Journal</button></nav>
+</section>
+
+<section><h2 class="da-title">Cartes</h2><div class="row">
+<div class="da-card" style="flex:1"><p class="da-label">Personnage</p><p class="da-title" style="font-size:1.2rem;margin:.3rem 0">Mira Ventlame</p><p class="da-story" style="margin:0">Elfe rôdeuse, niveau 3.</p></div>
+<div class="da-card da-active" style="flex:1"><p class="da-label">Tour en cours</p><p class="da-title" style="font-size:1.2rem;margin:.3rem 0">Gobelin éclaireur</p><p style="margin:0;color:var(--da-muted)">Round 2</p></div>
+</div></section>
+</main></body></html>
