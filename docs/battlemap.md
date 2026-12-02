@@ -10,7 +10,7 @@ Routes sous `/api/v1/sessions/{uuid}` :
 
 | Route | Corps en plus de operation_id UUID et expected_version entier |
 |---|---|
-| PATCH `/map` | map : asset_ref nullable, width/height1..200, cell_size16..256, distance_per_cell>0, unit ft/m |
+| PATCH `/map` | map : asset_ref nullable, width/height1..200, cell_size16..256, distance_per_cell>0, unit ft/m, kind world/region/place facultatif, path (fil d'Ariane, 3 noms de 80 caractères au plus) |
 | POST `/tokens` | source_ref, name{en,fr}, x,y, size1..4, visibility public/gm, asset_ref nullable |
 | PATCH `/tokens/{uuid}` | name, size, visibility ou asset_ref ; seuls les champs fournis sont modifiés |
 | DELETE `/tokens/{uuid}` | aucun |

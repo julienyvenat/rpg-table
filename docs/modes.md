@@ -51,6 +51,27 @@ leurs commandes `combat.*`. Le MJ passe en mode combat puis lance l'initiative.
   révéler, message privé, jet secret (voir [hidden-rolls.md](hidden-rolls.md)). Dans les trois modes, le panneau
   « Jets cachés » gère jets secrets, jets demandés à difficulté cachée, révélation et annulation.
 
+### Carte d'exploration (CDC Direction artistique, lot 2)
+
+EX-DA-1, EX-DA-2 et EX-DA-4, rendus par `<rpg-battlemap>` en mode exploration (TV, vue MJ) :
+
+- **Niveau de la carte** `map.kind` : `world` (vue aérienne, sans grille), `region` (grille hexagonale très
+  discrète, purement visuelle : les positions restent en cases) ou `place` (vue de dessus, grille carrée).
+  Absent : grille carrée, comme avant. En combat, la grille est toujours carrée, quel que soit le niveau.
+- **Fil d'Ariane** `map.path` : monde › région › lieu (1 à 3 noms), affiché au-dessus de la carte, le dernier
+  marqué `aria-current="location"`. Le MJ règle niveau et fil d'Ariane dans le panneau « Carte d'exploration »
+  (`map.update` avec la carte entière). Ils sont publics : le groupe sait où il se trouve.
+- **Lieux d'intérêt** : les éléments `place` sont dessinés en losanges or avec leur nom ; un lieu caché
+  (`visibility: gm`) n'apparaît qu'au MJ, en pointillés violets, et n'est jamais envoyé aux joueurs ni à la TV.
+- **Épingle or du groupe** : au centre des personnages des joueurs.
+- **Image peinte** : l'asset de la carte (`asset_ref`), bords assombris. **Repli** : sans image, fond neutre
+  de la charte (`--da-surface`) et grille seule.
+
+Les nuages du brouillard relèvent du lot 4 ; le brouillard actuel (lot 1) reste inchangé. Le MJ IA n'a pas
+encore d'outil MCP pour modifier la carte : niveau et fil d'Ariane se règlent depuis la tablette MJ ou par
+REST/WS. Preuves : `tests/test_exploration_map.py` (modèle, projection par rôle), `tests/test_exploration_browser.py`
+(TV et vue MJ, captures dans `docs/proofs/da-lot2/` ; l'image « peinte » des captures est synthétique).
+
 ## Visibilité côté serveur
 
 Le serveur projette l'état pour chaque destinataire à l'envoi, au snapshot et au
