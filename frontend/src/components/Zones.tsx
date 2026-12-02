@@ -3,6 +3,7 @@
 import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import {api} from '../api';
 import {BattleMap} from './BattleMap';
+import {Breadcrumb} from './Exploration';
 import type {MapElement} from './BattleMap';
 import {label,op,pretty} from '../modes';
 import type {Table} from '../hooks/useTable';
@@ -53,6 +54,7 @@ export function MapScreen({table,onClose}:{table:Table;onClose:()=>void}){
   const snapshot=table.game.snapshot!;
   return <div className="map-screen" role="dialog" aria-modal="true" aria-label="Carte de la table">
     <header className="bar"><h2>Carte de la table</h2><span className="muted small">Même vue que la télé</span><button className="quiet" onClick={onClose}>Fermer la carte</button></header>
+    {snapshot.mode==='exploration'&&<Breadcrumb map={snapshot.map}/>}
     <BattleMap snapshot={snapshot} session={table.session} subject="" role="player" view="tv" readonly lang={table.lang} move={()=>{}} zones={table.game.zones}/>
   </div>;
 }
