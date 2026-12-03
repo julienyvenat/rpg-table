@@ -46,6 +46,8 @@ Contrats REST et MCP HTTP/stdio : [docs/api-mcp.md](docs/api-mcp.md).
 
 Modes narration/exploration/combat, écrans joueur/TV/MJ, brouillard et visibilité : [docs/modes.md](docs/modes.md).
 
+Pupitre d'ambiance (musique, bruitages, fondus, trois curseurs, ducking, pupitre du MJ) : [docs/ambiance.md](docs/ambiance.md).
+
 Pause, reprise et fin de session, sauvegarde/restauration : [docs/session-lifecycle.md](docs/session-lifecycle.md).
 
 Zones d'effet (« Voir la carte », pavé tactile, créatures touchées, correction du MJ) : [docs/zones.md](docs/zones.md).

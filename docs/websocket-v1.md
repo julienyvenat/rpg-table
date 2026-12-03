@@ -63,6 +63,8 @@ aussi à l'auteur et dédupliqué. Un ack perdu ne justifie pas un nouvel effet.
 | consult.request | opération,kind,text ; consult.result privé MJ |
 | media.publish | opération,asset_ref/job_ref,kind,visibility ; scene.ready/audio.ready/map.updated |
 | zone.preview | placement_id,state,template?,arrows? ; zone.preview éphémère sans seq ni ack (voir [zones](zones.md)) |
+| ambiance.set | opération/version, ambiance?, track?, music?, locked?, tv? ; MJ (pupitre : MJ humain), jamais la TV ; state.updated (change.type ambiance.set), voir [ambiance](ambiance.md) |
+| ambiance.sfx | track (bruitage de la bibliothèque) ; MJ ; ambiance.sfx public éphémère sans seq |
 
 Chaque commande est validée entièrement avant effet, même si type inconnu.
 Les types hors catalogue renvoient bad_request, jamais une action par défaut.
