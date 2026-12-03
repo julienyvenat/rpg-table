@@ -240,6 +240,9 @@ class Rooms:
                 kept = {key: current[key] for key in DISPLAY_FIELDS if key not in command.state.model_fields_set}
                 from rpg_table.state import State
                 merged = command.state.model_dump(mode='json') | kept
+                # Pupitre d'ambiance : un remplacement complet ne touche jamais l'ambiance (verrou, curseurs de la TV) ;
+                # seules les commandes `ambiance.set` la changent, avec leurs droits.
+                merged['ambiance'] = current.get('ambiance') or State().ambiance.model_dump(mode='json')
                 # Rules data (conditions, hit points, counters) survive a replacement that does not restate them.
                 previous = {token['id']: token.get('rules') for token in current['tokens']}
                 for token, sent in zip(merged['tokens'], command.state.tokens):

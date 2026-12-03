@@ -12,6 +12,7 @@ from tests.test_battlemap import operation
 from tests.test_combat import snapshot
 from tests.test_rooms import auth, live, path, resume, until  # noqa: F401 (fixture)
 from tests.test_table_modes import command, set_mode, tv_resume, ws
+from tests.test_state import body as state_body
 from tests.test_voice_private import gm_agents_token
 
 TRACKS = [
@@ -28,7 +29,7 @@ TRACKS = [
 class FakeMedia:
     """`GET /api/v1/library` et `/library/tracks/{slug}/audio` de rpg-media ; `down` simule une panne."""
     def __init__(self):
-        self.down, self.calls = False, []
+        self.down, self.calls, self.ranges = False, [], []
 
     def __call__(self, request):
         self.calls.append(request.url.path)
@@ -38,7 +39,11 @@ class FakeMedia:
             return httpx.Response(200, json={'ambiances': [{'id': 'combat', 'label': {'fr': 'Combat', 'en': 'Combat'}}],
                                              'styles': [], 'items': TRACKS})
         if request.url.path == '/api/v1/library/tracks/heroic-age/audio':
-            return httpx.Response(200, content=b'ID3-mp3', headers={'content-type': 'audio/mpeg'})
+            self.ranges.append(request.headers.get('range'))
+            if request.headers.get('range') == 'bytes=0-1':
+                return httpx.Response(206, content=b'ID', headers={'content-type': 'audio/mpeg', 'content-range': 'bytes 0-1/7',
+                                                                    'accept-ranges': 'bytes', 'content-length': '2'})
+            return httpx.Response(200, content=b'ID3-mp3', headers={'content-type': 'audio/mpeg', 'accept-ranges': 'bytes'})
         return httpx.Response(404, json={})
 
 
@@ -61,8 +66,9 @@ def ambiance(live, body, who='gm', token=None):
     return live.client.post(path(live, 'ambiance'), headers=headers, json=operation(snapshot(live)['version']) | body)
 
 
-def sfx(live, track, who='gm'):
-    return live.client.post(path(live, 'ambiance/sfx'), headers=auth(live, who), json={'track': track})
+def sfx(live, track, who='gm', operation=None):
+    return live.client.post(path(live, 'ambiance/sfx'), headers=auth(live, who),
+                            json={'operation_id': operation or str(uuid4()), 'track': track})
 
 
 def test_ambiance_follows_the_mode_until_the_gm_locks_it(table):
@@ -107,6 +113,18 @@ def test_ai_gm_chooses_ambiances_but_never_overrides_the_console(table):
     locked = ambiance(live, {'ambiance': 'combat'}, token=token)
     assert locked.status_code == 409 and locked.json()['error']['code'] == 'ambiance_locked'
     assert snapshot(live)['ambiance']['ambiance'] == 'tension'
+    # Musique coupée par le MJ humain : le choix d'ambiance du MJ IA ne la relance pas.
+    assert ambiance(live, {'locked': False, 'music': 'stopped'}).status_code == 200
+    assert ambiance(live, {'ambiance': 'combat'}, token=token).json()['ambiance']['music'] == 'stopped'
+    # Un remplacement complet de l'état par le MJ IA ne contourne ni le verrou ni les curseurs de la TV.
+    assert ambiance(live, {'locked': True, 'tv': {'music': 10, 'sfx': 20, 'voice': 30}}).status_code == 200
+    replace = state_body(snapshot(live)['version'])
+    replace['state']['ambiance'] = dict(snapshot(live)['ambiance'], locked=False, ambiance='victoire',
+                                        tv={'music': 100, 'sfx': 100, 'voice': 100})
+    replaced = live.client.put(path(live, 'state'), headers={'Authorization': 'Bearer ' + token}, json=replace)
+    assert replaced.status_code == 200, replaced.text
+    kept = snapshot(live)['ambiance']
+    assert kept['locked'] and kept['tv'] == {'music': 10, 'sfx': 20, 'voice': 30} and kept['ambiance'] == 'combat'
 
 
 def test_console_is_reserved_to_the_gm(table):
@@ -124,7 +142,7 @@ def test_console_is_reserved_to_the_gm(table):
         tv_resume(tv)
         tv.send_json(command('ambiance.set', operation(1) | {'tv': {'music': 0, 'sfx': 0, 'voice': 0}}))
         assert until(tv, 'error')['payload']['error']['code'] == 'forbidden'
-        tv.send_json(command('ambiance.sfx', {'track': 'track/sword-against-sword'}))
+        tv.send_json(command('ambiance.sfx', {'operation_id': str(uuid4()), 'track': 'track/sword-against-sword'}))
         assert until(tv, 'error')['payload']['error']['code'] == 'forbidden'
     assert snapshot(live)['version'] == 1
     # Un changement vide ou hors vocabulaire est refusé avant tout effet.
@@ -132,6 +150,11 @@ def test_console_is_reserved_to_the_gm(table):
     assert ambiance(live, {'ambiance': 'disco'}).status_code == 422
     assert ambiance(live, {'tv': {'music': 101, 'sfx': 0, 'voice': 0}}).status_code == 422
     assert ambiance(live, {'track': '../secret'}).status_code == 422
+    assert ambiance(live, {'ambiance': None}).status_code == 422
+    assert ambiance(live, {'music': None}).status_code == 422
+    # Une piste doit être une musique de la bibliothèque.
+    assert ambiance(live, {'track': 'track/sword-against-sword'}).status_code == 422
+    assert ambiance(live, {'track': 'track/unknown'}).status_code == 422
 
 
 def test_gm_sets_the_tv_sliders_and_stops_the_music_over_websocket(table):
@@ -162,6 +185,13 @@ def test_sfx_is_played_once_live_and_never_replayed(table):
         for socket in (alice, tv):
             event = until(socket, 'ambiance.sfx')
             assert event['payload'] == {'track': 'track/sword-against-sword'} and 'seq' not in event
+        # Renvoyée après une reconnexion (même operation_id) : même reçu, aucun second bruitage.
+        operation = response.json()['operation_id']
+        again = sfx(live, 'track/sword-against-sword', operation=operation)
+        assert again.json() == response.json()
+        assert sfx(live, 'track/sword-against-sword').status_code == 200
+        second = until(tv, 'ambiance.sfx')
+        assert second['event_id'] != event['event_id']
     assert sfx(live, 'track/heroic-age').status_code == 422  # une musique n'est pas un bruitage
     assert sfx(live, 'track/not-fetched').status_code == 422  # pas encore téléchargé par rpg-media
     with ws(live, 'alice') as alice:
@@ -180,6 +210,12 @@ def test_library_and_audio_are_relayed_and_a_media_outage_never_blocks_the_game(
     assert 'page_url' not in library.json()['items'][0] and library.json()['items'][0]['attribution']['fr']
     audio = live.client.get(path(live, 'ambiance/tracks/heroic-age') + '?view=tv', headers=auth(live, 'bob'))
     assert audio.status_code == 200 and audio.content == b'ID3-mp3' and audio.headers['content-type'] == 'audio/mpeg'
+    # Safari et iOS lisent l'audio par plages : la plage est transmise et la réponse 206 relayée.
+    partial = live.client.get(path(live, 'ambiance/tracks/heroic-age'), headers=auth(live, 'bob') | {'Range': 'bytes=0-1'})
+    assert partial.status_code == 206 and partial.content == b'ID' and partial.headers['content-range'] == 'bytes 0-1/7'
+    assert partial.headers['accept-ranges'] == 'bytes'
+    assert live.client.get(path(live, 'ambiance/tracks/heroic-age'), headers=auth(live, 'bob') | {'Range': 'x;y'}).status_code == 200
+    assert live.media.ranges == [None, 'bytes=0-1', None]
     assert live.client.get(path(live, 'ambiance/tracks/not-fetched'), headers=auth(live, 'bob')).status_code == 404
     assert live.client.get(path(live, 'ambiance/tracks/..%2Fx'), headers=auth(live, 'bob')).status_code == 404
     assert live.client.get(path(live, 'ambiance/library'), headers=auth(live, 'outsider')).status_code == 404

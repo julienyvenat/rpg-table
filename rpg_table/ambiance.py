@@ -11,6 +11,8 @@ le ducking (`frontend/src/audio/mixer.ts`).
 - `ambiance.sfx` : un bruitage joué une fois, événement éphémère sans `seq` (jamais rejoué à la reconnexion).
 - La bibliothèque libre de rpg-media (lot 0) est relayée par la table ; si rpg-media manque, la partie continue sans son.
 """
+from collections import OrderedDict
+import re
 import time
 from datetime import datetime, timezone
 from typing import Literal
@@ -18,7 +20,7 @@ from uuid import UUID, uuid4
 
 import httpx
 from fastapi import Request
-from fastapi.responses import Response
+from fastapi.responses import StreamingResponse
 from pydantic import Field, StrictBool, model_validator
 
 from rpg_table.battlemap import Versioned
@@ -30,6 +32,7 @@ from rpg_table.state import AMBIANCES, TRACK, Ambiance, Volumes
 SLUG = r'^[a-z0-9]+(?:-[a-z0-9]+)*$'
 LIBRARY_TTL = 300
 AUDIO_MAXIMUM = 16 * 1024 * 1024
+RANGE = re.compile(r'^bytes=\d{0,12}-\d{0,12}$')
 
 
 class AmbianceSet(Versioned):
@@ -41,12 +44,18 @@ class AmbianceSet(Versioned):
 
     @model_validator(mode='after')
     def not_empty(self):
-        if not self.model_fields_set - {'operation_id', 'expected_version'}:
+        fields = self.model_fields_set - {'operation_id', 'expected_version'}
+        if not fields:
             raise ValueError('Empty ambiance change')
+        # Seule `track: null` a un sens (retour au choix selon l'ambiance) ; un autre champ nul ne change rien.
+        if any(getattr(self, name) is None for name in fields - {'track'}):
+            raise ValueError('Null ambiance field')
         return self
 
 
 class Sfx(Strict):
+    # Une commande renvoyée après une reconnexion garde son operation_id : le bruitage n'est joué qu'une fois.
+    operation_id: UUID
     track: str = Field(pattern=TRACK, max_length=120)
 
 
@@ -73,13 +82,15 @@ def apply(current: dict, command: AmbianceSet, actor) -> tuple[dict, dict]:
             raise TableError(403, code='human_gm_required')
         if ambiance['locked']:
             raise TableError(409, code='ambiance_locked')
-    if 'ambiance' in fields and command.ambiance is not None:
+    if 'ambiance' in fields:
         ambiance.update(ambiance=command.ambiance, track=None)
     if 'track' in fields:
         ambiance['track'] = command.track
     if fields & {'ambiance', 'track'}:
         ambiance['manual'] = human(actor)
-        ambiance['music'] = 'playing' if command.music is None else command.music
+        if human(actor):
+            # Le MJ humain qui choisit une ambiance veut l'entendre ; le MJ IA ne relance jamais une musique coupée.
+            ambiance['music'] = 'playing'
     if command.music is not None:
         ambiance['music'] = command.music
     if command.locked is not None:
@@ -98,6 +109,7 @@ class AmbianceService:
         self.rooms, self.store, self.hub, self.sources = rooms, rooms.store, rooms.hub, rooms.sources
         self.transport = transport
         self.catalog = None  # (expiry, body)
+        self.played = OrderedDict()  # (session, sujet, operation_id) des bruitages déjà diffusés
 
     def room(self, session) -> Room:
         return self.rooms.rooms.setdefault(session, Room())
@@ -114,6 +126,8 @@ class AmbianceService:
             if old:
                 event, created = old, False
             else:
+                if command.track is not None:
+                    await self.check_track(command.track, 'music', rid)
                 current = self.store.snapshot(session, context['campaign_ref'], role='gm')
                 candidate, change = apply(current, command, actor)
                 owners = await self.hub.owners(context, session, rid)
@@ -124,6 +138,16 @@ class AmbianceService:
         return {'operation_id': str(command.operation_id), 'event_id': event['event_id'],
             'version': event['payload']['version'], 'seq': event['seq'], 'ambiance': event['payload']['state']['ambiance']}
 
+    async def check_track(self, track, kind, rid):
+        """Une piste doit exister dans la bibliothèque, du bon type ; rpg-media absent : acceptée (le son suivra)."""
+        try:
+            items = (await self.load(rid))['items']
+        except TableError:
+            return
+        item = next((t for t in items if t['id'] == track), None)
+        if item is None or item.get('kind') != kind:
+            raise TableError(422)
+
     async def sfx(self, actor, session, body: Sfx, rid, *, view='default'):
         """PA-8 : un bruitage du MJ, joué une fois sur la TV et chez les joueurs à distance qui ont activé le son."""
         from rpg_table.auth import scope
@@ -131,17 +155,27 @@ class AmbianceService:
             raise TableError(403)
         await self.hub.authorize(actor, session, rid, permission='write', gm=True)
         scope(actor, 'write')
-        item = next((t for t in (await self.library(actor, session, rid))['items'] if t['id'] == body.track), None)
+        item = next((t for t in (await self.load(rid))['items'] if t['id'] == body.track), None)
         if item is None or item.get('kind') != 'sfx':
             raise TableError(422)
+        key = (session, actor['sub'], str(body.operation_id))
+        if key in self.played:
+            return self.played[key]
         event = {'v': 1, 'type': 'ambiance.sfx', 'event_id': str(uuid4()),
             'created_at': datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%S.%f')[:-3] + 'Z', 'payload': {'track': body.track}}
+        result = {'operation_id': str(body.operation_id), 'event_id': event['event_id'], 'track': body.track}
+        self.played[key] = result
+        while len(self.played) > 500:
+            self.played.popitem(last=False)
         await self.rooms.broadcast(self.room(session), event)
-        return {'event_id': event['event_id'], 'track': body.track}
+        return result
 
     async def library(self, actor, session, rid):
         """Catalogue de la bibliothèque libre (lot 0), relu au plus toutes les 5 min ; 503 si rpg-media manque."""
         await self.hub.authorize(actor, session, rid, permission='read')
+        return await self.load(rid)
+
+    async def load(self, rid):
         if self.catalog and self.catalog[0] > time.monotonic():
             return self.catalog[1]
         body = await self.sources.read('media', '/api/v1/library', rid)
@@ -156,34 +190,49 @@ class AmbianceService:
         self.catalog = time.monotonic() + LIBRARY_TTL, result
         return result
 
-    async def audio(self, actor, session, slug, rid):
-        """Fichier MP3 d'une piste de la bibliothèque, relayé avec l'identité de service de la table."""
+    async def audio(self, actor, session, slug, rid, byte_range=None):
+        """MP3 d'une piste, relayé en flux avec l'identité de service de la table. `Range` est transmis : Safari et
+        iOS demandent les fichiers audio par morceaux (206)."""
         await self.hub.authorize(actor, session, rid, permission='read')
-        if not any(t['id'] == 'track/' + slug for t in (await self.library(actor, session, rid))['items']):
+        if not any(t['id'] == 'track/' + slug for t in (await self.load(rid))['items']):
             raise TableError(404)
+        headers = {'X-Request-ID': rid}
+        if byte_range is not None and RANGE.match(byte_range):
+            headers['Range'] = byte_range  # une plage mal formée est ignorée : fichier entier
+        client = httpx.AsyncClient(timeout=20, trust_env=False, follow_redirects=False,
+            transport=self.transport or self.sources.transports.get('media', self.sources.transport))
         try:
-            token = await self.sources._token('media', rid)
-            async with httpx.AsyncClient(timeout=20, trust_env=False, follow_redirects=False,
-                    transport=self.transport or self.sources.transports.get('media', self.sources.transport)) as client:
-                async with client.stream('GET', f"{self.sources.origins['media']}/api/v1/library/tracks/{slug}/audio",
-                        headers={'Authorization': 'Bearer ' + token, 'X-Request-ID': rid}) as response:
-                    mime = response.headers.get('content-type', '').split(';')[0].strip().lower()
-                    if response.status_code != 200 or mime != 'audio/mpeg':
-                        raise TableError(404 if response.status_code == 404 else 503)
-                    raw = bytearray()
-                    async for chunk in response.aiter_bytes():
-                        raw.extend(chunk)
-                        if len(raw) > AUDIO_MAXIMUM:
-                            raise TableError(503)
-        except (httpx.HTTPError, OSError, ValueError, TypeError, KeyError):
+            headers['Authorization'] = 'Bearer ' + await self.sources._token('media', rid)
+            request = client.build_request('GET', f"{self.sources.origins['media']}/api/v1/library/tracks/{slug}/audio",
+                headers=headers)
+            response = await client.send(request, stream=True)
+        except (httpx.HTTPError, OSError, ValueError, TypeError, KeyError, TableError):
+            await client.aclose()
             raise TableError(503) from None
-        if not raw:
-            raise TableError(503)
-        return bytes(raw)
+        mime = response.headers.get('content-type', '').split(';')[0].strip().lower()
+        if response.status_code not in (200, 206) or mime != 'audio/mpeg':
+            status = response.status_code
+            await response.aclose(); await client.aclose()
+            raise TableError(404 if status == 404 else 422 if status == 416 else 503)
+        kept = {key: response.headers[key] for key in ('content-length', 'content-range', 'accept-ranges')
+                if key in response.headers}
+
+        async def body():
+            sent = 0
+            try:
+                async for chunk in response.aiter_bytes():
+                    sent += len(chunk)
+                    if sent > AUDIO_MAXIMUM:
+                        break
+                    yield chunk
+            except (httpx.HTTPError, OSError):
+                pass  # flux coupé : l'écran reste muet, la partie continue
+            finally:
+                await response.aclose(); await client.aclose()
+        return response.status_code, kept, body()
 
 
 def attach_ambiance(app, rooms, actor, query):
-    import re
     service = AmbianceService(rooms)
     rooms.ambiance = service
 
@@ -212,8 +261,9 @@ def attach_ambiance(app, rooms, actor, query):
         if not re.match(SLUG, slug) or len(slug) > 100:
             raise TableError(404)
         principal = await actor(request)
-        raw = await service.audio(principal, str(ident), slug, request.state.request_id)
-        return Response(raw, media_type='audio/mpeg',
-            headers={'Cache-Control': 'private, max-age=86400', 'X-Content-Type-Options': 'nosniff'})
+        status, headers, body = await service.audio(principal, str(ident), slug, request.state.request_id,
+            request.headers.get('range'))
+        return StreamingResponse(body, status_code=status, media_type='audio/mpeg',
+            headers=headers | {'Cache-Control': 'private, max-age=86400', 'X-Content-Type-Options': 'nosniff'})
 
     return service
