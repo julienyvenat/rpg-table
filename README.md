@@ -49,3 +49,5 @@ Modes narration/exploration/combat, écrans joueur/TV/MJ, brouillard et visibili
 Pause, reprise et fin de session, sauvegarde/restauration : [docs/session-lifecycle.md](docs/session-lifecycle.md).
 
 Zones d'effet (« Voir la carte », pavé tactile, créatures touchées, correction du MJ) : [docs/zones.md](docs/zones.md).
+
+Effets visuels de combat, licence des ressources (JB2A gratuit en CC BY-NC-SA 4.0, PixiJS v8 en MIT) et choix des bibliothèques : [docs/visual-effects-assets.md](docs/visual-effects-assets.md).
