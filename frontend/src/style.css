@@ -266,3 +266,8 @@ p.waiting{color:var(--muted,#a3a2ad);font-style:italic;margin:.3rem 0}
 .tv .turn-economy{flex-direction:column;align-items:stretch;font-size:1.1rem}.tv .economy{justify-content:space-around}.tv .economy .resource .da-diamond{--da-size:54px}
 .turn-economy .whose{flex-basis:100%;font:600 1.05rem var(--da-font-title);color:var(--gold)}.tv-combat .tv-side{align-self:start}
 .tv .combatant{min-width:150px;max-width:220px}.tv .combatant .who{font-size:1rem}.tv .combatant .avatar{width:48px;height:48px;font-size:1rem}.tv .combatant .avatar.da-hex-frame{--da-size:68px;width:var(--da-size);height:calc(var(--da-size) * 1.1547)}.tv .move-left{flex:0 0 auto}
+/* Pupitre d'ambiance (lots 1 et 3) : choix d'ambiance, bruitages et trois curseurs (zones tactiles 44 px). */
+.ambiance-choices,.ambiance-sfx{display:flex;flex-wrap:wrap;gap:.4rem;margin:.6rem 0}.ambiance-choices button,.ambiance-sfx button{min-height:44px}
+.ambiance-sliders{border:0;padding:0;margin:.6rem 0;display:grid;gap:.3rem}.ambiance-sliders legend{font-weight:600;margin-bottom:.2rem}
+.ambiance-sliders label{display:grid;grid-template-columns:6rem 1fr 2.5rem;align-items:center;gap:.6rem;margin:0}.ambiance-sliders input{min-height:44px;width:100%}
+.remote-sound .credit{position:static;display:block;margin-top:.4rem}

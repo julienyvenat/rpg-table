@@ -4,6 +4,7 @@
 import {useEffect,useRef,useState} from 'react';
 import type {Event} from '../types';
 import type {Table} from './useTable';
+import {mixer} from '../audio/mixer';
 
 export type VoiceSource='piper'|'browser'|'';
 const TIMEOUT=5000;
@@ -26,14 +27,20 @@ export function speakable(event:Event,view:'default'|'tv',subject:string,gms:Set
 /** Same split as the server, used only when the server cannot even list the sentences. */
 const split=(text:string)=>text.match(/[^.!?…]+(?:[.!?…]+(?:[\s  ]?["'»”)])*|$)/g)?.map(s=>s.trim()).filter(Boolean)||[];
 
+/** Pupitre d'ambiance (PA-7) : toute voix lue passe par ici ; la musique baisse au début et remonte à la fin. */
+async function voiced(read:()=>Promise<void>){
+  mixer.voiceStart();
+  try{await read();}finally{mixer.voiceEnd();}
+}
+
 function browserSay(text:string,signal:AbortSignal){
-  return new Promise<void>(resolve=>{
+  return voiced(()=>new Promise<void>(resolve=>{
     if(!('speechSynthesis' in window)||signal.aborted)return resolve();
-    const utterance=new SpeechSynthesisUtterance(text);utterance.lang='fr-FR';
+    const utterance=new SpeechSynthesisUtterance(text);utterance.lang='fr-FR';utterance.volume=mixer.voiceVolume();
     utterance.onend=()=>resolve();utterance.onerror=()=>resolve();
     signal.addEventListener('abort',()=>{speechSynthesis.cancel();resolve();});
     speechSynthesis.speak(utterance);
-  });
+  }));
 }
 
 /** Prefetched while the previous sentence plays: its failure is handled when awaited, never left unhandled. */
@@ -53,13 +60,13 @@ async function fetchAudio(url:string,signal:AbortSignal,limit=TIMEOUT){
 }
 
 function play(blob:Blob,signal:AbortSignal){
-  return new Promise<void>((resolve,reject)=>{
-    const url=URL.createObjectURL(blob),audio=new Audio(url);
+  return voiced(()=>new Promise<void>((resolve,reject)=>{
+    const url=URL.createObjectURL(blob),audio=new Audio(url);audio.volume=mixer.voiceVolume();
     const done=()=>{URL.revokeObjectURL(url);resolve();};
     audio.onended=done;audio.onerror=()=>{URL.revokeObjectURL(url);reject(new Error('play'));};
     signal.addEventListener('abort',()=>{audio.pause();done();});
     audio.play().catch(error=>{URL.revokeObjectURL(url);reject(error);});
-  });
+  }));
 }
 
 /** Reads each new GM line once, in order. `enabled` is the local consent ("Activer le son" / private audio). */

@@ -103,7 +103,9 @@ def test_tv_plays_the_prepared_scene_and_waiting_texts_until_the_answer(server, 
     Scenes(page, json.loads(json.dumps(CATALOG)))
     page.goto(f'{server}/sessions/{SESSION}/tv')
     page.locator('.tv-scene img[src*="scenes/files/dock-image/0?view=tv"]').wait_for()
-    assert page.locator('audio.scene-music').get_attribute('src').endswith('scenes/files/dock-music/0?view=tv')
+    # Pupitre d'ambiance (lot 1) : la musique préparée passe par le mixeur de la TV, une fois le son activé.
+    page.get_by_role('button', name='Activer le son').click()
+    page.wait_for_function("(window.rpgAmbiance.probe().music || '').endsWith('scenes/files/dock-music/0?view=tv')")
     assert 'CC0' in page.locator('.credit').inner_text()
     # Réflexion du MJ IA : indicateur, puis textes d'attente ; la réponse les efface.
     table.socket.send(json.dumps({'v': 1, 'type': 'waiting.started', 'payload': {'at': 1}}))

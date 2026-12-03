@@ -6,6 +6,7 @@ import type {MapElement} from '../components/BattleMap';
 import {Feed,Initiative,ModePill,Notice,PartyBar,RulesAbsent} from '../components/Common';
 import {AiIndicator,HostConsole,useAiControl} from '../components/HostConsole';
 import {CampaignMemory} from '../components/CampaignMemory';
+import {AmbianceConsole} from '../components/Ambiance';
 import {GameEvent} from '../components/GameEvent';
 import {Breadcrumb,MapLevel} from '../components/Exploration';
 import {GmHiddenRolls} from '../components/HiddenRolls';
@@ -82,6 +83,7 @@ export function GmView({table}:{table:Table}){
       {aiTable&&<HostConsole table={table} players={players} members={members}/>}
       <CampaignMemory table={table}/>
       {!host&&<QuickBar table={table} players={players} send={send} audio={audio}/>}
+      <AmbianceConsole table={table}/>
       <GmHiddenRolls table={table} rolls={rolls} players={players} host={host}/>
       <RulesPanel table={table} readonly={host} steps={mode!=='narration'}/>
       <DueConditions table={table} catalog={catalog} remove={host?undefined:conditionActions.remove}/>
