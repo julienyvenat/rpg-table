@@ -40,13 +40,13 @@ function TvScreen({table}:{table:Table}){
   const control=useAiControl(table);
   const nameOf=(subject:string)=>table.party?.characters.find(c=>c.owner_sub===subject)?.name||'un joueur';
   // Pupitre d'ambiance (lot 1) : musique et bruitages pilotés par le serveur, curseurs de la TV réglés par le MJ.
-  const ambiance=useAmbiance(table,'tv',sound,ambianceOf(snapshot).tv);
+  const ambiance=useAmbiance(table,'tv',sound,ambianceOf(snapshot).tv,prepared);
   const catalog=useConditionCatalog(table);
   useActiveZones(table,true);  // ZE-12: lingering zones stay on the TV map, public view even under a GM login
   const map=<BattleMap snapshot={snapshot} session={session} subject="" role="player" view="tv" readonly lang={table.lang} move={()=>{}} zones={game.zones} conditions={catalog.byId} roundSeconds={catalog.roundSeconds}/>;
   return <div className={'screen tv mode-'+mode}>
     <header className="tv-bar"><ModePill mode={mode}/>{snapshot.scene?.title&&<h1>{snapshot.scene.title}</h1>}
-      <button className="quiet" aria-pressed={sound} onClick={()=>{if(!sound)mixer.enable();/* iOS : le son ne démarre que dans le geste */setSound(!sound);}}>{sound?'Couper le son':voice.available?'Activer le son et la voix':'Activer le son'}</button>
+      <button className="quiet" aria-pressed={sound} onClick={()=>{if(!sound)mixer.enable(true);/* iOS : le son ne démarre que dans le geste */setSound(!sound);}}>{sound?'Couper le son':voice.available?'Activer le son et la voix':'Activer le son'}</button>
       {sound&&voice.available&&voice.source&&<small className="voice-source" role="status">{voice.source==='piper'?'Voix : Piper':'Voix du navigateur (secours)'}</small>}</header>
     {mode==='narration'&&<main className="tv-narration">
       <figure className="tv-scene">{sceneImage?<img src={sceneImage} alt="Illustration de la scène"/>:<div className="placeholder">Le MJ plante le décor…</div>}

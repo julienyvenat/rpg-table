@@ -28,13 +28,17 @@ mode, sans piste ni choix manuel. Une ambiance verrouillée ne bouge plus jusqu'
 | REST | WebSocket | Qui | Effet |
 |---|---|---|---|
 | `POST /api/v1/sessions/{id}/ambiance` `{operation_id, expected_version, ambiance?, track?, music?, locked?, tv?}` | `ambiance.set` | MJ | `state.updated` avec `change: {type: ambiance.set, fields}` ; reçu idempotent comme les autres commandes versionnées |
-| `POST /api/v1/sessions/{id}/ambiance/sfx` `{track}` | `ambiance.sfx` | MJ | bruitage de la bibliothèque (`kind: sfx`) : événement public éphémère `ambiance.sfx {track}`, sans `seq`, jamais rejoué |
+| `POST /api/v1/sessions/{id}/ambiance/sfx` `{operation_id, track}` | `ambiance.sfx` | MJ | bruitage de la bibliothèque (`kind: sfx`) : événement public éphémère `ambiance.sfx {track}`, sans `seq`, jamais rejoué ; la même `operation_id` rend le même reçu sans second bruitage |
 | `GET /api/v1/sessions/{id}/ambiance/library?view=` | — | membre, TV | catalogue relayé (pistes disponibles : id, type, ambiances, style, titre, auteur, durée, licence, crédit FR/EN), relu au plus toutes les 5 min |
-| `GET /api/v1/sessions/{id}/ambiance/tracks/{slug}?view=` | — | membre, TV | MP3 de la piste, relayé avec l'identité de service de la table (`media:read`) |
+| `GET /api/v1/sessions/{id}/ambiance/tracks/{slug}?view=` | — | membre, TV | MP3 de la piste, relayé en flux avec l'identité de service de la table (`media:read`) ; l'en-tête `Range` est transmis (206), Safari et iOS lisent l'audio par plages |
+
+`track` doit être une musique de la bibliothèque (422 sinon ; acceptée sans contrôle si rpg-media est absent).
+`state.replace` (`PUT /state`) ne touche jamais l'ambiance : seules ces commandes la changent.
 
 **Droits (tests par rôle).** Un joueur reçoit 403 ; la TV, même ouverte avec le compte du MJ, ne pilote rien (403
 en WebSocket). Le **MJ IA** (jeton de service) ne choisit que `ambiance` ou `track`, jamais une ambiance verrouillée
-(409 `ambiance_locked`) ; verrou, musique coupée et curseurs de la TV lui renvoient 403 `human_gm_required`. Le
+(409 `ambiance_locked`), et ne relance jamais une musique coupée ; verrou, musique et curseurs de la TV lui renvoient
+403 `human_gm_required`. Le
 **pupitre** (PA-8) est réservé au MJ humain, hôte compris (PA-6 : « le MJ ou l'hôte règle les curseurs de la TV »).
 
 ## Ce que joue un écran
@@ -45,7 +49,8 @@ l'ambiance (même choix sur tous les écrans). `music: stopped` coupe en fondu. 
 
 - **TV** : joue après « Activer le son » ; ses curseurs sont ceux de `state.ambiance.tv`.
 - **Joueur à distance** : case « Ambiance sur cet appareil » et trois curseurs gardés dans le navigateur
-  (`localStorage`) ; ils ne sont jamais envoyés au serveur et n'agissent pas sur la TV.
+  (`localStorage`) ; ils ne sont jamais envoyés au serveur et n'agissent pas sur la TV. Après un rechargement, le
+  navigateur exige un nouveau geste : l'écran affiche « ▶ Activer le son ».
 - **Tablette du MJ** : pupitre seulement, aucun son (la TV l'entend).
 
 ## Mixeur (`mixer.ts`)
@@ -53,13 +58,18 @@ l'ambiance (même choix sur tous les écrans). `music: stopped` coupe en fondu. 
 Web Audio : bus musique → étage de ducking → sortie, bus bruitages → sortie ; la voix suit le curseur « voix »
 (volume de l'élément audio et de la voix du navigateur).
 
-- **Fondus (PA-3)** : 3 s en fondu croisé entre deux musiques, 3 s pour couper.
+- **Éléments audio** : créés et débloqués une fois dans le geste « Activer le son » (iOS refuse ensuite un
+  élément neuf), puis réutilisés : deux pour la musique, quatre pour les bruitages.
+- **Fondus (PA-3)** : 3 s en fondu croisé entre deux musiques, à partir du début réel de la lecture ; 3 s pour
+  couper.
 - **Ducking (PA-7)** : `mixer.voiceStart()` baisse la musique à 25 % (≈ −12 dB) avec une constante de 30 ms
   (95 % de la baisse en ≈ 90 ms, mesuré < 200 ms) ; `mixer.voiceEnd()` la remonte après 300 ms de maintien. C'est le
   point d'entrée générique « une voix commence / finit » : `useVoice` l'appelle pour le narrateur, les PNJ et les
   chuchotements ; toute nouvelle voix doit l'appeler aussi.
-- **Panne** : bibliothèque indisponible, décodage refusé, pas de Web Audio : l'écran reste muet ou joue sans fondu,
-  et la partie continue.
+- **Panne** : bibliothèque indisponible, décodage refusé, pas de Web Audio : l'écran reste muet ou joue sans fondu
+  ni ducking, et la partie continue.
+- **Limite connue** : la voix reste un élément audio hors Web Audio ; sur iOS, où ce volume est en lecture seule, le
+  curseur « voix » n'agit pas (le ducking de la musique, lui, fonctionne).
 
 ## Pas encore fait
 

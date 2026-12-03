@@ -11,9 +11,11 @@ const SLIDERS:[keyof Levels,string][]=[['music','Musique'],['sfx','Bruitages'],[
 /** Trois curseurs indépendants ; `commit` reçoit la valeur après un court délai (une commande, pas cent). */
 export function Sliders({levels,commit,label}:{levels:Levels;commit:(levels:Levels)=>void;label:string}){
   const [draft,setDraft]=useState(levels),timer=useRef<ReturnType<typeof setTimeout>|undefined>(undefined);
+  // Le délai écoulé, on envoie avec la version la plus récente de la table, pas celle du moment du geste.
+  const latest=useRef(commit);latest.current=commit;
   useEffect(()=>{setDraft(levels);},[levels.music,levels.sfx,levels.voice]);
   useEffect(()=>()=>clearTimeout(timer.current),[]);
-  const change=(key:keyof Levels,value:number)=>{const next={...draft,[key]:value};setDraft(next);clearTimeout(timer.current);timer.current=setTimeout(()=>commit(next),250);};
+  const change=(key:keyof Levels,value:number)=>{const next={...draft,[key]:value};setDraft(next);clearTimeout(timer.current);timer.current=setTimeout(()=>latest.current(next),250);};
   return <fieldset className="ambiance-sliders"><legend>{label}</legend>
     {SLIDERS.map(([key,name])=><label key={key}><span>{name}</span>
       <input type="range" min={0} max={100} step={5} value={draft[key]} aria-label={`${name} (${label})`} onChange={e=>change(key,Number(e.target.value))}/>
@@ -43,7 +45,7 @@ export function AmbianceConsole({table}:{table:Table}){
       <button className={ambiance.locked?'':'secondary'} aria-pressed={ambiance.locked} onClick={()=>set({locked:!ambiance.locked})}>{ambiance.locked?'Libérer l’ambiance':'Verrouiller l’ambiance'}</button>
     </div>
     {ambiance.locked&&<p className="muted small">Ambiance verrouillée : ni les changements de mode ni le MJ IA ne la changent jusqu’à sa libération.</p>}
-    {sfx.length>0&&<div className="ambiance-sfx" role="group" aria-label="Bruitages">{sfx.map(t=><button key={t.id} className="quiet small" onClick={()=>game.send('ambiance.sfx',{track:t.id})}>🔊 {t.title}</button>)}</div>}
+    {sfx.length>0&&<div className="ambiance-sfx" role="group" aria-label="Bruitages">{sfx.map(t=><button key={t.id} className="quiet small" onClick={()=>game.send('ambiance.sfx',{operation_id:op(),track:t.id})}>🔊 {t.title}</button>)}</div>}
     {!library&&<p className="muted small">Bibliothèque sonore indisponible : la partie continue sans musique.</p>}
     <Sliders label="Télé" levels={ambiance.tv} commit={tv=>set({tv})}/>
   </section>;
@@ -53,8 +55,11 @@ export function AmbianceConsole({table}:{table:Table}){
 export function RemoteSound({table}:{table:Table}){
   const device=useDeviceLevels(table.session);
   const sound=useAmbiance(table,'default',device.enabled,device.levels);
+  // Réglage retrouvé après un rechargement : le navigateur exige un nouveau geste avant de jouer.
+  const [primed,setPrimed]=useState(mixer.primed);
   return <section className="panel remote-sound" aria-label="Son sur cet appareil">
-    <label className="check"><input type="checkbox" checked={device.enabled} onChange={e=>{if(e.target.checked)mixer.enable();device.setEnabled(e.target.checked);}}/>🔊 Ambiance sur cet appareil (jeu à distance)</label>
+    <label className="check"><input type="checkbox" checked={device.enabled} onChange={e=>{if(e.target.checked){mixer.enable(true);setPrimed(true);}device.setEnabled(e.target.checked);}}/>🔊 Ambiance sur cet appareil (jeu à distance)</label>
+    {device.enabled&&!primed&&<button className="secondary" onClick={()=>{mixer.enable(true);setPrimed(true);}}>▶ Activer le son</button>}
     {device.enabled&&<Sliders label="Cet appareil" levels={device.levels} commit={device.setLevels}/>}
     {sound.credit&&<small className="credit">♪ {sound.credit}</small>}
   </section>;

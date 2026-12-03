@@ -20,6 +20,7 @@ HTMLMediaElement.prototype.play = function () {
   window.__played.push({src: this.src, volume: this.volume});
   // Une voix dure 600 ms ; une musique ou un bruitage ne finit pas pendant le test.
   if (this.src.startsWith('blob:')) setTimeout(() => this.onended && this.onended(), 600);
+  setTimeout(() => this.dispatchEvent(new Event('playing')), 10);
   return Promise.resolve(); };
 HTMLMediaElement.prototype.pause = function () {};
 '''
@@ -68,7 +69,7 @@ def test_tv_plays_the_server_ambiance_with_fades_ducking_and_its_sliders(server,
     page.add_init_script(STUBS)
     first = state() | {'ambiance': ambiance()}
     table = Table(page, 'gm', GM, first, voice_enabled=True)
-    Voice(page, {'event-5': [('Le vent se lève.', 200)]})
+    Voice(page, {'event-5': [('Le vent se lève.', 200)], 'event-9': [('Le vent se lève.', 200)]})
     library(page)
     page.goto(f'{server}/sessions/{SESSION}/tv')
     page.get_by_role('button', name='Activer le son et la voix').click()
@@ -101,6 +102,9 @@ def test_tv_plays_the_server_ambiance_with_fades_ducking_and_its_sliders(server,
     wait(page, 'Math.abs(window.rpgAmbiance.probe().gains.music - 0.2) < 0.02')
     gains = probe(page)
     assert gains['gains']['sfx'] == pytest.approx(0.8, abs=0.02) and gains['levels'] == {'music': 20, 'sfx': 80, 'voice': 40}
+    table.push('narration.published', {'text': 'Le vent se lève.'}, 9)  # même plan de voix scripté
+    wait(page, "window.__played.filter(p => p.src.startsWith('blob:')).length === 2")
+    assert [p for p in page.evaluate('window.__played') if p['src'].startswith('blob:')][1]['volume'] == pytest.approx(0.4)
     # PA-8 : un bruitage du MJ (éphémère) est joué une fois.
     table.socket.send(json.dumps({'v': 1, 'type': 'ambiance.sfx', 'event_id': 'sfx-1', 'created_at': '2026-12-03T10:00:00Z',
                                   'payload': {'track': 'track/sword-against-sword'}}))
@@ -137,6 +141,10 @@ def test_remote_player_sliders_stay_on_the_device_and_never_reach_the_tv(server,
     # Rechargée, la page garde les réglages de cet appareil.
     page.reload()
     wait(page, 'window.rpgAmbiance.probe().levels.music === 30')
+    # Le navigateur exige un nouveau geste : l'écran le demande au lieu de rester muet sans le dire.
+    page.get_by_role('button', name='▶ Activer le son').click()
+    wait(page, 'window.rpgAmbiance.probe().primed === true')
+    page.get_by_role('button', name='▶ Activer le son').wait_for(state='detached')
     assert not table.errors, table.errors
     page.close()
 
@@ -157,7 +165,7 @@ def test_gm_console_drives_the_ambiance_and_the_tv_sliders(server, browser):
     console.get_by_role('button', name='Couper la musique').click()
     assert table.command('ambiance.set')['payload']['music'] == 'stopped'
     console.get_by_role('button', name='🔊 Épées').click()
-    assert table.command('ambiance.sfx')['payload'] == {'track': 'track/sword-against-sword'}
+    assert table.command('ambiance.sfx')['payload']['track'] == 'track/sword-against-sword'
     console.get_by_label('Musique (Télé)').fill('25')
     page.wait_for_timeout(400)
     assert table.command('ambiance.set')['payload']['tv'] == {'music': 25, 'sfx': 80, 'voice': 100}

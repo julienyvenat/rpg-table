@@ -19,6 +19,7 @@ window.SpeechSynthesisUtterance = function (text) { this.text = text; };
 Object.defineProperty(window, 'speechSynthesis', {configurable: true, value: {
   speak(u) { window.__spoken.push(u.text); setTimeout(() => u.onend && u.onend(), 20); }, cancel() {} }});
 HTMLMediaElement.prototype.play = function () {
+  if (this.src.startsWith('data:')) return Promise.resolve();  // déblocage muet du mixeur d'ambiance
   window.__played.push(this.src); setTimeout(() => this.onended && this.onended(), 20); return Promise.resolve(); };
 '''
 

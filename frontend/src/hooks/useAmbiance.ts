@@ -42,11 +42,13 @@ export function useLibrary(table:Table,enabled:boolean,view:'default'|'tv'='defa
 }
 
 /** Joue l'ambiance sur cet écran quand `enabled` (consentement local au son) avec ses curseurs `levels`. */
-export function useAmbiance(table:Table,view:'default'|'tv',enabled:boolean,levels:Levels){
+export function useAmbiance(table:Table,view:'default'|'tv',enabled:boolean,levels:Levels,stage?:ReturnType<typeof useSceneStage>){
   const ambiance=ambianceOf(table.game.snapshot);
   const library=useLibrary(table,enabled,view);
   const suffix=view==='tv'?'?view=tv':'';
-  const prepared=useSceneStage(table,view);
+  // La TV lit déjà la scène diffusée pour son image : elle la passe ici plutôt que de la relire.
+  const own=useSceneStage(table,view,!stage);
+  const prepared=stage||own;
   const mode=table.game.snapshot?.mode||'narration';
   const published=table.publications.find(p=>p.media.kind==='ambience');
   const choice=useMemo(()=>{
