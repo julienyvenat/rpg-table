@@ -21,6 +21,7 @@ from uuid import UUID, uuid4
 import httpx
 from fastapi import Request
 from fastapi.responses import StreamingResponse
+from starlette.background import BackgroundTask
 from pydantic import Field, StrictBool, model_validator
 
 from rpg_table.battlemap import Versioned
@@ -118,6 +119,8 @@ class AmbianceService:
         from rpg_table.auth import scope
         if view == 'tv':
             raise TableError(403)  # la TV affiche, elle ne pilote rien, même ouverte avec un compte de MJ
+        if command.track is not None:
+            await self.check_track(command.track, 'music', rid)  # hors du verrou : rpg-media peut être lent
         room = self.room(session)
         async with room.lock:
             context = await self.hub.authorize(actor, session, rid, permission='write', gm=True)
@@ -126,8 +129,6 @@ class AmbianceService:
             if old:
                 event, created = old, False
             else:
-                if command.track is not None:
-                    await self.check_track(command.track, 'music', rid)
                 current = self.store.snapshot(session, context['campaign_ref'], role='gm')
                 candidate, change = apply(current, command, actor)
                 owners = await self.hub.owners(context, session, rid)
@@ -216,6 +217,15 @@ class AmbianceService:
             raise TableError(404 if status == 404 else 422 if status == 416 else 503)
         kept = {key: response.headers[key] for key in ('content-length', 'content-range', 'accept-ranges')
                 if key in response.headers}
+        if 'content-encoding' in response.headers:
+            kept.pop('content-length', None)  # le flux est décompressé : la longueur annoncée ne vaut plus
+        closed = False
+
+        async def close():
+            nonlocal closed
+            if not closed:
+                closed = True
+                await response.aclose(); await client.aclose()
 
         async def body():
             sent = 0
@@ -228,8 +238,9 @@ class AmbianceService:
             except (httpx.HTTPError, OSError):
                 pass  # flux coupé : l'écran reste muet, la partie continue
             finally:
-                await response.aclose(); await client.aclose()
-        return response.status_code, kept, body()
+                await close()
+        # Fermé aussi si le navigateur abandonne avant la lecture du corps (Safari annule souvent une plage).
+        return response.status_code, kept, body(), close
 
 
 def attach_ambiance(app, rooms, actor, query):
@@ -261,9 +272,9 @@ def attach_ambiance(app, rooms, actor, query):
         if not re.match(SLUG, slug) or len(slug) > 100:
             raise TableError(404)
         principal = await actor(request)
-        status, headers, body = await service.audio(principal, str(ident), slug, request.state.request_id,
+        status, headers, body, close = await service.audio(principal, str(ident), slug, request.state.request_id,
             request.headers.get('range'))
-        return StreamingResponse(body, status_code=status, media_type='audio/mpeg',
+        return StreamingResponse(body, status_code=status, media_type='audio/mpeg', background=BackgroundTask(close),
             headers=headers | {'Cache-Control': 'private, max-age=86400', 'X-Content-Type-Options': 'nosniff'})
 
     return service

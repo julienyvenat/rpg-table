@@ -3,7 +3,7 @@
  * secondes entre deux musiques, jamais de coupure sèche (PA-3). La musique baisse dès qu'une voix commence (PA-7,
  * < 200 ms) et remonte après sa fin. Toute panne audio est avalée : sans son, la partie continue (CDC §7).
  * Les éléments audio sont créés et débloqués une fois, dans le geste « Activer le son » (iOS refuse ensuite un
- * élément neuf), puis réutilisés : deux pour la musique (fondu croisé), quatre pour les bruitages. */
+ * élément neuf), puis réutilisés : trois pour la musique (deux changements rapprochés gardent leur fondu), quatre pour les bruitages. */
 export type Levels={music:number;sfx:number;voice:number};
 
 export const FADE_S=3;
@@ -53,7 +53,7 @@ class Mixer{
         this.context=context;
       }
     }catch{this.context=null;}
-    this.decks=[this.channel(this.music),this.channel(this.music)];
+    this.decks=[0,1,2].map(()=>this.channel(this.music));
     this.shots=[0,1,2,3].map(()=>this.channel(this.sfx));
     for(const shot of this.shots)if(shot.gain)shot.gain.gain.value=1;
     this.apply();
@@ -140,7 +140,7 @@ class Mixer{
     if(!src||!this.enabled)return;
     try{
       this.graph();
-      const deck=this.decks[this.next];this.next=1-this.next;
+      const deck=this.decks[this.next];this.next=(this.next+1)%this.decks.length;
       clearTimeout(deck.timer);
       if(deck.gain){deck.gain.gain.cancelScheduledValues(0);deck.gain.gain.value=0;}
       deck.src=src;deck.element.loop=true;deck.element.src=src;
