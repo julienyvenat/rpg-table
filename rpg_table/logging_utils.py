@@ -68,7 +68,11 @@ def line(event, message, level='INFO', **fields):
 
 
 def log_event(event, message, level='INFO', **fields):
-    logging.getLogger(LOGGER_NAME).log(getattr(logging, level), line(event, message, level, **fields))
+    """Never raises: a failing journal must not stop the request or the WebSocket it describes."""
+    try:
+        logging.getLogger(LOGGER_NAME).log(getattr(logging, level), line(event, message, level, **fields))
+    except Exception:
+        pass
 
 
 class LibraryFormatter(logging.Formatter):

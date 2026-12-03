@@ -151,3 +151,12 @@ def test_queued_ai_turn_keeps_the_request_id_of_the_command_that_queued_it(bridg
     assert seen and seen[0][0] == rid
     assert seen[0][1] == {'request_id': rid, 'session_id': b.session, 'user_id': 'alice'}
     assert CONTEXT.get() is None and b.agents.origins == {}
+
+
+def test_a_failing_journal_never_breaks_the_request(live, monkeypatch):
+    import rpg_table.logging_utils as logs
+    def broken(*args, **kwargs):
+        raise RuntimeError('journal down')
+    monkeypatch.setattr(logs, 'line', broken)
+    response = live.client.get(path(live, 'events'), headers=auth(live, 'alice'))
+    assert response.status_code == 200 and logs.CONTEXT.get() is None
