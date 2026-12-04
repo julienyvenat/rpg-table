@@ -18,6 +18,7 @@ import {WaitingLine} from '../components/PreparedScenes';
 import {ActiveZones,MapScreen,ZonePad,useActiveZones} from '../components/Zones';
 import type {Zone} from '../components/Zones';
 import {Staging,FxSettings,useStaging} from '../components/Staging';
+import {HelpSettings,HelpTip,useHelpTips} from '../components/HelpTips';
 import {useAiAction} from '../hooks/useAiAction';
 import {useChoices} from '../hooks/useChoices';
 import {useHiddenRolls} from '../hooks/useHiddenRolls';
@@ -56,6 +57,9 @@ export function PlayerView({table}:{table:Table}){
   const control=useAiControl(table);
   const rolls=useHiddenRolls(table);
   const catalog=useConditionCatalog(table);
+  const help=useHelpTips(me!.subject,table.lang,me!.hub_origin);
+  const myTurn=Boolean(snapshot.combat&&own&&snapshot.combat.active_token_id===own.id);
+  const tip=help.current({prive:whisper.unread>0,attaque:tab==='combat'&&myTurn,recit:tab==='recit',jet:tab==='fiche'&&Boolean(own),actions:tab==='actions',carte:mode==='exploration'});
   const nameOf=(subject:string)=>subject===me!.subject?'vous':party?.characters.find(c=>c.owner_sub===subject)?.name||choices.names[context!.participants.find(p=>p.subject===subject)?.character_ref||'']||'un joueur';
   const act=async(text:string)=>{
     // With an AI GM the action is resolved by the agents (retry-safe, never replayed); with a human GM it is a message they answer.
@@ -68,7 +72,7 @@ export function PlayerView({table}:{table:Table}){
     <Staging table={table} staging={staging}/>
     <header className="bar"><h1 className="table-name">{context!.name}</h1><ModePill mode={mode}/><GameClock table={table}/>
       {audio.enabled!==null&&<button className="quiet small audio-toggle" aria-pressed={audio.enabled} onClick={()=>audio.set(!audio.enabled)} title="Audio privé : oreillette ou jeu à distance">{audio.enabled?'🎧 Audio privé':'🔇 Texte seul'}</button>}
-      <FxSettings fx={staging.fx}/>
+      <FxSettings fx={staging.fx}><HelpSettings help={help}/></FxSettings>
       <span className={'connection '+(game.connected?'live':'')}>{game.connected?'En direct':'En attente'}</span></header>
     {view==='map'&&<MapScreen table={table} onClose={()=>setView(null)}/>}
     {view==='zone'&&own&&<ZonePad table={table} caster={own.id} spells={spells} onClose={()=>setView(null)}/>}
@@ -76,6 +80,7 @@ export function PlayerView({table}:{table:Table}){
     <main className="player-main">
       <Notice table={table}/>
       <RulesAbsent table={table}/>
+      <HelpTip help={help} id="carte" current={tip}/>
       <div className="see-map-row"><button className="quiet small see-map" onClick={()=>setView('map')}>🗺 Voir la carte</button></div>
       {context!.gm_type==='ai'&&(control.suspended||control.controller==='human')&&<p className="ai-banner" role="status">{control.controller==='human'?'L’hôte mène la partie : vos actions lui sont adressées.':'Le MJ IA est en pause. Vos actions attendent sa reprise.'}</p>}
       {context!.gm_type==='ai'&&control.driver==='claude'&&<p className="muted small claude-info">Le MJ de cette partie est le Claude d’un MJ de la table : vos actions et votre fiche passent par son compte Claude.</p>}
@@ -86,6 +91,7 @@ export function PlayerView({table}:{table:Table}){
         <p>Oreillette, casque ou jeu à distance : les messages privés du MJ vous seront lus à l’oreille. Sinon, ils restent en texte, visibles par vous seul.</p>
         <div className="controls"><button onClick={()=>audio.set(true)}>Oui, j’ai un audio privé</button><button className="secondary" onClick={()=>audio.set(false)}>Non, texte seulement</button></div>
       </section>}
+      <HelpTip help={help} id="prive" current={tip}/>
       {whisper.unread>0&&<button className="whisper-banner private" onClick={()=>{setTab('recit');whisper.clear();}}>🔒 Message privé du MJ{whisper.unread>1?` (${whisper.unread})`:''} · Visible par toi seul — Lire</button>}
       {audio.enabled&&voice.speaking&&<p className="muted small" role="status">🎧 Lecture privée{voice.source==='browser'?' (voix du navigateur)':''}…</p>}
       {snapshot.scene?.title&&<p className="eyebrow">{snapshot.scene.title}</p>}
@@ -93,12 +99,16 @@ export function PlayerView({table}:{table:Table}){
       {tab==='recit'&&<><RecapPanel table={table} events={game.events}/>
         <StoryStage events={game.events} scenes={table.publications.filter(item=>item.media?.kind==='scene').map(item=>({...item,payload:item.media}))} base={table.base} visual={staging.fx.visual} card={staging.sceneCard}/>
         <PresentationView session={table.session}/>
+        <HelpTip help={help} id="recit" current={tip}/>
         <Feed table={table} title={mode==='narration'?'Échanger avec le MJ':'Récit'} names={choices.names} action={ai}/></>}
       {tab==='fiche'&&<Sheet character={mine} conditions={<ConditionList token={own} snapshot={snapshot} catalog={catalog} empty="Aucun état."/>}/>}
+      {tab==='fiche'&&own&&<HelpTip help={help} id="jet" current={tip}/>}
       {tab==='fiche'&&own&&<RulesRoll table={table} catalog={catalog} rollers={[own]} targets={[]} kinds={['saving_throw','ability_check']} title="Jet depuis la fiche"/>}
       {tab==='inventaire'&&<Inventory character={mine}/>}
       {(tab==='lore'||tab==='decouvertes')&&<Discoveries snapshot={snapshot}/>}
+      {tab==='actions'&&<HelpTip help={help} id="actions" current={tip}/>}
       {tab==='actions'&&<QuickActions act={act} busy={table.busy||(context!.gm_type==='ai'&&Boolean(context!.character_ref)&&context!.agents_ready&&ai.disabled)}/>}
+      {tab==='combat'&&<HelpTip help={help} id="attaque" current={tip}/>}
       {tab==='combat'&&<CombatSheet table={table} character={mine} act={act} catalog={catalog}/>}
       {(tab==='combat'||tab==='actions')&&own&&<PoseCondition table={table} catalog={catalog} gm={false} source={own.id}/>}
       {(tab==='actions'||tab==='combat')&&own&&<section className="panel"><h2>Zone d’effet</h2><p className="muted small">Placez le gabarit de votre sort au doigt : la télé le montre en direct.</p><button className="secondary" onClick={()=>setView('zone')}>Placer une zone</button></section>}

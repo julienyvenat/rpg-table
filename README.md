@@ -35,6 +35,7 @@ Composant de carte testé à390px avec Chromium (`playwright install chromium`).
 Combat, initiative et budgets de déplacement : [docs/combat.md](docs/combat.md).
 
 Mise en scène « jeu vidéo » (initiative, dés, récit, brouillard) : [docs/game-feel.md](docs/game-feel.md).
+Bulles d'aide de la première séance et lien « Comment jouer » : [docs/help-tips.md](docs/help-tips.md).
 
 Pont MJ IA, file persistante, annulation et reprise : [docs/agents.md](docs/agents.md).
 

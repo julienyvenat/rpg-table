@@ -266,3 +266,8 @@ p.waiting{color:var(--muted,#a3a2ad);font-style:italic;margin:.3rem 0}
 .tv .turn-economy{flex-direction:column;align-items:stretch;font-size:1.1rem}.tv .economy{justify-content:space-around}.tv .economy .resource .da-diamond{--da-size:54px}
 .turn-economy .whose{flex-basis:100%;font:600 1.05rem var(--da-font-title);color:var(--gold)}.tv-combat .tv-side{align-self:start}
 .tv .combatant{min-width:150px;max-width:220px}.tv .combatant .who{font-size:1rem}.tv .combatant .avatar{width:48px;height:48px;font-size:1rem}.tv .combatant .avatar.da-hex-frame{--da-size:68px;width:var(--da-size);height:calc(var(--da-size) * 1.1547)}.tv .move-left{flex:0 0 auto}
+/* PRS-8: help bubbles of a player's first session, and their switch with « Comment jouer » in the settings. */
+.help-tip{border:1px solid var(--gold);border-radius:10px;background:#d4af6418;padding:.6rem .8rem;margin:.4rem 0}.help-tip p{margin:0 0 .4rem;color:#ecebf1}.help-tip .controls{display:flex;flex-wrap:wrap;gap:.5rem}
+.fx-settings>label:nth-of-type(2):not(:last-child){border-radius:0}.fx-settings>label:nth-of-type(3){top:136px;border-top:0;border-radius:0}
+.fx-settings>a.how-to-play{position:absolute;right:0;top:180px;z-index:30;display:flex;align-items:center;min-height:44px;padding:.5rem .7rem;background:#1f1f25;border:1px solid #4a4955;border-top:0;border-radius:0 0 8px 8px;white-space:nowrap;width:max-content;color:var(--gold)}
+.fx-settings:not([open])>a{display:none}
