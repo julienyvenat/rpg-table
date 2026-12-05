@@ -12,6 +12,7 @@ from pydantic import Field, StrictInt, ValidationError
 from rpg_table.schemas import Strict
 from rpg_table.auth import bearer
 from rpg_table.errors import TableError, envelope, request_id
+from rpg_table.logging_utils import CONTEXT, begin, log_event
 
 
 DISPLAY_FIELDS = ('mode', 'fog', 'elements', 'notes', 'scene', 'clock')
@@ -572,6 +573,8 @@ class Rooms:
     async def connect(self, socket, session_id):
         peer = None
         room = None
+        # The handshake is an action of its own (X-Request-ID as in REST); each command then opens its own context.
+        handshake = begin(request_id(socket.headers.get('x-request-id')), session_id=session_id)
         try:
             if socket.query_params or 'rpg-table.v1' not in socket.scope.get('subprotocols', []):
                 await socket.close(code=1002)
@@ -628,9 +631,11 @@ class Rooms:
                 if remaining <= 0:
                     raise TableError(401)
                 rid = request_id()
+                command, outcome, context_token = None, 'ok', None
                 try:
                     command = await self.read_command(socket, min(30, remaining), actor)
                     rid = str(command.request_id)
+                    context_token, started = begin(rid, session_id=session_id, user_id=actor.get('sub')), monotonic()
                     if command.type != 'zone.preview' or monotonic() - peer.checked >= PREVIEW_RECHECK:
                         context = await self.hub.authorize(actor, session_id, rid, permission='read')
                         peer.checked, peer.role = monotonic(), context['role']
@@ -713,11 +718,23 @@ class Rooms:
                 except asyncio.TimeoutError:
                     await self.hub.authorize(actor, session_id, rid, permission='read')
                 except (ValidationError, ValueError, KeyError, TypeError):
+                    outcome = 'validation_error'
                     await self.queue(peer, {'v': 1, 'type': 'error', 'request_id': rid, 'payload': envelope(TableError(422), rid)})
                 except TableError as error:
+                    outcome = error.code
                     if error.status in (401,404,429,503):
                         raise
                     await self.queue(peer, {'v': 1, 'type': 'error', 'request_id': rid, 'payload': envelope(error, rid)})
+                except BaseException as exc:
+                    outcome = 'disconnected' if isinstance(exc, WebSocketDisconnect) else 'internal_error'
+                    raise
+                finally:
+                    if context_token is not None:
+                        # Live frames and heartbeats are too frequent to be worth a line each.
+                        if command.type not in ('zone.preview', 'ping'):
+                            log_event('ws.command', 'WebSocket command completed', 'INFO' if outcome == 'ok' else 'WARNING',
+                                type=command.type, status=outcome, duration_ms=round((monotonic() - started) * 1000, 2))
+                        CONTEXT.reset(context_token)
         except (WebSocketDisconnect, RuntimeError):
             pass
         except asyncio.TimeoutError:
@@ -741,6 +758,7 @@ class Rooms:
                     peer.task.cancel()
                     with suppress(asyncio.CancelledError):
                         await peer.task
+            CONTEXT.reset(handshake)
 
     async def close(self):
         for room in tuple(self.rooms.values()):

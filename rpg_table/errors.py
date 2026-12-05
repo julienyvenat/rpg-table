@@ -15,10 +15,12 @@ class TableError(Exception):
 
 
 def request_id(value=None):
+    """A valid incoming UUID, else the current action's id (SA-7: one id along the whole path), else a new one."""
     try:
         return str(UUID(value))
     except (ValueError, TypeError, AttributeError):
-        return str(uuid4())
+        from rpg_table.logging_utils import current_request_id
+        return current_request_id() or str(uuid4())
 
 
 def envelope(error: TableError, rid: str):

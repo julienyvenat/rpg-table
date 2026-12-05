@@ -312,8 +312,8 @@ def test_configured_logs_stderr_redacted_and_correlated(live, capsys):
     import json
     import logging
     from rpg_table.logging_utils import configure_logging
-    logger = logging.getLogger('rpg-table.requests')
-    old = logger.handlers[:], logger.level, logger.propagate
+    logger, root = logging.getLogger('rpg-table.requests'), logging.getLogger()
+    old, old_root = (logger.handlers[:], logger.level, logger.propagate), (root.handlers[:], root.level)
     try:
         configure_logging()
         response = live.client.get(path(live, 'events') + '?unknown=SECRET_QUERY',
@@ -326,3 +326,4 @@ def test_configured_logs_stderr_redacted_and_correlated(live, capsys):
         assert 'SECRET_QUERY' not in captured.err and live.tokens['gm'] not in captured.err
     finally:
         logger.handlers, logger.level, logger.propagate = old
+        root.handlers, root.level = old_root

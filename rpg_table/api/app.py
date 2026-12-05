@@ -2,26 +2,27 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import asynccontextmanager, suppress
-import json
-import logging
 import os
+import re
 from pathlib import Path
 from time import monotonic
 from typing import Literal
 from uuid import UUID
 
-from fastapi import FastAPI, Request, Query, WebSocket
+from fastapi import Depends, FastAPI, Request, Query, WebSocket
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from mcp.server.transport_security import TransportSecuritySettings
 from sqlalchemy.engine import make_url
 from starlette.exceptions import HTTPException
+from starlette.requests import HTTPConnection
 from starlette.routing import Route
 
 from rpg_table.auth import IdentityVerifier, bearer
 from rpg_table.config import Settings
 from rpg_table.errors import TableError, envelope, request_id
+from rpg_table.logging_utils import CONTEXT, begin, bind, log_event, propagate_request_id
 from rpg_table.hub import Hub
 from rpg_table.mcp.server import create_mcp
 from rpg_table.realtime import Rooms, Chat, deliver_outbox
@@ -35,9 +36,6 @@ from rpg_table.actions import AgentSetup, ActionCommand, Operation, RosterSync
 from rpg_table.preparation import Preparation, PrepareCommand
 from rpg_table.rules import RulesCommand, ReferralDecision, ClockCommand, ConditionCommand, ConditionChange, ConcentrationEnd
 from rpg_table.zones import Apply, Cancel, MoveZone, Placement, Reveal, Submit, TemplateQuery
-
-logger = logging.getLogger('rpg-table.requests')
-
 
 def create_app(settings: Settings | None = None, *, hub_transport=None, identity_transport=None, sources=None, bridge_transport=None) -> FastAPI:
     settings = settings or Settings.from_env()
@@ -101,8 +99,15 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
             await rooms.close()
             store.engine.dispose()
 
+    async def session_context(request: HTTPConnection):
+        # Every /sessions/{…}/… route tags its log lines with the game it acts on.
+        found = re.search(r'/sessions/\{(\w+)\}', getattr(request.scope.get('route'), 'path', ''))
+        if found:
+            bind(session_id=request.path_params.get(found.group(1)))
+
+    propagate_request_id()
     app = FastAPI(title='rpg-table', version='0.1.0', docs_url='/api/docs', redoc_url=None,
-                  openapi_url='/api/openapi.json', lifespan=lifespan)
+                  openapi_url='/api/openapi.json', lifespan=lifespan, dependencies=[Depends(session_context)])
     app.state.mcp, app.state.store, app.state.hub = mcp, store, hub
     app.state.identity, app.state.rooms, app.state.settings = identity, rooms, settings
     app.state.sources, app.state.agents, app.state.human = sources, agents, human
@@ -120,20 +125,21 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
         rid = request_id(request.headers.get('x-request-id'))
         request.state.request_id = rid
         started = monotonic()
+        token = begin(rid)
         try:
-            result = await call_next(request)
-        except Exception:
-            result = response(TableError(500), rid)
-        result.headers['X-Request-ID'] = rid
-        if request.url.path.startswith(('/api/v1/', '/auth/', '/sessions/')) or request.url.path == '/mcp':
-            result.headers['Cache-Control'] = 'no-store'
-        # Fixed field allowlist: never serialize URLs, exceptions, bodies or headers.
-        from datetime import datetime, timezone
-        logger.info(json.dumps({'timestamp': datetime.now(timezone.utc).isoformat().replace('+00:00', 'Z'),
-            'level': 'INFO', 'service': 'rpg-table', 'event': 'http.completed', 'message': 'Request completed',
-            'request_id': rid, 'method': request.method,
-            'route': getattr(request.scope.get('route'), 'path', 'unmatched'),
-            'status': result.status_code, 'duration_ms': round((monotonic() - started) * 1000, 2)}))
+            try:
+                result = await call_next(request)
+            except Exception:
+                result = response(TableError(500), rid)
+            result.headers['X-Request-ID'] = rid
+            if request.url.path.startswith(('/api/v1/', '/auth/', '/sessions/')) or request.url.path == '/mcp':
+                result.headers['Cache-Control'] = 'no-store'
+            # Fixed field allowlist: never serialize URLs, exceptions, bodies or headers.
+            log_event('http.completed', 'Request completed', request_id=rid, method=request.method,
+                route=getattr(request.scope.get('route'), 'path', 'unmatched'),
+                status=result.status_code, duration_ms=round((monotonic() - started) * 1000, 2))
+        finally:
+            CONTEXT.reset(token)
         return result
 
     @app.exception_handler(TableError)
