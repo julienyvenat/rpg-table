@@ -12,6 +12,7 @@ requires-python = ">=3.10"
 # Installation par chemin exact après sha256sum -c (Dockerfile, README).
 dependencies = [
     "fastapi>=0.110",
+    "opentelemetry-api<1.46",
     "uvicorn>=0.29",
     "websockets>=14,<17",
     "sqlmodel>=0.0.16",
