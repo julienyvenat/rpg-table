@@ -28,6 +28,9 @@ RUN test "$TABLE_UID" -gt 0 \
     && install -d -m 0700 -o "$TABLE_UID" -g "$TABLE_GID" /var/lib/table
 USER table
 EXPOSE 8000
+# Commit déployé, rendu par /healthz (`null` si absent) ; posé par scripts/platform.sh de rpg-platform.
+ARG RPG_VERSION=
+ENV RPG_VERSION=$RPG_VERSION
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
     CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=4)" || exit 1
 CMD ["sh", "-c", "umask 077; exec python -m rpg_table.cli serve --host 0.0.0.0 --port 8000"]

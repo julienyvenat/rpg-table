@@ -2,15 +2,20 @@
 
 Every line carries the context of the current action (`request_id`, `session_id`, `user_id`) and goes through a
 secret-pattern filter; outgoing httpx calls carry the action's `X-Request-ID` (rpg-platform
-`docs/conventions-inter-services.md`, « Contexte d'une action et propagation »).
+`docs/conventions-inter-services.md`, « Contexte d'une action et propagation »). The last filtered lines also stay
+in memory for the health collector (`GET /healthz/journaux`, « Point de santé enrichi et collecte »).
 """
+from collections import deque
 from contextvars import ContextVar
 from datetime import datetime, timezone
 import json
 import logging
 import logging.config
+from itertools import islice
 import re
 import sys
+import threading
+from uuid import uuid4
 
 LOGGER_NAME = 'rpg-table.requests'
 # One mutable dict per action (HTTP request, WebSocket command, queued AI turn): values bound in a child task stay visible.
@@ -30,6 +35,37 @@ _SECRET = re.compile(
     r"|(?P<sig>[?&](?i:sig|signature|x-amz-signature)=)[^&\s\"]+", re.S)
 # Words without which no pattern can match: most lines skip the regular expression.
 _TRIGGERS = ('passw', 'secret', 'token', 'api_key', 'api-key', 'apikey', 'bearer', 'eyj', 'sk-', 'aiza', 'private key', '://', 'sig=', 'signature=')
+
+
+def timestamp(moment):
+    return moment.isoformat(timespec='milliseconds').replace('+00:00', 'Z')
+
+
+# Démarrage du processus (dernier redémarrage), rendu par /healthz.
+STARTED_AT = timestamp(datetime.now(timezone.utc))
+
+
+class Journal:
+    """Anneau des 5 000 dernières lignes telles qu'écrites (déjà filtrées), numérotées pour le collecteur."""
+    def __init__(self, size=5000):
+        self.instance, self.lines, self.seq, self.lock = str(uuid4()), deque(maxlen=size), 0, threading.Lock()
+
+    def append(self, text):
+        with self.lock:
+            self.seq += 1
+            self.lines.append((self.seq, text))
+
+    def read(self, after, limit):
+        with self.lock:
+            first = self.lines[0][0] if self.lines else self.seq + 1
+            rows = list(islice(self.lines, max(0, after + 1 - first), max(0, after + 1 - first) + limit))
+        # La ligne n'est décodée qu'à la lecture : l'écriture reste une simple chaîne.
+        lines = [{**json.loads(text), 'seq': seq} for seq, text in rows]
+        return {'instance': self.instance, 'next': rows[-1][0] if rows else after,
+                'lost': max(0, first - 1 - after), 'lines': lines}
+
+
+JOURNAL = Journal()
 
 
 def redact(text):
@@ -62,9 +98,13 @@ def current_request_id():
 
 def line(event, message, level='INFO', **fields):
     """One JSON line: fixed message, action context, then the caller's allowlisted fields."""
-    out = {'timestamp': datetime.now(timezone.utc).isoformat(timespec='milliseconds').replace('+00:00', 'Z'),
+    out = {'timestamp': timestamp(datetime.now(timezone.utc)),
            'level': level, 'service': 'rpg-table', 'event': event, 'message': message, **(CONTEXT.get() or {}), **fields}
-    return redact(json.dumps(out, ensure_ascii=False))
+    text = redact(json.dumps(out, ensure_ascii=False))
+    # Les sondes /healthz (Docker, collecteur) n'encombrent pas l'anneau.
+    if not (event == 'http.completed' and str(fields.get('route', '')).startswith('/healthz')):
+        JOURNAL.append(text)
+    return text
 
 
 def log_event(event, message, level='INFO', **fields):

@@ -2,6 +2,7 @@ import asyncio
 from contextlib import suppress
 from dataclasses import dataclass, field
 import json
+from statistics import median
 from time import monotonic, time
 from typing import Literal
 from uuid import UUID
@@ -57,6 +58,8 @@ class Peer:
     checked: float = -1e9
     delivered: float = -1e9
     seen_role: str = 'player'
+    # Aller-retour ping/pong mesuré par le client et renvoyé dans le ping suivant (page santé lot 1).
+    latency_ms: int | None = None
 
     def audience(self, role):
         """Projection role and subject; the TV view is always a public, subject-less audience."""
@@ -89,6 +92,20 @@ class Rooms:
             owners = await self.hub.owners(context, session_id, request_id())
             own = next((ref for ref, subject in owners.items() if subject == actor['sub']), None)
             await self.preparation.resume(session_id, request_id(), own)
+
+    def connections(self):
+        """Mesures de /healthz (page santé lot 1) : connexions ouvertes et latence déclarée, sans aucune identité."""
+        def p50(values):
+            return round(median(values)) if values else None
+        sessions, latencies = [], []
+        for session_id, room in list(self.rooms.items()):
+            peers = list(room.peers)
+            if peers:
+                known = [peer.latency_ms for peer in peers if peer.latency_ms is not None]
+                latencies += known
+                sessions.append({'session_id': session_id, 'connections': len(peers), 'latency_ms_p50': p50(known)})
+        return {'active_sessions': len(sessions), 'connections': sum(s['connections'] for s in sessions),
+                'latency_ms_p50': p50(latencies), 'latency_ms_max': max(latencies, default=None), 'sessions': sessions}
 
     def rate(self, sub):
         self.take(self.rates, sub, 20, 10)
@@ -646,8 +663,12 @@ class Rooms:
                         scope(actor, 'state')
                         await self.zones.preview(peer, actor, session_id, Preview.model_validate(command.payload))
                     elif command.type == 'ping':
-                        if command.payload:
+                        if set(command.payload) - {'latency_ms'}:
                             raise TableError(400)
+                        # Mesure facultative : une valeur hors bornes est ignorée, le ping reste valide (anciens clients).
+                        latency = command.payload.get('latency_ms')
+                        if type(latency) is int and 0 <= latency <= 60000:
+                            peer.latency_ms = latency
                         await self.queue(peer, {'v': 1, 'type': 'pong', 'request_id': rid, 'payload': {}})
                     elif command.type == 'chat.send':
                         result = await self.chat(actor, session_id, Chat.model_validate(command.payload), rid, check_rate=False)

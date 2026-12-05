@@ -42,7 +42,9 @@ export function useGameWebSocket(session:string,enabled:boolean,onExpire:()=>boo
     const connect=()=>{
       if(stopped||document.visibilityState!=='visible')return;
       const ws=new WebSocket(`${location.protocol==='https:'?'wss:':'ws:'}//${location.host}/api/v1/sessions/${session}/ws`,'rpg-table.v1');socket.current=ws;
-      ws.onopen=()=>{backoff=1000;setConnected(true);setError('');ws.send(JSON.stringify({v:1,type:'resume',request_id:crypto.randomUUID(),payload:{after_seq:sequence.current,lang,view}}));heartbeat=setInterval(()=>{if(ws.readyState===WebSocket.OPEN&&document.visibilityState==='visible')ws.send(JSON.stringify({v:1,type:'ping',request_id:crypto.randomUUID(),payload:{}}));},25000);};
+      // Page santé lot 1 : l'aller-retour ping→pong mesuré ici part dans le ping suivant (latency_ms).
+      let ping={id:'',at:0},latency:number|undefined;
+      ws.onopen=()=>{backoff=1000;setConnected(true);setError('');ws.send(JSON.stringify({v:1,type:'resume',request_id:crypto.randomUUID(),payload:{after_seq:sequence.current,lang,view}}));heartbeat=setInterval(()=>{if(ws.readyState===WebSocket.OPEN&&document.visibilityState==='visible'){ping={id:crypto.randomUUID(),at:performance.now()};ws.send(JSON.stringify({v:1,type:'ping',request_id:ping.id,payload:latency===undefined?{}:{latency_ms:latency}}));}},25000);};
       ws.onmessage=message=>{
         if(stopped||socket.current!==ws)return;
         try{
@@ -53,7 +55,7 @@ export function useGameWebSocket(session:string,enabled:boolean,onExpire:()=>boo
           if(event.type==='ack'){pending.current.delete(event.request_id||'');return;}
           if(event.type==='error'){pending.current.delete(event.request_id||'');setError(event.payload?.error?.code||'request_failed');return;}
           if(event.type==='presence.updated'){setOnline(Array.isArray(event.payload.subjects)?event.payload.subjects.filter((v:unknown)=>typeof v==='string'):[]);return;}
-          if(event.type==='pong')return;
+          if(event.type==='pong'){if(event.request_id&&event.request_id===ping.id){latency=Math.min(60000,Math.round(performance.now()-ping.at));ping.id='';}return;}
           if(event.type==='zone.preview'){zones.current.push(event.payload);return;}
           if(event.event_id){if(seen.current.has(event.event_id))return;seen.current.add(event.event_id);if(seen.current.size>2000)seen.current.delete(seen.current.values().next().value!);}
           sequence.current=Math.max(sequence.current,event.seq||0);
