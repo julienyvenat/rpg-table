@@ -1,4 +1,5 @@
 """Page santé, lot 1: enriched /healthz, private metrics and readable journal (SA-5, SA-8 to SA-11, SA-16)."""
+import json
 import re
 import time
 from uuid import uuid4
@@ -62,6 +63,9 @@ def test_version_is_null_without_the_build_argument(tmp_path, monkeypatch, value
 
 
 def test_database_down_degrades_without_error_text_and_is_cached(app, monkeypatch):
+    import rpg_table.api.app as module
+    # Horloge figée : sur un hôte chargé, deux appels peuvent être séparés de plus de 10 s.
+    monkeypatch.setattr(module, 'monotonic', lambda: 1000.0)
     engine, calls = app.state.store.engine, []
 
     def broken():
@@ -136,7 +140,10 @@ def test_journal_returns_the_request_line_after_a_cursor_without_healthz_or_secr
                               headers={'X-Request-ID': rid, 'Authorization': 'Bearer ' + SENTINEL})
     assert response.status_code == 422
     app.client.get('/healthz')
-    page = app.client.get(f'/healthz/journaux?after={cursor}', headers=sante()).json()
+    response = app.client.get(f'/healthz/journaux?after={cursor}', headers=sante())
+    assert response.headers['content-type'] == 'application/json'
+    page = json.loads(response.text)
+    assert page['lines'] and all(type(line['seq']) is int for line in page['lines'])
     assert page['instance'] == first['instance']
     row = next(line for line in page['lines'] if line['event'] == 'http.completed' and line['request_id'] == rid)
     assert row['route'] == '/api/v1/sessions/{ident}/state' and row['status'] == 422

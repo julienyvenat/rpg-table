@@ -247,7 +247,7 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
             raise TableError(422) from None
         if after < 0 or not 1 <= limit <= 5000:
             raise TableError(422)
-        return JOURNAL.read(after, limit)
+        return Response(content=JOURNAL.read(after, limit), media_type='application/json')
 
     @app.post('/api/v1/sessions/{ident}/table', status_code=201)
     async def create_table(ident: UUID, request: Request):
