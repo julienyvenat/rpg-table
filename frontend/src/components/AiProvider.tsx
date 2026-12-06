@@ -19,10 +19,14 @@ const TEXT={
 
 export function useAiProvider(table:Table):AiProvider|null{
   const initial=((table.context as any)?.ai_provider??null) as AiProvider|null;
-  const last=[...table.game.events].reverse().find(e=>e.type==='ai.provider_relief');
-  if(!last)return initial;
-  const p=last.payload;
-  return p.outcome==='human'?null:{mode:p.mode,model:p.model??null,member:p.member??null,recipient:p.recipient==='openrouter'?'openrouter':'anthropic'};
+  const events=table.game.events;
+  const index=events.map(e=>e.type).lastIndexOf('ai.provider_relief');
+  if(index<0)return initial;
+  const p=events[index].payload;
+  // Le MJ IA interne reprend après un passage de main : gm-agents repart du fournisseur choisi au hub.
+  const back=p.outcome!=='key'&&events.slice(index+1).some(e=>e.type==='console.resumed'||e.type==='console.driver'&&e.payload.driver!=='claude');
+  if(back)return ((table.context as any)?.ai_provider_chosen??null) as AiProvider|null;
+  return p.outcome==='human'?null:{mode:p.mode,model:p.model??null,model_name:p.model_name??null,member:p.member??null,recipient:p.recipient==='openrouter'?'openrouter':'anthropic'};
 }
 
 /** Ligne affichée à tous les joueurs pendant la partie (le salon du hub montre la même chose avant la partie). */

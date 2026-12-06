@@ -56,10 +56,11 @@ def test_a_relief_to_a_members_key_is_announced_to_everyone_without_amount(game)
         # FIP-18 : tous les écrans, le nom du membre, sa façon et son modèle ; jamais de montant ni de raison.
         seen = until(bob, 'ai.provider_relief')
         assert seen['payload'] == {'outcome': 'key', 'member': 'lea', 'mode': 'openrouter',
-                                   'model': 'anthropic/claude-haiku-5.5', 'recipient': 'openrouter'}
+                                   'model': 'anthropic/claude-haiku-5.5', 'model_name': None, 'recipient': 'openrouter'}
         # L'hôte voit aussi la raison et le fournisseur précédent (journal de relève), toujours sans montant.
         private = until(gm, 'console.provider_relief')
-        assert private['payload'] == {'at': '2026-12-06T20:00:00+00:00', 'reason': 'cap', 'from': MARC, 'to': LEA,
+        assert private['payload'] == {'at': '2026-12-06T20:00:00+00:00', 'reason': 'cap',
+                                      'from': MARC | {'model_name': None}, 'to': LEA | {'model_name': None},
                                       'outcome': 'key'}
         assert no_amount(seen) and no_amount(private)
     # La relève ne change pas qui mène : le MJ IA interne continue.
@@ -114,7 +115,7 @@ def test_a_relief_to_a_claude_subscription_goes_to_that_gms_claude_or_to_the_hos
         assert not report(live, to_provider=subscription)[0]
         assert until(bob, 'ai.provider_relief')['payload'] == {'outcome': 'claude', 'member': 'carol',
                                                                 'mode': 'claude_subscription', 'model': None,
-                                                                'recipient': 'anthropic'}
+                                                                'model_name': None, 'recipient': 'anthropic'}
         assert until(bob, 'ai.handover')['payload'] == {'phase': 'applied', 'to': 'claude'}
     control = live.app.state.store.ai_control(live.session_id)
     assert control['driver'] == 'claude' and control['operator'] == carol.id and control['controller'] == 'ai'
@@ -157,3 +158,42 @@ def test_a_turn_handed_over_shows_no_technical_error_to_players(bridge):
     with Session(b.store.engine) as db:
         rows = {row.type: row.visibility for row in db.exec(select(Activity)).all()}
     assert rows['agent.error'] == 'gm' and rows['action.failed'] == 'public'
+
+
+# Rapport réel produit par gm-agents (MemberRouter.announce, tests/test_provider_relief.py de rpg-gm-agents), capturé tel
+# quel : la table doit l'accepter sans transformation (contrat de l'outil MCP report_provider_relief).
+GM_AGENTS_REPORT = {"operation_id": "8fc365b6-b2ae-5919-86d3-2cf7103e4b7f", "reason": "cap",
+                    "at": "2026-12-06T00:56:06.383422+00:00",
+                    "from_provider": {"member": "marc", "user_id": "user/22222222-2222-4222-8222-222222222222",
+                                      "provider": "claude_api", "model": "claude-haiku-5-5", "model_name": "Claude Haiku 5.5"},
+                    "to_provider": {"member": "lea", "user_id": "user/33333333-3333-4333-8333-333333333333",
+                                    "provider": "openrouter", "model": "anthropic/claude-haiku-5.5",
+                                    "model_name": "Claude Haiku 5.5 (OpenRouter)"}}
+
+
+def test_the_report_sent_by_gm_agents_is_accepted_as_is(game):
+    live = game
+    result = tool(live, 'ai', 'report_provider_relief', {'session_id': live.session_id, **GM_AGENTS_REPORT})
+    assert not result.get('isError', False), result
+    provider = live.app.state.store.ai_control(live.session_id)['provider']
+    assert provider['model_name'] == 'Claude Haiku 5.5 (OpenRouter)' and provider['member'] == 'lea'
+
+
+def test_screens_go_back_to_the_hosts_choice_when_the_internal_ai_gm_takes_over_again(game):
+    """Après un passage de main, l'hôte relance le MJ IA interne (ou repasse au MJ IA interne) : gm-agents repart du
+    fournisseur principal, les écrans aussi. Une relève vers une clé, elle, reste affichée après une pause."""
+    live = game
+    store = live.app.state.store
+    chosen = {'mode': 'claude_api', 'model': 'claude-sonnet-5-5', 'member': 'marc'}
+    assert not report(live)[0]
+    call(live, 'POST', '/ai/suspend')
+    call(live, 'POST', '/ai/resume')
+    assert store.ai_provider(live.session_id, {'ai_provider': chosen})['member'] == 'lea'
+    assert not report(live, to_provider=None)[0]
+    call(live, 'POST', '/ai/resume')
+    assert store.ai_provider(live.session_id, {'ai_provider': chosen}) == chosen
+    carol = co_gm(live)
+    assert not report(live, to_provider={'member': 'carol', 'user_id': carol.id, 'provider': 'claude_subscription'})[0]
+    assert store.ai_provider(live.session_id, {'ai_provider': chosen})['mode'] == 'claude_subscription'
+    call(live, 'POST', '/ai/driver', driver='internal')
+    assert store.ai_provider(live.session_id, {'ai_provider': chosen}) == chosen

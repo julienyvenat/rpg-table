@@ -87,7 +87,7 @@ Le MJ IA interne tourne avec la clé d'un membre, choisie au hub par l'hôte ave
 passe au fournisseur suivant de cet ordre et l'annonce à la table (`POST console/ai/provider-relief`, outil MCP
 `report_provider_relief`, réservé au jeton de service gm-agents ; rpg-gm-agents `docs/member-providers.md`). Corps :
 `{operation_id, reason: cap|withdrawn|key_refused|provider_error, at, from_provider?, to_provider?}`, chaque fournisseur
-`{member, user_id, provider: claude_api|openrouter|claude_subscription, model}` ; jamais de clé ni de montant. Une
+`{member, user_id, provider: claude_api|openrouter|claude_subscription, model, model_name}` ; jamais de clé ni de montant. Une
 annonce rejouée (même opération) rend son reçu sans rien refaire.
 
 | `to_provider` | Effet |
@@ -101,8 +101,10 @@ destinataire des échanges ; ni montant ni raison), plus `console.taken_over` ou
 main change. L'hôte reçoit `console.provider_relief` (horodatage, raison, fournisseurs précédent et suivant), qui entre
 au journal (« Relève du fournisseur (plafond atteint) : clé de Marc → clé de Léa »). Un tour que gm-agents termine par
 `ai_gm_handed_over` (plus de relève pendant le tour) finit en `action.failed` avec ce code ; sa trame d'erreur reste
-réservée au MJ et le joueur lit « Le MJ IA a passé la main… », jamais une erreur technique. Relancer le MJ IA depuis la
-console (`ai/resume`) fait repartir gm-agents du fournisseur principal.
+réservée au MJ et le joueur lit « Le MJ IA a passé la main… », jamais une erreur technique. Quand le MJ IA interne reprend
+la main après un passage de main (`ai/resume`, `ai/driver internal` ou relève de la vigie vers le MJ IA interne), gm-agents
+repart du fournisseur principal (au premier tour qui lui est confié) et les écrans reviennent au choix du hub
+(`browser-context.ai_provider_chosen`) ; une relève vers une clé reste affichée après une simple pause.
 
 Tous les écrans savent qui fait tourner le MJ IA (FIP-21, FIP-22) : `browser-context` porte `ai_provider` (le choix du
 hub, `ai_provider` du contexte de séance, puis la dernière relève ; `null` si l'hôte a repris la main), et l'écran du

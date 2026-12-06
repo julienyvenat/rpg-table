@@ -17,7 +17,7 @@ MARC = {'mode': 'claude_api', 'model': 'claude-sonnet-5-5', 'model_name': 'Claud
 def test_player_sees_the_provider_then_the_announced_relief_then_the_host(server, browser):
     page = browser.new_page(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True)
     table = Table(page, 'player', ALICE, state(), gm_type='ai', agents_ready=False,
-                  ai_control={'suspended': False, 'controller': 'ai'}, ai_provider=MARC)
+                  ai_control={'suspended': False, 'controller': 'ai'}, ai_provider=MARC, ai_provider_chosen=MARC)
     page.route('**/api/v1/sessions/*/console**', lambda route: route.fulfill(status=403, content_type='application/json', body='{}'))
     page.route('**/api/v1/sessions/*/actions**', lambda route: route.fulfill(status=200, content_type='application/json',
                                                                           body=json.dumps({'items': [], 'total': 0, 'limit': 200, 'offset': 0})))
@@ -27,9 +27,10 @@ def test_player_sees_the_provider_then_the_announced_relief_then_the_host(server
     assert 'Les échanges de la partie sont envoyés à Anthropic.' in line.inner_text()
     # FIP-18 : la relève annoncée à tous dans le récit ; la ligne suit le nouveau fournisseur.
     table.push('ai.provider_relief', {'outcome': 'key', 'member': 'lea', 'mode': 'openrouter',
-                                      'model': 'anthropic/claude-haiku-5.5', 'recipient': 'openrouter'}, 6)
+                                      'model': 'anthropic/claude-haiku-5.5', 'model_name': 'Claude Haiku 5.5 (OpenRouter)',
+                                      'recipient': 'openrouter'}, 6)
     page.get_by_text('Le MJ IA continue avec la clé de lea.').wait_for()
-    line.filter(has_text='clé de lea').wait_for()
+    line.filter(has_text='MJ IA : Claude Haiku 5.5 (OpenRouter), clé de lea').wait_for()
     assert 'envoyés à OpenRouter' in line.inner_text()
     body = page.locator('body').inner_text()
     assert '$' not in body and '€' not in body  # FIP-23 : aucun montant
@@ -42,5 +43,8 @@ def test_player_sees_the_provider_then_the_announced_relief_then_the_host(server
     page.get_by_text('L’hôte mène la partie : vos actions lui sont adressées.').wait_for()
     line.wait_for(state='detached')
     assert page.get_by_text('Le MJ IA est indisponible').count() == 0
+    # L'hôte relance le MJ IA interne : gm-agents repart du fournisseur choisi au hub, l'écran aussi.
+    table.push('console.resumed', {'suspended': False, 'controller': 'ai'}, 9)
+    line.filter(has_text='MJ IA : Claude Sonnet 5.5, clé de marc').wait_for()
     assert not table.errors, table.errors
     page.close()

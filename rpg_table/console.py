@@ -155,6 +155,7 @@ class ProviderSide(Strict):
     user_id: str = InputField(min_length=1, max_length=200, strict=True)
     provider: Literal['claude_api', 'openrouter', 'claude_subscription']
     model: str | None = InputField(default=None, max_length=120, strict=True)
+    model_name: str | None = InputField(default=None, max_length=120, strict=True)
 
 
 class ProviderRelief(Operation):
@@ -248,9 +249,18 @@ RELIEF_REASONS = {'cap': 'plafond atteint', 'withdrawn': 'accord retiré', 'key_
 
 def provider_view(side):
     """Le fournisseur qui fait tourner le MJ IA, sous la forme du contexte du hub (FIP-21) ; aucun montant."""
-    return {'mode': side['provider'], 'model': side.get('model'), 'model_name': None, 'member': side.get('member'),
+    return {'mode': side['provider'], 'model': side.get('model'), 'model_name': side.get('model_name'), 'member': side.get('member'),
             'user_id': side['user_id'], 'recipient': 'openrouter' if side['provider'] == 'openrouter' else 'anthropic',
             'accepted': True}
+
+
+def internal_again(data):
+    """Le MJ IA interne reprend la main après un passage de main (hôte ou Claude d'un membre) : gm-agents repart du
+    fournisseur principal ; les écrans reviennent au choix du hub. Une relève vers une clé reste affichée."""
+    provider = data.get('provider') or {}
+    current = provider.get('current')
+    if provider.get('relieved') and (current is None or current['mode'] == 'claude_subscription'):
+        data.pop('provider')
 
 
 def provider_label(side):
@@ -485,6 +495,7 @@ class Console:
             if action == 'resume':
                 # resumed_at : les actions restées en file pendant la pause ne comptent leur attente qu'à partir d'ici.
                 ai.update(suspended=False, controller='ai', reason=None, resumed_at=time())
+                internal_again(data)
             else:
                 ai.update(suspended=True, controller='human' if action == 'take_over' else ai['controller'],
                     reason=getattr(command, 'reason', None))
@@ -542,7 +553,7 @@ class Console:
             public = {'outcome': outcome}
             if outcome != 'human':
                 view = provider_view(to)
-                public |= {key: view[key] for key in ('member', 'mode', 'model', 'recipient')}
+                public |= {key: view[key] for key in ('member', 'mode', 'model', 'model_name', 'recipient')}
             events = [('console.provider_relief', {'at': command.at, 'reason': command.reason, 'from': before, 'to': to,
                                                    'outcome': outcome}, 'gm'),
                       ('ai.provider_relief', public, 'public')]
@@ -581,6 +592,8 @@ class Console:
             ai = data['ai']
             dropped.append(drop_relief(data))
             ai['driver'] = command.driver
+            if command.driver == 'internal':
+                internal_again(data)
             ai['claude'] = {'operator_sub': command.operator, 'since': stamp, 'by': actor['sub']} if command.driver == 'claude' else None
             # Une seule voix narrative (CM-19) : le nouveau principal n'est plus assistant.
             ai['assistants'] = [a for a in ai.get('assistants', []) if a['operator_sub'] != command.operator]
@@ -939,6 +952,7 @@ class Console:
                 ai['assistants'] = [a for a in ai.get('assistants', []) if a['operator_sub'] != target['subject']]
             elif target['kind'] == 'ai':
                 ai.update(driver='internal', claude=None, suspended=False, controller='ai', reason=None)
+                internal_again(data)
             else:
                 ai.update(suspended=True, controller='human', reason='relief')
             ai.update(updated_by='service/table', updated_at=stamp)
