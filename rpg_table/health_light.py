@@ -1,8 +1,9 @@
 """Page santé, lot 3 (SA-1 à SA-3) : voyant des membres sur les écrans de la table.
 
 Toutes les 30 s, la table lit le voyant du hub (`GET /api/v1/health/status`, jeton de service `hub:read`) et, s'il a
-changé, l'envoie à toutes les connexions en événement `health.status` ; chaque nouvelle connexion le reçoit après
-l'état. Le hub ne donne que le niveau, la phrase FR + EN et le message manuel : aucun détail de la page admin.
+changé, l'envoie à toutes les connexions en événement `health.status` ; chaque nouvelle connexion le reçoit en
+premier, avant `session.ready`. Le hub ne donne que le niveau, la phrase FR + EN et le message manuel : aucun détail
+de la page admin.
 Hub injoignable ou réponse illisible : « état inconnu », jamais un faux vert."""
 import asyncio
 from contextlib import suppress
