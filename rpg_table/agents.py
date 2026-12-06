@@ -13,6 +13,14 @@ from rpg_table.logging_utils import CONTEXT, begin
 from rpg_table.realtime import Room
 
 
+def handed_over_for_gm(frame):
+    """Relève sans fournisseur suivant (lot 4, FIP-19) : la table a déjà donné la main ; aucune erreur technique n'est
+    montrée aux joueurs, l'action se termine avec ce code (« l'hôte reprend la main »)."""
+    error = frame['data'].get('error') if frame['event'] == 'error' else None
+    handed = isinstance(error, dict) and error.get('code') == 'ai_gm_handed_over'
+    return frame | {'visibility': 'gm'} if handed else frame
+
+
 class Agents:
     queue_timeout = 60
     turn_timeout = DEFAULT_AGENT_TURN_TIMEOUT_S
@@ -305,7 +313,7 @@ class Agents:
         status, turn, frames = await self.client.lookup_turn(link.gm_session_id, self.upstream_operation(action), action.actor_sub, rid)
         self.store.update_action(action.id, gm_turn_id=turn)
         for frame in frames:
-            await self.emit(action, frame=frame)
+            await self.emit(action, frame=handed_over_for_gm(frame))
         return status
 
     async def execute(self, action):
@@ -346,7 +354,7 @@ class Agents:
             async for frame in self.client.stream(link.gm_session_id, body, rid):
                 if frame['event'] in ('narration', 'error', 'turn.completed', 'turn.cancelled'):
                     waiting.set()
-                await self.emit(action, frame=frame)
+                await self.emit(action, frame=handed_over_for_gm(frame))
                 if frame['event'] in ('turn.completed', 'turn.cancelled'):
                     terminal = 'completed' if frame['event'] == 'turn.completed' else 'cancelled'
                 elif frame['event'] == 'error':

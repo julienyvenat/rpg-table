@@ -8,6 +8,7 @@ import type {Catalog} from '../components/Conditions';
 import {Feed,HpBar,Initiative,ModePill,Notice,RulesAbsent} from '../components/Common';
 import {api} from '../api';
 import {AiIndicator,useAiControl} from '../components/HostConsole';
+import {AiProviderLine,useAiProvider} from '../components/AiProvider';
 import {InitiativeBar} from '../components/InitiativeBar';
 import {TurnEconomy,metres,shown} from '../components/TurnEconomy';
 import {TableRolls} from '../components/HiddenRolls';
@@ -55,6 +56,7 @@ export function PlayerView({table}:{table:Table}){
   const own=snapshot.tokens.find(t=>t.source_ref===mine?.ref||t.owner_sub===me!.subject&&t.source_ref.startsWith('characters:'));
   const spells=(mine?.detail?.spells||[]).map(s=>s.replace(/^rules:/,'')).filter(s=>s.startsWith('spell/'));
   const control=useAiControl(table);
+  const provider=useAiProvider(table);
   const rolls=useHiddenRolls(table);
   const catalog=useConditionCatalog(table);
   const help=useHelpTips(me!.subject,table.lang,me!.hub_origin);
@@ -84,6 +86,7 @@ export function PlayerView({table}:{table:Table}){
       <div className="see-map-row"><button className="quiet small see-map" onClick={()=>setView('map')}>🗺 Voir la carte</button></div>
       {context!.gm_type==='ai'&&(control.suspended||control.controller==='human')&&<p className="ai-banner" role="status">{control.controller==='human'?'L’hôte mène la partie : vos actions lui sont adressées.':'Le MJ IA est en pause. Vos actions attendent sa reprise.'}</p>}
       {context!.gm_type==='ai'&&control.driver==='claude'&&<p className="muted small claude-info">Le MJ de cette partie est le Claude d’un MJ de la table : vos actions et votre fiche passent par son compte Claude.</p>}
+      {context!.gm_type==='ai'&&<AiProviderLine provider={provider} lang={table.lang}/>}
       <AiIndicator control={control}/>
       <TableRolls table={table} rolls={rolls} nameOf={nameOf}/>
       {audio.enabled===null&&<section className="panel private audio-ask" aria-label="Audio privé">
