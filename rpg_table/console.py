@@ -149,6 +149,23 @@ class Assistants(Operation):
         return self
 
 
+class ProviderSide(Strict):
+    """Un fournisseur de la chaîne de l'hôte (hub) : le membre, sa façon et son modèle ; jamais de clé ni de montant."""
+    member: str | None = InputField(default=None, max_length=80, strict=True)
+    user_id: str = InputField(min_length=1, max_length=200, strict=True)
+    provider: Literal['claude_api', 'openrouter', 'claude_subscription']
+    model: str | None = InputField(default=None, max_length=120, strict=True)
+
+
+class ProviderRelief(Operation):
+    """Relève du fournisseur de la partie annoncée par gm-agents (CDC Fournisseurs d'IA en production, lot 4) : raison,
+    fournisseur précédent et suivant (aucun : plus de relève, l'hôte reprend la main)."""
+    reason: Literal['cap', 'withdrawn', 'key_refused', 'provider_error']
+    at: str = InputField(min_length=1, max_length=40, strict=True)
+    from_provider: ProviderSide | None = None
+    to_provider: ProviderSide | None = None
+
+
 class SettingsUpdate(Operation):
     return_delay_minutes: StrictInt | None = InputField(default=None, ge=RETURN_DELAY_RANGE[0], le=RETURN_DELAY_RANGE[1])
     assistance_all: StrictBool | None = None
@@ -225,6 +242,31 @@ def handover_public(phase, entry=None):
     return 'ai.handover', {'phase': phase, 'to': entry['kind'] if entry else None}, 'public'
 
 
+RELIEF_REASONS = {'cap': 'plafond atteint', 'withdrawn': 'accord retiré', 'key_refused': 'clé refusée ou crédit épuisé',
+                  'provider_error': 'erreur du fournisseur'}
+
+
+def provider_view(side):
+    """Le fournisseur qui fait tourner le MJ IA, sous la forme du contexte du hub (FIP-21) ; aucun montant."""
+    return {'mode': side['provider'], 'model': side.get('model'), 'model_name': None, 'member': side.get('member'),
+            'user_id': side['user_id'], 'recipient': 'openrouter' if side['provider'] == 'openrouter' else 'anthropic',
+            'accepted': True}
+
+
+def provider_label(side):
+    if side is None:
+        return 'l’hôte reprend la main'
+    who = side.get('member') or side['user_id']
+    return f'abonnement Claude de {who}' if side['provider'] == 'claude_subscription' else f'clé de {who}'
+
+
+def relief_summary(payload):
+    """Journal de relève de l'hôte (CDC §9) : raison, fournisseur précédent et suivant ; jamais de montant."""
+    before = payload.get('from')
+    return (f"Relève du fournisseur ({RELIEF_REASONS.get(payload.get('reason'), payload.get('reason'))}) : "
+            + (provider_label(before) + ' → ' if before else '') + provider_label(payload.get('to')))
+
+
 def assistance_enabled(data, subject):
     """CM-24 : réglage du joueur s'il existe, sinon celui de tous."""
     assistance = data['settings']['assistance']
@@ -252,7 +294,8 @@ COMMAND_LABELS = {'console.suspended': 'MJ IA suspendu', 'console.resumed': 'MJ 
     'console.relief_cancelled': 'Changement de MJ annulé', 'console.relief_chosen': 'Autre MJ choisi pour la relève',
     'console.relief_applied': 'Changement de MJ appliqué', 'console.relief_withdrawn': 'Changement de MJ retiré : le MJ actif est revenu',
     'console.relief_failed': 'Relève impossible : personne dans l’ordre ne peut prendre la main',
-    'console.assistants': 'MJ assistants choisis', 'console.settings': 'Réglages de la partie modifiés'}
+    'console.assistants': 'MJ assistants choisis', 'console.settings': 'Réglages de la partie modifiés',
+    'console.provider_relief': 'Relève du fournisseur du MJ IA'}
 # A state change whose effects also live outside the table (character sheets) cannot be undone from here.
 NOT_UNDOABLE = {'rules.applied', 'zones.triggered', 'console.undo', 'session.pause', 'session.resume', 'session.end'}
 
@@ -462,6 +505,59 @@ class Console:
             synced = await self.stop_turns(actor, session, command, rid, link)
         # La table fait foi (garde et file) ; gm-agents est prévenu en plus, l'hôte voit s'il l'a été.
         return self.amend(session, actor['sub'], command, {'agents_synced': synced})
+
+    async def provider_relief(self, actor, session, command, rid):
+        """Relève du fournisseur de la partie (lot 4, FIP-17 à FIP-19), annoncée par gm-agents seul : tous les écrans
+        l'apprennent sans montant ni raison (« Le MJ IA continue avec la clé de Léa ») ; le journal de l'hôte garde la
+        raison et le fournisseur précédent. Sans relève, l'hôte reprend la main ; vers l'abonnement Claude d'un MJ de la
+        campagne, son Claude mène (sinon l'hôte). Jamais d'erreur technique montrée aux joueurs."""
+        if not ai_actor(actor) or actor.get('sub') != 'service/gm-agents':
+            raise TableError(403)
+        context = await self.hub.authorize(actor, session, rid, permission='write', gm=True, running=False)
+        self.store.snapshot(session, context['campaign_ref'], role='gm')
+        if context['gm_type'] != 'ai':
+            raise TableError(409, code='human_gm_session')
+        to = command.to_provider.model_dump(mode='json') if command.to_provider else None
+        before = command.from_provider.model_dump(mode='json') if command.from_provider else None
+        outcome = 'human' if to is None else 'key' if to['provider'] != 'claude_subscription' else (
+            'claude' if (await self.members(context, session, rid)).get(to['user_id']) == 'gm' else 'human')
+        stamp = now()
+
+        def change(data):
+            ai = data['ai']
+            data['provider'] = {'relieved': True, 'current': provider_view(to) if outcome != 'human' else None}
+            if outcome == 'key':
+                return data
+            drop_relief(data)
+            if outcome == 'claude':
+                ai.update(driver='claude', claude={'operator_sub': to['user_id'], 'since': stamp, 'by': 'provider_relief'},
+                          suspended=False, controller='ai', reason=None)
+                ai['assistants'] = [a for a in ai.get('assistants', []) if a['operator_sub'] != to['user_id']]
+            else:
+                ai.update(suspended=True, controller='human', reason='provider_relief')
+            ai.update(updated_by=actor['sub'], updated_at=stamp)
+            return data
+
+        def event(data):
+            public = {'outcome': outcome}
+            if outcome != 'human':
+                view = provider_view(to)
+                public |= {key: view[key] for key in ('member', 'mode', 'model', 'recipient')}
+            events = [('console.provider_relief', {'at': command.at, 'reason': command.reason, 'from': before, 'to': to,
+                                                   'outcome': outcome}, 'gm'),
+                      ('ai.provider_relief', public, 'public')]
+            if outcome == 'human':
+                events += [('console.taken_over', public_control(data['ai']), 'public'), handover_public('applied', {'kind': 'human'})]
+            elif outcome == 'claude':
+                events += [('console.driver', public_control(data['ai']), 'public'), handover_public('applied', {'kind': 'claude'})]
+            return events
+        response, activity = self.apply(session, context['campaign_ref'], actor['sub'], 'ai.provider_relief', command,
+                                        change, event)
+        await self.broadcast(session, activity)
+        claude = getattr(self.rooms, 'claude', None)
+        if activity and outcome == 'claude' and claude is not None:
+            await claude.release(session)
+        return response
 
     async def driver_command(self, actor, session, command, rid):
         """Choisir le MJ IA : l'interne, ou le Claude d'un MJ de la campagne (CM-18 ; la passerelle n'accepte que le profil MJ).
@@ -984,6 +1080,8 @@ class Console:
                     summary += ' : ' + short(row.payload['text'], 120)
                 elif row.type == 'agent.error':
                     summary += f" ({data.get('code', 'erreur')})"
+                elif row.type == 'console.provider_relief':
+                    summary = relief_summary(row.payload)
                 undoable = False
                 if row.type.startswith('action.') and action_id and actions.get(action_id) is not None:
                     current = actions[action_id]
@@ -991,7 +1089,7 @@ class Console:
                         and not current.cancel_requested
                 items.append({'id': 'activity/' + row.id, 'seq': row.seq, 'undo_target': 'action/' + action_id if undoable else None,
                     'at': row.created_at, 'actor_sub': row.actor_sub,
-                    'actor': 'host' if command else 'ai' if row.type.startswith('agent.') else 'player',
+                    'actor': 'ai' if row.type.startswith('agent.') or ai_subject(row.actor_sub) else 'host' if command else 'player',
                     'kind': 'command' if command else 'turn', 'type': row.type, 'summary': summary,
                     'hidden': row.visibility == 'gm', 'detail': row.payload, 'undone': False, 'undoable': undoable})
             from rpg_table.hidden_rolls import HiddenRoll, journal_text
@@ -1146,6 +1244,12 @@ def attach_console(app, rooms, actor, query, console):
         principal = await actor(request)
         rooms.rate(principal['sub'])
         return await console.ai_command(principal, str(ident), body, request.state.request_id, action='take_over')
+
+    @app.post(path('/ai/provider-relief'))
+    async def console_provider_relief(ident: UUID, body: ProviderRelief, request: Request):
+        """Lot 4 : relève du fournisseur de la partie, annoncée par gm-agents (outil MCP report_provider_relief)."""
+        query(request, set())
+        return await write(request, console.provider_relief, str(ident), body)
 
     @app.post(path('/ai/driver'))
     async def console_driver(ident: UUID, body: Driver, request: Request):

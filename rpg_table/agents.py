@@ -346,7 +346,11 @@ class Agents:
             async for frame in self.client.stream(link.gm_session_id, body, rid):
                 if frame['event'] in ('narration', 'error', 'turn.completed', 'turn.cancelled'):
                     waiting.set()
-                await self.emit(action, frame=frame)
+                handed = frame['event'] == 'error' and isinstance(frame['data'].get('error'), dict) \
+                    and frame['data']['error'].get('code') == 'ai_gm_handed_over'
+                # Relève sans fournisseur suivant (lot 4, FIP-19) : la table a déjà donné la main ; aucune erreur
+                # technique n'est montrée aux joueurs, l'action se termine avec ce code (« l'hôte reprend la main »).
+                await self.emit(action, frame=frame | {'visibility': 'gm'} if handed else frame)
                 if frame['event'] in ('turn.completed', 'turn.cancelled'):
                     terminal = 'completed' if frame['event'] == 'turn.completed' else 'cancelled'
                 elif frame['event'] == 'error':

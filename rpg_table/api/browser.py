@@ -238,6 +238,8 @@ def attach_browser(app, browser):
                 'tv': actor.get('token_use') == 'tv',
                 # H-5 : MJ IA en pause ou hôte aux commandes, connu de tous les écrans dès l'ouverture.
                 'ai_control': app.state.store.ai_control(str(ident)),
+                # FIP-21, FIP-22 : fournisseur, modèle et membre du MJ IA, et à qui partent les échanges ; aucun montant.
+                'ai_provider': app.state.store.ai_provider(str(ident), value),
                 'participants': [{'subject': row['user_id'], 'role': row['role'], 'character_ref': row.get('character_ref')} for row in value['participants']]}
 
     @app.get('/api/v1/sessions/{ident}/form-choices')

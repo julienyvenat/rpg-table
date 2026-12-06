@@ -80,6 +80,10 @@ Console de l'hôte (v1.2, [host-console.md](host-console.md)) : `console.suspend
 `console.settings` sont réservés au MJ. Une commande WebSocket d'un MJ IA suspendu reçoit `error` avec le code
 `ai_gm_suspended`.
 
+Relève du fournisseur de la partie (CDC Fournisseurs d'IA en production, lot 4) : `ai.provider_relief` est public,
+avec `{outcome: key|claude|human}` et, sauf `human`, `{member, mode, model, recipient}` ; ni montant ni raison.
+`console.provider_relief` (raison, fournisseurs précédent et suivant, horodatage) est réservé au MJ.
+
 ## Erreurs et fin de connexion
 
 ```json
