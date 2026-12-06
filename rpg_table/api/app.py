@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import asynccontextmanager, suppress
+import hmac
 import os
 import re
 from pathlib import Path
@@ -14,15 +15,17 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from mcp.server.transport_security import TransportSecuritySettings
+from sqlalchemy import text
 from sqlalchemy.engine import make_url
 from starlette.exceptions import HTTPException
+from starlette.concurrency import run_in_threadpool
 from starlette.requests import HTTPConnection
 from starlette.routing import Route
 
 from rpg_table.auth import IdentityVerifier, bearer
 from rpg_table.config import Settings
 from rpg_table.errors import TableError, envelope, request_id
-from rpg_table.logging_utils import CONTEXT, begin, bind, log_event, propagate_request_id
+from rpg_table.logging_utils import CONTEXT, JOURNAL, STARTED_AT, begin, bind, log_event, propagate_request_id
 from rpg_table.hub import Hub
 from rpg_table.mcp.server import create_mcp
 from rpg_table.realtime import Rooms, Chat, deliver_outbox
@@ -76,6 +79,9 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
     from rpg_table.claude_gm import ClaudeGm
     claude = rooms.claude = ClaudeGm(rooms, console)
     mcp = create_mcp(lambda: app)
+    # Page santé lot 1 : version déployée et jeton du collecteur (vide = ni métriques ni journaux).
+    version = os.environ.get('RPG_VERSION') or None
+    sante_token = os.environ.get('RPG_SANTE_TOKEN', '').encode()
     allowed_hosts = ['localhost', 'localhost:*', '127.0.0.1', '127.0.0.1:*', '[::1]', '[::1]:*']
     allowed_hosts.extend(h.strip() for h in os.environ.get('TABLE_ALLOWED_HOSTS', '').split(',') if h.strip())
     mcp_app = mcp.streamable_http_app(json_response=True, stateless_http=True,
@@ -116,6 +122,7 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
     app.state.zones = zones
     app.state.console = console
     app.state.claude = claude
+    app.state.health = {}
 
     def response(error, rid, headers=None):
         return JSONResponse(envelope(error, rid), status_code=error.status, headers=headers)
@@ -198,9 +205,49 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
     rooms.npc_voices = NpcVoices(rooms, scenes, app.state.voice)
     attach_npc_speech(app, rooms, actor, query, rooms.npc_voices)
 
+    def sante(request):
+        """Jeton du collecteur comparé à temps constant ; un jeton serveur vide n'ouvre jamais rien."""
+        given = request.headers.get('x-sante-token', '').encode()
+        return bool(sante_token) and hmac.compare_digest(given, sante_token)
+
+    def database_check():
+        started = monotonic()
+        try:
+            with app.state.store.engine.connect() as connection:
+                connection.execute(text('SELECT 1'))
+            status = 'ok'
+        except Exception:
+            # Aucun texte d'exception dans la réponse : l'état et la latence suffisent.
+            status = 'down'
+        return {'status': status, 'latency_ms': round((monotonic() - started) * 1000)}
+
     @app.get('/healthz', include_in_schema=False)
-    def healthz():
-        return {'status': 'ok', 'service': 'rpg-table'}
+    async def healthz(request: Request):
+        health = app.state.health
+        # Résultat gardé 10 s : les sondes rapprochées (Docker, collecteur) ne touchent la base qu'une fois.
+        if not health or monotonic() - health['at'] >= 10:
+            health.update(at=monotonic(), dependencies={'database': await run_in_threadpool(database_check)})
+        dependencies = health['dependencies']
+        body = {'status': 'ok' if all(d['status'] == 'ok' for d in dependencies.values()) else 'degraded',
+                'service': 'rpg-table', 'version': version, 'started_at': STARTED_AT, 'dependencies': dependencies}
+        if sante(request):
+            # Lu sur la boucle d'événements, comme les salles elles-mêmes.
+            body['metrics'] = {'connections': rooms.connections()}
+        return body
+
+    @app.get('/healthz/journaux', include_in_schema=False)
+    def journaux(request: Request):
+        # Sans le bon jeton, la même réponse qu'une route inconnue, avant toute validation des paramètres.
+        if not sante(request):
+            raise TableError(404)
+        query(request, {'after', 'limit'})
+        try:
+            after, limit = int(request.query_params.get('after', 0)), int(request.query_params.get('limit', 1000))
+        except ValueError:
+            raise TableError(422) from None
+        if after < 0 or not 1 <= limit <= 5000:
+            raise TableError(422)
+        return Response(content=JOURNAL.read(after, limit), media_type='application/json')
 
     @app.post('/api/v1/sessions/{ident}/table', status_code=201)
     async def create_table(ident: UUID, request: Request):
