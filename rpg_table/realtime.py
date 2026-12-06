@@ -83,6 +83,7 @@ class Rooms:
         self.preview_rates = {}
         self.browser = None
         self.preparation = None
+        self.light = None
 
     async def resume_preparation(self, actor, session_id, context):
         """OT-3 : à la connexion d'un joueur, la table finit seule une préparation demandée par l'hôte."""
@@ -626,6 +627,8 @@ class Rooms:
                     raise TableError(409)
                 if sum(len(r.peers) for r in self.rooms.values()) >= 500:
                     raise TableError(429)
+                if self.light is not None:  # voyant de la plateforme (page santé, lot 3), avant tout le reste
+                    await self.queue(peer, self.light.event())
                 await self.queue(peer, {'v': 1, 'type': 'session.ready', 'request_id': str(command.request_id),
                     'payload': {'session_id': session_id, 'role': context['role'], 'lang': resume.lang, 'view': resume.view}})
                 await self.queue(peer, {'v': 1, 'type': 'state.snapshot', 'payload': snapshot})
