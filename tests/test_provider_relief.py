@@ -195,5 +195,9 @@ def test_screens_go_back_to_the_hosts_choice_when_the_internal_ai_gm_takes_over_
     carol = co_gm(live)
     assert not report(live, to_provider={'member': 'carol', 'user_id': carol.id, 'provider': 'claude_subscription'})[0]
     assert store.ai_provider(live.session_id, {'ai_provider': chosen})['mode'] == 'claude_subscription'
+    # Une pause puis une reprise laissent le Claude de Carol aux commandes, et affiché comme tel.
+    call(live, 'POST', '/ai/suspend')
+    call(live, 'POST', '/ai/resume')
+    assert store.ai_provider(live.session_id, {'ai_provider': chosen})['member'] == 'carol'
     call(live, 'POST', '/ai/driver', driver='internal')
     assert store.ai_provider(live.session_id, {'ai_provider': chosen}) == chosen

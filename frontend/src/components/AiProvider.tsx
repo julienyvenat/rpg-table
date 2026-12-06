@@ -24,7 +24,7 @@ export function useAiProvider(table:Table):AiProvider|null{
   if(index<0)return initial;
   const p=events[index].payload;
   // Le MJ IA interne reprend après un passage de main : gm-agents repart du fournisseur choisi au hub.
-  const back=p.outcome!=='key'&&events.slice(index+1).some(e=>e.type==='console.resumed'||e.type==='console.driver'&&e.payload.driver!=='claude');
+  const back=p.outcome!=='key'&&events.slice(index+1).some(e=>(e.type==='console.resumed'||e.type==='console.driver')&&e.payload.driver!=='claude');
   if(back)return ((table.context as any)?.ai_provider_chosen??null) as AiProvider|null;
   return p.outcome==='human'?null:{mode:p.mode,model:p.model??null,model_name:p.model_name??null,member:p.member??null,recipient:p.recipient==='openrouter'?'openrouter':'anthropic'};
 }

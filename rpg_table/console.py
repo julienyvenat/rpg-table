@@ -495,7 +495,8 @@ class Console:
             if action == 'resume':
                 # resumed_at : les actions restées en file pendant la pause ne comptent leur attente qu'à partir d'ici.
                 ai.update(suspended=False, controller='ai', reason=None, resumed_at=time())
-                internal_again(data)
+                if ai_driver(ai)[0] == 'internal':  # le Claude d'un membre qui menait garde la main
+                    internal_again(data)
             else:
                 ai.update(suspended=True, controller='human' if action == 'take_over' else ai['controller'],
                     reason=getattr(command, 'reason', None))
