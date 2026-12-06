@@ -160,6 +160,31 @@ def test_a_turn_handed_over_shows_no_technical_error_to_players(bridge):
     assert rows['agent.error'] == 'gm' and rows['action.failed'] == 'public'
 
 
+def test_a_turn_handed_over_recovered_after_a_broken_stream_shows_no_technical_error(bridge):
+    """Même passage de main, mais la trame d'erreur arrive par la reprise du flux coupé (`recover`)."""
+    from rpg_table.actions import Activity
+    b = bridge
+    turn = str(uuid4())
+    handed = frame(turn, 2, 'error', error={'code': 'ai_gm_handed_over', 'message': 'The AI GM handed the game over',
+                                            'details': [{'code': 'provider_session_cap'}]}, request_id='rid')
+
+    async def stream(session, body, rid):
+        yield frame(turn, 1, 'turn.started')  # flux coupé avant la fin du tour
+
+    async def lookup(session, op, subject, rid):
+        return 'failed', turn, [frame(turn, 1, 'turn.started'), handed]
+    b.remote.stream = stream
+    b.remote.lookup_turn = lookup
+
+    async def run():
+        await b.agents.enqueue(b.alice, b.session, command(b), 'rid')
+        await b.agents.drain(b.session)
+    asyncio.run(run())
+    with Session(b.store.engine) as db:
+        rows = {row.type: row.visibility for row in db.exec(select(Activity)).all()}
+    assert rows['agent.error'] == 'gm'
+
+
 # Rapport réel produit par gm-agents (MemberRouter.announce, tests/test_provider_relief.py de rpg-gm-agents), capturé tel
 # quel : la table doit l'accepter sans transformation (contrat de l'outil MCP report_provider_relief).
 GM_AGENTS_REPORT = {"operation_id": "8fc365b6-b2ae-5919-86d3-2cf7103e4b7f", "reason": "cap",
