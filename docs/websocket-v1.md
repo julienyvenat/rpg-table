@@ -69,6 +69,12 @@ Les types hors catalogue renvoient bad_request, jamais une action par défaut.
 Les événements `presence.updated` sont éphémères sans seq, contiennent seulement
 les sujets/refs visibles actuellement connectés ; deux onglets = un sujet.
 Une déconnexion retire la connexion, pas les participants persistants hub.
+Les événements `health.status` (page santé, lot 3) sont éphémères sans seq :
+`level` (`green`, `orange`, `red`, `unknown`), `message` `{fr, en}` et `notice`
+(message manuel de l'admin `{text, ends_at}` ou `null`), relus du hub toutes les
+30 s. Chaque connexion le reçoit en premier événement, avant `session.ready`,
+puis toutes les parties le reçoivent quand il change. Hub injoignable :
+`unknown`, jamais un faux vert.
 
 Les événements de tour IA sont encapsulés `agent.event` avec action_id,
 turn_id, upstream_seq, event et data validés ; la visibilité calculée serveur

@@ -78,6 +78,8 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
     rooms.scenes = scenes
     from rpg_table.claude_gm import ClaudeGm
     claude = rooms.claude = ClaudeGm(rooms, console)
+    from rpg_table.health_light import HealthLight
+    light = rooms.light = HealthLight(rooms)
     mcp = create_mcp(lambda: app)
     # Page santé lot 1 : version déployée et jeton du collecteur (vide = ni métriques ni journaux).
     version = os.environ.get('RPG_VERSION') or None
@@ -93,6 +95,7 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
         worker = asyncio.create_task(deliver_outbox(hub, store))
         agents.start()
         claude.start()
+        light.start()
         try:
             async with mcp_app.router.lifespan_context(mcp_app):
                 yield
@@ -102,6 +105,7 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
                 await worker
             await agents.close()
             await claude.close()
+            await light.close()
             await rooms.close()
             store.engine.dispose()
 
@@ -122,6 +126,7 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
     app.state.zones = zones
     app.state.console = console
     app.state.claude = claude
+    app.state.light = light
     app.state.health = {}
 
     def response(error, rid, headers=None):
