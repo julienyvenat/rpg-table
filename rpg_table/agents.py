@@ -9,7 +9,7 @@ from rpg_table.actions import action_view
 from rpg_table.config import DEFAULT_AGENT_TURN_TIMEOUT_S
 from rpg_table.auth import scope
 from rpg_table.errors import TableError, request_id
-from rpg_table.logging_utils import CONTEXT, begin
+from rpg_table.logging_utils import CONTEXT, begin, log_event
 from rpg_table.realtime import Room
 
 
@@ -259,6 +259,10 @@ class Agents:
                 self.store.update_action(action.id, status=status, error_code=error_code))
             if event:
                 await self.rooms.broadcast(self.room(action.session_id), event)
+        if status in ('failed', 'uncertain'):
+            # Page santé : l'admin retrouve ce tour par l'identifiant de la commande qui l'a mis en file.
+            log_event('agent.action_failed', 'AI GM action did not complete', 'WARNING',
+                      action_id='action/' + action.id, status=status, error_code=error_code)
 
     async def refresh_events(self, actor, session, ident, rid):
         # Late media events are private to the CURRENT human GM, regardless of the
