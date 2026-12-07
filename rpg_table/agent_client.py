@@ -8,11 +8,18 @@ import httpx
 from rpg_table.auth import bounded_json
 from rpg_table.errors import TableError
 from rpg_table.config import DEFAULT_AGENT_TURN_TIMEOUT_S
+from rpg_table.logging_utils import log_event
 
 EVENTS = {'turn.started', 'intent', 'roll', 'rule.cited', 'effect.proposed', 'effect.applied',
     'effect.rejected', 'resolution.refused', 'resolution.warning', 'narration',
     'turn.completed', 'turn.cancelled', 'error', 'media.requested', 'media.failed'}
 PUBLIC = {'turn.started', 'turn.completed', 'turn.cancelled', 'narration', 'effect.applied', 'rule.cited', 'error', 'roll'}
+
+
+def unreachable(error):
+    """Page santé : la cause d'un tour en échec, sous l'identifiant de l'action ; jamais le message brut ni la réponse."""
+    log_event('upstream.failed', 'AI GM call failed', 'WARNING', upstream='rpg-gm-agents', error_type=type(error).__name__)
+    return TableError(503)
 
 
 class AgentClient:
@@ -41,8 +48,8 @@ class AgentClient:
             return await asyncio.wait_for(send(), timeout=budget)
         except TableError:
             raise
-        except (asyncio.TimeoutError, httpx.HTTPError, ValueError, TypeError, OSError):
-            raise TableError(503) from None
+        except (asyncio.TimeoutError, httpx.HTTPError, ValueError, TypeError, OSError) as error:
+            raise unreachable(error) from None
 
     @staticmethod
     def frame(event, value, seq=None):
@@ -102,8 +109,8 @@ class AgentClient:
                         raise TableError(503)
         except TableError:
             raise
-        except (httpx.HTTPError, ValueError, UnicodeError):
-            raise TableError(503) from None
+        except (httpx.HTTPError, ValueError, UnicodeError) as error:
+            raise unreachable(error) from None
 
     async def lookup_turn(self, gm_session, operation, subject, rid):
         value = await self.request('GET', f'/sessions/{gm_session}/turn-operations/{operation}', rid, subject=subject)

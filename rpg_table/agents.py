@@ -259,6 +259,11 @@ class Agents:
                 self.store.update_action(action.id, status=status, error_code=error_code))
             if event:
                 await self.rooms.broadcast(self.room(action.session_id), event)
+        if status in ('failed', 'uncertain'):
+            # Page santé : l'admin retrouve ce tour par l'identifiant de la commande qui l'a mis en file ; une erreur,
+            # gardée 60 jours (les avertissements ne passent pas 14 jours).
+            log_event('agent.action_failed', 'AI GM action did not complete', 'ERROR',
+                      action_id='action/' + action.id, status=status, error_code=error_code)
 
     async def refresh_events(self, actor, session, ident, rid):
         # Late media events are private to the CURRENT human GM, regardless of the

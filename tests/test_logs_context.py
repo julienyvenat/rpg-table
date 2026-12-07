@@ -153,6 +153,49 @@ def test_queued_ai_turn_keeps_the_request_id_of_the_command_that_queued_it(bridg
     assert CONTEXT.get() is None and b.agents.origins == {}
 
 
+def test_unreachable_gm_agents_is_logged_with_the_action_request_id(logs):
+    """Page santé, recette du lot 6 : l'admin suit l'action par son identifiant et voit pourquoi le tour a échoué."""
+    from types import SimpleNamespace
+    from rpg_table.agent_client import AgentClient
+    from rpg_table.errors import TableError
+    from tests.test_agent_client import Tokens
+
+    def down(request):
+        raise httpx.ConnectError('connection refused', request=request)
+    client = AgentClient(SimpleNamespace(gm_agents_origin='https://gm.example'), Tokens(),
+                         transport=httpx.MockTransport(down))
+    rid = str(uuid4())
+
+    async def run():
+        token = begin(rid, session_id='s1', user_id='alice')
+        try:
+            for call in (client.request('GET', '/sessions/x', rid), anext(client.stream('x', {}, rid))):
+                with pytest.raises(TableError):
+                    await call
+        finally:
+            CONTEXT.reset(token)
+    asyncio.run(run())
+    rows = [e for e in events(logs) if e['event'] == 'upstream.failed']
+    assert len(rows) == 2 and all(row['level'] == 'WARNING' and row['request_id'] == rid and row['session_id'] == 's1'
+                                  and row['upstream'] == 'rpg-gm-agents' and row['error_type'] == 'ConnectError'
+                                  for row in rows), rows
+    assert 'PRIVATE_MACHINE_TOKEN' not in logs.getvalue()
+
+
+def test_an_ai_turn_that_does_not_complete_is_logged_under_the_request_id_that_queued_it(bridge, logs):
+    b, rid = bridge, str(uuid4())
+    b.remote.missing = True  # gm-agents ne répond plus : ni flux ni état du tour
+
+    async def run():
+        await b.agents.enqueue(b.alice, b.session, command(b), rid)
+        await b.agents.drain(b.session)
+    asyncio.run(run())
+    row = next(e for e in events(logs) if e['event'] == 'agent.action_failed')
+    assert row['level'] == 'ERROR' and row['request_id'] == rid and row['session_id'] == b.session
+    assert row['status'] == 'uncertain' and row['error_code'] == 'reconciliation_required'
+    assert row['action_id'].startswith('action/') and 'I investigate' not in logs.getvalue()
+
+
 def test_a_failing_journal_never_breaks_the_request(live, monkeypatch):
     import rpg_table.logging_utils as logs
     def broken(*args, **kwargs):
