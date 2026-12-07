@@ -191,7 +191,7 @@ def test_an_ai_turn_that_does_not_complete_is_logged_under_the_request_id_that_q
         await b.agents.drain(b.session)
     asyncio.run(run())
     row = next(e for e in events(logs) if e['event'] == 'agent.action_failed')
-    assert row['level'] == 'WARNING' and row['request_id'] == rid and row['session_id'] == b.session
+    assert row['level'] == 'ERROR' and row['request_id'] == rid and row['session_id'] == b.session
     assert row['status'] == 'uncertain' and row['error_code'] == 'reconciliation_required'
     assert row['action_id'].startswith('action/') and 'I investigate' not in logs.getvalue()
 
