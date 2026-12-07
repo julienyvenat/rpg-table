@@ -230,6 +230,33 @@ def test_transient_lookup_failure_after_stream_loss_keeps_reconciling(bridge,sta
     asyncio.run(run())
 
 
+def test_cancel_is_forwarded_while_lookups_keep_failing(bridge):
+    """Revue YVE-301 : une annulation demandée pendant des relectures en échec passager part sans attendre l'échéance."""
+    b=bridge
+    turn=str(uuid4())
+    b.remote.frames=[frame(turn,1,'turn.started')]
+    b.remote.lost=True
+    async def failing(*args):
+        b.remote.lookups.append(args[:3])
+        raise TableError(503)
+    b.remote.lookup_turn=failing
+    async def run():
+        row=await b.agents.enqueue(b.alice,b.session,command(b),'rid');ident=row['action_id'][7:]
+        worker=asyncio.create_task(b.agents.drain(b.session))
+        for _ in range(200):
+            if b.remote.lookups:break
+            await asyncio.sleep(.01)
+        await b.agents.cancel(b.alice,b.session,ident,Operation(operation_id=uuid4()),'rid')
+        for _ in range(300):
+            if any(c[1].endswith('/cancel') for c in b.remote.calls):break
+            await asyncio.sleep(.01)
+        assert any(c[1].endswith('/cancel') for c in b.remote.calls)  # bien avant l'échéance de 120 s
+        worker.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await worker
+    asyncio.run(run())
+
+
 def test_upstream_error_frame_ends_the_turn_as_failed_with_its_code(bridge):
     """YVE-167 : gm-agents termine le flux par une trame `error` (garde échouée en cours de tour) et refuse la relecture ;
     l'action est en échec avec le code amont, pas incertaine, et la file continue."""

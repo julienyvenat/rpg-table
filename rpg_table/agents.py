@@ -397,15 +397,15 @@ class Agents:
                     if status != 'running':
                         await self.emit(action, status=status)
                         return
-                    current = self.store.get_action(action.session_id, action.id)
-                    if current.cancel_requested:
-                        with suppress(TableError):
-                            await self.remote_cancel(action, rid)
                     failure = None
                 except TableError as error:
                     failure = error.code
                     if error.status not in (429, 503):
                         break
+                # A cancellation is forwarded even while lookups keep failing.
+                if self.store.get_action(action.session_id, action.id).cancel_requested:
+                    with suppress(TableError):
+                        await self.remote_cancel(action, rid)
                 await asyncio.sleep(.2 if failure is None else 1)
             if monotonic() >= deadline:
                 with suppress(TableError):
