@@ -9,7 +9,7 @@ from rpg_table.actions import action_view
 from rpg_table.config import DEFAULT_AGENT_TURN_TIMEOUT_S
 from rpg_table.auth import scope
 from rpg_table.errors import TableError, request_id
-from rpg_table.logging_utils import CONTEXT, begin
+from rpg_table.logging_utils import CONTEXT, begin, log_event
 from rpg_table.realtime import Room
 
 
@@ -388,7 +388,9 @@ class Agents:
             if terminal:
                 await self.emit(action, status=terminal, error_code=error_code)
                 return
-            # Broken SSE is reconciled through the durable upstream operation, never a second POST.
+            # Broken SSE is reconciled through the durable upstream operation, never a second POST. A passing lookup
+            # failure (timeout, 5xx, 429) is retried until the deadline: an uncertain action blocks the session (YVE-301).
+            failure = None
             while monotonic() < deadline:
                 try:
                     status = await self.recover(action, rid)
@@ -399,9 +401,12 @@ class Agents:
                     if current.cancel_requested:
                         with suppress(TableError):
                             await self.remote_cancel(action, rid)
-                except TableError:
-                    break
-                await asyncio.sleep(.2)
+                    failure = None
+                except TableError as error:
+                    failure = error.code
+                    if error.status not in (429, 503):
+                        break
+                await asyncio.sleep(.2 if failure is None else 1)
             if monotonic() >= deadline:
                 with suppress(TableError):
                     await self.remote_cancel(action, rid)
@@ -418,8 +423,10 @@ class Agents:
                     if status != 'running':
                         await self.emit(action, status=status)
                         return
-            except TableError:
-                pass
+            except TableError as error:
+                failure = error.code
+            log_event('agent.action.uncertain', 'AI GM turn outcome unknown: reconciliation required', 'WARNING',
+                      action_id='action/' + action.id, lookup_error=failure)
             await self.emit(action, status='uncertain', error_code='reconciliation_required')
         finally:
             waiting.set()
@@ -441,8 +448,10 @@ class Agents:
                 await self.execute(action)
             except asyncio.CancelledError:
                 raise
-            except Exception:
+            except Exception as error:
                 # Unexpected failures after claim also forbid automatically replaying side effects.
+                log_event('agent.action.uncertain', 'AI GM turn outcome unknown: reconciliation required', 'WARNING',
+                          action_id='action/' + action.id, error_type=type(error).__name__)
                 await self.emit(action, status='uncertain', error_code='reconciliation_required')
                 return
             finally:
