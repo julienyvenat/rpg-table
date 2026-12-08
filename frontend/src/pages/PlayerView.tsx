@@ -25,6 +25,7 @@ import {useAiAction} from '../hooks/useAiAction';
 import {useChoices} from '../hooks/useChoices';
 import {useHiddenRolls} from '../hooks/useHiddenRolls';
 import {useVoice} from '../hooks/useVoice';
+import {Correct,XCard} from '../components/TableGuard';
 import {label,op,pretty} from '../modes';
 import type {Table} from '../hooks/useTable';
 import type {Character,Mode,Snapshot} from '../types';
@@ -89,6 +90,7 @@ export function PlayerView({table}:{table:Table}){
       {context!.gm_type==='ai'&&control.driver==='claude'&&<p className="muted small claude-info">Le MJ de cette partie est le Claude d’un MJ de la table : vos actions et votre fiche passent par son compte Claude.</p>}
       {context!.gm_type==='ai'&&<AiProviderLine provider={provider} lang={table.lang}/>}
       <AiIndicator control={control}/>
+      <div className="table-guard" aria-label="Garde-fous"><XCard table={table}/><Correct table={table}/></div>
       <TableRolls table={table} rolls={rolls} nameOf={nameOf}/>
       {audio.enabled===null&&<section className="panel private audio-ask" aria-label="Audio privé">
         <h2>🎧 Avez-vous un audio privé ?</h2>

@@ -22,7 +22,7 @@ PREVIEW_RECHECK = 2
 
 class Command(Strict):
     v: StrictInt = Field(ge=1, le=1)
-    type: Literal['resume', 'ping', 'chat.send', 'state.replace', 'roll.request', 'map.update', 'token.create', 'token.update', 'token.delete', 'token.move', 'combat.start', 'combat.next', 'combat.end', 'combat.end_turn', 'combat.spend', 'mode.set', 'fog.update', 'element.create', 'element.update', 'element.delete', 'notes.update', 'action.submit', 'action.cancel', 'narration.publish', 'consult.request', 'hidden_roll.create', 'hidden_roll.roll', 'hidden_roll.resolve', 'hidden_roll.reveal', 'hidden_roll.cancel', 'zone.preview']
+    type: Literal['resume', 'ping', 'chat.send', 'state.replace', 'roll.request', 'map.update', 'token.create', 'token.update', 'token.delete', 'token.move', 'combat.start', 'combat.next', 'combat.end', 'combat.end_turn', 'combat.spend', 'mode.set', 'fog.update', 'element.create', 'element.update', 'element.delete', 'notes.update', 'action.submit', 'action.cancel', 'narration.publish', 'consult.request', 'hidden_roll.create', 'hidden_roll.roll', 'hidden_roll.resolve', 'hidden_roll.reveal', 'hidden_roll.cancel', 'zone.preview', 'x_card.play']
     request_id: UUID
     payload: dict
 
@@ -733,6 +733,10 @@ class Rooms:
                         result = await self.battlemap(actor, session_id, model.model_validate(payload), rid,
                             action=action, token_id=token_id)
                         await self.queue(peer, {'v': 1, 'type': 'ack', 'request_id': rid, 'payload': result})
+                    elif command.type == 'x_card.play':
+                        # Carte X (garde-fous GF-8, GF-10) : anonyme, jamais de ligne de journal liée à son auteur.
+                        result = await self.guard.x_card(actor, session_id, rid)
+                        await self.queue(peer, {'v': 1, 'type': 'ack', 'request_id': rid, 'payload': result})
                     elif command.type == 'state.replace':
                         from rpg_table.state import Update
                         result = await self.replace_state(actor, session_id, Update.model_validate(command.payload), rid)
@@ -755,7 +759,8 @@ class Rooms:
                 finally:
                     if context_token is not None:
                         # Live frames and heartbeats are too frequent to be worth a line each.
-                        if command.type not in ('zone.preview', 'ping'):
+                        # x_card.play : l'auteur d'une carte X n'apparaît dans aucun journal (GF-10).
+                        if command.type not in ('zone.preview', 'ping', 'x_card.play'):
                             log_event('ws.command', 'WebSocket command completed', 'INFO' if outcome == 'ok' else 'WARNING',
                                 type=command.type, status=outcome, duration_ms=round((monotonic() - started) * 1000, 2))
                         CONTEXT.reset(context_token)

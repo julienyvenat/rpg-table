@@ -12,8 +12,10 @@ from rpg_table.logging_utils import log_event
 
 EVENTS = {'turn.started', 'intent', 'roll', 'rule.cited', 'effect.proposed', 'effect.applied',
     'effect.rejected', 'resolution.refused', 'resolution.warning', 'narration',
-    'turn.completed', 'turn.cancelled', 'error', 'media.requested', 'media.failed'}
-PUBLIC = {'turn.started', 'turn.completed', 'turn.cancelled', 'narration', 'effect.applied', 'rule.cited', 'error', 'roll'}
+    'turn.completed', 'turn.cancelled', 'error', 'media.requested', 'media.failed',
+    'x_card.applied', 'correction.applied', 'correction.refused'}
+PUBLIC = {'turn.started', 'turn.completed', 'turn.cancelled', 'narration', 'effect.applied', 'rule.cited', 'error', 'roll',
+    'correction.applied', 'correction.refused'}
 
 
 def unreachable(error):

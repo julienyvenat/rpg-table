@@ -207,7 +207,8 @@ def console_view(row_data, revision, *, link_ready=False):
     driver, claude = ai_driver(data['ai'])
     return {'revision': revision, 'ai': {k: data['ai'][k] for k in ('suspended', 'controller', 'updated_by', 'updated_at', 'reason')}
             | {'driver': driver, 'claude': deepcopy(claude), 'assistants': deepcopy(data['ai'].get('assistants', []))},
-        'relief': deepcopy(data['relief']), 'settings': settings_view(data), 'agents_ready': link_ready}
+        'relief': deepcopy(data['relief']), 'settings': settings_view(data), 'agents_ready': link_ready,
+        'undo_turn': bool((data.get('guard') or {}).get('undo'))}
 
 
 def current_entry(ai):
@@ -1280,6 +1281,20 @@ def attach_console(app, rooms, actor, query, console):
     async def console_undo(ident: UUID, body: Undo, request: Request):
         query(request, set())
         return await write(request, console.undo, str(ident), body)
+
+    @app.post(path('/undo-turn'))
+    async def console_undo_turn(ident: UUID, body: Operation, request: Request):
+        """« Annuler le dernier tour » (garde-fous GF-14, GF-15) : réservé à l'hôte, un seul tour."""
+        query(request, set())
+        return await write(request, rooms.guard.undo_turn, str(ident), body)
+
+    @app.post(path('/corrections/{action}/force'))
+    async def console_force_correction(ident: UUID, action: UUID, body: Operation, request: Request):
+        """L'hôte tranche (GF-13) : une correction refusée par le MJ IA s'applique quand même."""
+        query(request, set())
+        principal = await actor(request)
+        rooms.rate(principal['sub'])
+        return await rooms.guard.force(principal, str(ident), str(action), body, request.state.request_id)
 
     @app.put(path('/relief'))
     async def console_relief(ident: UUID, body: ReliefOrder, request: Request):
