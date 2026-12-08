@@ -10,7 +10,7 @@ import pytest
 
 from rpg_table.console import Console
 from rpg_table.guard import TableGuard
-from rpg_table.logging_utils import LOGGER_NAME
+from rpg_table.logging_utils import LOGGER_NAME, log_event
 from tests.test_agents import bridge  # noqa: F401  (fixture)
 from tests.test_table_guard import Sheets
 
@@ -61,6 +61,13 @@ def test_x_card_over_the_websocket_leaves_no_trace_of_its_author(bridge, who):
     rooms = b.agents.rooms
     rooms.agents, rooms.console = b.agents, Console(rooms)
     rooms.guard = TableGuard(rooms, sheets=Sheets(b.ref))
+    play = rooms.guard.x_card
+
+    async def probed(*args):
+        # Sonde : toute ligne écrite pendant la carte X (avertissement d'une bibliothèque, par exemple) prend ce contexte.
+        log_event('test.probe', 'Probe line inside the X card command')
+        return await play(*args)
+    rooms.guard.x_card = probed
     actor = getattr(b, who)
     rooms.identity = Identity(actor)
     calls, authorize = [], b.hub.authorize
@@ -77,23 +84,34 @@ def test_x_card_over_the_websocket_leaves_no_trace_of_its_author(bridge, who):
         task = asyncio.create_task(rooms.connect(socket, b.session))
         socket.push('resume', {'after_seq': 0, 'lang': 'fr', 'view': 'default'})
         await socket.until(lambda m: m.get('type') == 'state.snapshot')
-        ping = socket.push('ping')
-        await socket.until(lambda m: m.get('type') == 'pong' and m.get('request_id') == ping)
+        level = logger.level
+        logger.setLevel(logging.INFO)
         logger.addHandler(handler)
         try:
+            # Commande journalisée (chat invalide) : elle revérifie la connexion et sert de contrôle positif.
+            ping = socket.push('chat.send', {'text': ''})
+            await socket.until(lambda m: m.get('type') == 'error' and m.get('request_id') == ping)
+            mark = len(stream.getvalue())
             played = socket.push('x_card.play')
             await socket.until(lambda m: m.get('type') == 'ack' and m.get('request_id') == played)
             await socket.until(lambda m: m.get('type') == 'x_card.played')
         finally:
             logger.removeHandler(handler)
+            logger.setLevel(level)
         socket.inbox.put_nowait({'type': 'websocket.disconnect'})
         await asyncio.wait_for(task, 5)
-        return played, socket
+        return ping, played, socket, mark
 
-    played, socket = asyncio.run(run())
-    # Aucun appel au hub sous l'identifiant de la commande : la connexion avait été revérifiée par le ping.
+    ping, played, socket, mark = asyncio.run(run())
+    before = [json.loads(line) for line in stream.getvalue()[:mark].splitlines() if line.startswith('{')]
+    # Contrôle positif : la capture marche, la commande d'avant porte bien son auteur.
+    assert any(line.get('event') == 'ws.command' and line.get('request_id') == ping and line.get('user_id') == actor['sub']
+               for line in before), before
+    # Aucun appel au hub sous l'identifiant de la commande : la connexion venait d'être revérifiée.
     assert played not in calls
-    lines = [json.loads(line) for line in stream.getvalue().splitlines() if line.startswith('{')]
+    lines = [json.loads(line) for line in stream.getvalue()[mark:].splitlines() if line.startswith('{')]
+    probe = [line for line in lines if line.get('event') == 'test.probe']
+    assert len(probe) == 1 and probe[0]['session_id'] == b.session and probe[0].get('request_id')
     assert all(line.get('user_id') != actor['sub'] and line.get('request_id') != played for line in lines), lines
     assert not any(line.get('event') == 'ws.command' and line.get('type') == 'x_card.play' for line in lines)
     seen = [m for m in socket.sent if m.get('type') == 'x_card.played']
