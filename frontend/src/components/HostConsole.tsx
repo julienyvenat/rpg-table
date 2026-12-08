@@ -15,7 +15,7 @@ type ReliefEntry={kind:'ai'|'claude'|'human';subject:string|null};
 type Pending={to:ReliefEntry;announced_by:string;announced_at:string;chosen:boolean;auto?:boolean;apply_at?:number}|null;
 type ConsoleState={revision:number;ai:AiControl&{updated_by:string|null;updated_at:string|null;reason:string|null;claude:{operator_sub:string;since:string}|null;assistants?:{operator_sub:string}[]};
   relief:{order:ReliefEntry[];pending:Pending};settings:{return_delay_minutes:number;assistance:{all:boolean;players:Record<string,boolean>}};agents_ready:boolean;undo_turn?:boolean};
-type Entry={id:string;at:string;actor:'ai'|'host'|'player';kind:string;type:string;summary:string;hidden:boolean;undone:boolean;undoable:boolean;undo_target:string|null};
+type Entry={id:string;at:string;actor:'ai'|'host'|'player'|'anonymous';actor_sub?:string|null;kind:string;type:string;summary:string;hidden:boolean;undone:boolean;undoable:boolean;undo_target:string|null};
 
 const CONTROL_EVENTS=['console.suspended','console.resumed','console.taken_over','console.driver'];
 const JOURNAL_EVENTS=/^(state\.updated|roll\.result|chat\.message|agent\.|action\.|console\.|rules\.|narration\.|ai\.|hidden_roll\.|turn\.undone|x_card\.)/;
@@ -131,7 +131,7 @@ export function HostConsole({table,players,members}:{table:Table;players:{subjec
         {problems.length>0&&<><h3>Derniers blocages</h3><div className="events">{problems.map(e=><GameEvent key={e.event_id||e.seq} event={e} subject={table.me!.subject} host/>)}</div></>}
         <p className="muted small">Forcer un mode : boutons en haut de l’écran. Le MJ IA garde la main ensuite, sauf s’il est suspendu.</p>
       </div>
-      <Journal entries={hc.journal} busy={hc.busy} undo={entry=>{if(window.confirm((entry.undo_target?.startsWith('narration/')?'Retirer cette narration des écrans ?\n':'Annuler cette action du MJ IA ?\n')+entry.summary))hc.send('/undo',{entry_id:entry.undo_target,expected_version:table.game.snapshot!.version});}}/>
+      <Journal entries={hc.journal} busy={hc.busy} members={members} undo={entry=>{if(window.confirm((entry.undo_target?.startsWith('narration/')?'Retirer cette narration des écrans ?\n':'Annuler cette action du MJ IA ?\n')+entry.summary))hc.send('/undo',{entry_id:entry.undo_target,expected_version:table.game.snapshot!.version});}}/>
       <Relief state={hc.state} busy={hc.busy} members={members} send={hc.send}/>
       <Settings state={hc.state} busy={hc.busy} players={players} send={hc.send}/>
     </div>
@@ -139,10 +139,18 @@ export function HostConsole({table,players,members}:{table:Table;players:{subjec
 }
 
 const FILTERS:[string,string,(e:Entry)=>boolean][]=[['all','Tout',()=>true],['ai','Actions du MJ IA',e=>e.actor==='ai'],['roll','Jets cachés',e=>e.kind==='roll'&&e.hidden],
-  ['referral','Renvois au MJ',e=>e.kind==='referral'||e.kind==='rules'],['command','Commandes',e=>e.kind==='command']];
-const ICONS:Record<string,string>={state:'◆',roll:'🎲',message:'🔒',turn:'🤖',command:'✋',referral:'⚖',rules:'📜'};
+  ['referral','Renvois au MJ',e=>e.kind==='referral'||e.kind==='rules'],['command','Commandes',e=>e.kind==='command'],['safety','Garde-fous',e=>e.kind==='safety']];
+const ICONS:Record<string,string>={state:'◆',roll:'🎲',message:'🔒',turn:'🤖',command:'✋',referral:'⚖',rules:'📜',safety:'🛡'};
 
-function Journal({entries,busy,undo}:{entries:Entry[];busy:boolean;undo:(entry:Entry)=>void}){
+/** Auteur d'une entrée : le joueur qui demande une correction est nommé pour l'hôte ; une carte X reste anonyme (GF-10, GF-24). */
+function author(entry:Entry,members:{subject:string;label:string}[]){
+  if(entry.actor==='anonymous')return 'Anonyme';
+  if(entry.actor==='ai')return 'MJ IA';
+  if(entry.actor==='host')return 'Hôte';
+  return (entry.kind==='safety'&&members.find(m=>m.subject===entry.actor_sub)?.label)||'Joueur';
+}
+
+function Journal({entries,busy,members,undo}:{entries:Entry[];busy:boolean;members:{subject:string;label:string}[];undo:(entry:Entry)=>void}){
   const [filter,setFilter]=useState('all');
   const shown=entries.filter(FILTERS.find(f=>f[0]===filter)![2]);
   return <div className="host-block journal" aria-label="Journal du MJ IA">
@@ -150,7 +158,7 @@ function Journal({entries,busy,undo}:{entries:Entry[];busy:boolean;undo:(entry:E
     <div className="chips" role="group" aria-label="Filtrer le journal">{FILTERS.map(([key,name])=><button key={key} className={'chip'+(filter===key?' current':'')} aria-pressed={filter===key} onClick={()=>setFilter(key)}>{name}</button>)}</div>
     {shown.length?<ol className="journal-list">{shown.map(entry=><li key={entry.id} className={'journal-entry '+entry.kind+(entry.hidden?' hidden':'')+(entry.undone?' undone':'')}>
       <span className="journal-icon" aria-hidden="true">{ICONS[entry.kind]||'•'}</span>
-      <span className="journal-text"><small>{time(entry.at)} · {entry.actor==='ai'?'MJ IA':entry.actor==='host'?'Hôte':'Joueur'}{entry.hidden?' · caché aux joueurs':''}{entry.undone?' · annulé':''}</small>{entry.summary}</span>
+      <span className="journal-text"><small>{time(entry.at)} · {author(entry,members)}{entry.hidden?' · caché aux joueurs':''}{entry.undone?' · annulé':''}</small>{entry.summary}</span>
       {entry.undoable&&entry.undo_target&&<button className="quiet small" disabled={busy} onClick={()=>undo(entry)}>Annuler</button>}</li>)}</ol>
       :<p className="muted small">Aucune entrée pour ce filtre.</p>}
   </div>;
