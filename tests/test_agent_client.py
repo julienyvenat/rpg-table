@@ -7,7 +7,7 @@ from uuid import uuid4
 import httpx
 import pytest
 
-from rpg_table.agent_client import AgentClient
+from rpg_table.agent_client import AgentClient, TurnRefused
 from rpg_table.errors import TableError
 
 
@@ -294,3 +294,31 @@ def test_a_turn_silent_longer_than_the_read_timeout_survives_thanks_to_keepalive
     assert error.value.status == 503
     events = asyncio.run(silent_turn(keepalive=True))
     assert [event['data']['text'] for event in events] == ['Narration sûre']
+
+
+@pytest.mark.parametrize('status,code', [(409, 'conflict'), (429, 'rate_limited')])
+def test_a_turn_refused_before_it_starts_is_a_refusal_with_the_upstream_reason(monkeypatch, status, code):
+    # YVE-198 : gm-agents refuse le tour avant de le créer (tour en cours, MJ IA suspendu…) ; la table le sait sans relecture.
+    logged = []
+    monkeypatch.setattr('rpg_table.agent_client.log_event', lambda *args, **fields: logged.append((args, fields)))
+    body = {'error': {'code': code, 'message': 'Refused', 'details': [{'code': 'turn_in_progress'}]}, 'request_id': 'r'}
+    client, _, _ = client_for_response(httpx.Response(status, json=body))
+
+    async def run():
+        return [event async for event in client.stream(TURN, {}, 'rid')]
+    with pytest.raises(TurnRefused) as error:
+        asyncio.run(run())
+    assert (error.value.status, error.value.code) == (status, code)
+    assert logged[0][1] == {'upstream': 'rpg-gm-agents', 'status': status, 'reason': 'turn_in_progress'}
+
+
+def test_an_unreadable_refusal_keeps_its_status_without_reason(monkeypatch):
+    logged = []
+    monkeypatch.setattr('rpg_table.agent_client.log_event', lambda *args, **fields: logged.append((args, fields)))
+    client, _, _ = client_for_response(httpx.Response(409, content=b'<html>' + b'x' * 10000))
+
+    async def run():
+        return [event async for event in client.stream(TURN, {}, 'rid')]
+    with pytest.raises(TurnRefused) as error:
+        asyncio.run(run())
+    assert error.value.status == 409 and logged[0][1]['reason'] is None
