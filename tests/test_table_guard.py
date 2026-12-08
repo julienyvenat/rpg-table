@@ -346,3 +346,17 @@ def test_the_host_journal_lists_every_safety_tool_and_never_the_author_of_an_x_c
     assert safety['review.refused'][0]['summary'] == 'Relecture : tour réécrit (PNJ mort)'
     undone = safety['turn.undone'][0]
     assert undone['actor'] == 'host' and undone['summary'] == 'Dernier tour annulé par l’hôte'
+
+
+def test_no_journal_ties_an_x_card_to_whoever_played_it_host_or_human_gm_table(table):
+    b = table
+    other = str(uuid4())
+    b.store.create(other, b.campaign)  # partie menée par un MJ humain : la carte est une notification au MJ
+    async def run():
+        await b.guard.x_card(b.gm, b.session, 'gm', 'rid')  # l'hôte joue aussi la carte
+        await b.guard.x_card(b.alice, other, 'player', 'rid')
+        return [(await b.rooms.console.journal(b.gm, s, 'rid', 200))['items'] for s in (b.session, other)]
+    for items in asyncio.run(run()):
+        cards = [e for e in items if e['type'] == 'x_card.played']
+        assert len(cards) == 1 and cards[0]['actor'] == 'anonymous' and cards[0]['actor_sub'] is None
+        assert all('alice' not in json.dumps(e) and '"gm"' not in json.dumps(e) for e in cards)

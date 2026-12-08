@@ -64,7 +64,7 @@ Le journal de la console (`GET console/journal`, hôte seul ; joueurs, TV et MJ 
 | `correction.applied`, `correction.refused` | `ai` | Issue donnée par gm-agents, avec la raison d'un refus |
 | `correction.forced` | `host` | « Appliquée quand même » (GF-13) |
 | `narration.replaced` | `ai` | Ancienne narration retirée des écrans par une correction appliquée |
-| `review.refused` | `ai` | Relecture d'un tour (lots 4 et 5) : « tour réécrit » ou « passage retiré », avec les motifs (PNJ mort, PNJ absent de la scène, secret pas encore révélé, thème en ligne, thème voilé décrit) ; jamais un nom ni un thème |
+| `review.refused` | `ai` | Relecture d'un tour (lots 4 et 5) : « tour réécrit », « passage retiré » ou « refus tardif, corrigé dans ce tour » (étage 2 trop lent), avec les motifs (PNJ mort, PNJ absent de la scène, secret pas encore révélé, thème en ligne, thème voilé décrit) ; jamais un nom ni un thème |
 | `turn.undone` | `host` | « Dernier tour annulé par l'hôte », avec le nombre de fiches non restaurées |
 
 Le journal relit les écritures déjà durables de la table, il ne copie rien. Chaque correction appliquée devient aussi un cas

@@ -310,7 +310,7 @@ COMMAND_LABELS = {'console.suspended': 'MJ IA suspendu', 'console.resumed': 'MJ 
 # Garde-fous de table (lot 6, GF-24) : motifs de refus de la relecture d'un tour (codes de gm-agents, jamais un nom).
 REVIEW_REASONS = {'npc_dead': 'PNJ mort', 'npc_absent': 'PNJ absent de la scène', 'secret_unrevealed': 'secret pas encore révélé',
     'theme_line': 'thème en ligne', 'theme_veil_described': 'thème voilé décrit'}
-REVIEW_VERDICTS = {'rewritten': 'tour réécrit', 'stripped': 'passage retiré'}
+REVIEW_VERDICTS = {'rewritten': 'tour réécrit', 'stripped': 'passage retiré', 'late': 'refus tardif, corrigé dans ce tour'}
 # A state change whose effects also live outside the table (character sheets) cannot be undone from here.
 NOT_UNDOABLE = {'rules.applied', 'zones.triggered', 'console.undo', 'session.pause', 'session.resume', 'session.end'}
 
@@ -1086,7 +1086,7 @@ class Console:
                     # Carte X (GF-10) : anonyme pour tous, hôte compris ; l'activité est déjà sous l'identité de la table.
                     items.append(self.safety_item(row, 'anonymous', 'x_card.played', 'Carte X jouée (anonyme)', {}))
                     continue
-                if row.type == 'narration.retracted' and (row.payload or {}).get('by') == 'correction':
+                if row.type == 'narration.retracted' and self.by_correction(db, row):
                     items.append(self.safety_item(row, 'ai', 'narration.replaced', 'Narration remplacée par la correction',
                                                   {'event_id': row.payload.get('event_id')}))
                     continue
@@ -1199,6 +1199,17 @@ class Console:
                 'seq': row.seq, 'at': row.created_at, 'actor_sub': None if actor == 'anonymous' else row.actor_sub,
                 'actor': actor, 'kind': 'safety', 'type': type_, 'summary': summary, 'hidden': False, 'detail': detail,
                 'undone': False, 'undoable': False, 'undo_target': None}
+
+    @staticmethod
+    def by_correction(db, row):
+        """Narration du MJ IA interne retirée par une correction (marquée `by`, ou d'avant cette marque : la narration
+        retirée est une trame `agent.narration`) ; l'hôte, lui, retire une `narration.published`."""
+        from rpg_table.actions import Activity
+        payload = row.payload or {}
+        if payload.get('by') == 'correction':
+            return True
+        target = db.get(Activity, payload.get('event_id')) if isinstance(payload.get('event_id'), str) else None
+        return target is not None and target.type == 'agent.narration'
 
     def guard_entry(self, row, action):
         """Corrections (avec leur auteur, visible de l'hôte), leur issue, et refus de la relecture d'un tour."""
