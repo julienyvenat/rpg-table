@@ -170,7 +170,7 @@ class TableGuard:
                     row.payload = dict(row.payload, retracted=True)
                     db.add(row)
                     views.append(activity_view(self.store._activity(db, room, actor_sub, 'narration.retracted',
-                                                                    {'event_id': row.id}, 'public')))
+                                                                    {'event_id': row.id, 'by': 'correction'}, 'public')))
                 db.commit()
         await self.announce(session, views)
 

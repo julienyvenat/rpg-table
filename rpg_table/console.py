@@ -307,6 +307,10 @@ COMMAND_LABELS = {'console.suspended': 'MJ IA suspendu', 'console.resumed': 'MJ 
     'console.relief_failed': 'Relève impossible : personne dans l’ordre ne peut prendre la main',
     'console.assistants': 'MJ assistants choisis', 'console.settings': 'Réglages de la partie modifiés',
     'console.provider_relief': 'Relève du fournisseur du MJ IA'}
+# Garde-fous de table (lot 6, GF-24) : motifs de refus de la relecture d'un tour (codes de gm-agents, jamais un nom).
+REVIEW_REASONS = {'npc_dead': 'PNJ mort', 'npc_absent': 'PNJ absent de la scène', 'secret_unrevealed': 'secret pas encore révélé',
+    'theme_line': 'thème en ligne', 'theme_veil_described': 'thème voilé décrit'}
+REVIEW_VERDICTS = {'rewritten': 'tour réécrit', 'stripped': 'passage retiré'}
 # A state change whose effects also live outside the table (character sheets) cannot be undone from here.
 NOT_UNDOABLE = {'rules.applied', 'zones.triggered', 'console.undo', 'session.pause', 'session.resume', 'session.end'}
 
@@ -1030,6 +1034,11 @@ class Console:
                 change = row.payload.get('change') or {}
                 type_ = change.get('type')
                 ai = ai_subject(row.actor_sub)
+                if type_ == 'turn.undone':  # « Annuler le dernier tour » (GF-14) : l'hôte seul
+                    lost = len((change.get('receipt') or {}).get('unrestored') or [])
+                    items.append(self.safety_item(row, 'host', 'turn.undone', 'Dernier tour annulé par l’hôte'
+                        + (f' · {lost} fiche(s) non restaurée(s)' if lost else ''), {'receipt': change.get('receipt')}, 'state/'))
+                    continue
                 # Les changements du MJ IA, et les interventions de l'hôte sur ces changements (mode forcé, annulation).
                 if not ai and type_ not in ('mode.set', 'console.undo'):
                     continue
@@ -1073,6 +1082,14 @@ class Console:
             actions = {}
             retracted = {(row.payload or {}).get('event_id') for row in activities if row.type == 'narration.retracted'}
             for row in activities:
+                if row.type == 'x_card.played':
+                    # Carte X (GF-10) : anonyme pour tous, hôte compris ; l'activité est déjà sous l'identité de la table.
+                    items.append(self.safety_item(row, 'anonymous', 'x_card.played', 'Carte X jouée (anonyme)', {}))
+                    continue
+                if row.type == 'narration.retracted' and (row.payload or {}).get('by') == 'correction':
+                    items.append(self.safety_item(row, 'ai', 'narration.replaced', 'Narration remplacée par la correction',
+                                                  {'event_id': row.payload.get('event_id')}))
+                    continue
                 if row.type in ('narration.published', 'ai.summary', 'ai.alert', 'ai.tool', 'ai.note', 'narration.retracted'):
                     if row.type == 'narration.published' and not ai_subject(row.actor_sub):
                         continue  # narration d'un MJ humain : la sienne, hors du journal du MJ IA
@@ -1087,6 +1104,10 @@ class Console:
                     action = actions[action_id]
                     if action is None or action.kind != 'action':
                         continue  # consultations privées du MJ humain : hors du journal du MJ IA
+                    safety = self.guard_entry(row, action)
+                    if safety is not None:
+                        items.append(safety)
+                        continue
                 command = row.type.startswith('console.')
                 summary = COMMAND_LABELS.get(row.type) if command else TURN_LABELS.get(row.type, row.type)
                 data = row.payload.get('data') if isinstance(row.payload.get('data'), dict) else {}
@@ -1170,6 +1191,36 @@ class Console:
                     'undone': False, 'undoable': False, 'undo_target': None})
         items.sort(key=lambda item: (item['at'], item['seq'] or 0), reverse=True)
         return items[:limit]
+
+    @staticmethod
+    def safety_item(row, actor, type_, summary, detail, prefix='activity/'):
+        """Entrée « Garde-fous » (lot 6, GF-24). `anonymous` : aucun sujet, même pour l'hôte (carte X, GF-10)."""
+        return {'id': prefix + row.id,
+                'seq': row.seq, 'at': row.created_at, 'actor_sub': None if actor == 'anonymous' else row.actor_sub,
+                'actor': actor, 'kind': 'safety', 'type': type_, 'summary': summary, 'hidden': False, 'detail': detail,
+                'undone': False, 'undoable': False, 'undo_target': None}
+
+    def guard_entry(self, row, action):
+        """Corrections (avec leur auteur, visible de l'hôte), leur issue, et refus de la relecture d'un tour."""
+        trigger = (action.payload or {}).get('trigger')
+        data = row.payload.get('data') if isinstance(row.payload.get('data'), dict) else {}
+        if row.type == 'action.queued' and trigger == 'correction':
+            return self.safety_item(row, 'player', 'correction.requested',
+                                    'Correction demandée : ' + short(action.payload.get('text'), 300), {'text': action.payload.get('text')})
+        if row.type == 'action.queued' and trigger == 'correction_forced':
+            return self.safety_item(row, 'host', 'correction.forced', 'Correction appliquée quand même par l’hôte : '
+                                    + short(action.payload.get('text'), 300), {'text': action.payload.get('text')})
+        if row.type == 'agent.correction.applied':
+            return self.safety_item(row, 'ai', 'correction.applied', 'Correction appliquée par le MJ IA', data)
+        if row.type == 'agent.correction.refused':
+            return self.safety_item(row, 'ai', 'correction.refused',
+                                    'Correction refusée par le MJ IA : ' + short(data.get('reason'), 300), data)
+        if row.type == 'agent.resolution.warning' and data.get('code') == 'turn_review':
+            reasons = ', '.join(REVIEW_REASONS.get(code, code) for code in data.get('reasons') or [])
+            return self.safety_item(row, 'ai', 'review.refused', 'Relecture : '
+                                    + REVIEW_VERDICTS.get(data.get('verdict'), 'tour repris') + (f' ({reasons})' if reasons else ''),
+                                    {k: data.get(k) for k in ('verdict', 'stage', 'reasons')})
+        return None
 
     @staticmethod
     def claude_entry(row, retracted):

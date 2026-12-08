@@ -296,3 +296,53 @@ def test_a_turn_already_in_the_campaign_memory_is_no_longer_undoable(table):
     refused = asyncio.run(run())
     assert refused.code == 'undo_unavailable' and b.guard.undo_target(b.session) is None
     assert b.sheets_state.reverts == []  # rien n'a changé
+
+
+# ---------- journal de la console de l'hôte (lot 6, GF-10, GF-24) ----------
+
+def test_the_host_journal_lists_every_safety_tool_and_never_the_author_of_an_x_card(table):
+    b = table
+    async def run():
+        await b.guard.x_card(b.alice, b.session, 'player', 'rid')
+        first = turn(b, ('x_card.applied', 'gm', {}), ('resolution.warning', 'gm', {
+            'code': 'turn_review', 'verdict': 'rewritten', 'stage': 1, 'reasons': ['npc_dead'], 'duration_ms': 40}),
+            text='Le vieux Garrick vous salue.')
+        await b.agents.enqueue(b.alice, b.session, command(b), 'rid')
+        await b.agents.drain(b.session)
+        turn(b, ('correction.applied', 'all', {'replaces_turn_id': first}), text='Le comptoir est vide.', intent=None)
+        await b.guard.correct(b.alice, b.session, correction(b), 'rid')
+        await b.agents.drain(b.session)
+        turn(b, ('correction.refused', 'all', {'reason': 'Garrick est vivant.'}), text='Garrick est vivant.', intent=None)
+        refused = await b.guard.correct(b.alice, b.session, correction(b, 'Garrick est mort.'), 'rid')
+        await b.agents.drain(b.session)
+        turn(b, ('correction.applied', 'all', {'replaces_turn_id': first}), text='Personne au comptoir.', intent=None)
+        await b.guard.force(b.gm, b.session, refused['action_id'][7:], Operation(operation_id=uuid4()), 'rid')
+        await b.agents.drain(b.session)
+        await b.guard.undo_turn(b.gm, b.session, Operation(operation_id=uuid4()), 'rid')
+        # Tests par rôle : seul l'hôte lit le journal ; joueurs et MJ IA sont refusés.
+        service = {'sub': 'service/gm-agents', 'token_use': 'service', 'scope': ['table:read', 'table:write']}
+        for outsider in (b.alice, b.bob, service):
+            with pytest.raises(TableError):
+                await b.rooms.console.journal(outsider, b.session, 'rid', 200)
+        return (await b.rooms.console.journal(b.gm, b.session, 'rid', 200))['items']
+    items = asyncio.run(run())
+    safety = {}
+    for item in items:
+        if item['kind'] == 'safety':
+            safety.setdefault(item['type'], []).append(item)
+    assert set(safety) == {'x_card.played', 'review.refused', 'correction.requested', 'correction.applied',
+                           'correction.refused', 'correction.forced', 'narration.replaced', 'turn.undone'}
+    # Carte X : ni sujet, ni nom, ni lien à l'action du joueur qui a parlé ensuite (GF-10).
+    card = safety['x_card.played'][0]
+    assert card['actor'] == 'anonymous' and card['actor_sub'] is None and 'alice' not in json.dumps(card)
+    assert card['summary'] == 'Carte X jouée (anonyme)'
+    # Corrections : leur auteur est visible de l'hôte (GF-24).
+    asked = safety['correction.requested']
+    assert len(asked) == 2 and all(e['actor'] == 'player' and e['actor_sub'] == 'alice' for e in asked)
+    assert any('Ce PNJ est mort au chapitre 2.' in e['summary'] for e in asked)
+    assert safety['correction.refused'][0]['summary'] == 'Correction refusée par le MJ IA : Garrick est vivant.'
+    assert safety['correction.forced'][0]['actor'] == 'host' and safety['correction.forced'][0]['actor_sub'] == 'gm'
+    assert all(e['actor'] == 'ai' for e in safety['narration.replaced'])
+    assert safety['review.refused'][0]['summary'] == 'Relecture : tour réécrit (PNJ mort)'
+    undone = safety['turn.undone'][0]
+    assert undone['actor'] == 'host' and undone['summary'] == 'Dernier tour annulé par l’hôte'

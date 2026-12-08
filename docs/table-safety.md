@@ -1,4 +1,4 @@
-# Garde-fous de table (CDC « Garde-fous de table », lots 2 et 3)
+# Garde-fous de table (CDC « Garde-fous de table », lots 2, 3 et 6)
 
 Côté gm-agents : `rpg-gm-agents/docs/table-safety.md`. Code de la table : `rpg_table/guard.py`.
 
@@ -51,3 +51,21 @@ La partie revient à l'état d'avant ce tour, y compris ce qui a changé depuis 
 - Claude MJ (passerelle) n'a pas encore d'instantané par tour (lot 7).
 - Une ressource « une fois par tour » déjà utilisée pendant le tour annulé reste marquée utilisée pour ce tour dans rpg-characters.
 - Les tables annexes (zones posées, scènes préparées, résolutions des règles) ne sont pas remises en arrière ; l'état de la table (jetons, combat, PV et états des PNJ) l'est.
+
+## Journal de la console de l'hôte (lot 6, GF-24)
+
+Le journal de la console (`GET console/journal`, hôte seul ; joueurs, TV et MJ IA refusés) range sous `kind: safety` (filtre
+« Garde-fous ») tout ce que les garde-fous ont fait pendant la partie :
+
+| `type` | `actor` | Résumé |
+|---|---|---|
+| `x_card.played` | `anonymous`, `actor_sub: null` | « Carte X jouée (anonyme) » : jamais d'auteur, même pour l'hôte (GF-10) |
+| `correction.requested` | `player`, son sujet | « Correction demandée : … » ; l'interface nomme le joueur pour l'hôte |
+| `correction.applied`, `correction.refused` | `ai` | Issue donnée par gm-agents, avec la raison d'un refus |
+| `correction.forced` | `host` | « Appliquée quand même » (GF-13) |
+| `narration.replaced` | `ai` | Ancienne narration retirée des écrans par une correction appliquée |
+| `review.refused` | `ai` | Relecture d'un tour (lots 4 et 5) : « tour réécrit » ou « passage retiré », avec les motifs (PNJ mort, PNJ absent de la scène, secret pas encore révélé, thème en ligne, thème voilé décrit) ; jamais un nom ni un thème |
+| `turn.undone` | `host` | « Dernier tour annulé par l'hôte », avec le nombre de fiches non restaurées |
+
+Le journal relit les écritures déjà durables de la table, il ne copie rien. Chaque correction appliquée devient aussi un cas
+proposé du banc d'évaluation de gm-agents (rpg-gm-agents `docs/bench.md`).

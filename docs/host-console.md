@@ -26,11 +26,12 @@ d'abord. Le journal ne copie rien : il relit les écritures déjà durables de l
 | `referral` | `RulesReferral` | Effets renvoyés au MJ (RM-31), avec leur statut |
 | `command` | `Activity` `console.*`, `StateEvent` `console.undo`, mode forcé | Interventions de l'hôte |
 | `turn`, `roll`, `command` | `narration.published` du MJ IA, `HiddenRoll` du MJ IA, `ai.tool`, `ai.summary`, `ai.alert`, `narration.retracted` | Claude MJ (YVE-71) : narrations (retirables par `entry_id: narration/…`), jets demandés, lectures, résumé, alerte |
+| `safety` | `x_card.played`, corrections (`action.queued` d'un tour `correction` ou `correction_forced`, `agent.correction.*`, `narration.retracted` d'une correction), `agent.resolution.warning` de la relecture, `StateEvent` `turn.undone` | Garde-fous (lot 6, GF-24) : voir [garde-fous](table-safety.md#journal-de-la-console-de-lhôte-lot-6-gf-24) |
 
-Chaque entrée porte les champs suivants : `id`, `at`, `actor` (`ai`, `host` ou `player`),
+Chaque entrée porte les champs suivants : `id`, `at`, `actor` (`ai`, `host`, `player`, ou `anonymous` pour une carte X),
 `summary` (en français), `hidden`, `undone`, `undoable` et `undo_target`. L'interface relit
 le journal au plus deux fois par seconde, à chaque événement WebSocket qui l'alimente. Elle
-le filtre par « Actions du MJ IA », « Jets cachés », « Renvois au MJ » et « Commandes ». Les
+le filtre par « Actions du MJ IA », « Jets cachés », « Renvois au MJ », « Commandes » et « Garde-fous ». Les
 consultations privées d'un MJ humain n'y figurent pas.
 
 ## Commandes (H-5)
