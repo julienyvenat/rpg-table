@@ -5,6 +5,7 @@ from contextlib import suppress
 from time import monotonic, time
 from uuid import UUID, uuid5, NAMESPACE_URL
 
+from rpg_table.agent_client import TurnRefused
 from rpg_table.actions import action_view
 from rpg_table.config import DEFAULT_AGENT_TURN_TIMEOUT_S
 from rpg_table.auth import scope
@@ -370,20 +371,24 @@ class Agents:
         waiting, filler = scenes.thinking(action.session_id, context, rid) if scenes is not None else (asyncio.Event(), None)
         async def consume():
             nonlocal terminal, error_code
-            async for frame in self.client.stream(link.gm_session_id, body, rid):
-                if frame['event'] in ('narration', 'error', 'turn.completed', 'turn.cancelled'):
-                    waiting.set()
-                await self.emit(action, frame=handed_over_for_gm(frame))
-                if guard is not None:
-                    await guard.on_frame(action, frame)
-                if frame['event'] in ('turn.completed', 'turn.cancelled'):
-                    terminal = 'completed' if frame['event'] == 'turn.completed' else 'cancelled'
-                elif frame['event'] == 'error':
-                    # gm-agents ends a failed turn with `error`, even when its guard refuses any later lookup (YVE-167).
-                    error = frame['data'].get('error')
-                    code = error.get('code') if isinstance(error, dict) else None
-                    terminal = 'failed'
-                    error_code = code if isinstance(code, str) and re.fullmatch(r'[a-z_]{1,64}', code) else 'service_unavailable'
+            try:
+                async for frame in self.client.stream(link.gm_session_id, body, rid):
+                    if frame['event'] in ('narration', 'error', 'turn.completed', 'turn.cancelled'):
+                        waiting.set()
+                    await self.emit(action, frame=handed_over_for_gm(frame))
+                    if guard is not None:
+                        await guard.on_frame(action, frame)
+                    if frame['event'] in ('turn.completed', 'turn.cancelled'):
+                        terminal = 'completed' if frame['event'] == 'turn.completed' else 'cancelled'
+                    elif frame['event'] == 'error':
+                        # gm-agents ends a failed turn with `error`, even when its guard refuses any later lookup (YVE-167).
+                        error = frame['data'].get('error')
+                        code = error.get('code') if isinstance(error, dict) else None
+                        terminal = 'failed'
+                        error_code = code if isinstance(code, str) and re.fullmatch(r'[a-z_]{1,64}', code) else 'service_unavailable'
+            except TurnRefused as error:
+                # Refusé avant d'être créé : rien en amont, la relecture répondrait 404 et bloquerait la séance (YVE-198).
+                terminal, error_code = 'failed', error.code
         stream = asyncio.create_task(consume())
         deadline = monotonic() + min(self.turn_timeout, max(0, action.actor['exp'] - time()))
         cancel_sent = False

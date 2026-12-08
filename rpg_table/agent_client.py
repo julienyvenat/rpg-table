@@ -1,6 +1,7 @@
 """Bounded HTTP facade: fixed GM origin and dedicated hub-issued machine token."""
 import asyncio
 import json
+import re
 from uuid import UUID
 
 import httpx
@@ -16,6 +17,29 @@ EVENTS = {'turn.started', 'intent', 'roll', 'rule.cited', 'effect.proposed', 'ef
     'x_card.applied', 'correction.applied', 'correction.refused'}
 PUBLIC = {'turn.started', 'turn.completed', 'turn.cancelled', 'narration', 'effect.applied', 'rule.cited', 'error', 'roll',
     'correction.applied', 'correction.refused'}
+
+
+class TurnRefused(TableError):
+    """gm-agents a refusé le tour avant de le créer (réponse 4xx au POST) : rien n'existe en amont, rien à relire.
+    Vrai parce que la table n'envoie qu'un POST par opération (une reprise de la même opération pourrait trouver un tour)."""
+
+
+async def refusal(response):
+    """Page santé : la raison du refus (code court de l'enveloppe d'erreur, jamais le message), lue sur 4 Kio au plus.
+    Le statut suffit à conclure : un corps illisible ou coupé ne donne simplement pas de raison."""
+    reason, raw = None, b''
+    try:
+        async for chunk in response.aiter_bytes():
+            raw += chunk[:4097 - len(raw)]
+            if len(raw) > 4096:
+                break
+        code = json.loads(raw)['error']['details'][0]['code']
+        reason = code if isinstance(code, str) and re.fullmatch(r'[a-z_]{1,64}', code) else None
+    except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError, RecursionError):
+        pass
+    log_event('upstream.refused', 'AI GM turn refused before it started', 'WARNING', upstream='rpg-gm-agents',
+              status=response.status_code, reason=reason)
+    return TurnRefused(response.status_code)
 
 
 def unreachable(error):
@@ -83,8 +107,10 @@ class AgentClient:
                     follow_redirects=False, transport=self.transport) as client:
                 async with client.stream('POST', self.origin + f'/api/v1/sessions/{gm_session}/turns',
                         json=body, headers=headers) as response:
+                    if response.status_code in (401,403,404,409,422,429):
+                        raise await refusal(response)
                     if response.status_code != 200:
-                        raise TableError(response.status_code if response.status_code in (401,403,404,409,422,429) else 503)
+                        raise TableError(503)
                     if response.headers.get('content-type', '').split(';')[0] != 'text/event-stream':
                         raise TableError(503)
                     event, seq, data, size = None, None, [], 0

@@ -252,6 +252,36 @@ def test_upstream_error_frame_ends_the_turn_as_failed_with_its_code(bridge):
     asyncio.run(run())
 
 
+def test_a_turn_refused_upstream_before_it_starts_fails_without_blocking_the_session(bridge):
+    """YVE-198 : gm-agents refuse le tour avant de le créer (HTTP 409 ou 429) ; rien n'existe en amont, la relecture
+    répondrait 404. L'action est en échec avec ce code, jamais incertaine : avant, la séance refusait tout en 409."""
+    b=bridge
+    from rpg_table.agent_client import TurnRefused
+    refused=[TurnRefused(409)]
+    original=b.remote.stream
+    async def stream(*args):
+        if refused:
+            b.remote.posts.append(args[1])
+            raise refused.pop()
+        async for item in original(*args):
+            yield item
+    b.remote.stream=stream
+    async def lookup(*args):
+        b.remote.lookups.append(args[:3])
+        raise TableError(404)
+    b.remote.lookup_turn=lookup
+    async def run():
+        first=await b.agents.enqueue(b.alice,b.session,command(b),'rid')
+        await b.agents.drain(b.session)
+        result=b.store.get_action(b.session,first['action_id'][7:])
+        assert (result.status,result.error_code)==('failed','conflict') and not b.remote.lookups
+        b.remote.frames=[frame(str(uuid4()),1,'turn.completed')]
+        second=await b.agents.enqueue(b.alice,b.session,command(b),'rid')  # la séance n'est pas bloquée
+        await b.agents.drain(b.session)
+        assert b.store.get_action(b.session,second['action_id'][7:]).status=='completed'
+    asyncio.run(run())
+
+
 @pytest.mark.parametrize('error',[None,'x',{'code':'Not Found'},{'code':'a'*65},{'code':7}])
 def test_malformed_upstream_error_code_is_replaced(bridge,error):
     b=bridge
