@@ -18,6 +18,7 @@ from rpg_table.logging_utils import CONTEXT, begin, log_event
 
 DISPLAY_FIELDS = ('mode', 'fog', 'elements', 'notes', 'scene', 'clock')
 PREVIEW_RECHECK = 2
+X_CARD_RECHECK = 60
 
 
 class Command(Strict):
@@ -655,8 +656,13 @@ class Rooms:
                 try:
                     command = await self.read_command(socket, min(30, remaining), actor)
                     rid = str(command.request_id)
-                    context_token, started = begin(rid, session_id=session_id, user_id=actor.get('sub')), monotonic()
-                    if command.type != 'zone.preview' or monotonic() - peer.checked >= PREVIEW_RECHECK:
+                    # Carte X (GF-10) : ni sujet ni identifiant du client dans le contexte de journal, et pas d'appel au hub
+                    # daté de la carte tant que la connexion a été revérifiée récemment (ping toutes les 25 s).
+                    anonymous = command.type == 'x_card.play'
+                    context_token, started = (begin(request_id(), session_id=session_id) if anonymous else
+                                              begin(rid, session_id=session_id, user_id=actor.get('sub'))), monotonic()
+                    recheck = PREVIEW_RECHECK if command.type == 'zone.preview' else X_CARD_RECHECK if anonymous else 0
+                    if not recheck or monotonic() - peer.checked >= recheck:
                         context = await self.hub.authorize(actor, session_id, rid, permission='read')
                         peer.checked, peer.role = monotonic(), context['role']
                     if command.type == 'zone.preview':
@@ -735,7 +741,7 @@ class Rooms:
                         await self.queue(peer, {'v': 1, 'type': 'ack', 'request_id': rid, 'payload': result})
                     elif command.type == 'x_card.play':
                         # Carte X (garde-fous GF-8, GF-10) : anonyme, jamais de ligne de journal liée à son auteur.
-                        result = await self.guard.x_card(actor, session_id, rid)
+                        result = await self.guard.x_card(actor, session_id, peer.role, rid)
                         await self.queue(peer, {'v': 1, 'type': 'ack', 'request_id': rid, 'payload': result})
                     elif command.type == 'state.replace':
                         from rpg_table.state import Update

@@ -12,6 +12,7 @@ journal, version de la fiche de chaque PJ). L'hôte seul revient à cet instanta
 revient à sa version (rpg-characters `revert_state`), la table reprend son état et tout ce qui a suivi est marqué annulé.
 Un seul tour : l'instantané est consommé.
 """
+from contextlib import suppress
 from copy import deepcopy
 from typing import Literal
 from uuid import UUID, uuid5
@@ -93,27 +94,36 @@ class TableGuard:
         return self.console.system_apply(session, apply, lambda data: list(events))[1]
 
     # ---- carte X (GF-8 à GF-11) ----
-    async def x_card(self, actor, session, rid):
-        """Aucun auteur n'est gardé ni montré : ni dans l'activité, ni dans l'état, ni dans le journal du service."""
-        if actor.get('token_use') != 'user':
+    async def x_card(self, actor, session, role, rid):
+        """Aucun auteur n'est gardé ni montré : ni dans l'activité, ni dans l'état, ni dans le journal du service. `role`
+        vient de la connexion WebSocket, déjà vérifiée : pas d'appel au hub daté de la carte."""
+        if actor.get('token_use') != 'user' or role not in ('player', 'gm'):
             raise TableError(403)
-        context = await self.rooms.hub.authorize(actor, session, rid, permission='read')
-        if context.get('role') not in ('player', 'gm'):
-            raise TableError(403)
-        ai = context.get('gm_type') == 'ai'
+        self.rooms.rate(actor['sub'])  # en mémoire, sans ligne de journal
+        link = self.store.agent_link(session)
+        ai = bool(link and link.status == 'ready')
         def change(guard):
-            guard['x_card'] = ai or guard.get('x_card', False)
-        await self.announce(session, self.write(session, change, [('x_card.played', {}, 'public')]))
+            # Un compteur : une carte jouée pendant le tour qui porte la précédente n'est jamais perdue.
+            guard['x_card'] = guard.get('x_card', 0) + 1 if ai else 0
+        # MJ IA : la table entière sait qu'une carte a été jouée ; MJ humain : notification discrète au seul MJ (GF-11).
+        await self.announce(session, self.write(session, change, [('x_card.played', {}, 'public' if ai else 'gm')]))
         return {'played': True}
 
-    def x_card_pending(self, session):
-        return bool(self.guard(session).get('x_card'))
+    def x_card_take(self, session):
+        """Cartes en attente au départ d'un tour : envoyées avec lui, levées quand gm-agents les a traitées."""
+        count = int(self.guard(session).get('x_card') or 0)
+        if count:
+            def change(guard):
+                guard['x_card_sent'] = count
+            self.write(session, change)
+        return count
 
     def x_card_applied(self, session):
         def change(guard):
-            if not guard.get('x_card'):
+            sent = guard.pop('x_card_sent', 0)
+            if not sent:
                 return False
-            guard['x_card'] = False
+            guard['x_card'] = max(0, int(guard.get('x_card') or 0) - sent)
         self.write(session, change)
 
     # ---- « Corriger » (GF-12, GF-13) ----
@@ -159,7 +169,15 @@ class TableGuard:
 
     async def on_frame(self, action, frame):
         """Événements de gm-agents qui touchent les garde-fous (appelé après l'enregistrement de chaque événement)."""
-        if frame['event'] == 'x_card.applied':
+        if frame['event'] == 'intent' and (frame['data'] or {}).get('intent') in ('action', 'roleplay'):
+            # Un tour de jeu : son instantané devient le seul tour annulable. Une question de règles, un texte ignoré
+            # ou un tour en échec avant l'intention laissent le précédent annulable (comme gm-agents).
+            def change(guard):
+                if guard.get('next', {}).get('action_id') != action.id:
+                    return False
+                guard['undo'] = guard.pop('next')
+            self.write(action.session_id, change)
+        elif frame['event'] == 'x_card.applied':
             self.x_card_applied(action.session_id)
         elif frame['event'] == 'correction.applied':
             turn = frame['data'].get('replaces_turn_id')
@@ -185,73 +203,92 @@ class TableGuard:
                            .order_by(StateEvent.seq.desc())).first()
         point = {'action_id': action.id, 'seq': seq, 'state_event': last, 'characters': dict(zip(refs, versions))}
         def change(guard):
-            guard['undo'] = point
+            guard['next'] = point
         self.write(action.session_id, change)
+
+    async def prepare(self, action, context, rid):
+        """Instantané d'avant le tour, jamais bloquant : en panne, ce tour n'est simplement pas annulable."""
+        try:
+            await self.snapshot(action, context, rid)
+        except Exception as error:  # noqa: BLE001 - le tour part quand même
+            from rpg_table.logging_utils import log_event
+            log_event('guard.snapshot_failed', 'Turn snapshot unavailable; the turn goes on', 'WARNING',
+                      error_type=type(error).__name__)
+            def change(guard):
+                guard['next'] = {'action_id': action.id, 'unavailable': True}
+            with suppress(Exception):
+                self.write(action.session_id, change)
 
     def undo_target(self, session):
         return self.guard(session).get('undo')
 
     async def undo_turn(self, actor, session, command, rid):
+        """Sous le verrou de la salle : aucune action n'entre ni ne démarre pendant l'annulation, et deux annulations ne
+        se croisent pas. Rejouable : même opération, même reçu ; reprise sûre après un échec en cours de route."""
+        from rpg_table.realtime import Room
         from rpg_table.state import State
         from rpg_table.store import RoomRecord, StateEvent
         context = await self.console.host(actor, session, rid, write=True)
         if context['gm_type'] != 'ai':
             raise TableError(409, code='human_gm_session')
         operation = str(command.operation_id)
-        with self.store.lock, Session(self.store.engine) as db:
-            done = db.exec(select(StateEvent).where(StateEvent.session_id == session, StateEvent.actor_sub == actor['sub'],
-                                                    StateEvent.operation_id == operation)).first()
-            if done is not None:
-                if (done.payload.get('change') or {}).get('type') != 'turn.undone':
-                    raise TableError(409)
-                return deepcopy(done.payload['change']['receipt'])
-        point = self.undo_target(session)
-        if not point:
-            raise TableError(409, code='undo_unavailable')
-        with self.store.lock, Session(self.store.engine) as db:
-            busy = db.exec(select(AgentAction).where(AgentAction.session_id == session,
-                                                     AgentAction.status.in_(('queued', 'running', 'uncertain')))).first()
-            action = db.get(AgentAction, point['action_id'])
-            target = db.get(StateEvent, point['state_event']) if point['state_event'] else None
-        if busy is not None:
-            raise TableError(409, code='turn_running')
-        # 1. gm-agents oublie le tour (mémoire de séance et de campagne) ; s'il refuse, rien n'a encore changé.
-        link = self.store.agent_link(session)
-        if action is not None and action.gm_turn_id and link and link.gm_session_id:
-            agents = self.rooms.agents
-            await agents.client.request('POST', f'/sessions/{link.gm_session_id}/turns/{action.gm_turn_id}/rewind', rid,
-                body={'subject_sub': actor['sub'], 'operation_id': agents.control_operation('undo-turn', session, actor['sub'],
-                                                                                            command.operation_id)})
-        # 2. Chaque fiche revient à sa version d'avant le tour ; une fiche injoignable est signalée, pas bloquante.
-        unrestored = []
-        for ref, before in point['characters'].items():
-            try:
+        async with self.rooms.rooms.setdefault(session, Room()).lock:
+            with self.store.lock, Session(self.store.engine) as db:
+                done = db.exec(select(StateEvent).where(StateEvent.session_id == session, StateEvent.actor_sub == actor['sub'],
+                                                        StateEvent.operation_id == operation)).first()
+                if done is not None:
+                    if (done.payload.get('change') or {}).get('type') != 'turn.undone':
+                        raise TableError(409)
+                    return deepcopy(done.payload['change']['receipt'])
+                busy = db.exec(select(AgentAction).where(AgentAction.session_id == session,
+                    AgentAction.status.in_(('queued', 'running', 'uncertain')))).first()
+                self.store.require_running(db, session)
+            point = self.undo_target(session)
+            if not point or point.get('unavailable'):
+                raise TableError(409, code='undo_unavailable')
+            if busy is not None:
+                raise TableError(409, code='turn_running')
+            with self.store.lock, Session(self.store.engine) as db:
+                action = db.get(AgentAction, point['action_id'])
+                target = db.get(StateEvent, point['state_event']) if point['state_event'] else None
+            # 1. gm-agents oublie le tour (mémoire de séance et de campagne) ; s'il refuse, rien n'a encore changé.
+            link = self.store.agent_link(session)
+            if action is not None and action.gm_turn_id and link and link.gm_session_id:
+                agents = self.rooms.agents
+                await agents.client.request('POST', f'/sessions/{link.gm_session_id}/turns/{action.gm_turn_id}/rewind', rid,
+                    body={'subject_sub': actor['sub'], 'operation_id': agents.control_operation('undo-turn', session,
+                                                                                                actor['sub'], command.operation_id)})
+            # 2. Les fiches reviennent à leur version d'avant, en parallèle et bornées ; une fiche injoignable est
+            # signalée, jamais bloquante. Une reprise après échec repart de la version courante (nouvelle opération).
+            async def revert(ref, before):
                 if before is None:
                     raise TableError(503)
                 current = await self.sheets.version(ref, rid)
                 if current != before:
-                    await self.sheets.revert(ref, before, current, str(uuid5(NAMESPACE, f'{operation}:{ref}')), rid)
-            except Exception:  # noqa: BLE001 - signalée à la table, jamais bloquante
-                unrestored.append(ref)
-        # 3. La table reprend son état d'avant le tour, et l'annonce.
-        source = deepcopy(target.payload['state']) if target else State().model_dump(mode='json')
-        for token in source['tokens']:
-            token.pop('owner_sub', None)
-        restored = State.model_validate(source)
-        owners = await self.rooms.hub.owners(context, session, rid)
-        with self.store.lock, Session(self.store.engine) as db:
-            version = db.get(RoomRecord, session).version
-        receipt = {'operation_id': operation, 'undone': 'action/' + point['action_id'], 'since_seq': point['seq'],
-                   'unrestored': unrestored}
-        update = SimpleUpdate(operation_id=command.operation_id, expected_version=version)
-        event, _ = self.store.update_state(session, context['campaign_ref'], actor['sub'], update, owners,
-            action='guard.undo', transform=lambda state: restored,
-            change={'type': 'turn.undone', 'receipt': receipt})
-        def change(guard):
-            guard.pop('undo', None)
-        announced = self.write(session, change, [('turn.undone', {'since_seq': point['seq'],
-                                                                  'unrestored': len(unrestored)}, 'public')])
-        await self.announce(session, [event, *announced])
+                    await self.sheets.revert(ref, before, current, str(uuid5(NAMESPACE, f'{operation}:{ref}:{current}')), rid)
+            refs = list(point['characters'])
+            results = await asyncio.gather(*(asyncio.wait_for(revert(ref, point['characters'][ref]), SHEET_SECONDS)
+                                             for ref in refs), return_exceptions=True)
+            unrestored = [ref for ref, result in zip(refs, results) if isinstance(result, BaseException)]
+            # 3. La table reprend son état d'avant le tour, et l'annonce.
+            source = deepcopy(target.payload['state']) if target else State().model_dump(mode='json')
+            for token in source['tokens']:
+                token.pop('owner_sub', None)
+            restored = State.model_validate(source)
+            owners = await self.rooms.hub.owners(context, session, rid)
+            with self.store.lock, Session(self.store.engine) as db:
+                version = db.get(RoomRecord, session).version
+            receipt = {'operation_id': operation, 'undone': 'action/' + point['action_id'], 'since_seq': point['seq'],
+                       'unrestored': unrestored}
+            update = SimpleUpdate(operation_id=command.operation_id, expected_version=version)
+            event, _ = self.store.update_state(session, context['campaign_ref'], actor['sub'], update, owners,
+                action='guard.undo', transform=lambda state: restored,
+                change={'type': 'turn.undone', 'receipt': receipt})
+            def change(guard):
+                guard.pop('undo', None)
+            announced = self.write(session, change, [('turn.undone', {'since_seq': point['seq'],
+                                                                      'unrestored': len(unrestored)}, 'public')])
+            await self.announce(session, [event, *announced])
         return receipt
 
 

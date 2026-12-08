@@ -313,7 +313,8 @@ class ActionStore:
             kind, payload, visibility = frame['event'], frame['data'], frame['visibility']
             # Authoritative dice already have their event and hub outbox in this service.
             event = None
-            if kind != 'roll':
+            # x_card.applied ne s'inscrit pas sous l'action du joueur qui a parlé ensuite : il n'a pas joué la carte (GF-10).
+            if kind not in ('roll', 'x_card.applied'):
                 stable = str(uuid5(NAMESPACE_URL, 'gm-agents:' + frame['turn_id'] + ':' + str(frame['seq'])))
                 event = self._activity(db, room, action.actor_sub, 'agent.' + kind,
                     {'action_id': 'action/' + ident, 'turn_id': frame['turn_id'], 'upstream_seq': frame['seq'], 'data': payload},

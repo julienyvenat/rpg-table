@@ -40,7 +40,7 @@ export function HostGuard({table,send,busy,undo}:{table:Table;send:Send;busy:boo
     &&!forced.includes(e.payload.action_id)).slice(-3);
   return <div className="controls stack host-guard" aria-label="Garde-fous de table">
     <button className="warn" disabled={busy||!undo} title={undo?'Revient à l’état exact d’avant le dernier tour du MJ IA':'Aucun tour à annuler'}
-      onClick={()=>{if(window.confirm('Annuler le dernier tour du MJ IA ?\nJets, points de vie, états, positions et ressources reviennent à l’état d’avant. Un seul tour peut être annulé.'))void send('/undo-turn');}}>↶ Annuler le dernier tour</button>
+      onClick={()=>{if(window.confirm('Annuler le dernier tour du MJ IA ?\nLa partie revient à l’état d’avant ce tour : jets, points de vie, états, positions et ressources, y compris ce qui a changé depuis. Un seul tour peut être annulé.'))void send('/undo-turn');}}>↶ Annuler le dernier tour</button>
     {refused.map(e=>{const id=String(e.payload.action_id);return <p key={e.event_id} className="muted small">Correction refusée par le MJ IA : {String(e.payload.data?.reason||'')}{' '}
       <button className="quiet small" disabled={busy} onClick={async()=>{if(await send(`/corrections/${id.replace('action/','')}/force`))setForced(old=>[...old,id]);}}>Appliquer quand même</button></p>;})}
   </div>;

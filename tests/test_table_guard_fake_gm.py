@@ -45,7 +45,7 @@ def test_x_card_correction_and_undo_through_the_real_gm_agents(duo):
     async def play():
         await d.agents.enqueue(d.alice, d.table, say(d.refs[0], 'J’avance.'), RID)
         await d.agents.drain(d.table)
-        await guard.x_card(d.bob, d.table, RID)
+        await guard.x_card(d.bob, d.table, 'player', RID)
         await d.agents.enqueue(d.alice, d.table, say(d.refs[0], 'Je regarde autour.'), RID)
         await d.agents.drain(d.table)
         await guard.correct(d.alice, d.table, Correction(operation_id=uuid.uuid4(), character_ref=d.refs[0],
@@ -56,7 +56,7 @@ def test_x_card_correction_and_undo_through_the_real_gm_agents(duo):
     done = asyncio.run(play())
     narrator = [r.messages[-1].content for r in d.provider.requests if 'MAÎTRE DU JEU' in r.messages[0].content]
     assert 'X CARD' in narrator[1] and 'araignées' in narrator[1] and 'Borin' not in narrator[1].split('X CARD')[1]
-    assert not guard.x_card_pending(d.table)
+    assert not guard.guard(d.table).get('x_card')  # carte traitée : plus rien en attente
     with Session(d.store.engine) as db:
         retracted = [a for a in db.exec(select(Activity).where(Activity.type == 'agent.narration')).all()
                      if a.payload.get('retracted')]

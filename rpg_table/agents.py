@@ -361,8 +361,8 @@ class Agents:
         guard = getattr(self.rooms, 'guard', None)
         if guard is not None and action.kind == 'action' and trigger not in ('correction', 'correction_forced'):
             # Garde-fous (GF-9, GF-14) : instantané d'avant le tour, et carte X jouée depuis le tour précédent.
-            await guard.snapshot(action, context, rid)
-            if guard.x_card_pending(action.session_id):
+            await guard.prepare(action, context, rid)
+            if guard.x_card_take(action.session_id):
                 body['x_card'] = True
         terminal, error_code = None, None
         # PS-10 : pendant la réflexion du MJ IA, musique et textes d'attente préparés ; arrêtés dès sa réponse.

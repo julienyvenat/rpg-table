@@ -61,8 +61,10 @@ def everything(b, role, subject=None):
     return events
 
 
-def turn(b, *events, text='Narration'):
+def turn(b, *events, text='Narration', intent='roleplay'):
+    """Tour simulé de gm-agents ; `intent` (action, roleplay, system…) dit si c'est un tour de jeu, donc annulable."""
     ident = str(uuid4())
+    events = ((('intent', 'gm', {'intent': intent}),) if intent else ()) + events
     b.remote.frames = [frame(ident, 1, 'turn.started'), *[frame(ident, i + 2, e, v, **d) for i, (e, v, d) in enumerate(events)],
                        frame(ident, len(events) + 2, 'narration', text=text), frame(ident, len(events) + 3, 'turn.completed')]
     return ident
@@ -73,8 +75,8 @@ def turn(b, *events, text='Narration'):
 def test_x_card_is_anonymous_for_every_role_and_steers_the_next_turn_only(table):
     b = table
     async def run():
-        await b.guard.x_card(b.alice, b.session, 'rid')
-        await b.guard.x_card(b.bob, b.session, 'rid')  # une deuxième carte avant le tour : une seule consigne
+        await b.guard.x_card(b.alice, b.session, 'player', 'rid')
+        await b.guard.x_card(b.bob, b.session, 'player', 'rid')  # une deuxième carte avant le tour : une seule consigne
         turn(b, ('x_card.applied', 'gm', {}))
         await b.agents.enqueue(b.alice, b.session, command(b), 'rid')
         await b.agents.drain(b.session)
@@ -91,12 +93,14 @@ def test_x_card_is_anonymous_for_every_role_and_steers_the_next_turn_only(table)
     with Session(b.store.engine) as db:
         rows = db.exec(select(Activity).where(Activity.type == 'x_card.played')).all()
         assert {row.actor_sub for row in rows} == {'service/table'}  # rien de nominatif, même en base
+        # La réponse de gm-agents ne s'inscrit pas sous l'action d'Alice, qui n'a pas forcément joué la carte.
+        assert not db.exec(select(Activity).where(Activity.type == 'agent.x_card.applied')).all()
 
 
 def test_x_card_waits_for_a_narrated_turn_and_needs_a_participant(table):
     b = table
     async def run():
-        await b.guard.x_card(b.alice, b.session, 'rid')
+        await b.guard.x_card(b.alice, b.session, 'player', 'rid')
         turn(b)  # un tour sans x_card.applied (question de règles) laisse la carte en attente
         await b.agents.enqueue(b.alice, b.session, command(b), 'rid')
         await b.agents.drain(b.session)
@@ -105,7 +109,7 @@ def test_x_card_waits_for_a_narrated_turn_and_needs_a_participant(table):
         await b.agents.drain(b.session)
         for outsider in (b.alice | {'token_use': 'tv'}, b.alice | {'token_use': 'service'}):
             with pytest.raises(TableError):
-                await b.guard.x_card(outsider, b.session, 'rid')
+                await b.guard.x_card(outsider, b.session, 'player', 'rid')
     asyncio.run(run())
     assert b.remote.posts[0]['x_card'] is True and b.remote.posts[1]['x_card'] is True
 
@@ -122,7 +126,7 @@ def test_a_correction_rewrites_the_turn_and_retracts_the_old_narration(table):
         first = turn(b, text='Le vieux Garrick vous salue.')
         await b.agents.enqueue(b.alice, b.session, command(b), 'rid')
         await b.agents.drain(b.session)
-        turn(b, ('correction.applied', 'all', {'replaces_turn_id': first}), text='Le comptoir est vide.')
+        turn(b, ('correction.applied', 'all', {'replaces_turn_id': first}), text='Le comptoir est vide.', intent=None)
         await b.guard.correct(b.alice, b.session, correction(b), 'rid')
         await b.agents.drain(b.session)
         with pytest.raises(ValidationError):  # une phrase : 422 à l'entrée de la route
@@ -141,14 +145,14 @@ def test_a_correction_rewrites_the_turn_and_retracts_the_old_narration(table):
 def test_the_host_applies_a_refused_correction_anyway(table):
     b = table
     async def run():
-        turn(b, ('correction.refused', 'all', {'reason': 'Garrick est vivant.'}), text='Garrick est vivant.')
+        turn(b, ('correction.refused', 'all', {'reason': 'Garrick est vivant.'}), text='Garrick est vivant.', intent=None)
         queued = await b.guard.correct(b.alice, b.session, correction(b), 'rid')
         await b.agents.drain(b.session)
         ident = queued['action_id'][7:]
         with pytest.raises(TableError) as denied:
             await b.guard.force(b.alice, b.session, ident, Operation(operation_id=uuid4()), 'rid')
         assert denied.value.status == 403
-        turn(b, ('correction.applied', 'all', {'replaces_turn_id': str(uuid4())}), text='Personne au comptoir.')
+        turn(b, ('correction.applied', 'all', {'replaces_turn_id': str(uuid4())}), text='Personne au comptoir.', intent=None)
         forced = await b.guard.force(b.gm, b.session, ident, Operation(operation_id=uuid4()), 'rid')
         await b.agents.drain(b.session)
         return forced
@@ -226,3 +230,38 @@ def test_undo_waits_for_the_running_turn_and_reports_a_sheet_it_could_not_restor
         return await b.guard.undo_turn(b.gm, b.session, Operation(operation_id=uuid4()), 'rid')
     done = asyncio.run(run())
     assert done['unrestored'] == [b.ref] and b.sheets_state.reverts == []
+
+
+def test_a_card_played_while_the_previous_one_is_in_flight_is_kept(table):
+    b = table
+    async def run():
+        await b.guard.x_card(b.alice, b.session, 'player', 'rid')
+        assert b.guard.x_card_take(b.session) == 1  # part avec le tour
+        await b.guard.x_card(b.bob, b.session, 'player', 'rid')  # jouée pendant ce tour
+        b.guard.x_card_applied(b.session)
+    asyncio.run(run())
+    assert b.guard.x_card_take(b.session) == 1
+
+
+def test_a_failed_snapshot_never_blocks_the_turn_and_a_rules_question_keeps_the_undo(table):
+    b = table
+    async def broken(*args):
+        raise TableError(503)
+    async def run():
+        turn(b)
+        await b.agents.enqueue(b.alice, b.session, command(b), 'rid')
+        await b.agents.drain(b.session)
+        first = b.guard.undo_target(b.session)['action_id']
+        turn(b, intent='system')  # question de règles : le tour d'avant reste annulable
+        await b.agents.enqueue(b.alice, b.session, command(b), 'rid')
+        await b.agents.drain(b.session)
+        assert b.guard.undo_target(b.session)['action_id'] == first
+        b.guard.snapshot = broken  # roster ou console en panne pendant l'instantané
+        turn(b)
+        queued = await b.agents.enqueue(b.alice, b.session, command(b), 'rid')
+        await b.agents.drain(b.session)
+        assert b.store.get_action(b.session, queued['action_id'][7:]).status == 'completed'
+        with pytest.raises(TableError) as unavailable:
+            await b.guard.undo_turn(b.gm, b.session, Operation(operation_id=uuid4()), 'rid')
+        assert unavailable.value.code == 'undo_unavailable'  # jamais l'instantané d'un tour plus ancien
+    asyncio.run(run())
