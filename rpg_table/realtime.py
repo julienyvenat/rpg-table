@@ -663,7 +663,8 @@ class Rooms:
                                               begin(rid, session_id=session_id, user_id=actor.get('sub'))), monotonic()
                     recheck = PREVIEW_RECHECK if command.type == 'zone.preview' else X_CARD_RECHECK if anonymous else 0
                     if not recheck or monotonic() - peer.checked >= recheck:
-                        context = await self.hub.authorize(actor, session_id, rid, permission='read')
+                        context = await self.hub.authorize(actor, session_id, request_id() if anonymous else rid,
+                                                           permission='read')
                         peer.checked, peer.role = monotonic(), context['role']
                     if command.type == 'zone.preview':
                         # Live template frames: relayed to the room, never acknowledged, never stored (ZE-4, ZE-5b).

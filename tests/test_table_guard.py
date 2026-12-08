@@ -21,9 +21,13 @@ from tests.test_agents import Remote, bridge, command, frame  # noqa: F401  (fix
 class GmAgents(Remote):
     """Double de gm-agents qui accepte aussi le retour en arrière d'un tour."""
 
-    async def request(self, method, path, rid, *, body=None, subject=None):
+    recorded = False  # la mémoire de campagne a déjà relevé le tour : gm-agents répond 409
+
+    async def request(self, method, path, rid, *, body=None, subject=None, timeout=None):
         if path.endswith('/rewind'):
             self.calls.append((method, path, body, subject))
+            if self.recorded:
+                raise TableError(409)
             return {'turn_id': path.split('/')[-2], 'removed': 2}
         return await super().request(method, path, rid, body=body, subject=subject)
 
@@ -232,6 +236,18 @@ def test_undo_waits_for_the_running_turn_and_reports_a_sheet_it_could_not_restor
     assert done['unrestored'] == [b.ref] and b.sheets_state.reverts == []
 
 
+def test_with_a_human_gm_the_x_card_is_a_discreet_notice_for_the_gm_only(table):
+    b = table
+    other = str(uuid4())
+    b.store.create(other, b.campaign)  # partie sans MJ IA : aucun lien à gm-agents
+    asyncio.run(b.guard.x_card(b.alice, other, 'player', 'rid'))
+    for role, subject, seen in (('player', 'alice', 0), ('player', 'bob', 0), ('gm', 'gm', 1)):
+        events, _ = b.store.messages(other, limit=200, role=role, subject=subject)
+        played = [e for e in events if e['type'] == 'x_card.played']
+        assert len(played) == seen and all(e['payload'] == {} for e in played)
+    assert not b.guard.guard(other).get('x_card')  # rien en attente pour un MJ IA absent
+
+
 def test_a_card_played_while_the_previous_one_is_in_flight_is_kept(table):
     b = table
     async def run():
@@ -265,3 +281,18 @@ def test_a_failed_snapshot_never_blocks_the_turn_and_a_rules_question_keeps_the_
             await b.guard.undo_turn(b.gm, b.session, Operation(operation_id=uuid4()), 'rid')
         assert unavailable.value.code == 'undo_unavailable'  # jamais l'instantané d'un tour plus ancien
     asyncio.run(run())
+
+
+def test_a_turn_already_in_the_campaign_memory_is_no_longer_undoable(table):
+    b = table
+    async def run():
+        turn(b)
+        await b.agents.enqueue(b.alice, b.session, command(b), 'rid')
+        await b.agents.drain(b.session)
+        b.remote.recorded = True
+        with pytest.raises(TableError) as refused:
+            await b.guard.undo_turn(b.gm, b.session, Operation(operation_id=uuid4()), 'rid')
+        return refused.value
+    refused = asyncio.run(run())
+    assert refused.code == 'undo_unavailable' and b.guard.undo_target(b.session) is None
+    assert b.sheets_state.reverts == []  # rien n'a changé

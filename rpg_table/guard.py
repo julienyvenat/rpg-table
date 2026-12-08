@@ -100,13 +100,20 @@ class TableGuard:
         if actor.get('token_use') != 'user' or role not in ('player', 'gm'):
             raise TableError(403)
         self.rooms.rate(actor['sub'])  # en mémoire, sans ligne de journal
-        link = self.store.agent_link(session)
-        ai = bool(link and link.status == 'ready')
+        # Partie menée par un MJ IA (interne lié, ou Claude d'un membre) : décidé par la table, pas par un lien passager.
+        ai = self.store.agent_link(session) is not None or (self.console.data(session)['ai'].get('driver') == 'claude')
         def change(guard):
             # Un compteur : une carte jouée pendant le tour qui porte la précédente n'est jamais perdue.
-            guard['x_card'] = guard.get('x_card', 0) + 1 if ai else 0
+            if not ai:
+                return False
+            guard['x_card'] = int(guard.get('x_card') or 0) + 1
         # MJ IA : la table entière sait qu'une carte a été jouée ; MJ humain : notification discrète au seul MJ (GF-11).
-        await self.announce(session, self.write(session, change, [('x_card.played', {}, 'public' if ai else 'gm')]))
+        event = [('x_card.played', {}, 'public' if ai else 'gm')]
+        if ai:
+            announced = self.write(session, change, event)
+        else:
+            announced = self.console.system_apply(session, lambda data: data, lambda data: event)[1]
+        await self.announce(session, announced)
         return {'played': True}
 
     def x_card_take(self, session):
@@ -255,9 +262,18 @@ class TableGuard:
             link = self.store.agent_link(session)
             if action is not None and action.gm_turn_id and link and link.gm_session_id:
                 agents = self.rooms.agents
-                await agents.client.request('POST', f'/sessions/{link.gm_session_id}/turns/{action.gm_turn_id}/rewind', rid,
-                    body={'subject_sub': actor['sub'], 'operation_id': agents.control_operation('undo-turn', session,
-                                                                                                actor['sub'], command.operation_id)})
+                try:
+                    await agents.client.request('POST', f'/sessions/{link.gm_session_id}/turns/{action.gm_turn_id}/rewind',
+                        rid, timeout=SHEET_SECONDS, body={'subject_sub': actor['sub'], 'operation_id': agents.control_operation(
+                            'undo-turn', session, actor['sub'], command.operation_id)})
+                except TableError as error:
+                    if error.status != 409:
+                        raise
+                    # Tour déjà relevé par la mémoire, ou plus le dernier : il n'est plus annulable.
+                    def forget(guard):
+                        guard.pop('undo', None)
+                    self.write(session, forget)
+                    raise TableError(409, code='undo_unavailable') from None
             # 2. Les fiches reviennent à leur version d'avant, en parallèle et bornées ; une fiche injoignable est
             # signalée, jamais bloquante. Une reprise après échec repart de la version courante (nouvelle opération).
             async def revert(ref, before):
