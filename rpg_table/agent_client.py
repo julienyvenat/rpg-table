@@ -20,20 +20,22 @@ PUBLIC = {'turn.started', 'turn.completed', 'turn.cancelled', 'narration', 'effe
 
 
 class TurnRefused(TableError):
-    """gm-agents a refusé le tour avant de le créer (réponse 4xx au POST) : rien n'existe en amont, rien à relire."""
+    """gm-agents a refusé le tour avant de le créer (réponse 4xx au POST) : rien n'existe en amont, rien à relire.
+    Vrai parce que la table n'envoie qu'un POST par opération (une reprise de la même opération pourrait trouver un tour)."""
 
 
 async def refusal(response):
-    """Page santé : la raison du refus (code court de l'enveloppe d'erreur, jamais le message), lue sur 4 Kio au plus."""
+    """Page santé : la raison du refus (code court de l'enveloppe d'erreur, jamais le message), lue sur 4 Kio au plus.
+    Le statut suffit à conclure : un corps illisible ou coupé ne donne simplement pas de raison."""
     reason, raw = None, b''
-    async for chunk in response.aiter_bytes():
-        raw += chunk
-        if len(raw) > 4096:
-            break
     try:
+        async for chunk in response.aiter_bytes():
+            raw += chunk[:4097 - len(raw)]
+            if len(raw) > 4096:
+                break
         code = json.loads(raw)['error']['details'][0]['code']
         reason = code if isinstance(code, str) and re.fullmatch(r'[a-z_]{1,64}', code) else None
-    except (ValueError, KeyError, IndexError, TypeError):
+    except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError, RecursionError):
         pass
     log_event('upstream.refused', 'AI GM turn refused before it started', 'WARNING', upstream='rpg-gm-agents',
               status=response.status_code, reason=reason)

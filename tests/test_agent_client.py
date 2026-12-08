@@ -322,3 +322,22 @@ def test_an_unreadable_refusal_keeps_its_status_without_reason(monkeypatch):
     with pytest.raises(TurnRefused) as error:
         asyncio.run(run())
     assert error.value.status == 409 and logged[0][1]['reason'] is None
+
+
+class Broken(httpx.AsyncByteStream):
+    async def __aiter__(self):
+        yield b'{"error": '
+        raise httpx.ReadTimeout('coupé')
+
+
+@pytest.mark.parametrize('stream', [Broken(), Chunks([b'[' * 4000 + b']' * 4000])])
+def test_a_refusal_whose_body_cannot_be_read_is_still_a_refusal(monkeypatch, stream):
+    # Revue YVE-198 : un corps coupé ou piégé ne doit pas ramener l'action à « incertaine » (503 puis relecture 404).
+    monkeypatch.setattr('rpg_table.agent_client.log_event', lambda *args, **fields: None)
+    client, _, _ = client_for_response(httpx.Response(409, stream=stream))
+
+    async def run():
+        return [event async for event in client.stream(TURN, {}, 'rid')]
+    with pytest.raises(TurnRefused) as error:
+        asyncio.run(run())
+    assert error.value.status == 409
