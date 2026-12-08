@@ -33,6 +33,8 @@ class AgentClient:
 
     session_timeout = 30
     metadata_timeout = 5
+    # Silence maximal du flux d'un tour ; rpg-gm-agents envoie un signe de vie toutes les 5 s pendant l'appel au modèle.
+    stream_read_timeout = 15
 
     async def request(self, method, path, rid, *, body=None, subject=None, timeout=None):
         budget = timeout if timeout is not None else (
@@ -75,7 +77,7 @@ class AgentClient:
         headers = await self.headers(rid, min_validity=self.turn_timeout + 15)
         headers['Accept'] = 'text/event-stream'
         try:
-            async with httpx.AsyncClient(timeout=httpx.Timeout(5, read=15), trust_env=False,
+            async with httpx.AsyncClient(timeout=httpx.Timeout(5, read=self.stream_read_timeout), trust_env=False,
                     follow_redirects=False, transport=self.transport) as client:
                 async with client.stream('POST', self.origin + f'/api/v1/sessions/{gm_session}/turns',
                         json=body, headers=headers) as response:

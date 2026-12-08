@@ -261,3 +261,36 @@ def test_long_turn_profile_reserves_its_actual_token_lifetime(tmp_path,monkeypat
         assert len([f async for f in client.stream(TURN,{},'rid')])==1
     asyncio.run(exercise())
     assert minted==[True] and posted==['Bearer fresh-token']
+
+
+async def silent_turn(keepalive):
+    """Un vrai socket : en-têtes, 0,6 s sans événement (signe de vie toutes les 0,1 s ou rien), puis la narration."""
+    async def serve(reader, writer):
+        await reader.readuntil(b'\r\n\r\n')
+        writer.write(b'HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n')
+        for _ in range(6):
+            await writer.drain()
+            await asyncio.sleep(0.1)
+            if keepalive:
+                writer.write(b': keepalive\n\n')
+        writer.write(b'id: 1\nevent: narration\ndata: ' + json.dumps(frame()).encode() + b'\n\n')
+        await writer.drain()
+        writer.close()
+
+    server = await asyncio.start_server(serve, '127.0.0.1', 0)
+    port = server.sockets[0].getsockname()[1]
+    client = AgentClient(SimpleNamespace(gm_agents_origin=f'http://127.0.0.1:{port}'), Tokens())
+    client.stream_read_timeout = 0.3  # 15 s en vrai : le tour se tait deux fois plus longtemps
+    try:
+        return [event async for event in client.stream(TURN, {}, 'rid')]
+    finally:
+        server.close()
+
+
+def test_a_turn_silent_longer_than_the_read_timeout_survives_thanks_to_keepalive():
+    # YVE-198 : un appel au vrai modèle dépasse le délai de lecture ; sans signe de vie, la table coupait le flux.
+    with pytest.raises(TableError) as error:
+        asyncio.run(silent_turn(keepalive=False))
+    assert error.value.status == 503
+    events = asyncio.run(silent_turn(keepalive=True))
+    assert [event['data']['text'] for event in events] == ['Narration sûre']
