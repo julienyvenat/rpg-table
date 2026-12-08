@@ -277,3 +277,8 @@ p.waiting{color:var(--muted,#a3a2ad);font-style:italic;margin:.3rem 0}
 .health-green .health-dot{background:#5fc98a}.health-orange .health-dot{background:#d4af64}.health-red .health-dot{background:#e5675a}
 .health-unknown .health-dot{background:transparent;border:1px solid #a3a2ad}
 .health-notice{border:1px solid #d4af64;border-radius:6px;padding:.1rem .45rem;color:#ecebf1}
+
+/* Garde-fous de table : carte X et « Corriger » discrets ; ce qu'un tour annulé a produit reste lisible, barré. */
+.table-guard{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center;justify-content:flex-end}
+.table-guard .x-card,.table-guard .correct{display:flex;flex-wrap:wrap;gap:.4rem;align-items:center}
+article.undone p{text-decoration:line-through;opacity:.65}

@@ -42,6 +42,8 @@ consultations privées d'un MJ humain n'y figurent pas.
 | `POST console/ai/resume` | gm-agents est repris d'abord (un échec donne 503 et rien ne change), puis la table. La file repart. |
 | `POST console/ai/driver` `{operation_id, driver: internal\|claude, operator?}` | Choisir le MJ IA qui mène : l'interne, ou le Claude d'un MJ de la campagne (YVE-71). |
 | `POST console/undo` `{operation_id, entry_id, expected_version}` | `action/…` : annule un tour du MJ IA en file ou en cours (annulation persistante habituelle). `state/…` : rétablit l'état qui précédait le **dernier** changement du MJ IA. Code 409 `undo_superseded` si un changement plus récent existe, 409 `undo_unavailable` pour un changement de l'hôte ou des effets des règles (les fiches vivent dans rpg-characters). |
+| `POST console/undo-turn` `{operation_id}` | « Annuler le dernier tour » (garde-fous GF-14, GF-15) : retour à l'instantané pris avant le dernier tour de jeu du MJ IA. Voir [garde-fous](table-safety.md). 409 `undo_unavailable` (aucun tour, ou déjà annulé), 409 `turn_running` (un tour en file ou en cours). |
+| `POST console/corrections/{action}/force` `{operation_id}` | Une correction refusée par le MJ IA s'applique quand même (GF-13) : tour `correction_forced` au nom de l'hôte, pour le personnage du joueur. |
 | `POST /mode` | Forcer un mode : inchangé (lot 5), permis à l'hôte même pendant une suspension. |
 | `POST /prepare` | « Réessayer » le lancement (OT-4) : le point idempotent « prépare-toi ». |
 

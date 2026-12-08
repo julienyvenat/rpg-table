@@ -5,6 +5,7 @@ import {api} from '../api';
 import {GameEvent} from './GameEvent';
 import {messages} from '../hooks/useTable';
 import type {Table} from '../hooks/useTable';
+import {HostGuard} from './TableGuard';
 
 /** driver : MJ IA qui mène (l'interne, ou le Claude d'un MJ de la campagne, YVE-71) ; thinking/unresponsive : indicateur public. */
 /** handover : « Changement de MJ » (CM-21) annoncé, ou appliqué et pas encore suivi d'une narration. */
@@ -13,11 +14,11 @@ export type AiControl={suspended:boolean;controller:'ai'|'human';driver?:'intern
 type ReliefEntry={kind:'ai'|'claude'|'human';subject:string|null};
 type Pending={to:ReliefEntry;announced_by:string;announced_at:string;chosen:boolean;auto?:boolean;apply_at?:number}|null;
 type ConsoleState={revision:number;ai:AiControl&{updated_by:string|null;updated_at:string|null;reason:string|null;claude:{operator_sub:string;since:string}|null;assistants?:{operator_sub:string}[]};
-  relief:{order:ReliefEntry[];pending:Pending};settings:{return_delay_minutes:number;assistance:{all:boolean;players:Record<string,boolean>}};agents_ready:boolean};
+  relief:{order:ReliefEntry[];pending:Pending};settings:{return_delay_minutes:number;assistance:{all:boolean;players:Record<string,boolean>}};agents_ready:boolean;undo_turn?:boolean};
 type Entry={id:string;at:string;actor:'ai'|'host'|'player';kind:string;type:string;summary:string;hidden:boolean;undone:boolean;undoable:boolean;undo_target:string|null};
 
 const CONTROL_EVENTS=['console.suspended','console.resumed','console.taken_over','console.driver'];
-const JOURNAL_EVENTS=/^(state\.updated|roll\.result|chat\.message|agent\.|action\.|console\.|rules\.|narration\.|ai\.|hidden_roll\.)/;
+const JOURNAL_EVENTS=/^(state\.updated|roll\.result|chat\.message|agent\.|action\.|console\.|rules\.|narration\.|ai\.|hidden_roll\.|turn\.undone|x_card\.)/;
 
 /** H-5 : état public du MJ IA (en pause, ou l'hôte a repris la main, et quel MJ IA mène), connu de tous les écrans. */
 export function useAiControl(table:Table):AiControl{
@@ -55,7 +56,8 @@ export const consoleMessages:Record<string,string>={ai_gm_suspended:'Le MJ IA es
   undo_superseded:'Un changement plus récent a eu lieu : cette action ne peut plus être annulée.',undo_unavailable:'Cette action ne peut pas être annulée depuis la console.',
   relief_not_pending:'Aucun changement de MJ n’est annoncé.',relief_order_empty:'Définissez d’abord un ordre de relève.',human_gm_session:'Cette partie est menée par un MJ humain.',
   claude_operator_not_gm:'Seul le Claude d’un MJ de la campagne peut mener la partie.',claude_not_designated:'Ce Claude n’est pas le MJ IA choisi pour cette partie.',
-  claude_assistant_is_principal:'Ce Claude mène déjà la partie : il ne peut pas être aussi assistant.'};
+  claude_assistant_is_principal:'Ce Claude mène déjà la partie : il ne peut pas être aussi assistant.',
+  turn_running:'Un tour du MJ IA est en cours : annulez après sa fin.',correction_not_refused:'Cette correction n’a pas été refusée.'};
 
 export function useHostConsole(table:Table){
   const {base,me,game}=table;
@@ -122,6 +124,7 @@ export function HostConsole({table,players,members}:{table:Table;players:{subjec
             <button className="warn" disabled={hc.busy} onClick={async()=>{if(await hc.send('/ai/suspend',reason.trim()?{reason:reason.trim()}:{}))setReason('');}}>⏸ Suspendre le MJ IA</button></>}
           {control.suspended&&<button disabled={hc.busy} onClick={()=>hc.send('/ai/resume')}>▶ {control.controller==='human'?'Rendre la main au MJ IA':'Reprendre le MJ IA'}</button>}
           {control.controller!=='human'&&<button className="secondary" disabled={hc.busy} onClick={()=>{if(window.confirm('Reprendre la main en MJ humain ? Le MJ IA est suspendu et les joueurs s’adressent à vous.'))hc.send('/ai/take-over');}}>✋ Reprendre la main (MJ humain)</button>}
+          <HostGuard table={table} send={hc.send} busy={hc.busy} undo={Boolean(hc.state?.undo_turn)}/>
           <button className="secondary" disabled={table.busy} onClick={retry}>↻ Réessayer le lancement de la partie</button>
           <button className="quiet" onClick={()=>{table.refresh().catch(()=>{});hc.load();}}>Actualiser l’état</button>
         </div>

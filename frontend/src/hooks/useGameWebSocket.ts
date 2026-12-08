@@ -64,6 +64,9 @@ export function useGameWebSocket(session:string,enabled:boolean,onExpire:()=>boo
           sequence.current=Math.max(sequence.current,event.seq||0);
           if(event.type==='state.updated')setSnapshot(withDisplayDefaults({...event.payload.state,version:event.payload.version,last_seq:event.seq||0}));
           // CM-13 : une narration retirée par l'hôte disparaît des écrans (et n'est plus lue) ; l'événement reste au journal.
+          // GF-15 : l'hôte a annulé le dernier tour ; le jeu qui a suivi l'instantané (récit, jets, effets) est barré, le journal
+          // le garde. Le chat des joueurs n'est pas du jeu annulé.
+          if(event.type==='turn.undone'){const since=Number(event.payload?.since_seq)||0,played=(e:Event)=>/^(roll\.|agent\.|action\.|hidden_roll\.|narration\.)/.test(e.type);setEvents(old=>[...old.map(e=>(e.seq||0)>since&&played(e)?{...e,payload:{...e.payload,undone:true}}:e),event].slice(-250));return;}
           if(event.type==='narration.retracted'){const target=event.payload?.event_id;setEvents(old=>[...old.map(e=>e.event_id===target?{...e,payload:{...e.payload,retracted:true}}:e),event].slice(-250));return;}
           setEvents(old=>[...old,event].slice(-250));
         }catch{setError('invalid_message');}

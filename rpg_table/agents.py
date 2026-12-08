@@ -171,20 +171,27 @@ class Agents:
                 self.store.complete_control(session, actor['sub'], str(command.operation_id), value)
             return value
 
+    @staticmethod
+    def acts_for(context, owners, actor, payload):
+        """Le joueur de ce personnage ; pour une correction refusée appliquée quand même, l'hôte (garde-fous GF-13)."""
+        owner = owners.get(payload['character_ref'])
+        return owner == actor['sub'] or (owner is not None and payload.get('trigger') == 'correction_forced'
+                                         and context.get('role') == 'gm')
+
     async def action_context(self, actor, session, payload, rid):
         context = await self.human(actor, session, rid)
         if context['gm_type'] != 'ai':
             raise TableError(409, code='human_gm_session')
         owners = await self.hub.owners(context, session, rid)
         ref = payload['character_ref']
-        if owners.get(ref) != actor['sub']:
+        if not self.acts_for(context, owners, actor, payload):
             raise TableError(403)
         sheet = await self.sources.character(ref, context, rid, owners=owners)
         # Refresh after the character read: the original roster can already be stale.
         current = await self.human(actor, session, rid)
         fresh = await self.hub.owners(current, session, rid)
         scope(actor, 'state')
-        if (fresh.get(ref) != actor['sub'] or current['gm_type'] != 'ai'
+        if (not self.acts_for(current, fresh, actor, payload) or current['gm_type'] != 'ai'
                 or any(context[k] != current[k] for k in ('campaign_ref', 'universe_ref', 'edition_id'))):
             raise TableError(403)
         name = sheet.get('name')
@@ -348,8 +355,15 @@ class Agents:
         body = {'subject_sub': action.actor_sub, 'operation_id': self.upstream_operation(action),
             'actor': {'character_ref': action.payload['character_ref'], 'name': name},
             'text': action.payload['text'], 'lang': action.payload['lang'], 'mode': 'ai_gm'}
-        if action.payload.get('trigger') == 'hidden_roll':
-            body['trigger'] = 'hidden_roll'  # gm-agents narrates the outcome of the AI GM's hidden roll
+        trigger = action.payload.get('trigger')
+        if trigger in ('hidden_roll', 'correction', 'correction_forced'):
+            body['trigger'] = trigger  # gm-agents narrates a hidden roll's outcome, or rewrites its last narration
+        guard = getattr(self.rooms, 'guard', None)
+        if guard is not None and action.kind == 'action' and trigger not in ('correction', 'correction_forced'):
+            # Garde-fous (GF-9, GF-14) : instantané d'avant le tour, et carte X jouée depuis le tour précédent.
+            await guard.prepare(action, context, rid)
+            if guard.x_card_take(action.session_id):
+                body['x_card'] = True
         terminal, error_code = None, None
         # PS-10 : pendant la réflexion du MJ IA, musique et textes d'attente préparés ; arrêtés dès sa réponse.
         scenes = getattr(self.rooms, 'scenes', None)
@@ -360,6 +374,8 @@ class Agents:
                 if frame['event'] in ('narration', 'error', 'turn.completed', 'turn.cancelled'):
                     waiting.set()
                 await self.emit(action, frame=handed_over_for_gm(frame))
+                if guard is not None:
+                    await guard.on_frame(action, frame)
                 if frame['event'] in ('turn.completed', 'turn.cancelled'):
                     terminal = 'completed' if frame['event'] == 'turn.completed' else 'cancelled'
                 elif frame['event'] == 'error':

@@ -36,6 +36,7 @@ from rpg_table.battlemap import MapPatch, FogPatch, TokenCreate, TokenPatch, Ver
 from rpg_table.combat import Start, Spend
 from rpg_table.table_modes import ModeSet, FogUpdate, NotesUpdate, ElementCreate, ElementPatch
 from rpg_table.actions import AgentSetup, ActionCommand, Operation, RosterSync
+from rpg_table.guard import Correction
 from rpg_table.preparation import Preparation, PrepareCommand
 from rpg_table.rules import RulesCommand, ReferralDecision, ClockCommand, ConditionCommand, ConditionChange, ConcentrationEnd
 from rpg_table.zones import Apply, Cancel, MoveZone, Placement, Reveal, Submit, TemplateQuery
@@ -72,6 +73,8 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
     from rpg_table.console import Console
     console = Console(rooms)
     rooms.console = preparation.console = console
+    from rpg_table.guard import TableGuard
+    rooms.guard = TableGuard(rooms)  # carte X, « Corriger », « Annuler le dernier tour » (garde-fous lots 2 et 3)
     hub.gate = console.gate
     from rpg_table.scenes import Scenes
     scenes = Scenes(rooms)
@@ -607,6 +610,14 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
         principal = await actor(request)
         rooms.rate(principal['sub'])
         return await agents.enqueue(principal, str(ident), body, request.state.request_id)
+
+    @app.post('/api/v1/sessions/{ident}/corrections', status_code=202)
+    async def correction_enqueue(ident: UUID, body: Correction, request: Request):
+        """« Corriger » (garde-fous GF-12) : un joueur signale une erreur du MJ IA en une phrase."""
+        query(request, set())
+        principal = await actor(request)
+        rooms.rate(principal['sub'])
+        return await rooms.guard.correct(principal, str(ident), body, request.state.request_id)
 
     @app.get('/api/v1/sessions/{ident}/actions')
     async def action_list(ident: UUID, request: Request,
