@@ -130,8 +130,10 @@ class VisionStore:
         """After a rolled back write: caches may hold walls or memory that were never stored."""
         with self.vision_lock:
             self.wall_cache.clear()
+            self.wall_index.clear()
             self.memory.clear()
             self.known.clear()
+            self.last_view.clear()
 
     # Walls -----------------------------------------------------------------------------------------------------
     def map_walls(self, campaign, key, db=None):
@@ -298,7 +300,8 @@ class VisionStore:
                 visible |= sight(index, token)
             characters = None if subject is None else {t['source_ref'] for t in viewers}
             explored = self.remembered(campaign, key, grid['width'], grid['height'], characters)
-            view = {'visible': visible, 'explored': explored, 'characters': characters}
+            view = {'visible': visible, 'explored': explored, 'characters': characters,
+                    'failed': lambda: self.vision_failed.add((campaign, key))}
             if remember:
                 with self.vision_lock:
                     self.last_view[(campaign, key, role, subject)] = view

@@ -238,3 +238,20 @@ def test_the_map_image_keeps_only_the_explored_and_visible_cells_of_the_audience
         assert mime == 'image/png'
         assert [image.getpixel((x * 10 + 5, 5)) for x in range(4)] == [(0, 0, 0), (200, 150, 100), (200, 150, 100), (0, 0, 0)]
         assert image.getpixel((35, 15)) == (200, 150, 100)
+
+
+def test_a_condition_keeps_its_effect_but_not_the_name_of_an_unseen_source():
+    """An orc frightened Lyra then went behind a wall: Lyra stays frightened, the orc's id never reaches her player."""
+    import numpy as np
+    from rpg_table.state import project_state
+    lyra = 'token/' + '1' * 8 + '-1111-4111-8111-' + '1' * 12
+    orc = 'token/' + '2' * 8 + '-2222-4222-8222-' + '2' * 12
+    state = {'map': {'width': 4, 'height': 1}, 'tokens': [
+        {'id': lyra, 'source_ref': 'characters:character/lyra', 'name': {'en': 'Lyra'}, 'x': 0, 'y': 0, 'visibility': 'public',
+         'rules': {'conditions': [{'id': 'frightened', 'source': orc}], 'condition_meta': {'frightened#' + orc: {
+             'condition': 'frightened', 'source': orc}}}},
+        {'id': orc, 'source_ref': 'codex:npc/orc', 'name': {'en': 'Orc'}, 'x': 3, 'y': 0, 'visibility': 'public'}]}
+    seen = np.array([[True, True, False, False]])
+    player = project_state(state, 'player', {'visible': seen, 'explored': seen, 'characters': {'characters:character/lyra'}})
+    assert orc not in str(player)
+    assert player['tokens'][0]['rules']['conditions'] == [{'id': 'frightened', 'source': None}]

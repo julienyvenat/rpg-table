@@ -359,10 +359,28 @@ def project_vision(result: dict, view: dict):
             tokens.append({'id': token['id'], 'source_ref': UNKNOWN_REF, 'name': dict(UNKNOWN), 'x': token['x'],
                            'y': token['y'], 'size': size, 'visibility': 'public', 'asset_ref': None,
                            'identified': False, 'perception': 'spotted'})
+    hidden = {t['id'] for t in result['tokens']} - {t['id'] for t in tokens}
+    for token in tokens:
+        if token.get('rules') and hidden:
+            # A condition names its source creature (`source`, keys, instances): blanked when it is not perceived.
+            token['rules'] = unname(token['rules'], hidden)
     result['tokens'] = tokens
     result['elements'] = [element for element in result['elements']
                           if element.get('x') is None or explored[element['y'], element['x']]]
     result['vision'] = {'cells': cell_states(visible, explored)}
+
+
+def unname(value, hidden: set):
+    if isinstance(value, dict):
+        return {unname(key, hidden): unname(item, hidden) for key, item in value.items()}
+    if isinstance(value, list):
+        return [unname(item, hidden) for item in value]
+    if isinstance(value, str) and any(ident in value for ident in hidden):
+        if value in hidden:
+            return None
+        for ident in hidden:
+            value = value.replace(ident, '')
+    return value
 
 
 def project_state(state: dict, role: str, view: dict | None = None):
@@ -383,12 +401,15 @@ def project_state(state: dict, role: str, view: dict | None = None):
             try:
                 project_vision(result, view)
             except Exception:
-                # Fail closed, never block: the party's own characters only, nothing seen nor explored.
+                # Fail closed, never block: the party's characters only, nothing seen nor explored; the GM is told.
                 import logging
-                import numpy as np
                 logging.getLogger('rpg_table.vision').exception('vision_failed')
-                empty = np.zeros((result['map']['height'], result['map']['width']), dtype=bool)
-                project_vision(result, {'visible': empty, 'explored': empty, 'characters': set()})
+                if view.get('failed') is not None:
+                    view['failed']()
+                result['tokens'] = [{k: v for k, v in t.items() if k != 'rules'} for t in result['tokens']
+                                    if str(t.get('source_ref', '')).startswith('characters:')]
+                result['elements'] = [e for e in result['elements'] if e.get('x') is None]
+                result['vision'] = {'cells': '0' * (result['map']['width'] * result['map']['height'])}
         for token in result['tokens']:
             token.pop('spotted_by', None)
         result.pop('notes', None)
@@ -479,7 +500,9 @@ def scrub(value, unseen: set):
     if isinstance(value, dict):
         return {key: scrub(item, unseen) for key, item in value.items()}
     if isinstance(value, list):
-        return [scrub(item, unseen) for item in value if not named(item)]
+        # An entry about the creature itself goes; any other entry stays, its mention blanked.
+        return [scrub(item, unseen) for item in value if not (isinstance(item, str) and named(item)) and not (
+            isinstance(item, dict) and any(item.get(key) in unseen for key in ('creature', 'token_id', 'target', 'id')))]
     if isinstance(value, str) and named(value):
         return None
     return value
