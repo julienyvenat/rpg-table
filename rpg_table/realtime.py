@@ -23,7 +23,7 @@ X_CARD_RECHECK = 60
 
 class Command(Strict):
     v: StrictInt = Field(ge=1, le=1)
-    type: Literal['resume', 'ping', 'chat.send', 'state.replace', 'roll.request', 'map.update', 'token.create', 'token.update', 'token.delete', 'token.move', 'combat.start', 'combat.next', 'combat.end', 'combat.end_turn', 'combat.spend', 'mode.set', 'fog.update', 'element.create', 'element.update', 'element.delete', 'notes.update', 'action.submit', 'action.cancel', 'narration.publish', 'consult.request', 'hidden_roll.create', 'hidden_roll.roll', 'hidden_roll.resolve', 'hidden_roll.reveal', 'hidden_roll.cancel', 'zone.preview', 'x_card.play']
+    type: Literal['resume', 'ping', 'chat.send', 'state.replace', 'roll.request', 'map.update', 'token.create', 'token.update', 'token.delete', 'token.move', 'combat.start', 'combat.next', 'combat.end', 'combat.end_turn', 'combat.spend', 'mode.set', 'fog.update', 'element.create', 'element.update', 'element.delete', 'notes.update', 'action.submit', 'action.cancel', 'narration.publish', 'consult.request', 'hidden_roll.create', 'hidden_roll.roll', 'hidden_roll.resolve', 'hidden_roll.reveal', 'hidden_roll.cancel', 'zone.preview', 'x_card.play', 'walls.update', 'vision.explore']
     request_id: UUID
     payload: dict
 
@@ -164,7 +164,10 @@ class Rooms:
                     context = await self.hub.authorize(peer.actor, peer.session_id, request_id(), permission='read')
                     role, peer.seen_role, peer.delivered = context['role'], context['role'], monotonic()
                 from rpg_table.state import project_event
-                projected = project_event(message, *peer.audience(role))
+                audience, subject = peer.audience(role)
+                from rpg_table.vision_store import Audience
+                projected = project_event(message, audience, subject, strict=True,
+                    vision=Audience(self.store, peer.session_id, peer.campaign, audience, subject))
                 if projected is not None:
                     await asyncio.wait_for(peer.socket.send_json(projected), timeout=5)
         except (WebSocketDisconnect, RuntimeError, asyncio.TimeoutError):
@@ -542,6 +545,43 @@ class Rooms:
             'version': event['payload']['version'], 'seq': event['seq'],
             'mode': event['payload']['state'].get('mode', 'narration')}
 
+    async def vision_command(self, actor, session_id, command, rid, *, action):
+        """GM only (CDC Murs, portes, vision, lot 3): walls of the current map (`walls.update`), revealing or resetting
+        the party's exploration (`vision.explore`, MV-10). Versioned like the battlemap; every audience gets its view."""
+        from rpg_table.auth import scope
+        from rpg_table.state import State
+        room = self.rooms.setdefault(session_id, Room())
+        async with room.lock:
+            context = await self.hub.authorize(actor, session_id, rid, permission='write', gm=True)
+            scope(actor, 'write')
+            campaign = context['campaign_ref']
+            old = self.store.state_operation(session_id, campaign, actor['sub'], command, action=action)
+            if old:
+                event, created = old, False
+            else:
+                walls = None
+                if action == 'walls.update':
+                    from rpg_table.vision_store import codex_walls
+                    walls = (codex_walls(await self.sources.map_walls(command.source, context, rid)) if command.source
+                             else [wall.model_dump(mode='json') for wall in command.walls])
+                    context = await self.hub.authorize(actor, session_id, rid, permission='write', gm=True)
+                    scope(actor, 'write')
+                owners = await self.hub.owners(context, session_id, rid)
+                def finish(db, record, row, state):
+                    if action == 'walls.update':
+                        self.store.write_walls(db, campaign, state, walls)
+                    else:
+                        self.store.edit_exploration(db, campaign, state, command)
+                change = {'type': action} | ({'walls': len(walls)} if action == 'walls.update' else {'action': command.action})
+                event, created = self.store.update_state(session_id, campaign, actor['sub'], command, owners, action=action,
+                    transform=lambda state: State.model_validate({k: v for k, v in state.items() if k in State.model_fields}
+                        | {'tokens': [{k: v for k, v in t.items() if k != 'owner_sub'} for t in state['tokens']]}),
+                    finish=finish, change=change)
+            if created:
+                await self.broadcast(room, event)
+        return {'operation_id': str(command.operation_id), 'event_id': event['event_id'],
+            'version': event['payload']['version'], 'seq': event['seq']}
+
     async def roll(self, actor, session_id, command, rid, *, check_rate=True):
         if check_rate:
             self.rate(actor['sub'])
@@ -623,7 +663,7 @@ class Rooms:
             peer.task = asyncio.create_task(self.sender(peer))
             audience, subject = peer.audience(context['role'])
             async with room.lock:
-                snapshot = self.store.snapshot(session_id, context['campaign_ref'], role=audience)
+                snapshot = self.store.snapshot(session_id, context['campaign_ref'], role=audience, subject=subject)
                 if resume.after_seq > snapshot['last_seq']:
                     raise TableError(409)
                 if sum(len(r.peers) for r in self.rooms.values()) >= 500:
@@ -739,6 +779,12 @@ class Rooms:
                             token_id = 'token/' + str(UUID(payload.pop('token_id')))
                         result = await self.battlemap(actor, session_id, model.model_validate(payload), rid,
                             action=action, token_id=token_id)
+                        await self.queue(peer, {'v': 1, 'type': 'ack', 'request_id': rid, 'payload': result})
+                    elif command.type in ('walls.update', 'vision.explore'):
+                        from rpg_table.vision_store import WallsUpdate, ExplorationEdit
+                        model = WallsUpdate if command.type == 'walls.update' else ExplorationEdit
+                        result = await self.vision_command(actor, session_id, model.model_validate(command.payload), rid,
+                            action=command.type)
                         await self.queue(peer, {'v': 1, 'type': 'ack', 'request_id': rid, 'payload': result})
                     elif command.type == 'x_card.play':
                         # Carte X (garde-fous GF-8, GF-10) : anonyme, jamais de ligne de journal liée à son auteur.

@@ -22,6 +22,7 @@ from rpg_table.hidden_rolls import HiddenRoll, HiddenRollOperation, HiddenRollSt
 from rpg_table.console import ConsoleState, ConsoleReceipt
 from rpg_table.scenes import SceneRecord
 from rpg_table.claude_gm import ClaudeLink, ClaudeClaim, ClaudeAssistantLink
+from rpg_table.vision_store import Audience, VisionStore, MapWalls, Exploration
 
 
 class RoomRecord(SQLModel, table=True):
@@ -125,9 +126,9 @@ def roll_view(row):
     return {'v': 1, 'type': 'roll.result', 'event_id': row.id, 'seq': row.seq,
         'created_at': row.created_at, 'payload': row.payload}
 
-def state_view(row, role):
+def state_view(row, role, vision=None):
     return project_event({'v': 1, 'type': 'state.updated', 'event_id': row.id, 'seq': row.seq,
-        'created_at': row.created_at, 'payload': row.payload}, role)
+        'created_at': row.created_at, 'payload': row.payload}, role, vision=vision)
 
 def chat_view(row, details=None):
     payload = {'actor_sub': row.actor_sub, 'text': row.text, 'operation_id': row.operation_id,
@@ -182,7 +183,7 @@ def state_command_hash(command, action=None, token_id=None):
     return hashlib.sha256(json.dumps(request, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
 
 
-class Store(ActionStore, HiddenRollStore):
+class Store(ActionStore, HiddenRollStore, VisionStore):
     def __init__(self, database_url):
         options = {}
         if database_url.startswith('sqlite:'):
@@ -199,7 +200,9 @@ class Store(ActionStore, HiddenRollStore):
             [SessionLifecycle.__table__, SessionSnapshot.__table__], [RulesResolution.__table__, RulesReferral.__table__],
             [HiddenRoll.__table__, HiddenRollOperation.__table__],
             [ConsoleState.__table__, ConsoleReceipt.__table__], [ZonePlacement.__table__], [SceneRecord.__table__, NpcSpeech.__table__],
-            [ClaudeLink.__table__, ClaudeClaim.__table__, ClaudeAssistantLink.__table__])
+            [ClaudeLink.__table__, ClaudeClaim.__table__, ClaudeAssistantLink.__table__],
+            [MapWalls.__table__, Exploration.__table__])
+        self.init_vision()
 
     def transaction(self, db):
         if self.engine.dialect.name == 'sqlite':
@@ -220,14 +223,16 @@ class Store(ActionStore, HiddenRollStore):
             db.commit()
             return {'id': 'table/' + room.id, 'version': room.version}
 
-    def snapshot(self, session_id, campaign, role='player'):
+    def snapshot(self, session_id, campaign, role='player', subject=None):
+        """`subject`: the player whose characters' vision applies on a map with walls; None for the TV (the party)."""
         with self.lock, Session(self.engine) as db:
             room = db.get(RoomRecord, session_id)
             if room is None or room.campaign_ref != campaign:
                 raise TableError(404)
             state = db.get(PersistentState, session_id)
             payload = state.data if state else State().model_dump(mode='json')
-            return project_state(payload, role) | {'version': room.version, 'last_seq': room.seq}
+            view = self.vision_view(payload, campaign, role, subject)
+            return project_state(payload, role, view) | {'version': room.version, 'last_seq': room.seq}
 
     def messages(self, session_id, after=0, limit=50, offset=0, role='player', subject=None):
         with self.lock, Session(self.engine) as db:
@@ -246,9 +251,12 @@ class Store(ActionStore, HiddenRollStore):
                     .where(StateEvent.session_id == session_id, StateEvent.seq > after), visible_rolls, visible_activities).subquery()
             total = db.exec(select(func.count()).select_from(index)).one()
             page = db.execute(select(index).order_by(index.c.seq, index.c.event_id).offset(offset).limit(limit)).all()
+            room = db.get(RoomRecord, session_id)
+            # Past states are projected with the vision of their own token positions (and today's memory).
+            vision = Audience(self, session_id, room.campaign_ref, role, subject) if room else None
             rows = [chat_view(db.get(ChatEvent, row.event_id), db.get(ChatDetails, row.event_id)) if row.kind == 'chat'
-                else state_view(db.get(StateEvent, row.event_id), role) if row.kind == 'state'
-                else activity_view(db.get(Activity, row.event_id), role) if row.kind == 'activity'
+                else state_view(db.get(StateEvent, row.event_id), role, vision) if row.kind == 'state'
+                else activity_view(db.get(Activity, row.event_id), role, vision) if row.kind == 'activity'
                 else roll_view(db.get(RollRecord, row.event_id)) for row in page]
             return rows, total
 
@@ -347,6 +355,8 @@ class Store(ActionStore, HiddenRollStore):
             db.add_all([room, record, row])
             if finish:
                 finish(db, room, row, state)
+            # MV-7: what the characters now see joins their memory; a failure never blocks the change.
+            self.explore(db, campaign, state)
             db.commit()
             return state_view(row, 'gm'), True
 
@@ -364,7 +374,7 @@ class Store(ActionStore, HiddenRollStore):
         with self.lock, Session(self.engine) as db:
             self.require_running(db, session_id)
 
-    def lifecycle(self, session_id, campaign, role='player'):
+    def lifecycle(self, session_id, campaign, role='player', subject=None):
         with self.lock, Session(self.engine) as db:
             room = db.get(RoomRecord, session_id)
             if room is None or room.campaign_ref != campaign:
@@ -376,7 +386,8 @@ class Store(ActionStore, HiddenRollStore):
                 .order_by(SessionSnapshot.seq.desc())).first()
             if snap:
                 result['snapshot'] = {'id': 'snapshot/' + snap.id, 'kind': snap.kind, 'seq': snap.seq,
-                    'version': snap.version, 'created_at': snap.created_at, 'state': project_state(snap.state, role)}
+                    'version': snap.version, 'created_at': snap.created_at,
+                    'state': project_state(snap.state, role, self.vision_view(snap.state, campaign, role, subject))}
                 if role == 'gm':
                     result['snapshot'] |= {'participants': snap.participants, 'journal': snap.journal}
             return result

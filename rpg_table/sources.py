@@ -57,7 +57,7 @@ class Sources:
                 raise TableError(503)
             return token
 
-    async def read(self, service, path, rid, *, params=None):
+    async def read(self, service, path, rid, *, params=None, maximum=262144):
         """No caller-controlled origins, redirects, ambient proxies or cross-audience JWTs."""
         if service not in self.origins or not path.startswith('/api/v1/') or '?' in path or '#' in path or '..' in path:
             raise TableError(422)
@@ -68,7 +68,7 @@ class Sources:
             async with httpx.AsyncClient(timeout=5, trust_env=False, follow_redirects=False,
                     transport=self.transports.get(service, self.transport)) as client:
                 return await bounded_json(client, 'GET', self.origins[service] + path,
-                    maximum=262144, headers=headers, params=params)
+                    maximum=maximum, headers=headers, params=params)
         except TableError as error:
             # Hidden, missing and invalid references share one non-disclosing error.
             raise TableError(422 if error.status in (404, 422) else 503) from None
@@ -173,6 +173,23 @@ class Sources:
                 or block['base'].get('edition_id') != context['edition_id']):
             raise TableError(422)
         return body
+
+    async def map_walls(self, ref, context, rid):
+        """Walls of a codex map of the campaign's universe (CDC Murs, portes, vision, lot 3): the table reads them in
+        full with its delegated service token; players never get them from the codex either."""
+        if not re.fullmatch('codex:map/' + SLUG, ref):
+            raise TableError(422)
+        universe = context['universe_ref']
+        if not re.fullmatch('codex:universe/' + SLUG, universe):
+            raise TableError(503)
+        path = '/api/v1/universes/' + universe.split('/')[-1] + '/maps/' + ref.split('/')[-1]
+        # Up to 5 000 walls and 500 lights with the map's places: larger than an NPC.
+        body = await self.read('codex', path, rid, params={'campaign_ref': context['campaign_ref']}, maximum=4 * 1024 * 1024)
+        if body.get('id') != ref.removeprefix('codex:') or body.get('universe_id') != universe.removeprefix('codex:'):
+            raise TableError(422)
+        if not isinstance(body.get('walls'), list):
+            raise TableError(503)  # the codex did not give the full map: the table is not delegated on it
+        return body['walls']
 
     async def combat_mechanics(self, token, context, rid, *, owners=None):
         from rpg_table.combat import mechanics

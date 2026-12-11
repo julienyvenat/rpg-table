@@ -34,6 +34,7 @@ from rpg_table.state import Update
 from rpg_table.dice import RollCommand
 from rpg_table.battlemap import MapPatch, FogPatch, TokenCreate, TokenPatch, Versioned, Move
 from rpg_table.combat import Start, Spend
+from rpg_table.vision_store import WallsUpdate, ExplorationEdit
 from rpg_table.table_modes import ModeSet, FogUpdate, NotesUpdate, ElementCreate, ElementPatch
 from rpg_table.actions import AgentSetup, ActionCommand, Operation, RosterSync
 from rpg_table.guard import Correction
@@ -173,6 +174,10 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
     async def actor(request):
         return await browser.actor(request)
 
+    def viewer(principal, view='default'):
+        """Whose vision applies on a map with walls: the player themselves, or the party (None) for the TV."""
+        return None if view == 'tv' or principal.get('token_use') == 'tv' else principal['sub']
+
     def query(request, allowed):
         if any(key not in allowed or len(request.query_params.getlist(key)) != 1 for key in request.query_params):
             raise TableError(422)
@@ -279,8 +284,9 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
     @app.get('/api/v1/sessions/{ident}/state')
     async def state(ident: UUID, request: Request, lang: Literal['en', 'fr'] = 'en'):
         query(request, {'lang'})
-        context = await hub.authorize(await actor(request), str(ident), request.state.request_id, permission='read', running=False)
-        return store.snapshot(str(ident), context['campaign_ref'], role=context['role']) | {
+        principal = await actor(request)
+        context = await hub.authorize(principal, str(ident), request.state.request_id, permission='read', running=False)
+        return store.snapshot(str(ident), context['campaign_ref'], role=context['role'], subject=viewer(principal)) | {
             'lang': lang, 'session_id': str(ident), 'campaign_ref': context['campaign_ref'],
             'universe_ref': context['universe_ref'], 'edition_id': context['edition_id'],
             'session_state': context['session']['state'], 'gm_type': context['gm_type']}
@@ -323,6 +329,27 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
     @app.post('/api/v1/sessions/{ident}/tokens/{token}/move')
     async def token_move(ident: UUID, token: UUID, body: Move, request: Request):
         return await map_command(ident, body, request, 'move', token)
+
+    async def vision_command(ident, body, request, action):
+        query(request, set())
+        principal = await actor(request)
+        rooms.rate(principal['sub'])
+        return await rooms.vision_command(principal, str(ident), body, request.state.request_id, action=action)
+
+    # Murs, portes, vision (lot 3) : murs de la carte courante et mémoire d'exploration, MJ seulement.
+    @app.put('/api/v1/sessions/{ident}/walls')
+    async def walls_replace(ident: UUID, body: WallsUpdate, request: Request):
+        return await vision_command(ident, body, request, 'walls.update')
+
+    @app.get('/api/v1/sessions/{ident}/walls')
+    async def walls_read(ident: UUID, request: Request):
+        query(request, set())
+        context = await hub.authorize(await actor(request), str(ident), request.state.request_id, permission='write', gm=True, running=False)
+        return store.walls_view(str(ident), context['campaign_ref'])
+
+    @app.post('/api/v1/sessions/{ident}/vision/explored')
+    async def vision_explored(ident: UUID, body: ExplorationEdit, request: Request):
+        return await vision_command(ident, body, request, 'vision.explore')
 
     async def combat_command(ident, body, request, action):
         query(request, set())
@@ -544,7 +571,7 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
         principal = await actor(request)
         context = await hub.authorize(principal, str(ident), request.state.request_id, permission='read', running=False)
         role, subject = ('player', None) if view == 'tv' else (context['role'], principal['sub'])
-        snapshot = store.snapshot(str(ident), context['campaign_ref'], role=role)
+        snapshot = store.snapshot(str(ident), context['campaign_ref'], role=role, subject=viewer(principal, view))
         result = await party_summary(sources, hub, context, str(ident), snapshot, role, subject, request.state.request_id)
         await hub.authorize(principal, str(ident), request.state.request_id, permission='read', running=False)
         return result
@@ -570,8 +597,9 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
     @app.get('/api/v1/sessions/{ident}/lifecycle')
     async def session_lifecycle(ident: UUID, request: Request):
         query(request, set())
-        context = await hub.authorize(await actor(request), str(ident), request.state.request_id, permission='read', running=False)
-        return store.lifecycle(str(ident), context['campaign_ref'], role=context['role'])
+        principal = await actor(request)
+        context = await hub.authorize(principal, str(ident), request.state.request_id, permission='read', running=False)
+        return store.lifecycle(str(ident), context['campaign_ref'], role=context['role'], subject=viewer(principal))
 
     @app.post('/api/v1/sessions/{ident}/agent-session')
     async def agent_setup(ident: UUID, body: AgentSetup, request: Request):
@@ -660,7 +688,7 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
         principal = await actor(request)
         context = await hub.authorize(principal, str(ident), request.state.request_id, permission='read', running=False)
         role = 'player' if view == 'tv' else context['role']
-        snapshot = store.snapshot(str(ident), context['campaign_ref'], role=role)
+        snapshot = store.snapshot(str(ident), context['campaign_ref'], role=role, subject=viewer(principal, view))
         ref = 'media:asset/' + str(asset)
         is_map = snapshot['map']['asset_ref'] == ref
         if not is_map and not any(t['asset_ref'] == ref for t in snapshot['tokens']):
@@ -673,9 +701,9 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
                 raise TableError(404) from None
             raise
         from rpg_table.fog import mask, needed
-        if is_map and role != 'gm' and needed(snapshot['fog']):
-            # Fogged cells are erased from the bytes themselves, not just hidden by the client.
-            raw, mime = mask(raw, snapshot['map'], snapshot['fog'])
+        if is_map and role != 'gm' and (needed(snapshot['fog']) or 'vision' in snapshot):
+            # Fogged and unexplored cells are erased from the bytes themselves, not just hidden by the client.
+            raw, mime = mask(raw, snapshot['map'], snapshot['fog'], (snapshot.get('vision') or {}).get('cells'))
         await hub.authorize(principal, str(ident), request.state.request_id, permission='read', running=False)
         return Response(raw, media_type=mime, headers={'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'})
 
@@ -683,9 +711,10 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
     async def events(ident: UUID, request: Request, lang: Literal['en', 'fr'] = 'en',
                      limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0), after_seq: int = Query(0, ge=0)):
         query(request, {'lang', 'limit', 'offset', 'after_seq'})
-        context = await hub.authorize(await actor(request), str(ident), request.state.request_id, permission='read', running=False)
+        principal = await actor(request)
+        context = await hub.authorize(principal, str(ident), request.state.request_id, permission='read', running=False)
         store.snapshot(str(ident), context['campaign_ref'])
-        items, total = store.messages(str(ident), after_seq, limit, offset, role=context['role'], subject=context.actor['sub'])
+        items, total = store.messages(str(ident), after_seq, limit, offset, role=context['role'], subject=viewer(principal))
         return {'items': items, 'total': total, 'limit': limit, 'offset': offset, 'lang': lang}
 
     @app.get('/api/v1/sessions/{ident}/presence')
