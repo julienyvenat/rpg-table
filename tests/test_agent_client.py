@@ -341,3 +341,11 @@ def test_a_refusal_whose_body_cannot_be_read_is_still_a_refusal(monkeypatch, str
     with pytest.raises(TurnRefused) as error:
         asyncio.run(run())
     assert error.value.status == 409
+
+
+def test_gm_only_events_of_a_player_turn_are_kept_for_the_gm_only():
+    """gm-agents envoie à la table tout le tour d'un joueur (garde-fous GF-24, YVE-188) : ses événements MJ connus sont
+    rangés pour le MJ seul, jamais publics, et ne font jamais échouer le tour."""
+    for kind in ('resolution.warning', 'narration.corrected', 'hidden_roll.narrated'):
+        assert AgentClient.frame(kind, frame(event_visibility='gm'))['visibility'] == 'gm'
+        assert AgentClient.frame(kind, frame())['visibility'] == 'gm'
