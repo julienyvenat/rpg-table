@@ -57,6 +57,7 @@ aussi à l'auteur et dédupliqué. Un ack perdu ne justifie pas un nouvel effet.
 | combat.spend | opération/version, token_id, resource, used ; propriétaire du PJ ou MJ ; state.updated |
 | mode.set | opération/version,mode ; state.updated (change.type mode.set) |
 | fog.update / notes.update | opération/version, champs fournis ; state.updated |
+| walls.update / vision.explore | MJ ; murs de la carte (`walls` ou `source`) / mémoire d'exploration ; state.updated projeté par vision (voir [vision](vision.md)) |
 | element.create/update/delete | mêmes données REST, element_id pour update/delete ; state.updated |
 | action.submit/cancel | opération,text,character_ref / action_id ; action.queued/running/completed/failed/cancelled/uncertain |
 | narration.publish | opération,text ; narration.published |

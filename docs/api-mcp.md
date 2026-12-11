@@ -33,6 +33,7 @@ partie ; `POST /table` par le MJ effectue cette initialisation explicite.
 |---|---|---|
 | État et reprise | `GET/PUT /state`, `GET /events`, `GET /presence`, `POST /chat` | [Salles](rooms.md), [protocole WS](websocket-v1.md) |
 | Carte et jetons | `PATCH /map`, `POST /tokens`, `PATCH/DELETE /tokens/{uuid}`, `POST /tokens/{uuid}/move` | [Battlemap](battlemap.md) |
+| Murs et vision | `PUT/GET /walls`, `POST /vision/explored` | [Vision](vision.md) |
 | Dés | `POST/GET /rolls` | [Dés](dice.md) |
 | Combat | `POST /combat/start`, `/combat/next`, `/combat/end`, `/combat/end-turn`, `/combat/spend` | [Combat](combat.md), [Modes](modes.md) |
 | Modes et visibilité | `POST /mode`, `PATCH /fog`, `PATCH /notes`, `POST /elements`, `PATCH/DELETE /elements/{uuid}`, `GET /party` | [Modes de jeu](modes.md) |
