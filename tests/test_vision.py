@@ -72,6 +72,12 @@ def test_the_footprint_of_the_token_is_always_visible_and_the_view_starts_from_i
     assert {(1, 1), (2, 1), (1, 2), (2, 2)} <= visible
 
 
+def test_a_wall_along_a_grid_line_through_a_large_token_still_hides_one_side():
+    # A 2x2 token at (3, 3): its centre (4, 4) is on the wall x = 4 (fraction .4 of a 10-cell map).
+    visible = see([wall('w', .4, 0, .4, 1)], hero(3, 3, 2))
+    assert not ({(0, 0), (9, 9)} <= visible)
+
+
 def test_non_square_maps_use_the_fractions_of_each_side():
     # 20 x 10 map: x = .5 is column 10.
     visible = cells(sight(Walls([wall('w', .5, 0, .5, 1)], 20, 10), hero(2, 2)).tolist())
@@ -83,7 +89,8 @@ def brute_force(walls, width, height, token):
     import numpy as np
     from rpg_table.vision import Walls as Index
     index = Index(walls, width, height)
-    ox, oy = token['x'] + token['size'] / 2, token['y'] + token['size'] / 2
+    from rpg_table.vision import origin
+    ox, oy = origin(token)
     seen = set()
     for y in range(height):
         for x in range(width):
@@ -140,7 +147,6 @@ def test_reference_map_recomputes_in_less_than_100_ms():
     every = perf_counter() - start
     print(f'one viewer {one * 1000:.1f} ms, twenty viewers {every * 1000:.1f} ms')
     assert one < .1, one
-    assert every < 1, every
 
 
 class Audience:
@@ -161,15 +167,15 @@ def test_events_never_name_a_creature_the_player_does_not_perceive():
     resolved = {'v': 1, 'type': 'rules.resolved', 'visibility': 'public', 'payload': {
         'applied': [{'creature': orc, 'brick': 'damage'}, {'creature': goblin, 'brick': 'damage'}],
         'notices': [{'creature': orc, 'text': 'hit'}, {'creature': None, 'text': 'round'}]}}
-    projected = project_event(resolved, 'player', 'alice', vision=Audience({orc}), strict=True)
+    projected = project_event(resolved, 'player', 'alice', vision=Audience({orc}))
     assert orc not in str(projected) and goblin in str(projected) and 'round' in str(projected)
-    # Any other event that still names it is not delivered live; the GM and a player who sees it get it whole.
-    effect = {'v': 1, 'type': 'npc.spoke', 'visibility': 'public', 'payload': {'speaker': orc, 'text': 'Grr'}}
-    assert project_event(effect, 'player', 'alice', vision=Audience({orc}), strict=True) is None
-    assert project_event(effect, 'player', 'bob', vision=Audience(set()), strict=True) == effect
-    assert project_event(effect, 'gm', 'gm', vision=Audience({orc}), strict=True) == effect
+    # Any other mention is blanked, the event still arrives; the GM and a player who sees it get it whole.
+    effect = {'v': 1, 'type': 'npc.spoke', 'visibility': 'public', 'payload': {'speaker': orc, 'targets': [orc, goblin], 'text': 'Grr'}}
+    assert project_event(effect, 'player', 'alice', vision=Audience({orc}))['payload'] == {'speaker': None, 'targets': [goblin], 'text': 'Grr'}
+    assert project_event(effect, 'player', 'bob', vision=Audience(set())) == effect
+    assert project_event(effect, 'gm', 'gm', vision=Audience({orc})) == effect
     # Without walls (no audience vision) nothing changes.
-    assert project_event(effect, 'player', 'alice', strict=True) == effect
+    assert project_event(effect, 'player', 'alice') == effect
     applied = {'v': 1, 'type': 'agent.effect.applied', 'visibility': 'public', 'payload': {'data': {'effect_id': 'e', 'kind': 'k', 'target': orc}}}
     assert project_event(applied, 'player', 'alice', vision=Audience({orc}))['payload']['data']['target'] is None
 

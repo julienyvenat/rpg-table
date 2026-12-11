@@ -123,7 +123,15 @@ class VisionStore:
         self.wall_cache = {}     # (campaign, map key) -> (revision, walls) or None
         self.memory = {}         # (campaign, map key, character) -> (width, height, mask)
         self.last_view = {}      # (campaign, map key, role, subject) -> last view computed
+        self.known = {}          # (campaign, map key) -> characters with a memory there
         self.vision_failed = set()
+
+    def forget_vision(self):
+        """After a rolled back write: caches may hold walls or memory that were never stored."""
+        with self.vision_lock:
+            self.wall_cache.clear()
+            self.memory.clear()
+            self.known.clear()
 
     # Walls -----------------------------------------------------------------------------------------------------
     def map_walls(self, campaign, key, db=None):
@@ -186,18 +194,24 @@ class VisionStore:
         """Union of the explored cells of these characters (all characters of the map when None)."""
         result = np.zeros((height, width), dtype=bool)
         if characters is None:
-            with Session(self.engine) if db is None else _same(db) as session:
-                rows = session.exec(select(Exploration).where(Exploration.campaign_ref == campaign,
-                                                              Exploration.map_key == key)).all()
-            for row in rows:
-                if (row.width, row.height) == (width, height):
-                    result |= unpack(row.cells, width, height)
-            return result
+            characters = self.characters_of(campaign, key, db)
         for ref in characters:
             mask = self.memory_of(campaign, key, ref, width, height, db)
             if mask is not None:
                 result |= mask
         return result
+
+    def characters_of(self, campaign, key, db=None):
+        """Characters with a memory of this map (the party, for the TV); read once, then kept by `remember`."""
+        with self.vision_lock:
+            known = self.known.get((campaign, key))
+        if known is None:
+            with Session(self.engine) if db is None else _same(db) as session:
+                known = set(session.exec(select(Exploration.character_ref).where(
+                    Exploration.campaign_ref == campaign, Exploration.map_key == key)).all())
+            with self.vision_lock:
+                self.known[(campaign, key)] = known
+        return sorted(known)
 
     def memory_of(self, campaign, key, ref, width, height, db=None):
         with self.vision_lock:
@@ -223,6 +237,8 @@ class VisionStore:
         db.add(row)
         with self.vision_lock:
             self.memory[(campaign, key, ref)] = (width, height, mask)
+            if (campaign, key) in self.known:
+                self.known[(campaign, key)].add(ref)
 
     def explore(self, db, campaign, state):
         """After each change: every character on the map adds what it sees to its memory. Never fails the change."""
@@ -261,7 +277,7 @@ class VisionStore:
             self.remember(db, campaign, key, ref, before | area if command.action == 'reveal' else before & ~area)
 
     # Projection ------------------------------------------------------------------------------------------------
-    def vision_view(self, state, campaign, role, subject):
+    def vision_view(self, state, campaign, role, subject, remember=True):
         """What `project_state` needs for this audience, or None on a map without walls (everything visible).
 
         A player sees through the characters they control (MV-5, MV-6); the TV (no subject) through the whole party
@@ -283,8 +299,9 @@ class VisionStore:
             characters = None if subject is None else {t['source_ref'] for t in viewers}
             explored = self.remembered(campaign, key, grid['width'], grid['height'], characters)
             view = {'visible': visible, 'explored': explored, 'characters': characters}
-            with self.vision_lock:
-                self.last_view[(campaign, key, role, subject)] = view
+            if remember:
+                with self.vision_lock:
+                    self.last_view[(campaign, key, role, subject)] = view
             return view
         except Exception:
             log.exception('vision_failed', extra={'campaign_ref': campaign})
@@ -316,11 +333,13 @@ class Audience:
     """One audience of a session (a player, the TV, the GM) for `project_event`: its view of any state, and the
     creatures of the current state it does not perceive, which no other event may name to it (MV-27)."""
 
-    def __init__(self, store, session_id, campaign, role, subject):
+    def __init__(self, store, session_id, campaign, role, subject, history=False):
         self.store, self.session_id, self.campaign, self.role, self.subject = store, session_id, campaign, role, subject
+        self.history = history
 
     def view(self, state):
-        return self.store.vision_view(state, self.campaign, self.role, self.subject)
+        # A past state never becomes the "last vision" kept when the computation fails.
+        return self.store.vision_view(state, self.campaign, self.role, self.subject, remember=not self.history)
 
     def unseen(self, state=None):
         if self.role == 'gm':

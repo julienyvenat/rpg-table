@@ -66,6 +66,11 @@ class Peer:
         """Projection role and subject; the TV view is always a public, subject-less audience."""
         return ('player', None) if self.view == 'tv' else (role, self.actor['sub'])
 
+    def seer(self, role):
+        """Whose eyes on a map with walls: the party only for a paired TV (or a GM); a player who asks for the TV view
+        keeps their own characters' vision (MV-5), so the public screen never adds what they do not see."""
+        return None if self.actor.get('token_use') == 'tv' or role == 'gm' else self.actor['sub']
+
 
 class Room:
     def __init__(self):
@@ -166,8 +171,8 @@ class Rooms:
                 from rpg_table.state import project_event
                 audience, subject = peer.audience(role)
                 from rpg_table.vision_store import Audience
-                projected = project_event(message, audience, subject, strict=True,
-                    vision=Audience(self.store, peer.session_id, peer.campaign, audience, subject))
+                projected = project_event(message, audience, subject,
+                    vision=Audience(self.store, peer.session_id, peer.campaign, audience, peer.seer(role)))
                 if projected is not None:
                     await asyncio.wait_for(peer.socket.send_json(projected), timeout=5)
         except (WebSocketDisconnect, RuntimeError, asyncio.TimeoutError):
@@ -663,7 +668,7 @@ class Rooms:
             peer.task = asyncio.create_task(self.sender(peer))
             audience, subject = peer.audience(context['role'])
             async with room.lock:
-                snapshot = self.store.snapshot(session_id, context['campaign_ref'], role=audience, subject=subject)
+                snapshot = self.store.snapshot(session_id, context['campaign_ref'], role=audience, subject=peer.seer(context['role']))
                 if resume.after_seq > snapshot['last_seq']:
                     raise TableError(409)
                 if sum(len(r.peers) for r in self.rooms.values()) >= 500:
@@ -679,7 +684,8 @@ class Rooms:
                     await self.queue(peer, {'v': 1, 'type': 'hidden_rolls.snapshot', 'payload': {'items': hidden}})
                 after = resume.after_seq
                 while after < snapshot['last_seq']:
-                    events, _ = self.store.messages(session_id, after, limit=50, role=audience, subject=subject)
+                    events, _ = self.store.messages(session_id, after, limit=50, role=audience, subject=subject,
+                                                    seer=peer.seer(context['role']))
                     if not events:
                         break
                     for event in events:

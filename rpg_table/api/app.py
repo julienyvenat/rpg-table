@@ -174,9 +174,10 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
     async def actor(request):
         return await browser.actor(request)
 
-    def viewer(principal, view='default'):
-        """Whose vision applies on a map with walls: the player themselves, or the party (None) for the TV."""
-        return None if view == 'tv' or principal.get('token_use') == 'tv' else principal['sub']
+    def viewer(principal, role='player'):
+        """Whose vision applies on a map with walls: the party (None) for a paired TV or a GM, else the player's own,
+        even when they ask for the TV view (it never adds what their characters do not see)."""
+        return None if principal.get('token_use') == 'tv' or role == 'gm' else principal['sub']
 
     def query(request, allowed):
         if any(key not in allowed or len(request.query_params.getlist(key)) != 1 for key in request.query_params):
@@ -571,7 +572,7 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
         principal = await actor(request)
         context = await hub.authorize(principal, str(ident), request.state.request_id, permission='read', running=False)
         role, subject = ('player', None) if view == 'tv' else (context['role'], principal['sub'])
-        snapshot = store.snapshot(str(ident), context['campaign_ref'], role=role, subject=viewer(principal, view))
+        snapshot = store.snapshot(str(ident), context['campaign_ref'], role=role, subject=viewer(principal, context['role']))
         result = await party_summary(sources, hub, context, str(ident), snapshot, role, subject, request.state.request_id)
         await hub.authorize(principal, str(ident), request.state.request_id, permission='read', running=False)
         return result
@@ -688,7 +689,7 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
         principal = await actor(request)
         context = await hub.authorize(principal, str(ident), request.state.request_id, permission='read', running=False)
         role = 'player' if view == 'tv' else context['role']
-        snapshot = store.snapshot(str(ident), context['campaign_ref'], role=role, subject=viewer(principal, view))
+        snapshot = store.snapshot(str(ident), context['campaign_ref'], role=role, subject=viewer(principal, context['role']))
         ref = 'media:asset/' + str(asset)
         is_map = snapshot['map']['asset_ref'] == ref
         if not is_map and not any(t['asset_ref'] == ref for t in snapshot['tokens']):
@@ -714,7 +715,8 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
         principal = await actor(request)
         context = await hub.authorize(principal, str(ident), request.state.request_id, permission='read', running=False)
         store.snapshot(str(ident), context['campaign_ref'])
-        items, total = store.messages(str(ident), after_seq, limit, offset, role=context['role'], subject=viewer(principal))
+        items, total = store.messages(str(ident), after_seq, limit, offset, role=context['role'], subject=principal['sub'],
+                                      seer=viewer(principal))
         return {'items': items, 'total': total, 'limit': limit, 'offset': offset, 'lang': lang}
 
     @app.get('/api/v1/sessions/{ident}/presence')

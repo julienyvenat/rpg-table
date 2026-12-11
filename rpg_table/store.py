@@ -234,7 +234,9 @@ class Store(ActionStore, HiddenRollStore, VisionStore):
             view = self.vision_view(payload, campaign, role, subject)
             return project_state(payload, role, view) | {'version': room.version, 'last_seq': room.seq}
 
-    def messages(self, session_id, after=0, limit=50, offset=0, role='player', subject=None):
+    def messages(self, session_id, after=0, limit=50, offset=0, role='player', subject=None, seer=...):
+        """`subject`: private chat audience; `seer`: whose vision on a map with walls (default: `subject`)."""
+        seer = subject if seer is ... else seer
         with self.lock, Session(self.engine) as db:
             visible_chat = select(ChatEvent.id.label('event_id'), ChatEvent.seq.label('seq'), literal('chat').label('kind')).where(
                 ChatEvent.session_id == session_id, ChatEvent.seq > after, chat_audience(role, subject))
@@ -253,7 +255,7 @@ class Store(ActionStore, HiddenRollStore, VisionStore):
             page = db.execute(select(index).order_by(index.c.seq, index.c.event_id).offset(offset).limit(limit)).all()
             room = db.get(RoomRecord, session_id)
             # Past states are projected with the vision of their own token positions (and today's memory).
-            vision = Audience(self, session_id, room.campaign_ref, role, subject) if room else None
+            vision = Audience(self, session_id, room.campaign_ref, role, seer, history=True) if room else None
             rows = [chat_view(db.get(ChatEvent, row.event_id), db.get(ChatDetails, row.event_id)) if row.kind == 'chat'
                 else state_view(db.get(StateEvent, row.event_id), role, vision) if row.kind == 'state'
                 else activity_view(db.get(Activity, row.event_id), role, vision) if row.kind == 'activity'
@@ -357,7 +359,11 @@ class Store(ActionStore, HiddenRollStore, VisionStore):
                 finish(db, room, row, state)
             # MV-7: what the characters now see joins their memory; a failure never blocks the change.
             self.explore(db, campaign, state)
-            db.commit()
+            try:
+                db.commit()
+            except Exception:
+                self.forget_vision()
+                raise
             return state_view(row, 'gm'), True
 
     def lifecycle_status(self, db, session_id):

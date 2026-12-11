@@ -18,6 +18,7 @@ import numpy as np
 # Walls are closed at their ends by this fraction of their length, so joined walls leave no gap at the joint.
 JOINT = 1e-6
 TINY = 1e-12
+NUDGE = 1e-3
 CHUNK = 512
 
 
@@ -122,12 +123,19 @@ class Walls:
         return (np.abs(denom) > TINY) & (t > 1e-9) & (t < 1 - 1e-9) & (s >= -JOINT) & (s <= 1 + JOINT)
 
 
+def origin(token: dict):
+    """Centre of the footprint, nudged off the grid lines: the centre of a 2 x 2 token is a grid corner, and a wall
+    drawn along that line must still hide one side from it."""
+    size = token.get('size', 1)
+    return token['x'] + size / 2 + NUDGE, token['y'] + size / 2 + 2 * NUDGE
+
+
 def sight(walls: Walls, token: dict) -> np.ndarray:
     """Cells a token sees: line of sight from the centre of its footprint, plus the footprint itself.
 
     Lot 4 (light, darkvision) narrows this mask; until then the view is limited by walls only."""
+    mask = walls.los(*origin(token)).copy()
     size = token.get('size', 1)
-    mask = walls.los(token['x'] + size / 2, token['y'] + size / 2).copy()
     mask[token['y']:token['y'] + size, token['x']:token['x'] + size] = True
     return mask
 

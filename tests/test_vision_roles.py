@@ -112,11 +112,15 @@ def test_tv_shows_the_whole_party_and_websocket_messages_are_filtered_per_player
     ids = scene(live)
     seen = {'alice': [], 'bob': [], 'tv': []}
     with live.client.websocket_connect(path(live), headers=auth(live, 'alice'), subprotocols=['rpg-table.v1']) as alice_ws, \
-            live.client.websocket_connect(path(live), headers=auth(live, 'bob'), subprotocols=['rpg-table.v1']) as tv_ws:
+            live.client.websocket_connect(path(live), headers=auth(live), subprotocols=['rpg-table.v1']) as tv_ws, \
+            live.client.websocket_connect(path(live), headers=auth(live, 'bob'), subprotocols=['rpg-table.v1']) as bob_tv:
         alice_ws.send_json({'v': 1, 'type': 'resume', 'request_id': str(uuid4()), 'payload': {'after_seq': 0}})
         tv_ws.send_json({'v': 1, 'type': 'resume', 'request_id': str(uuid4()), 'payload': {'after_seq': 0, 'view': 'tv'}})
         seen['alice'].append(until(alice_ws, 'state.snapshot'))
         seen['tv'].append(until(tv_ws, 'state.snapshot'))
+        # A player asking for the TV view keeps their own characters' vision: it never adds what they do not see.
+        bob_tv.send_json({'v': 1, 'type': 'resume', 'request_id': str(uuid4()), 'payload': {'after_seq': 0, 'view': 'tv'}})
+        assert names(until(bob_tv, 'state.snapshot')['payload']) == {'ALICE_HERO', 'BOB_HERO', 'RIGHT_ORC', 'RIGHT_LURKER'}
         assert names(seen['tv'][0]['payload']) == {'ALICE_HERO', 'BOB_HERO', 'LEFT_GOBLIN', 'RIGHT_ORC', 'RIGHT_LURKER'}
         assert names(seen['alice'][0]['payload']) == {'ALICE_HERO', 'BOB_HERO', 'LEFT_GOBLIN'}
         # The orc walks around on Bob's side: Alice learns nothing, the TV follows it.

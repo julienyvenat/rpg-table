@@ -380,7 +380,15 @@ def project_state(state: dict, role: str, view: dict | None = None):
             for element in result['elements'] if element['visibility'] == 'public'
             and (element.get('x') is None or not cell_fogged(fog, element['x'], element['y']))]
         if view is not None:
-            project_vision(result, view)
+            try:
+                project_vision(result, view)
+            except Exception:
+                # Fail closed, never block: the party's own characters only, nothing seen nor explored.
+                import logging
+                import numpy as np
+                logging.getLogger('rpg_table.vision').exception('vision_failed')
+                empty = np.zeros((result['map']['height'], result['map']['width']), dtype=bool)
+                project_vision(result, {'visible': empty, 'explored': empty, 'characters': set()})
         for token in result['tokens']:
             token.pop('spotted_by', None)
         result.pop('notes', None)
@@ -438,39 +446,43 @@ def chat_visible(payload: dict, role: str, subject: str | None):
     return subject is not None and subject in (payload.get('actor_sub'), recipient)
 
 
-def project_event(event: dict, role: str, subject: str | None = None, vision=None, strict=False):
-    """`vision`: the audience (`vision_store.Audience`) on a map with walls; `strict` (live delivery) drops an event
-    that would still name a creature the audience does not perceive."""
+def project_event(event: dict, role: str, subject: str | None = None, vision=None):
+    """`vision`: the audience (`vision_store.Audience`) on a map with walls: its view of states, and no event names a
+    creature it does not perceive."""
     result = audience_event(event, role, subject, vision)
     if result is None or role == 'gm' or vision is None:
         return result
-    return conceal(event, result, vision, strict)
+    return conceal(event, result, vision)
 
 
-def conceal(event: dict, result: dict, vision, strict: bool):
-    """MV-27: no event names a creature out of the audience's perception, not even by its opaque id."""
+def conceal(event: dict, result: dict, vision):
+    """MV-27: no event names a creature out of the audience's perception, not even by its opaque id. Entries naming it
+    are removed and any other mention blanked, so the event (and its version) still reaches the audience."""
     import json
     if event.get('type') in ('state.updated', 'state.snapshot'):
         raw = event['payload']['state'] if event['type'] == 'state.updated' else event['payload']
         shown = result['payload']['state'] if event['type'] == 'state.updated' else result['payload']
+        if 'vision' not in shown:
+            return result  # no walls: the existing projections already decide
         unseen = {t['id'] for t in raw.get('tokens', [])} - {t['id'] for t in shown.get('tokens', [])}
     elif 'token/' not in json.dumps(result):
         return result
     else:
         unseen = vision.unseen()
-    if not unseen:
-        return result
-    payload = result.get('payload')
-    if event.get('type') == 'rules.resolved' and isinstance(payload, dict):
-        for key in ('applied', 'notices'):
-            if isinstance(payload.get(key), list):
-                payload[key] = [e for e in payload[key] if not isinstance(e, dict) or e.get('creature') not in unseen]
-    if event.get('type') == 'agent.effect.applied' and isinstance(payload, dict) and isinstance(payload.get('data'), dict):
-        if payload['data'].get('target') in unseen:
-            payload['data']['target'] = None
-    if strict and any(ident in json.dumps(result) for ident in unseen):
+    return scrub(result, unseen) if unseen else result
+
+
+def scrub(value, unseen: set):
+    def named(item):
+        return any(ident in json.dumps(item) for ident in unseen)
+    import json
+    if isinstance(value, dict):
+        return {key: scrub(item, unseen) for key, item in value.items()}
+    if isinstance(value, list):
+        return [scrub(item, unseen) for item in value if not named(item)]
+    if isinstance(value, str) and named(value):
         return None
-    return result
+    return value
 
 
 def audience_event(event: dict, role: str, subject: str | None = None, vision=None):

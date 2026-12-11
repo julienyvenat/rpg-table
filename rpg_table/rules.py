@@ -929,7 +929,9 @@ class Resolver:
                 if (mine is None or mine['visibility'] != 'public' or not mine['source_ref'].startswith('characters:')
                         or owners.get(mine['source_ref']) != actor['sub']):
                     raise TableError(403)
-                visible = None if whole else {t['id'] for t in project_state(current, 'player')['tokens']}
+                # On a map with walls, what this player's characters perceive (CDC Murs, portes, vision, lot 3).
+                sight = self.store.vision_view(current, context['campaign_ref'], 'player', actor['sub'])
+                visible = None if whole else {t['id'] for t in project_state(current, 'player', sight)['tokens']}
                 if command.action['kind'] == 'apply_condition' and (command.visibility == 'gm'
                         or command.action.get('level') is not None or command.action.get('end_triggers')):
                     raise TableError(403)  # a player's condition is known; level and duration are the GM's call
@@ -1003,7 +1005,8 @@ class Resolver:
                 result['notices'] = notices(redact(trace, keys, ids - {asked, 'condition/' + str(asked)}), result['rules'],
                                             names, command.lang, manual)
                 if whole:
-                    result = unseen(result, {t['id'] for t in project_state(current, 'player')['tokens']})
+                    sight = self.store.vision_view(current, context['campaign_ref'], 'player', actor['sub'])
+                    result = unseen(result, {t['id'] for t in project_state(current, 'player', sight)['tokens']})
             result, referral = self.record(session_id, actor['sub'], operation, command_hash, result, data, command.action,
                                            queue=command.apply)
             for event in roll_events:
