@@ -43,8 +43,11 @@ Rejeu idempotent comme les autres commandes de carte.
 | Audience | Vision |
 |---|---|
 | Joueur | Union des jetons de PJ publics qu'il contrôle (`owner_sub`, MV-5, MV-6) |
-| Télé (`view: tv`, jeton TV) | Union de tous les PJ publics de la carte (MV-8) |
+| Télé appairée (jeton TV) | Union de tous les PJ publics de la carte (MV-8) ; un MJ en vue télé la reçoit aussi |
 | MJ, MJ IA | Tout (MV-9) ; `vision: {walls, status}` dans son état |
+
+Un joueur qui demande la vue télé (`view: tv`, « Voir la carte ») reçoit la projection publique, mais toujours avec la
+vision de **ses** personnages : la vue télé n'ajoute jamais ce qu'ils ne voient pas.
 
 Sur une carte **sans murs**, rien ne change : pas de champ `vision`, tout est visible comme avant. Les outils du MJ
 (brouillard `enabled` / `revealed`, zones `hidden`, voir [battlemap](battlemap.md)) s'appliquent **en plus** de la
@@ -62,10 +65,11 @@ Projection joueur et télé sur une carte avec murs :
 - Éléments placés (lieux, indices publics) : envoyés seulement sur une case explorée ou visible.
 - Les murs, portes, `spotted_by`, difficultés ne sont jamais envoyés.
 - L'image de la carte (`GET /assets/{uuid}/file`) est noircie côté serveur sur les cases non explorées de l'audience.
-- Événements : un `rules.resolved` ne nomme pas une créature hors de perception (ni ses effets, ni ses notices) ; une
-  cible d'`agent.effect.applied` hors de perception devient `null` ; en direct, tout autre événement qui citerait
-  encore l'identifiant d'une telle créature n'est pas envoyé à cette audience. L'historique (`GET /events`, reprise WS)
-  projette chaque état passé avec la vision de ses propres positions.
+- Événements : aucun ne nomme une créature hors de perception, pas même par son identifiant : les entrées qui la citent
+  (effets, notices, cibles…) sont retirées et toute autre mention vaut `null` ; l'événement, et sa version, arrivent
+  quand même. Même règle en direct, à la reprise et dans l'historique (`GET /events`), qui projette chaque état passé
+  avec la vision de ses propres positions. Un jet résolu par un joueur ne voit que les créatures que perçoivent ses
+  personnages.
 
 `PATCH /tokens/{uuid}` (WS `token.update`) accepte `spotted_by` (liste de `characters:character/…`, 20 au plus, `[]`
 pour oublier) ; c'est une donnée du MJ.
