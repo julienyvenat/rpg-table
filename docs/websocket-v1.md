@@ -83,6 +83,11 @@ turn_id, upstream_seq, event et data validés ; la visibilité calculée serveur
 est filtrée à la livraison et au replay, y compris narration et médias différés.
 Une consultation MJ ne rejoint jamais l'historique joueur ni un broadcast brut.
 
+Effets visuels de combat (CDC Effets visuels, lot 2, [visual-effects.md](visual-effects.md)) : `fx.played` est
+éphémère, sans `seq`, avec son propre `event_id` ; il suit `rules.resolved` de chaque action résolue. `payload.cues`
+est le plan d'effets déjà filtré pour l'écran (joueurs, télé et vision) ; le MJ reçoit le plan complet. Une
+résolution secrète du MJ n'en produit qu'un pour le MJ.
+
 Console de l'hôte (v1.2, [host-console.md](host-console.md)) : `console.suspended`, `console.resumed` et
 `console.taken_over` sont publics, avec seulement `{suspended, controller}`. `console.relief*` et
 `console.settings` sont réservés au MJ. Une commande WebSocket d'un MJ IA suspendu reçoit `error` avec le code

@@ -27,6 +27,10 @@ du brouillard. Tout se lit dans le snapshot et les événements déjà projetés
    effets « Réussite critique ! » / « Échec critique ! » d'après `crit` du reçu.
 6. **Brouillard de guerre** : voir [battlemap.md](battlemap.md#brouillard-de-guerre).
 
+7. **Effets visuels de combat** (CDC Effets visuels, lot 2) : projectiles, explosions, impacts, soins, états,
+   coups critiques et morts joués automatiquement sur la carte après chaque résolution du moteur de règles, avec
+   tremblements et ralenti désactivables. Voir [visual-effects.md](visual-effects.md).
+
 Seuls les événements arrivés **en direct** déclenchent animations et sons
 (`useFreshEvents`) : l'historique rejoué à la connexion ne relance rien.
 

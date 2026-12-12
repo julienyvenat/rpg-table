@@ -8,6 +8,7 @@ bricks. Nothing about a game system is coded here: unknown bricks are reported, 
 interpreted, and any failure of rpg-rules becomes a referral to the GM, never a blocked
 turn (CDC §7). Limited-use counters and the clock in seconds are kept by the table.
 """
+import asyncio
 from contextlib import suppress
 from copy import deepcopy
 from datetime import datetime, timezone
@@ -544,6 +545,21 @@ def secrets(*states):
     return Secret(pairs, tokens), hidden_ids - shown_ids
 
 
+def hidden_conditions(*states):
+    """(token, condition id) of each secret instance over the given states: what players must not see posed or ended.
+
+    Combat events name a condition by id, not by instance; the same id may be known elsewhere (ET-11)."""
+    from rpg_table.state import condition_key, hidden_instances
+    pairs = set()
+    for state in states:
+        for token in state['tokens']:
+            secret = hidden_instances(token)
+            for condition in (token.get('rules') or {}).get('conditions', []):
+                if token.get('visibility') != 'public' or condition_key(condition) in secret:
+                    pairs.add((token['id'], condition.get('id')))
+    return pairs
+
+
 def descendants(conditions, keys):
     """The given instance keys and every condition they include, at any depth (a rules definition may nest them)."""
     from rpg_table.state import condition_key
@@ -763,10 +779,48 @@ class Resolver:
 
     def __init__(self, rooms, gateway):
         self.rooms, self.gateway = rooms, gateway
+        self.effects = set()
 
     @property
     def store(self):
         return self.rooms.store
+
+    def play(self, room, context, data, public_data, shown, *, hidden, hidden_rolls, gm_only, resolution, rid):
+        """Combat visual effects of a resolved action (CDC Effets visuels, lot 2), after its resolution (EV-6).
+
+        In the background: the codex association never delays nor blocks the turn (§7)."""
+        if data.get('outcome') != 'effects' or not isinstance(data.get('events'), list) or not data['events']:
+            return None
+        task = asyncio.get_running_loop().create_task(self.effects_of(room, context, data, public_data, shown,
+            hidden=hidden, hidden_rolls=hidden_rolls, gm_only=gm_only, resolution=resolution, rid=rid))
+        self.effects.add(task)
+        task.add_done_callback(self.effects.discard)
+        return task
+
+    async def effects_of(self, room, context, data, public_data, shown, *, hidden, hidden_rolls, gm_only, resolution, rid):
+        from rpg_table.logging_utils import log_event
+        from rpg_table import visual_effects as fx
+        try:
+            items, associations = fx.elements(data['events']), {}
+            lookup = getattr(self.rooms.sources, 'visual_effects', None)
+            if items and lookup is not None:
+                try:
+                    found = await asyncio.wait_for(lookup(context, items, rid), timeout=2)
+                    associations = {fx.element_key(e): a for e, a in zip(items, found) if isinstance(a, dict)}
+                except Exception:  # noqa: BLE001 - codex down or slow: each event keeps its generic effect
+                    log_event('fx.codex_unavailable', 'Visual effects without codex association', 'WARNING', request_id=rid)
+            cues = fx.plan(data['events'], associations)
+            if not cues:
+                return
+            players = fx.public(fx.plan(public_data.get('events'), associations), shown, hidden=hidden,
+                               hidden_rolls=hidden_rolls)
+            # Ephemeral (never replayed); its own id lets each screen play it once.
+            await self.rooms.broadcast(room, {'v': 1, 'type': 'fx.played', 'event_id': str(uuid4()),
+                                              'visibility': 'gm' if gm_only else 'public',
+                                              'payload': {'resolution_id': resolution, 'cues': players},
+                                              'gm_payload': {'resolution_id': resolution, 'cues': cues}})
+        except Exception:  # noqa: BLE001 - an effect in error is skipped, never the turn (§7)
+            log_event('fx.failed', 'Visual effects skipped', 'WARNING', request_id=rid)
 
     async def context(self, state, context, rid, lang, *, visible=None):
         """Build the contract context from the table state; sheets and stat blocks are read live."""
@@ -1088,13 +1142,18 @@ class Resolver:
             payload = {'resolution_id': result['resolution_id'], 'outcome': data['outcome'], 'action': data.get('action'),
                        'applied': result['applied'], 'actor_sub': actor['sub'], 'notices': result['notices']}
             # Players and the TV never learn that a GM-only token was hit (not even its opaque id), nor a hidden cause (ET-4, ET-11).
-            keys, ids = secrets(current, self.store.snapshot(session_id, context['campaign_ref'], role='gm') if state_event else current)
+            after = self.store.snapshot(session_id, context['campaign_ref'], role='gm') if state_event else current
+            keys, ids = secrets(current, after)
             public = [n for n in notices(redact(trace, keys, ids), redact(data, keys, ids), names, command.lang, manual) if n.get('creature') in (None, *shown)]
             await rooms.broadcast(room, {'v': 1, 'type': 'rules.resolved', 'visibility': 'gm' if command.visibility == 'gm' else 'public',
                 'payload': payload | {'applied': [a for a in result['applied'] if a.get('creature') in (None, *shown)], 'notices': public},
                 'gm_payload': payload | {'notices': notices(trace, data, names, command.lang, manual)}})
             if referral:
                 await rooms.broadcast(room, {'v': 1, 'type': 'rules.referral', 'visibility': 'gm', 'payload': referral})
+            if command.apply:
+                self.play(room, context, data, redact(data, keys, ids), shown, gm_only=command.visibility == 'gm',
+                          hidden=hidden_conditions(current, after), hidden_rolls=any(e['payload'].get('visibility') == 'gm' for e in roll_events),
+                          resolution=result['resolution_id'], rid=rid)
             return result
 
     async def condition_catalog(self, actor, session_id, lang, rid):
