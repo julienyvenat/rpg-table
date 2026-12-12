@@ -24,7 +24,7 @@ X_CARD_RECHECK = 60
 
 class Command(Strict):
     v: StrictInt = Field(ge=1, le=1)
-    type: Literal['resume', 'ping', 'chat.send', 'state.replace', 'roll.request', 'map.update', 'token.create', 'token.update', 'token.delete', 'token.move', 'combat.start', 'combat.next', 'combat.end', 'combat.end_turn', 'combat.spend', 'mode.set', 'fog.update', 'element.create', 'element.update', 'element.delete', 'notes.update', 'action.submit', 'action.cancel', 'narration.publish', 'consult.request', 'hidden_roll.create', 'hidden_roll.roll', 'hidden_roll.resolve', 'hidden_roll.reveal', 'hidden_roll.cancel', 'zone.preview', 'x_card.play', 'walls.update', 'vision.explore', 'ambiance.set', 'light.toggle', 'door.update', 'door.use']
+    type: Literal['resume', 'ping', 'chat.send', 'state.replace', 'roll.request', 'map.update', 'token.create', 'token.update', 'token.delete', 'token.move', 'combat.start', 'combat.next', 'combat.end', 'combat.end_turn', 'combat.spend', 'mode.set', 'fog.update', 'element.create', 'element.update', 'element.delete', 'notes.update', 'action.submit', 'action.cancel', 'narration.publish', 'consult.request', 'hidden_roll.create', 'hidden_roll.roll', 'hidden_roll.resolve', 'hidden_roll.reveal', 'hidden_roll.cancel', 'zone.preview', 'x_card.play', 'walls.update', 'vision.explore', 'ambiance.set', 'light.toggle', 'door.update', 'door.use', 'loot.open', 'loot.claim', 'loot.coins', 'loot.ready', 'loot.resolve', 'loot.assign']
     request_id: UUID
     payload: dict
 
@@ -1031,6 +1031,20 @@ class Rooms:
                         from rpg_table.vision_store import LightToggle
                         result = await self.light_command(actor, session_id, LightToggle.model_validate(command.payload), rid)
                         await self.queue(peer, {'v': 1, 'type': 'ack', 'request_id': rid, 'payload': result})
+                    elif command.type.startswith('loot.'):
+                        # Écran du butin (CDC Butin, lot 1) : la télé ne fait qu'afficher.
+                        if peer.view == 'tv':
+                            raise TableError(403)
+                        try:
+                            result = await self.loot.command(actor, session_id, command.type, command.payload, rid)
+                        except TableError as error:
+                            if error.code != 'loot_share_interrupted':
+                                raise
+                            # rpg-characters injoignable pendant le partage : la connexion reste, l'écran propose de reprendre.
+                            outcome = error.code
+                            await self.queue(peer, {'v': 1, 'type': 'error', 'request_id': rid, 'payload': envelope(error, rid)})
+                        else:
+                            await self.queue(peer, {'v': 1, 'type': 'ack', 'request_id': rid, 'payload': result})
                     elif command.type == 'x_card.play':
                         # Carte X (garde-fous GF-8, GF-10) : anonyme, jamais de ligne de journal liée à son auteur.
                         result = await self.guard.x_card(actor, session_id, peer.role, rid)
