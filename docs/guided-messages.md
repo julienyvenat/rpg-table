@@ -42,8 +42,40 @@ tutoiement quand ils seront retouchés.
 `universe` le suivent (200 caractères au plus) ; les messages clairs gardent toujours le texte du catalogue. Le serveur
 ne remplit pas encore ce champ : il viendra de la fiche de direction artistique de l’univers (partie voix).
 
-## Hors lot 0
+## Remplaçant de l'hôte (lot 3, ME-15, ME-16)
+
+L'hôte se déconnecte : la partie continue, et ses boutons passent à un remplaçant. La table le choisit à chaque
+changement de présence (`realtime.stand_in`) :
+
+1. personne tant qu'un MJ humain de la campagne est connecté ;
+2. sinon le remplaçant que l'hôte a désigné au salon du hub (`host.substitute_id` du contexte de séance, rpg-hub
+   `docs/sessions.md`), s'il est connecté ;
+3. sinon le premier joueur arrivé parmi ceux qui sont connectés (un joueur qui se reconnecte arrive après les autres).
+
+`presence.updated` porte `stand_in` (sujet ou `null`) : tous les écrans affichent `host_away` (le remplaçant lit sa
+variante « tu tiens ses boutons »), et le remplaçant reçoit, quand le MJ IA ne répond plus, les boutons « Réessayer »
+et « Passer à la relève ». Ils disparaissent dès que l'hôte revient (`stand_in: null`). Côté serveur, le remplaçant du
+moment peut seulement :
+
+- `POST /prepare` : rejoue la préparation **de l'hôte mémorisé** (jamais à son nom à lui), et seulement si l'hôte
+  l'a déjà demandée ;
+- `POST console/relief/announce` : annonce le MJ suivant de l'ordre de relève fixé par l'hôte.
+
+Il n'a ni la console (vue omnisciente, journal), ni les autres commandes : « Reprendre en MJ humain » reste réservé à
+un MJ de la campagne, et « Continuer sans l'image » viendra avec le lot 2.
+
+## « Signaler un problème » (lot 4, ME-8 à ME-10)
+
+Un bouton dans la barre de l'écran du joueur, de celui du MJ et de la console de l'hôte (la TV n'en a pas). Phrase
+facultative (1 000 caractères au plus) ; l'écran envoie `POST /api/v1/sessions/{id}/reports`
+`{screen: player|gm|host, text, request_id?}` avec l'identifiant de sa dernière requête en échec. La table vérifie que
+le compte est membre de la partie, puis transmet au hub (`POST /api/v1/reports`, jeton de service `hub:append`) avec le
+joueur et la partie ; le hub ajoute l'heure. Réponse 202, et l'écran affiche « Merci, c'est transmis. » (`report_sent`),
+sans promettre de réponse. Le signalement n'apparaît que dans la page santé du hub, reliée aux journaux du moment
+(rpg-hub `docs/health.md`) ; aucun événement de la table ne le diffuse.
+
+## Hors lots 0, 3 et 4
 
 Musique d’attente et enchaînement attente → essai → relève → MJ humain (lot 1), image de remplacement et pause du tour
-(lot 2), remplaçant de l’hôte (lot 3), « Signaler un problème » (lot 4, rpg-hub). L’interface reste en français : la
+(lot 2). L’interface reste en français : la
 langue suit `table.lang`, et les textes anglais sont prêts pour le jour où la table changera de langue.

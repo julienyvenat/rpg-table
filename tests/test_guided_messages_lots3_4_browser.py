@@ -1,0 +1,92 @@
+"""CDC Messages d'erreur guidés, lots 3 et 4 (§13), sur la table scriptée de test_modes_browser.
+
+Lot 3 : l'hôte est déconnecté, la partie continue ; le remplaçant (désigné, sinon premier arrivé) reçoit ses boutons,
+les autres joueurs le message seul ; les boutons disparaissent au retour de l'hôte.
+Lot 4 : « Signaler un problème » sur l'écran du joueur et sur celui de l'hôte, phrase facultative, « Merci, c'est transmis. »
+"""
+import json
+
+import pytest
+
+from tests.test_guided_messages_browser import agent_error, nothing_technical, scripted
+from tests.test_modes_browser import ALICE, GM, SESSION, Table, browser, server, state  # noqa: F401 (fixtures)
+
+pytest.importorskip('playwright.sync_api')
+
+BOB = 'user/bob'
+
+
+def presence(table, stand_in, subjects=(ALICE, BOB)):
+    table.socket.send(json.dumps({'v': 1, 'type': 'presence.updated', 'payload': {'subjects': list(subjects), 'stand_in': stand_in}}))
+
+
+def posts(page):
+    sent = []
+    page.on('request', lambda request: sent.append((request.url.split(SESSION)[-1], request.post_data_json))
+            if request.method == 'POST' else None)
+    return sent
+
+
+def open_player(server, browser, subject):
+    page = browser.new_page(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True)
+    table = scripted(Table(page, 'player', subject, state(), gm_type='ai'))
+    page.goto(f'{server}/sessions/{SESSION}')
+    page.locator('.mode-pill', has_text='Narration').wait_for()
+    return page, table
+
+
+def test_the_stand_in_gets_the_host_buttons_until_the_host_comes_back(server, browser):
+    page, table = open_player(server, browser, ALICE)
+    other, other_table = open_player(server, browser, BOB)
+    sent = posts(page)
+    for screen in (table, other_table):
+        presence(screen, ALICE)
+        agent_error(screen, 4)
+    # Le remplaçant lit qu'il tient les boutons, et reçoit ceux de « Le MJ IA ne répond plus ».
+    page.get_by_text('L’hôte s’est déconnecté. La partie continue : tu tiens ses boutons jusqu’à son retour.').wait_for()
+    silent = page.locator('[data-case="gm_silent"]')
+    silent.get_by_text('Le MJ IA ne répond plus. Choisis comment la partie continue.').wait_for()
+    assert silent.get_by_role('button', name='Reprendre en MJ humain').count() == 0  # réservé à un MJ
+    silent.get_by_role('button', name='Passer à la relève').click()
+    silent.get_by_role('button', name='Réessayer').click()
+    page.wait_for_function('true')
+    for _ in range(40):
+        if {path for path, _ in sent} >= {'/console/relief/announce', '/prepare'}:
+            break
+        page.wait_for_timeout(50)
+    assert {path for path, _ in sent} >= {'/console/relief/announce', '/prepare'}, sent
+    nothing_technical(page)
+    # Les autres joueurs : le message seul, aucun bouton (ME-4).
+    other.get_by_text('L’hôte s’est déconnecté. La partie continue : son remplaçant a les commandes en attendant.').wait_for()
+    for name in ('Réessayer', 'Passer à la relève', 'Reprendre en MJ humain'):
+        assert other.get_by_role('button', name=name, exact=True).count() == 0, name
+    # L'hôte revient : la table ne nomme plus de remplaçant, les boutons repartent.
+    presence(table, None, (ALICE, BOB, GM))
+    page.locator('[data-case="host_away"]').wait_for(state='detached')
+    assert page.get_by_role('button', name='Passer à la relève').count() == 0
+    assert not table.errors and not other_table.errors, table.errors + other_table.errors
+    page.close(); other.close()
+
+
+def test_report_a_problem_from_the_player_and_the_host_screens(server, browser):
+    page, table = open_player(server, browser, ALICE)
+    sent = posts(page)
+    page.get_by_role('button', name='Signaler un problème').click()
+    page.get_by_label('Que s’est-il passé ? (facultatif)').fill('Le dé ne roule pas.')
+    page.get_by_role('button', name='Envoyer', exact=True).click()
+    page.locator('[data-case="report_sent"]').get_by_text('Merci, c’est transmis.').wait_for()
+    report = next(body for path, body in sent if path == '/reports')
+    assert report['screen'] == 'player' and report['text'] == 'Le dé ne roule pas.'
+    page.close()
+
+    host = browser.new_page(viewport={'width': 1024, 'height': 768})
+    gm = scripted(Table(host, 'gm', GM, state(gm=True), gm_type='ai'))
+    sent = posts(host)
+    host.goto(f'{server}/sessions/{SESSION}')
+    host.get_by_role('button', name='Signaler un problème').click()
+    host.get_by_role('button', name='Envoyer', exact=True).click()  # sans phrase
+    host.locator('[data-case="report_sent"]').wait_for()
+    report = next(body for path, body in sent if path == '/reports')
+    assert report['screen'] == 'host' and report['text'] == ''
+    assert not gm.errors, gm.errors
+    host.close()
