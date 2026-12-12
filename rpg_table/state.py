@@ -144,6 +144,8 @@ class Token(Strict):
         default_factory=list, max_length=20)
     light: CarriedLight | None = None
     senses: Senses | None = None
+    # MV-25: the GM lets this creature move through walls (passe-muraille, forme gazeuse); GM data.
+    through_walls: StrictBool = False
 
     @model_serializer(mode='wrap')
     def omit_empty_rules(self, handler):
@@ -155,6 +157,8 @@ class Token(Strict):
             value.pop('identified', None)
         if not value.get('spotted_by'):
             value.pop('spotted_by', None)
+        if not value.get('through_walls'):
+            value.pop('through_walls', None)
         for key in ('light', 'senses'):
             if value.get(key) is None:
                 value.pop(key, None)
@@ -453,6 +457,7 @@ def project_state(state: dict, role: str, view: dict | None = None):
         for token in result['tokens']:
             token.pop('spotted_by', None)
             token.pop('senses', None)
+            token.pop('through_walls', None)
         result.pop('notes', None)
         if not result['clock']['visible']:
             result['clock'] = {'seconds': None, 'visible': False}
@@ -521,6 +526,9 @@ def conceal(event: dict, result: dict, vision):
     """MV-27: no event names a creature out of the audience's perception, not even by its opaque id. Entries naming it
     are removed and any other mention blanked, so the event (and its version) still reaches the audience."""
     import json
+    if event.get('type') == 'fx.played':
+        from rpg_table.visual_effects import screen
+        return screen(result, vision)  # EV-11: what this screen's characters perceive, a zone clipped to it
     if event.get('type') in ('state.updated', 'state.snapshot'):
         raw = event['payload']['state'] if event['type'] == 'state.updated' else event['payload']
         shown = result['payload']['state'] if event['type'] == 'state.updated' else result['payload']

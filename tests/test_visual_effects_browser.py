@@ -166,6 +166,45 @@ def test_missing_clips_and_broken_cues_are_skipped_and_reduced_motion_is_still()
         server.shutdown()
 
 
+@pytest.mark.parametrize('tier', ['full', 'fixed'])
+def test_a_blast_seen_in_part_is_drawn_only_on_the_cells_seen(tier):
+    """EV-11 (lot 3) : le serveur envoie `clip`, les cases vues d'une zone ; rien n'est dessiné en dehors."""
+    from rpg_table.visual_effects import footprint, runs
+    blast = next(c for c in cues()['zone'] if c['family'] == 'zone_burst')
+    area = footprint(blast['zone'], 16, 10)
+    area[:, 8:] = False  # this screen sees the left half of the map only
+    clipped = dict(blast, clip=runs(area), start_ms=0)
+    server = serve()
+    try:
+        with sync_playwright() as p:
+            browser, page, errors = launch(p, viewport={'width': 1280, 'height': 800})
+            page.goto(f'http://127.0.0.1:{server.server_port}/')
+            page.evaluate(SETUP, [IDS, {'tier': tier, 'target': 60, 'feel': False}])
+            box = page.locator('rpg-battlemap .board').bounding_box()
+            half = box['width'] / 2
+
+            def shot(left):
+                return page.screenshot(clip={'x': box['x'] + (0 if left else half + 4), 'y': box['y'],
+                                             'width': half - 4, 'height': box['height']})
+            before = shot(True), shot(False)
+            page.evaluate('cues => engine.play(cues)', [clipped])
+            page.wait_for_timeout(300)
+            during = shot(True), shot(False)
+            assert during[0] != before[0]  # the blast shows on the cells seen
+            assert during[1] == before[1]  # and nothing past them, not a particle
+            page.wait_for_timeout(2000)
+            # A clip that cannot be read hides the effect rather than show it whole.
+            page.evaluate('cues => engine.play(cues)', [dict(blast, clip='all', start_ms=0), dict(blast, clip=[[1, 2]], start_ms=0)])
+            page.wait_for_timeout(300)
+            stats = page.evaluate('engine.stats')
+            assert stats['played'] == 1 and stats['skipped'] == 2 and stats['errors'] == 0
+            page.wait_for_timeout(2000)
+            assert page.evaluate('engine.live.length') == 0 and page.evaluate('engine.layer.children.length') == 0
+            browser.close()
+    finally:
+        server.shutdown()
+
+
 def test_the_universe_style_changes_how_the_effects_look():
     """Lot 4 (EV-10, §14 critère 1) : le même sort, dans un univers glacé et cristallin puis sombre et fumeux, se joue avec
     d'autres particules (éclats scintillants ajoutés à la lumière, fumée qui couvre) ; sans style, le rendu du lot 2."""

@@ -316,8 +316,8 @@ def test_failed_ai_events_never_claim_success_or_expose_provider_details():
             feed=page.get_by_role('log',name='Fil de l’aventure',exact=True)
             expect(feed.get_by_text('Action terminée.',exact=True)).to_have_count(0)
             expect(feed.get_by_text('provider-auth-secret-details',exact=False)).to_have_count(0)
-            expect(feed.get_by_text('Le tour a été interrompu. Vérifiez son état avant de réessayer.',exact=True)).to_be_visible()
-            expect(feed.get_by_text('Le MJ IA ne peut pas répondre pour le moment. Votre message et la table sont conservés.',exact=True)).to_be_visible()
+            expect(feed.get_by_text('Le tour a été interrompu. Regarde où en est la partie avant de refaire ton action.',exact=True)).to_be_visible()
+            expect(feed.get_by_text('Le MJ IA ne répond plus. L’hôte s’en occupe : ton message et la table sont gardés.',exact=True)).to_be_visible()
             assert not authority.posts and not authority.chat_posts
         finally:
             browser.close()

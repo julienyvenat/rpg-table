@@ -6,7 +6,7 @@ import {GameClock} from '../components/RulesPanel';
 import {Concentration,ConditionList,PoseCondition,useConditionCatalog} from '../components/Conditions';
 import {RollNotices,RulesRoll,useRollNotices} from '../components/RulesRolls';
 import type {Catalog} from '../components/Conditions';
-import {Feed,HpBar,Initiative,ModePill,Notice,RulesAbsent} from '../components/Common';
+import {Feed,HpBar,Initiative,ModePill,ConnectionLost,Notice,RulesAbsent} from '../components/Common';
 import {api} from '../api';
 import {AiIndicator,useAiControl} from '../components/HostConsole';
 import {AiProviderLine,useAiProvider} from '../components/AiProvider';
@@ -85,6 +85,7 @@ export function PlayerView({table}:{table:Table}){
     {moving&&own&&<ZonePad table={table} caster={own.id} spells={moving.spell?[moving.spell]:[]} moving={moving} onClose={()=>setMoving(null)}/>}
     <main className="player-main">
       <Notice table={table}/>
+      <ConnectionLost table={table}/>
       <RulesAbsent table={table}/>
       <HelpTip help={help} id="carte" current={tip}/>
       <div className="see-map-row"><button className="quiet small see-map" onClick={()=>setView('map')}>🗺 Voir la carte</button></div>

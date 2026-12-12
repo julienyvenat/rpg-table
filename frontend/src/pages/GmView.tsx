@@ -4,7 +4,7 @@ import {useCallback,useEffect,useRef,useState} from 'react';
 import {api} from '../api';
 import {BattleMap} from '../components/BattleMap';
 import type {MapElement} from '../components/BattleMap';
-import {Feed,Initiative,ModePill,Notice,PartyBar,RulesAbsent} from '../components/Common';
+import {Feed,Initiative,ModePill,ConnectionLost,Notice,PartyBar,RulesAbsent} from '../components/Common';
 import {AiIndicator,HostConsole,useAiControl} from '../components/HostConsole';
 import {CampaignMemory} from '../components/CampaignMemory';
 import {GameEvent} from '../components/GameEvent';
@@ -84,6 +84,7 @@ export function GmView({table}:{table:Table}){
     </header>
     <main className="gm-main">
       <Notice table={table}/>
+      <ConnectionLost table={table}/>
       <RulesAbsent table={table} gm/>
       {aiTable&&<AiIndicator control={control}/>}
       {aiTable&&<HostConsole table={table} players={players} members={members}/>}
@@ -233,7 +234,8 @@ function Tokens({table,choices}:{table:Table;choices:ReturnType<typeof useChoice
       const unknown=t.identified===false&&!t.source_ref.startsWith('characters:');
       return <li key={t.id} className={t.visibility==='gm'?'hidden':''}><span>{label(t.name)} <small>{t.x},{t.y}{t.visibility==='gm'?' · caché':''}{unknown?' · silhouette (non identifié)':''}</small></span>
         <button className="secondary small" onClick={()=>update({visibility:t.visibility==='gm'?'public':'gm'})}>{t.visibility==='gm'?'Révéler':'Cacher'}</button>
-        {!t.source_ref.startsWith('characters:')&&<button className="secondary small" aria-pressed={!unknown} onClick={()=>update({identified:unknown})}>{unknown?'Identifier':'Masquer l’identité'}</button>}</li>;})}</ul>
+        {!t.source_ref.startsWith('characters:')&&<button className="secondary small" aria-pressed={!unknown} onClick={()=>update({identified:unknown})}>{unknown?'Identifier':'Masquer l’identité'}</button>}
+        {snapshot.vision&&<button className="secondary small" aria-pressed={Boolean(t.through_walls)} title="Laisser ce pion traverser les murs (passe-muraille, forme gazeuse)" onClick={()=>update({through_walls:!t.through_walls})}>Passe-muraille</button>}</li>;})}</ul>
     <form onSubmit={async e=>{e.preventDefault();await table.mutate('/tokens',{expected_version:snapshot.version,source_ref:source||choices.choices[0]?.ref||context.participants.find(p=>p.character_ref)?.character_ref,name:{fr:name||choices.choices.find(c=>c.ref===source)?.label||choices.choices[0]?.label||''},x,y,visibility:secret?'gm':'public',...(known?{identified:true}:{})});}}>
       <label>Personnage ou créature<select value={choices.choices.some(c=>c.ref===source)?source:''} onChange={e=>pick(e.target.value)}><option value="">Choisir…</option>{choices.choices.map(c=><option key={c.ref} value={c.ref}>{c.label}{c.kind==='npc'?' · PNJ':''}</option>)}</select></label>
       {choices.error&&<p role="alert">Les personnages et créatures sont indisponibles.</p>}

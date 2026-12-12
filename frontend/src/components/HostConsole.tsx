@@ -3,7 +3,8 @@
 import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import {api} from '../api';
 import {GameEvent} from './GameEvent';
-import {messages} from '../hooks/useTable';
+import {GuidedMessage} from './GuidedMessage';
+import {messageFor} from '../guided/messages';
 import type {Table} from '../hooks/useTable';
 import {HostGuard} from './TableGuard';
 
@@ -52,13 +53,6 @@ export function AiIndicator({control}:{control:AiControl}){
   return null;
 }
 
-export const consoleMessages:Record<string,string>={ai_gm_suspended:'Le MJ IA est suspendu.',human_gm_control:'L’hôte a repris la main : adressez-vous à lui dans le récit.',
-  undo_superseded:'Un changement plus récent a eu lieu : cette action ne peut plus être annulée.',undo_unavailable:'Cette action ne peut pas être annulée depuis la console.',
-  relief_not_pending:'Aucun changement de MJ n’est annoncé.',relief_order_empty:'Définissez d’abord un ordre de relève.',human_gm_session:'Cette partie est menée par un MJ humain.',
-  claude_operator_not_gm:'Seul le Claude d’un MJ de la campagne peut mener la partie.',claude_not_designated:'Ce Claude n’est pas le MJ IA choisi pour cette partie.',
-  claude_assistant_is_principal:'Ce Claude mène déjà la partie : il ne peut pas être aussi assistant.',
-  turn_running:'Un tour du MJ IA est en cours : annulez après sa fin.',correction_not_refused:'Cette correction n’a pas été refusée.'};
-
 export function useHostConsole(table:Table){
   const {base,me,game}=table;
   const [state,setState]=useState<ConsoleState|null>(null),[journal,setJournal]=useState<Entry[]>([]),[error,setError]=useState(''),[busy,setBusy]=useState(false);
@@ -82,7 +76,7 @@ export function HostConsole({table,players,members}:{table:Table;players:{subjec
   const hc=useHostConsole(table);
   const control=useAiControl(table);
   const {context}=table;
-  const problem=hc.error&&(consoleMessages[hc.error]||messages[hc.error]||'Cette commande est momentanément indisponible.');
+  const problem=hc.error&&(messageFor(hc.error,table.lang,true));
   const ready=context!.table_ready&&context!.agents_ready;
   const claude=control.driver==='claude';
   const who=(sub?:string|null)=>members.find(m=>m.subject===sub)?.label||'un MJ';
@@ -91,6 +85,7 @@ export function HostConsole({table,players,members}:{table:Table;players:{subjec
     :ready?'MJ IA actif':'Lancement incomplet';
   const [driver,setDriver]=useState('');
   const retry=async()=>{hc.setError('');if(await table.mutate('/prepare',{lang:table.lang}))await table.refresh().catch(()=>{});hc.load();};
+  const takeOver=()=>{if(window.confirm('Reprendre la main en MJ humain ? Le MJ IA est suspendu et les joueurs s’adressent à vous.'))hc.send('/ai/take-over');};
   const [reason,setReason]=useState('');
   // H-3 : derniers échecs du MJ IA et dernière activité, lus dans le flux en direct.
   const problems=table.game.events.filter(e=>['agent.error','action.failed'].includes(e.type)).slice(-3);
@@ -98,6 +93,8 @@ export function HostConsole({table,players,members}:{table:Table;players:{subjec
   return <section className="panel host-console" aria-label="Console de l’hôte">
     <div className="section-title"><h2>Console de l’hôte</h2><span className={'ai-status '+(control.controller==='human'?'human':control.suspended?'paused':claude?(control.unresponsive?'ko':'ok'):ready?'ok':'ko')}>{status}</span></div>
     {problem&&<p className="alert" role="alert">{problem}</p>}
+    {lastActivity?.type==='agent.error'&&control.controller!=='human'&&<GuidedMessage id="gm_silent" lang={table.lang} host busy={hc.busy||table.busy}
+      actions={{retry,human_gm:takeOver}}/>}
     {claude&&control.unresponsive&&!control.suspended&&<p className="alert" role="alert">Claude ne répond plus (limite d’usage, conversation fermée ou réseau) : reprenez la main, ou confiez la partie à un autre MJ IA. Rien n’est perdu : l’action en cours lui reste en attente.</p>}
     <div className="host-grid">
       <div className="host-block" aria-label="Commandes">
@@ -123,12 +120,12 @@ export function HostConsole({table,players,members}:{table:Table;players:{subjec
           {!control.suspended&&<><label>Motif (facultatif)<input value={reason} maxLength={200} onChange={e=>setReason(e.target.value)} placeholder="Le MJ IA tourne en rond…"/></label>
             <button className="warn" disabled={hc.busy} onClick={async()=>{if(await hc.send('/ai/suspend',reason.trim()?{reason:reason.trim()}:{}))setReason('');}}>⏸ Suspendre le MJ IA</button></>}
           {control.suspended&&<button disabled={hc.busy} onClick={()=>hc.send('/ai/resume')}>▶ {control.controller==='human'?'Rendre la main au MJ IA':'Reprendre le MJ IA'}</button>}
-          {control.controller!=='human'&&<button className="secondary" disabled={hc.busy} onClick={()=>{if(window.confirm('Reprendre la main en MJ humain ? Le MJ IA est suspendu et les joueurs s’adressent à vous.'))hc.send('/ai/take-over');}}>✋ Reprendre la main (MJ humain)</button>}
+          {control.controller!=='human'&&<button className="secondary" disabled={hc.busy} onClick={takeOver}>✋ Reprendre la main (MJ humain)</button>}
           <HostGuard table={table} send={hc.send} busy={hc.busy} undo={Boolean(hc.state?.undo_turn)}/>
           <button className="secondary" disabled={table.busy} onClick={retry}>↻ Réessayer le lancement de la partie</button>
           <button className="quiet" onClick={()=>{table.refresh().catch(()=>{});hc.load();}}>Actualiser l’état</button>
         </div>
-        {problems.length>0&&<><h3>Derniers blocages</h3><div className="events">{problems.map(e=><GameEvent key={e.event_id||e.seq} event={e} subject={table.me!.subject} host/>)}</div></>}
+        {problems.length>0&&<><h3>Derniers blocages</h3><div className="events">{problems.map(e=><GameEvent key={e.event_id||e.seq} event={e} subject={table.me!.subject} host lang={table.lang} tone={context?.guided_tone}/>)}</div></>}
         <p className="muted small">Forcer un mode : boutons en haut de l’écran. Le MJ IA garde la main ensuite, sauf s’il est suspendu.</p>
       </div>
       <Journal entries={hc.journal} busy={hc.busy} members={members} undo={entry=>{if(window.confirm((entry.undo_target?.startsWith('narration/')?'Retirer cette narration des écrans ?\n':'Annuler cette action du MJ IA ?\n')+entry.summary))hc.send('/undo',{entry_id:entry.undo_target,expected_version:table.game.snapshot!.version});}}/>
