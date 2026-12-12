@@ -80,6 +80,8 @@ class Characters:
         body = {'operation_id': operation, 'loot': loot_id}
         if (old := self.replay('share', body)) is not None:
             return old
+        if self.denied:
+            raise TableError(self.denied)
         if self.loots[loot_id]['status'] != 'found':
             raise TableError(409)
         for item in self.items.values():
@@ -490,3 +492,16 @@ def test_a_player_with_two_characters_counts_once_and_the_journal_names_characte
     first, second = sorted([w.alice_ref, w.bob_ref])
     names = {w.alice_ref: 'Lyra', w.bob_ref: 'Bram'}
     assert entry['text'] == f'Butin · Anneau étrange : {names[first]} 3, {names[second]} 19 → {names[second]}'
+
+
+def test_share_denied_on_a_loot_still_found_is_interrupted(world):
+    """Revue : un 404 sur le partage alors que le butin est toujours trouvé n'est pas « partagé ailleurs »."""
+    w = world
+    share, _ = opened(w)
+    w.characters.denied = 404
+    with pytest.raises(TableError) as error:
+        run(w.loot.resolve(w.gm, w.session, LootResolve(share_id=share['share_id']), 'rid'))
+    assert error.value.code == 'loot_share_interrupted' and w.loot.recent(w.session)[0]['status'] == 'resolving'
+    w.characters.denied = None
+    assert run(w.loot.resolve(w.gm, w.session, LootResolve(share_id=share['share_id']), 'rid'))['status'] == 'shared'
+    assert dict(w.characters.where()) == {'Épée longue': 'party', 'Anneau étrange': 'party', 'Corde': 'party'}

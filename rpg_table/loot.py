@@ -443,8 +443,8 @@ class Loot:
             try:
                 await self.inventory.share(context, loot_id, str(uuid5(base, 'share')), rid)
             except TableError as error:
-                if error.status not in (404, 409):
-                    raise
+                if error.status not in (404, 409) or error.status == 404 and await self.still_found(context, loot_id, rid):
+                    raise  # un 404 sur un butin toujours là : la table n'a pas accès à la campagne
                 # Butin déjà partagé autrement : ses pièces ne viennent pas de ce partage, aucune part n'est versée.
                 split = {}
                 self.change(session_id, ident, lambda row: setattr(row, 'split', {}))
@@ -478,6 +478,10 @@ class Loot:
         body = await self.inventory.overview(context, rid)
         holders = [body.get('stash') or {}, *(body.get('characters') or []), *(body.get('loots') or [])]
         return any(item.get('id') == item_id for place in holders for item in place.get('items') or [])
+
+    async def still_found(self, context, loot_id, rid):
+        body = await self.inventory.overview(context, rid)
+        return any(loot.get('id') == loot_id and loot.get('status') == 'found' for loot in body.get('loots') or [])
 
     def mark(self, session_id, ident, item_id, status, level):
         def apply(row):
