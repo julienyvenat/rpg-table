@@ -139,7 +139,8 @@ def test_no_replay_once_the_session_is_paused_or_ended(table):
 
 
 def test_a_replay_no_longer_names_a_creature_hidden_since(table):
-    """Le plan des joueurs est refiltré au rejeu, sur ce qu'ils voient maintenant (EV-13)."""
+    """Le plan des joueurs est refiltré au rejeu, sur ce qu'ils voient maintenant (EV-13) : plus rien à montrer, donc
+    aucun `fx.played` (lot 3, pas même un plan vide)."""
     live, *_, (hero, dragon, goblin) = table
     with live.client.websocket_connect(path(live), headers=auth(live, 'alice'), subprotocols=['rpg-table.v1']) as alice:
         resume(alice)
@@ -149,9 +150,11 @@ def test_a_replay_no_longer_names_a_creature_hidden_since(table):
                                      json=operation(state(live)['version']) | {'visibility': 'gm'})
         assert response.status_code == 200, response.text
         assert replay(live).status_code == 200
-        again = until(alice, 'fx.played')
-    assert again['payload']['replay'] is True and goblin not in str(again)
-    assert families(again['payload']['cues']) == []
+        # The next effect Alice gets is the goblin's arrow on her hero, not the replay.
+        play(live, arrow(goblin, hero))
+        nxt = after(alice, 'rules.resolved', 'fx.played')
+    assert 'replay' not in nxt['payload'] and goblin not in str(nxt)
+    assert families(nxt['payload']['cues']) == ['impact']
 
 
 def test_the_ai_gm_cannot_change_the_settings_through_a_state_replacement(table):
