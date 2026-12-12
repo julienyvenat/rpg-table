@@ -199,16 +199,20 @@ Le réglage vit dans l'état de la séance, `state.effects = {"enabled": true, "
 - **Effets visuels de combat** (`enabled`) : coupés, le serveur ne calcule plus aucun plan et n'envoie plus
   `fx.played`, à aucun écran (EV-13). Le codex n'est même pas appelé. La résolution répond comme avant.
 - **Animations réduites pour tous, télé comprise** (`reduced`) : chaque écran joue les effets au niveau `fixed`.
-- **Rejouer le dernier effet** : le serveur renvoie le dernier `fx.played` de la séance, avec un nouvel `event_id` et
-  `replay: true`. Chaque écran le rejoue, filtré comme la première fois. La vision de chaque écran s'applique de
-  nouveau à la livraison. Une résolution secrète du MJ n'est rejouée qu'au MJ. Le dernier effet est gardé en mémoire
-  du service : après un redémarrage, il n'y a plus rien à rejouer (404). Effets coupés : 409.
+- **Rejouer le dernier effet** : le serveur renvoie le dernier effet de la séance en `fx.played`, avec un nouvel
+  `event_id` et `replay: true`. Le plan des joueurs est refiltré sur ce qu'ils voient au moment du rejeu : une
+  créature cachée depuis n'y est plus nommée. La vision de chaque écran s'applique de nouveau à la livraison. Une
+  résolution secrète du MJ n'est rejouée qu'au MJ. Le dernier effet est gardé en mémoire du service : après un
+  redémarrage, il n'y a plus rien à rejouer (404). Effets coupés, séance en pause ou terminée : 409. Le rejeu n'a pas
+  d'`operation_id` : une commande renvoyée après un accusé perdu rejoue une seconde fois, ce qui est sans
+  conséquence sur la partie.
+- Un effet dont le plan était en cours de calcul au moment de la coupure n'est pas envoyé.
 
 Commandes : `PATCH /api/v1/sessions/{id}/effects` (`operation_id`, `expected_version`, `enabled` et/ou `reduced`)
 ou `effects.set` en WebSocket ; `POST /api/v1/sessions/{id}/effects/replay` ou `effects.replay`. Elles sont
 réservées au MJ humain (et à l'hôte d'une table au MJ IA) : un joueur reçoit 403, et un jeton de service aussi.
 Le MJ IA ne commande donc aucun effet (EV-5), et n'a pas d'outil MCP pour le faire. Un `PUT /state` qui ne redit
-pas `effects` les garde, comme le mode et le brouillard.
+pas `effects` les garde, comme le mode et le brouillard ; celui d'un jeton de service les garde toujours.
 
 Hypothèse : « la préférence du MJ » (§9) est celle de la séance, comme le dit EV-7. Elle n'est pas reportée
 d'une séance à l'autre.
@@ -221,6 +225,7 @@ Animations réduites :
 
 - le moteur joue chaque effet au niveau `fixed` (anneau fixe qui s'efface) : ni clip JB2A, ni particules, ni
   tremblement du jeton ou de l'écran, ni ralenti ;
+- les animations de la carte s'arrêtent aussi : tremblement du jeton touché, glissement des jetons ;
 - le niveau de l'appareil ne change pas : sans l'option, les clips reviennent ;
 - les animations CSS de l'écran (`.fx`) s'arrêtent, comme avec `prefers-reduced-motion`.
 

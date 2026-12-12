@@ -125,3 +125,51 @@ def test_a_full_state_replacement_keeps_the_gm_settings(table):
         {k: v for k, v in t.items() if k in ('id', 'source_ref', 'name', 'x', 'y', 'visibility')} for t in current['tokens']]}}
     assert live.client.put(path(live, 'state'), headers=auth(live), json=command).status_code == 200
     assert state(live)['effects'] == {'enabled': False, 'reduced': True}
+
+
+def test_no_replay_once_the_session_is_paused_or_ended(table):
+    live, *_, (hero, dragon, goblin) = table
+    play(live, arrow(hero, goblin))
+    assert live.client.post(path(live, 'pause'), headers=auth(live), json=operation(state(live)['version'])).status_code == 200
+    assert replay(live).status_code == 409
+    assert live.client.post(path(live, 'resume'), headers=auth(live), json=operation(state(live)['version'])).status_code == 200
+    assert replay(live).status_code == 200
+    assert live.client.post(path(live, 'end'), headers=auth(live), json=operation(state(live)['version'])).status_code == 200
+    assert replay(live).status_code == 409
+
+
+def test_a_replay_no_longer_names_a_creature_hidden_since(table):
+    """Le plan des joueurs est refiltré au rejeu, sur ce qu'ils voient maintenant (EV-13)."""
+    live, *_, (hero, dragon, goblin) = table
+    with live.client.websocket_connect(path(live), headers=auth(live, 'alice'), subprotocols=['rpg-table.v1']) as alice:
+        resume(alice)
+        play(live, arrow(hero, goblin))
+        assert goblin in str(after(alice, 'rules.resolved', 'fx.played'))
+        response = live.client.patch(path(live, 'tokens/' + goblin.removeprefix('token/')), headers=auth(live),
+                                     json=operation(state(live)['version']) | {'visibility': 'gm'})
+        assert response.status_code == 200, response.text
+        assert replay(live).status_code == 200
+        again = until(alice, 'fx.played')
+    assert again['payload']['replay'] is True and goblin not in str(again)
+    assert families(again['payload']['cues']) == []
+
+
+def test_the_ai_gm_cannot_change_the_settings_through_a_state_replacement(table):
+    """EV-5 : un `PUT /state` du MJ IA (jeton de service) qui redit `effects` ne les change pas."""
+    live, *_ = table
+    from rpg_table.state import Update
+    rooms = live.app.state.rooms
+    gm = live.client.portal.call(live.app.state.identity.verify, live.tokens['gm'])
+    service = gm | {'sub': 'service/gm-agents', 'token_use': 'service'}
+    real = rooms.hub.authorize
+
+    async def as_campaign_gm(actor, *args, **kwargs):  # the hub knows gm-agents as the campaign's GM
+        return await real(gm, *args, **kwargs)
+    rooms.hub.authorize = as_campaign_gm
+    current = state(live)
+    command = Update.model_validate(operation(current['version']) | {'state': {'map': current['map'], 'tokens': [
+        {k: v for k, v in t.items() if k in ('id', 'source_ref', 'name', 'x', 'y', 'visibility')} for t in current['tokens']],
+        'effects': {'enabled': False, 'reduced': True}}})
+    live.client.portal.call(rooms.replace_state, service, live.session_id, command, 'rid')
+    rooms.hub.authorize = real
+    assert state(live)['effects'] == {'enabled': True, 'reduced': False}

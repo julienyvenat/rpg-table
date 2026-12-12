@@ -780,7 +780,7 @@ class Resolver:
     def __init__(self, rooms, gateway):
         self.rooms, self.gateway = rooms, gateway
         self.effects = set()
-        self.last_fx = {}  # session id -> its last `fx.played`, for the GM's replay (lot 5, EV-7)
+        self.last_fx = {}  # session id -> its last plan and how to filter it, for the GM's replay (lot 5, EV-7)
 
     @property
     def store(self):
@@ -816,33 +816,42 @@ class Resolver:
             cues = fx.plan(data['events'], associations)
             if not cues:
                 return
-            players = fx.public(fx.plan(public_data.get('events'), associations), shown, hidden=hidden,
-                               hidden_rolls=hidden_rolls)
-            # Ephemeral (never replayed on reconnection); its own id lets each screen play it once.
-            event = {'v': 1, 'type': 'fx.played', 'event_id': str(uuid4()), 'visibility': 'gm' if gm_only else 'public',
-                     'payload': {'resolution_id': resolution, 'cues': players},
-                     'gm_payload': {'resolution_id': resolution, 'cues': cues}}
-            self.last_fx[session_id] = event
-            await self.rooms.broadcast(room, event)
+            last = {'resolution': resolution, 'cues': cues, 'public': fx.plan(public_data.get('events'), associations),
+                    'hidden': hidden, 'hidden_rolls': hidden_rolls, 'gm_only': gm_only}
+            # Cut by the GM while the codex answered: nothing is sent, the replay keeps it.
+            self.last_fx[session_id] = last
+            if self.store.snapshot(session_id, context['campaign_ref'], role='gm')['effects']['enabled']:
+                await self.rooms.broadcast(room, self.fx_event(last, shown))
         except Exception:  # noqa: BLE001 - an effect in error is skipped, never the turn (§7)
             log_event('fx.failed', 'Visual effects skipped', 'WARNING', request_id=rid)
 
+    @staticmethod
+    def fx_event(last, shown, **extra):
+        """`fx.played`: ephemeral (never replayed on reconnection), its own id lets each screen play it once."""
+        from rpg_table import visual_effects as fx
+        players = fx.public(last['public'], shown, hidden=last['hidden'], hidden_rolls=last['hidden_rolls'])
+        return {'v': 1, 'type': 'fx.played', 'event_id': str(uuid4()), 'visibility': 'gm' if last['gm_only'] else 'public',
+                'payload': {'resolution_id': last['resolution'], 'cues': players, **extra},
+                'gm_payload': {'resolution_id': last['resolution'], 'cues': last['cues'], **extra}}
+
     async def replay(self, actor, session_id, rid):
-        """The GM plays the session's last effect again (lot 5, EV-7), planned and filtered for each screen as the first
-        time; each screen's vision applies again on delivery. A new event id, so that every screen plays it."""
+        """The GM plays the session's last effect again (lot 5, EV-7). The players' plan is filtered again on what they
+        see now (a creature hidden since is no longer named); each screen's vision applies again on delivery."""
         from rpg_table.auth import scope
         from rpg_table.realtime import Room
+        from rpg_table.state import project_state
         if actor.get('token_use') == 'service':
             raise TableError(403)  # the AI GM commands no visual effect (EV-5)
         context = await self.rooms.hub.authorize(actor, session_id, rid, permission='write', gm=True)
         scope(actor, 'write')
-        if not self.store.snapshot(session_id, context['campaign_ref'], role='gm')['effects']['enabled']:
+        self.store.assert_running(session_id)
+        current = self.store.snapshot(session_id, context['campaign_ref'], role='gm')
+        if not current['effects']['enabled']:
             raise TableError(409)
         last = self.last_fx.get(session_id)
         if last is None:
             raise TableError(404)
-        event = last | {'event_id': str(uuid4()), 'payload': last['payload'] | {'replay': True},
-                        'gm_payload': last['gm_payload'] | {'replay': True}}
+        event = self.fx_event(last, {t['id'] for t in project_state(current, 'player')['tokens']}, replay=True)
         await self.rooms.broadcast(self.rooms.rooms.setdefault(session_id, Room()), event)
         return {'event_id': event['event_id']}
 

@@ -67,6 +67,8 @@ def test_the_gm_cuts_reduces_and_replays_the_effects_of_the_session(server, brow
         'operation_id': None, 'expected_version': 6, 'reduced': True}
     table.push('state.updated', {'state': fight({'enabled': False, 'reduced': True}), 'version': 7}, 5)
     page.locator('.screen.gm.reduced-motion').wait_for()
+    # The map's own animations (token shake on a hit, moves) stop too.
+    page.wait_for_function("!document.querySelector('rpg-battlemap').hasAttribute('effects')")
     assert not table.errors, table.errors
     page.close()
 
@@ -109,5 +111,6 @@ def test_a_player_reduces_the_animations_on_their_own_screen(server, browser):
     page.get_by_label('Réduire les animations (flashs, tremblements)').check()
     page.locator('.screen.player.reduced-motion').wait_for()
     assert page.evaluate("localStorage.getItem('rpg-table.fx.reduced')") == '1'
+    assert page.get_by_label("Tremblements et ralentis à l'impact").is_disabled()
     assert not table.errors, table.errors
     page.close()

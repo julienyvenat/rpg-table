@@ -40,7 +40,7 @@ export function Staging({table,staging}:{table:Table;staging:StagingState}){
 export function FxSettings({fx,children}:{fx:Settings;children?:ReactNode}){
   return <details className="fx-settings"><summary>Effets</summary><div className="fx-panel">
     <label className="check"><input type="checkbox" checked={fx.visual} onChange={event=>fx.setVisual(event.target.checked)}/>Animations de jeu</label>
-    <label className="check"><input type="checkbox" checked={fx.feel} disabled={!fx.visual} onChange={event=>fx.setFeel(event.target.checked)}/>Tremblements et ralentis à l'impact</label>
+    <label className="check"><input type="checkbox" checked={fx.feel&&!fx.reduced} disabled={!fx.visual||fx.reduced} onChange={event=>fx.setFeel(event.target.checked)}/>Tremblements et ralentis à l'impact</label>
     <label className="check"><input type="checkbox" checked={fx.reduced} onChange={event=>fx.setReduced(event.target.checked)}/>Réduire les animations (flashs, tremblements)</label>
     <label className="check"><input type="checkbox" checked={fx.sound} onChange={event=>fx.setSound(event.target.checked)}/>Bruitages (dés, combat)</label>{children}
     {/* CC BY-NC-SA 4.0 credit wherever the animations play (docs/visual-effects-assets.md). */}

@@ -266,6 +266,8 @@ class Rooms:
                 scope(actor, 'write')
                 # A full replacement omitting display fields keeps the GM's current mode, fog and notes.
                 kept = {key: current[key] for key in DISPLAY_FIELDS if key not in command.state.model_fields_set}
+                if actor.get('token_use') == 'service':
+                    kept['effects'] = current['effects']  # the AI GM commands no visual effect (EV-5)
                 from rpg_table.state import State
                 merged = command.state.model_dump(mode='json') | kept
                 # Rules data (conditions, hit points, counters) survive a replacement that does not restate them.

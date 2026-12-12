@@ -48,7 +48,7 @@ function TvScreen({table}:{table:Table}){
   // No menu on the TV: the GM reduces the animations for the whole table (lot 5); cut effects are never sent.
   const mapHandle=useRef<MapElement|null>(null),reduced=Boolean(snapshot.effects?.reduced);
   useCombatFx(game.events,game.connected,mapHandle,{enabled:true,feel:!reduced,reduced});
-  const map=<BattleMap snapshot={snapshot} session={session} subject="" role="player" view="tv" readonly lang={table.lang} move={()=>{}} zones={game.zones} conditions={catalog.byId} roundSeconds={catalog.roundSeconds} handle={mapHandle} fx/>;
+  const map=<BattleMap snapshot={snapshot} session={session} subject="" role="player" view="tv" readonly lang={table.lang} move={()=>{}} zones={game.zones} conditions={catalog.byId} roundSeconds={catalog.roundSeconds} handle={mapHandle} fx={!reduced}/>;
   // CC BY-NC-SA 4.0 credit wherever the JB2A animations play (docs/visual-effects-assets.md).
   const fxCredit=<small className="fx-credit">Animations : JB2A (CC BY-NC-SA 4.0)</small>;
   return <div className={'screen tv mode-'+mode}>
