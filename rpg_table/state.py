@@ -252,6 +252,13 @@ class Scene(Strict):
     title: str = Field(default='', max_length=200, strict=True)
 
 
+class Effects(Strict):
+    """GM settings of the session for combat visual effects (CDC Effets visuels, lot 5, EV-7): on or cut, and reduced
+    animations for the whole table (no flashes nor shaking, TV included)."""
+    enabled: StrictBool = True
+    reduced: StrictBool = False
+
+
 class State(Strict):
     map: Map = Field(default_factory=Map)
     tokens: list[Token] = Field(default_factory=list, max_length=200)
@@ -264,6 +271,7 @@ class State(Strict):
     notes: Notes = Field(default_factory=Notes)
     scene: Scene = Field(default_factory=Scene)
     clock: Clock = Field(default_factory=Clock)
+    effects: Effects = Field(default_factory=Effects)
 
     @model_validator(mode='after')
     def token_invariants(self):
@@ -300,7 +308,7 @@ class Update(Strict):
 
 DEFAULTS = {'mode': 'narration', 'fog': {'enabled': False, 'revealed': [], 'hidden': []}, 'elements': [],
     'notes': {'scenario': '', 'next_step': '', 'goal': ''}, 'scene': {'title': ''},
-    'clock': {'seconds': 0, 'visible': True}}
+    'clock': {'seconds': 0, 'visible': True}, 'effects': {'enabled': True, 'reduced': False}}
 
 
 def normalize_fog(fog) -> dict:
