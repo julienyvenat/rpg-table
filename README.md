@@ -29,7 +29,8 @@ Tests avec le vrai hub local : disposer de `../rpg-hub` et `../rpg-kit`, install
 Dés REST/WS/MCP : [docs/dice.md](docs/dice.md). Le MCP stdio transmet les appels
 au serveur HTTP configuré par `TABLE_SERVICE_ORIGIN` ; lancer ce serveur pour jouer.
 
-Battlemap, sources et déplacements : [docs/battlemap.md](docs/battlemap.md).
+Battlemap, sources et déplacements : [docs/battlemap.md](docs/battlemap.md). Murs et vision par personnage :
+[docs/vision.md](docs/vision.md).
 Composant de carte testé à390px avec Chromium (`playwright install chromium`).
 
 Combat, initiative et budgets de déplacement : [docs/combat.md](docs/combat.md).

@@ -62,3 +62,34 @@ async def test_npc_rejects_nonexistent_codex_monster_contract():
     with pytest.raises(TableError) as failure:
         await sources.npc('codex:monster/goblin', {}, 'request')
     assert failure.value.status == 422
+
+
+@pytest.mark.anyio
+async def test_codex_map_walls_are_read_in_full_with_the_table_service_token(tmp_path):
+    """CDC Murs, portes, vision (lot 3): the walls of a codex map, secrets and difficulties included, for the GM's table."""
+    secret = tmp_path / 'secret'
+    secret.write_text('x' * 64)
+    secret.chmod(0o600)
+    context = {'campaign_ref': 'campaign/example', 'universe_ref': 'codex:universe/aria', 'edition_id': 'srd-5.2.1'}
+    walls = [{'id': f'w{n}', 'kind': 'wall', 'c': [0, 0, 1, 1], 'door': None, 'secret': False, 'dc': None,
+              'discovered': False} for n in range(4000)]
+    answers = {'map/donjon': {'id': 'map/donjon', 'universe_id': 'universe/aria', 'walls': walls},
+               'map/autre': {'id': 'map/autre', 'universe_id': 'universe/other', 'walls': walls},
+               'map/joueurs': {'id': 'map/joueurs', 'universe_id': 'universe/aria'}}
+    seen = []
+
+    def upstream(request):
+        if request.url.host == 'hub.example':
+            return httpx.Response(200, json={'access_token': 'codex-token', 'expires_in': 300})
+        seen.append((request.url.path, dict(request.url.params), request.headers['authorization']))
+        return httpx.Response(200, json=answers['map/' + request.url.path.rsplit('/', 1)[1]])
+    settings = SimpleNamespace(development=False, hub_origin='https://hub.example', hub_secret_file=secret,
+        media_origin='https://media.example', characters_origin='https://characters.example', codex_origin='https://codex.example',
+        rules_origin='https://rules.example')
+    sources = Sources(settings, transport=httpx.MockTransport(upstream))
+    assert await sources.map_walls('codex:map/donjon', context, 'rid') == walls  # about 450 KB: above the NPC bound
+    assert seen[0] == ('/api/v1/universes/aria/maps/donjon', {'campaign_ref': 'campaign/example'}, 'Bearer codex-token')
+    for ref, status in (('codex:map/autre', 422), ('codex:map/joueurs', 503), ('codex:npc/donjon', 422), ('map/donjon', 422)):
+        with pytest.raises(TableError) as error:
+            await sources.map_walls(ref, context, 'rid')
+        assert error.value.status == status, ref

@@ -49,13 +49,15 @@ const REASONS:Record<string,string>={not_prepared:'Ce sort n’est pas préparé
   rules_unavailable:'Les règles ne répondent pas : tracez la zone du sort à la main, le MJ choisira les créatures touchées.',recipe_not_validated:'La recette de ce sort n’est pas encore validée : choisissez une forme libre, le MJ tranchera.'};
 const FRAME_MS=40;
 
-/** ZE-1: the same public view as the TV, on a phone or a tablet (backup TV, remote play). */
+/** ZE-1: the same public view as the TV, on a phone or a tablet (backup TV, remote play). On a map with walls
+ *  (CDC Murs, portes, vision, lot 3), the player's own view: what their character sees, the map image included. */
 export function MapScreen({table,onClose}:{table:Table;onClose:()=>void}){
   const snapshot=table.game.snapshot!;
+  const own=Boolean(snapshot.vision);
   return <div className="map-screen" role="dialog" aria-modal="true" aria-label="Carte de la table">
-    <header className="bar"><h2>Carte de la table</h2><span className="muted small">Même vue que la télé</span><button className="quiet" onClick={onClose}>Fermer la carte</button></header>
+    <header className="bar"><h2>Carte de la table</h2><span className="muted small">{own?'Ce que voit votre personnage':'Même vue que la télé'}</span><button className="quiet" onClick={onClose}>Fermer la carte</button></header>
     {snapshot.mode==='exploration'&&<Breadcrumb map={snapshot.map}/>}
-    <BattleMap snapshot={snapshot} session={table.session} subject="" role="player" view="tv" readonly lang={table.lang} move={()=>{}} zones={table.game.zones}/>
+    <BattleMap snapshot={snapshot} session={table.session} subject="" role="player" view={own?'default':'tv'} readonly lang={table.lang} move={()=>{}} zones={table.game.zones}/>
   </div>;
 }
 

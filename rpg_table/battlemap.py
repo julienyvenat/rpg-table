@@ -1,8 +1,8 @@
 """Commands shared by REST, WS and MCP; viewport stays in the browser."""
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
-from pydantic import Field, StrictInt, StrictBool, model_validator
+from pydantic import Field, StrictInt, StrictBool, StringConstraints, model_validator
 
 from rpg_table.schemas import Strict
 from rpg_table.state import Map, Token, Name, State, FogRect, clip_fog, normalize_fog
@@ -36,12 +36,15 @@ class TokenPatch(Versioned):
     visibility: Literal['public', 'gm'] | None = None
     asset_ref: str | None = Field(default=None, pattern=r'^media:asset/[a-z0-9]+(?:[_-][a-z0-9]+)*$', max_length=160)
     identified: StrictBool | None = None
+    # MV-12: characters who perceive the creature without seeing it (noise, Perception, GM's call).
+    spotted_by: list[Annotated[str, StringConstraints(pattern=r'^characters:character/[a-z0-9]+(?:[_-][a-z0-9]+)*$',
+        max_length=160)]] | None = Field(default=None, max_length=20)
 
     @model_validator(mode='after')
     def valid_patch(self):
         if not self.model_fields_set - {'operation_id', 'expected_version'}:
             raise ValueError('Empty patch')
-        if any(getattr(self, k) is None for k in self.model_fields_set & {'name', 'size', 'visibility', 'identified'}):
+        if any(getattr(self, k) is None for k in self.model_fields_set & {'name', 'size', 'visibility', 'identified', 'spotted_by'}):
             raise ValueError('Null value')
         return self
 
