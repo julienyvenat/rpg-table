@@ -295,3 +295,7 @@ article.undone p{text-decoration:line-through;opacity:.65}
 .guided-actions{display:flex;flex-wrap:wrap;gap:.5rem;margin-top:.6rem}
 .notice.guided .guided-actions{margin-top:0}
 .connection-lost{position:sticky;top:0;z-index:20}
+.report-problem{position:relative}
+.report-form{position:absolute;right:0;top:calc(100% + .4rem);z-index:30;width:min(22rem,90vw);display:grid;gap:.6rem}
+.report-form textarea{width:100%}
+.report-sent{position:absolute;right:0;top:calc(100% + .4rem);z-index:30;width:min(18rem,90vw)}

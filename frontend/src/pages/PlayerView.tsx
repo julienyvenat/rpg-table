@@ -9,6 +9,8 @@ import type {Catalog} from '../components/Conditions';
 import {Feed,HpBar,Initiative,ModePill,ConnectionLost,Notice,RulesAbsent} from '../components/Common';
 import {api} from '../api';
 import {AiIndicator,useAiControl} from '../components/HostConsole';
+import {HostStandIn} from '../components/HostStandIn';
+import {ReportProblem} from '../components/ReportProblem';
 import {AiProviderLine,useAiProvider} from '../components/AiProvider';
 import {InitiativeBar} from '../components/InitiativeBar';
 import {TurnEconomy,metres,shown} from '../components/TurnEconomy';
@@ -79,13 +81,14 @@ export function PlayerView({table}:{table:Table}){
     <header className="bar"><h1 className="table-name">{context!.name}</h1><ModePill mode={mode}/><GameClock table={table}/>
       {audio.enabled!==null&&<button className="quiet small audio-toggle" aria-pressed={audio.enabled} onClick={()=>audio.set(!audio.enabled)} title="Audio privé : oreillette ou jeu à distance">{audio.enabled?'🎧 Audio privé':'🔇 Texte seul'}</button>}
       <FxSettings fx={staging.fx}><HelpSettings help={help}/></FxSettings>
-      <span className={'connection '+(game.connected?'live':'')}>{game.connected?'En direct':'En attente'}</span><HealthLight health={game.health} lang={table.lang}/></header>
+      <span className={'connection '+(game.connected?'live':'')}>{game.connected?'En direct':'En attente'}</span><HealthLight health={game.health} lang={table.lang}/><ReportProblem table={table} screen="player"/></header>
     {view==='map'&&<MapScreen table={table} token={own} handle={mapHandle} fx={staging.fx.visual} onClose={()=>setView(null)}/>}
     {view==='zone'&&own&&<ZonePad table={table} caster={own.id} spells={spells} onClose={()=>setView(null)}/>}
     {moving&&own&&<ZonePad table={table} caster={own.id} spells={moving.spell?[moving.spell]:[]} moving={moving} onClose={()=>setMoving(null)}/>}
     <main className="player-main">
       <Notice table={table}/>
       <ConnectionLost table={table}/>
+      <HostStandIn table={table}/>
       <RulesAbsent table={table}/>
       <HelpTip help={help} id="carte" current={tip}/>
       <div className="see-map-row"><button className="quiet small see-map" onClick={()=>setView('map')}>🗺 Voir la carte</button></div>

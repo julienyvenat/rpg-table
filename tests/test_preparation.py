@@ -418,3 +418,26 @@ def test_a_scene_change_reaches_the_real_gm_agents_memory(world):
     asyncio.run(change('Le phare'))
     assert world.transport.calls.count(('POST', f'/api/v1/sessions/{gm_session}/memory/scene-end')) == 2
     assert world.services.campaign_memory.status(gm_session)['scene_ref'] == 'Le phare'
+
+
+def test_the_host_stand_in_retries_for_the_remembered_host(world):
+    """Messages d'erreur guidés, ME-16 : l'hôte est parti, son remplaçant appuie sur « Réessayer ». La préparation est
+    rejouée au nom de l'hôte mémorisé, jamais du remplaçant ; un joueur qui n'est pas le remplaçant est refusé."""
+    world.state['session']['state'] = 'running'
+    world.join(0)
+    world.transport.down = True
+    assert prepare(world)['status'] == 'failed'
+    world.transport.down = False
+    with pytest.raises(TableError) as error:
+        prepare(world, world.alice)
+    assert error.value.status == 403
+    retried = asyncio.run(world.preparation.prepare(world.alice, world.table, PrepareCommand(), RID, stand_in=True))
+    assert retried['status'] == 'ready' and retried['ai_gm'] == 'connected' and len(creations(world)) == 1
+    assert world.store.agent_link(world.table).actor_sub == world.host['sub']
+    assert world.preparation.get(world.table).host_sub == world.host['sub']
+
+
+def test_a_stand_in_cannot_prepare_a_table_the_host_never_asked_for(world):
+    with pytest.raises(TableError) as error:
+        asyncio.run(world.preparation.prepare(world.alice, world.table, PrepareCommand(), RID, stand_in=True))
+    assert error.value.status == 403 and world.preparation.get(world.table) is None

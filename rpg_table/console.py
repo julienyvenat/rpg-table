@@ -450,6 +450,18 @@ class Console:
         self.store.snapshot(session, context['campaign_ref'], role='gm')
         return context
 
+    async def host_or_stand_in(self, actor, session, rid):
+        """Boutons de l'hôte (ME-5) : l'hôte, ou son remplaçant pendant son absence (ME-15, ME-16). Le remplaçant
+        n'obtient ni la vue omnisciente ni les autres commandes de la console."""
+        try:
+            return await self.host(actor, session, rid, write=True)
+        except TableError as error:
+            if error.status != 403 or actor.get('token_use') != 'user' or self.rooms.stand_in(session) != actor['sub']:
+                raise
+        context = await self.hub.authorize(actor, session, rid, permission='write', running=False)
+        self.store.snapshot(session, context['campaign_ref'])
+        return context
+
     def link_ready(self, session):
         link = self.store.agent_link(session)
         return bool(link and link.status == 'ready')
@@ -799,7 +811,7 @@ class Console:
             context = await self.hub.authorize(actor, session, rid, permission='write', gm=True, running=False)
             self.store.snapshot(session, context['campaign_ref'], role='gm')
         else:
-            context = await self.host(actor, session, rid, write=True)
+            context = await self.host_or_stand_in(actor, session, rid)
         if command.to is not None:
             await self.check_entries(context, session, [command.to], rid)
         stamp = now()

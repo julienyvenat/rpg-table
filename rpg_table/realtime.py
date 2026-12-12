@@ -1,6 +1,7 @@
 import asyncio
 from contextlib import suppress
 from dataclasses import dataclass, field
+from itertools import count
 import json
 from statistics import median
 from time import monotonic, time
@@ -72,12 +73,32 @@ class Peer:
         return None if self.actor.get('token_use') == 'tv' or role == 'gm' else self.actor['sub']
 
 
+ARRIVALS = count()
+
+
 class Room:
     def __init__(self):
         self.peers = set()
         self.lock = asyncio.Lock()
         # Subjects who declared a private audio (earpiece, remote play): private GM voice may reach them (lot 5).
         self.private_audio = set()
+        # Remplaçant de l'hôte (messages d'erreur guidés, ME-15, ME-16) : ordre d'arrivée des personnes connectées et
+        # hôte/remplaçant désigné, relus du contexte du hub à chaque contrôle de présence.
+        self.arrivals = {}
+        self.host = None
+
+
+def stand_in(room):
+    """Qui tient les boutons de l'hôte : personne tant qu'un MJ humain est connecté ; sinon le remplaçant désigné au
+    hub s'il est là, à défaut le premier joueur arrivé parmi ceux qui sont là. Rendu à l'hôte dès sa reconnexion."""
+    people = [peer for peer in tuple(room.peers) if peer.actor.get('token_use') == 'user']
+    if any(peer.role == 'gm' for peer in people):
+        return None
+    players = {peer.actor['sub'] for peer in people if peer.role == 'player'}
+    chosen = (room.host or {}).get('substitute_id')
+    if chosen in players:
+        return chosen
+    return min(players, key=lambda sub: room.arrivals.get(sub, float('inf')), default=None)
 
 
 class Rooms:
@@ -197,7 +218,9 @@ class Rooms:
         subjects = set()
         for peer in tuple(room.peers):
             try:
-                await self.hub.authorize(peer.actor, peer.session_id, request_id(), permission='read')
+                context = await self.hub.authorize(peer.actor, peer.session_id, request_id(), permission='read')
+                if peer.actor.get('token_use') == 'user':
+                    room.host = context.get('host')
                 subjects.add(peer.actor['sub'])
             except TableError as error:
                 room.peers.discard(peer)
@@ -209,7 +232,12 @@ class Rooms:
 
     async def presence(self, room):
         subjects = await self.subjects(room)
-        await self.broadcast(room, {'v': 1, 'type': 'presence.updated', 'payload': {'subjects': subjects}})
+        await self.broadcast(room, {'v': 1, 'type': 'presence.updated',
+                                    'payload': {'subjects': subjects, 'stand_in': stand_in(room)}})
+
+    def stand_in(self, session_id):
+        room = self.rooms.get(session_id)
+        return stand_in(room) if room is not None else None
 
     async def chat(self, actor, session_id, body, rid, *, check_rate=True):
         if check_rate:
@@ -835,6 +863,7 @@ class Rooms:
                         await asyncio.wait_for(peer.queue.put(event), timeout=5)
                     after = events[-1]['seq']
                 room.peers.add(peer)
+                room.arrivals.setdefault(actor['sub'], next(ARRIVALS))
                 await self.presence(room)
             while True:
                 remaining = actor['exp'] - time()
@@ -994,6 +1023,8 @@ class Rooms:
             if peer:
                 if room:
                     room.peers.discard(peer)
+                    if not any(other.actor['sub'] == peer.actor['sub'] for other in tuple(room.peers)):
+                        room.arrivals.pop(peer.actor['sub'], None)  # revenu plus tard, il arrive après les autres
                     await self.presence(room)
                 if peer.task:
                     peer.task.cancel()

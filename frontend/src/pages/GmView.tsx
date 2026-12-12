@@ -6,6 +6,7 @@ import {BattleMap} from '../components/BattleMap';
 import type {MapElement} from '../components/BattleMap';
 import {Feed,Initiative,ModePill,ConnectionLost,Notice,PartyBar,RulesAbsent} from '../components/Common';
 import {AiIndicator,HostConsole,useAiControl} from '../components/HostConsole';
+import {ReportProblem} from '../components/ReportProblem';
 import {CampaignMemory} from '../components/CampaignMemory';
 import {GameEvent} from '../components/GameEvent';
 import {Breadcrumb,MapLevel} from '../components/Exploration';
@@ -76,7 +77,7 @@ export function GmView({table}:{table:Table}){
       <a className="quiet link" href={`/sessions/${session}/screen`} target="_blank" rel="noopener">Écran de présentation</a>
       <FxSettings fx={staging.fx}/>
       <span className={'connection '+(game.connected?'live':'')}>{game.connected?'En direct':'En attente'}</span>
-      <HealthLight health={game.health} lang={table.lang}/>
+      <HealthLight health={game.health} lang={table.lang}/><ReportProblem table={table} screen={aiTable?'host':'gm'}/>
     </header>
     <main className="gm-main">
       <Notice table={table}/>
