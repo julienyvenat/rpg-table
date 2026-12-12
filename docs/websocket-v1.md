@@ -69,7 +69,8 @@ aussi à l'auteur et dédupliqué. Un ack perdu ne justifie pas un nouvel effet.
 Chaque commande est validée entièrement avant effet, même si type inconnu.
 Les types hors catalogue renvoient bad_request, jamais une action par défaut.
 Les événements `presence.updated` sont éphémères sans seq, contiennent seulement
-les sujets/refs visibles actuellement connectés ; deux onglets = un sujet.
+les sujets/refs visibles actuellement connectés ; deux onglets = un sujet. `stand_in` y nomme le sujet qui tient
+les boutons de l'hôte déconnecté, ou `null` (messages d'erreur guidés, lot 3, `docs/guided-messages.md`).
 Une déconnexion retire la connexion, pas les participants persistants hub.
 Les événements `health.status` (page santé, lot 3) sont éphémères sans seq :
 `level` (`green`, `orange`, `red`, `unknown`), `message` `{fr, en}` et `notice`
