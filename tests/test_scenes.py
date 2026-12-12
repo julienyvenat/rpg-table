@@ -151,7 +151,7 @@ class FakeCodex:
         if request.method == 'POST' and route in ('/improvisations', '/scenario-usage'):
             return httpx.Response(201, json={'ok': True})
         if request.method == 'POST' and route == '/prepared':
-            return httpx.Response(201, json={'id': 'prepared/dock-npc_line-live', **body})
+            return httpx.Response(201, json={'id': f"prepared/dock-{body['kind']}-live", **body})
         return httpx.Response(404, json={})
 
 
@@ -557,7 +557,7 @@ def test_prepared_loot_is_never_played_to_players_and_improvised_loot_goes_to_th
                                        'properties': {'on_use': {'consumable': True}}},
                                       {'ref': 'rules:equipment/rope-hempen', 'quantity': 2, 'identified': True, 'price': {},
                                        'properties': {}}]}
-    assert first.json()['element_id'] == 'prepared/dock-npc_line-live' and first.json()['scene_id'] == 'scene/dock'
+    assert first.json()['element_id'] == 'prepared/dock-loot-live' and first.json()['scene_id'] == 'scene/dock'
     # Même opération renvoyée : même réponse, aucune deuxième écriture ; même identifiant, autre contenu : refusé.
     again = live.client.post(path(live, 'scenes/improvise-loot'), headers=auth(live), json=body)
     assert again.json() == first.json() and len([c for c in codex.calls if c[0] == 'POST' and c[1] == '/prepared']) == 1
