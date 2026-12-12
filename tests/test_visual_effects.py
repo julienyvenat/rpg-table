@@ -170,14 +170,14 @@ class FxSources(Sources):
 
     def __init__(self, rules):
         super().__init__(rules)
-        self.calls, self.codex_down = [], False
+        self.calls, self.codex_down, self.codex = [], False, dict(CODEX)
 
     async def visual_effects(self, context, items, rid):
         self.calls.append((context['universe_ref'], context['campaign_ref'], items))
         if self.codex_down:
             raise TableError(503)
-        return [{'element': element_key(e), **CODEX.get(element_key(e), {'effect': 'impact', 'params': {}}), 'origin': 'generated'}
-                for e in items]
+        return [{'element': element_key(e), 'origin': 'generated',
+                 **self.codex.get(element_key(e), {'effect': 'impact', 'params': {}})} for e in items]
 
 
 @pytest.fixture
@@ -311,3 +311,32 @@ def test_a_secret_condition_is_never_shown_even_when_known_on_another_token(tabl
         mine, full = after(alice, 'rules.resolved', 'fx.played'), after(gm, 'rules.resolved', 'fx.played')
     assert [c['target'] for c in full['payload']['cues']] == [goblin, hero]
     assert [c['target'] for c in mine['payload']['cues']] == [hero]
+
+
+# ---------- Lot 4 : association modifiée dans le Studio (EV-9) et style de l'univers (EV-10) ----------
+def test_the_universe_style_reaches_each_cue():
+    """EV-10 : le rendu du style de l'univers (`params.style` du codex) suit chaque effet ; une valeur inconnue est ignorée."""
+    icy = {key: {**value, 'params': {**value['params'], 'style': 'crystalline'}} for key, value in CODEX.items()}
+    cues = plan(fireball('token/a', ['token/b']) + arrow('token/a', 'token/b', critical=True), icy)
+    assert {c['style'] for c in cues} == {'crystalline'}
+    assert {c['style'] for c in plan(fireball('token/a', ['token/b']), CODEX)} == {None}
+    odd = {'spell/fireball': {'effect': 'zone_burst', 'params': {'theme': 'fire', 'style': '<script>'}}}
+    assert {c['style'] for c in plan(fireball('token/a', ['token/b']), odd)} == {None}
+
+
+def test_a_studio_change_is_shown_at_the_next_action(table):
+    """§13 : la modification faite dans le Studio est prise en compte à l'affichage, dès l'action suivante."""
+    live, _, sources, (hero, dragon, goblin) = table
+    with live.client.websocket_connect(path(live), headers=auth(live), subprotocols=['rpg-table.v1']) as gm:
+        resume(gm)
+        play(live, fireball(hero, [goblin]))
+        before = after(gm, 'rules.resolved', 'fx.played')['payload']['cues']
+        assert families(before) == ['projectile', 'zone_burst', 'impact']
+        # Le créateur remplace l'explosion par une aura sombre et fumeuse, de sa couleur.
+        sources.codex['spell/fireball'] = {'effect': 'aura', 'params': {'theme': 'necrotic', 'color': '#123456',
+                                                                       'size': 'large', 'style': 'smoky'},
+                                           'origin': 'modified'}
+        play(live, fireball(hero, [goblin]))
+        changed = after(gm, 'rules.resolved', 'fx.played')['payload']['cues']
+    assert families(changed) == ['aura', 'aura', 'impact']  # sur le lanceur, puis sur la zone
+    assert {(c['theme'], c['color'], c['style']) for c in changed} == {('necrotic', '#123456', 'smoky')}
