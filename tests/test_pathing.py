@@ -54,6 +54,12 @@ def test_no_wall_means_a_straight_path():
     assert moves.route((0, 0), (10, 0)) is None  # off the map
 
 
+def test_a_wall_through_the_cell_centres_cannot_be_walked_through():
+    moves = Moves([{'id': 'mid', 'kind': 'wall', 'c': [0, 5.5 / 20, 1, 5.5 / 20]}], 20, 20)
+    assert moves.route((3, 2), (3, 9)) is None
+    assert moves.route((3, 5), (3, 2)) is not None  # standing on the line, a token may still step off it
+
+
 def test_no_diagonal_squeeze_between_two_walls_meeting_at_a_corner():
     walls = [{'id': 'a', 'kind': 'wall', 'c': [.2, 0, .2, .2]}, {'id': 'b', 'kind': 'wall', 'c': [0, .2, .2, .2]}]
     moves = Moves(walls, 10, 10)  # a closed 2 x 2 corner room

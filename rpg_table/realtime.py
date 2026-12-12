@@ -325,8 +325,7 @@ class Rooms:
                     if action == 'move' and not (context['role'] == 'gm' and command.override_speed):
                         # Lot 6 (MV-24, MV-26): walls block the move; in combat it costs its path around them. The GM's
                         # free placement (`override_speed`) and a token let through walls (MV-25) go straight.
-                        route = self.route(session_id, context['campaign_ref'], token_id, command.x, command.y,
-                                           None if context['role'] == 'gm' else actor['sub'])
+                        route = await self.route(session_id, context['campaign_ref'], token_id, command.x, command.y)
                         cells = len(route) - 1 if route else None
                     candidate = change_state(current, action, command, token_id, actor=actor, role=context['role'], owners=owners,
                                              cells=cells)
@@ -364,14 +363,16 @@ class Rooms:
                 await zones.after_move(actor, session_id, current, token_id, str(command.operation_id), rid)
         return receipt
 
-    def route(self, session_id, campaign, token_id, x, y, subject):
-        """Path of a token around the walls (`VisionStore.route`); a failed computation never blocks the move."""
+    async def route(self, session_id, campaign, token_id, x, y, subject=None):
+        """Path of a token around the walls (`VisionStore.route`), off the event loop (a big map takes a while); a
+        failed computation never blocks the move."""
+        import asyncio
         state = self.store.current_state(session_id)
         token = next((t for t in state['tokens'] if t['id'] == token_id), None)
         if token is None:
             return None
         try:
-            return self.store.route(campaign, state, token, x, y, subject)
+            return await asyncio.to_thread(self.store.route, campaign, state, token, x, y, subject)
         except TableError:
             raise
         except Exception:
@@ -381,8 +382,8 @@ class Rooms:
 
     async def path(self, actor, session_id, token_id, x, y, rid):
         """MV-26: the path proposed for a move, before it is made: the GM for any token, a player for their character,
-        planned through the cells their characters know. `path`: cells from the token to (x, y); without walls, or
-        through walls, a straight line."""
+        planned through the cells their characters know (`path: null` beyond them). `path`: cells from the token to
+        (x, y); without walls, or through walls, a straight line."""
         from rpg_table.auth import scope
         writer = bool(actor['campaigns']) and 'table:write' in actor['scope']
         context = await self.hub.authorize(actor, session_id, rid, permission='write' if writer else 'state')
@@ -400,13 +401,15 @@ class Rooms:
         size = token.get('size', 1)
         if not (0 <= x <= grid['width'] - size and 0 <= y <= grid['height'] - size):
             raise TableError(422)
-        route = self.route(session_id, context['campaign_ref'], token_id, x, y, None if gm else actor['sub'])
+        route = await self.route(session_id, context['campaign_ref'], token_id, x, y, None if gm else actor['sub'])
+        if route is False:
+            # A player's path through cells their characters do not know: no preview, the move still decides.
+            return {'token_id': token_id, 'path': None, 'cells': None}
         if route is None:
-            route = [[token['x'], token['y']]] + ([[x, y]] if (x, y) != (token['x'], token['y']) else [])
-            cells = max(abs(x - token['x']), abs(y - token['y']))
-        else:
-            cells = len(route) - 1
-        return {'token_id': token_id, 'path': route, 'cells': cells}
+            # No walls in the way: a straight line, as long as the move it proposes.
+            straight = [[token['x'], token['y']]] + ([[x, y]] if (x, y) != (token['x'], token['y']) else [])
+            return {'token_id': token_id, 'path': straight, 'cells': max(abs(x - token['x']), abs(y - token['y']))}
+        return {'token_id': token_id, 'path': route, 'cells': len(route) - 1}
 
     async def combat(self, actor, session_id, command, rid, *, action):
         from copy import deepcopy

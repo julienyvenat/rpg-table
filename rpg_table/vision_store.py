@@ -263,13 +263,19 @@ class VisionStore:
 
     def route(self, campaign, state, token, x, y, subject=None):
         """Lot 6 (MV-24 to MV-26): the shortest path of a token to (x, y) around the walls, `[[x, y], ...]`; None on a
-        map without walls or for a token the GM lets through walls (MV-25), where nothing changes. No way through:
-        `409 move_blocked`. `subject`: a player plans only through the cells their characters know (`Moves.route`)."""
+        map without walls, for a token the GM lets through walls (MV-25) or a destination off the map (refused by the
+        move itself): nothing changes there. No way through: `409 move_blocked`.
+
+        `subject`: a player's preview. It only crosses the cells their characters know (explored or in view) and only
+        to a known cell, so that it never shows what lies beyond; otherwise it gives no path (`False`) rather than a
+        verdict on the unknown. The move itself is checked against every wall."""
         from rpg_table.errors import TableError
         from rpg_table.pathing import Moves
         key, grid = map_key(state), state['map']
         found = self.map_walls(campaign, key)
-        if found is None or token.get('through_walls'):
+        size = token.get('size', 1)
+        if found is None or token.get('through_walls') or not (
+                0 <= x <= grid['width'] - size and 0 <= y <= grid['height'] - size):
             return None
         cache_key = (campaign, key, grid['width'], grid['height'])
         with self.vision_lock:
@@ -280,11 +286,14 @@ class VisionStore:
             moves = Moves(found[1], grid['width'], grid['height'])
             with self.vision_lock:
                 self.move_index[cache_key] = (found[0], moves)
-        known = None
+        start = (token['x'], token['y'])
         if subject is not None:
             view = self.vision_view(state, campaign, 'player', subject, remember=False)
             known = view['visible'] | view['explored']
-        path = moves.route((token['x'], token['y']), (x, y), token.get('size', 1), known)
+            if not known[y:y + size, x:x + size].all():
+                return False
+            return moves.route(start, (x, y), size, known) or False
+        path = moves.route(start, (x, y), size)
         if path is None:
             raise TableError(409, code='move_blocked')
         return path

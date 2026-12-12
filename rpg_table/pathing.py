@@ -58,7 +58,9 @@ class Moves:
             with np.errstate(divide='ignore', invalid='ignore'):
                 t = (px * ey - py * ex) / denom
                 s = (px * dy - py * dx) / denom
-            hit = (np.abs(denom) > TINY) & (t > 1e-9) & (t < 1 - 1e-9) & (s >= -JOINT) & (s <= 1 + JOINT)
+            # A wall through a cell centre is met at the end of the step into that cell: it counts there, so the
+            # cell cannot be crossed (stepping out of it, met at the start, stays free).
+            hit = (np.abs(denom) > TINY) & (t > 1e-9) & (t <= 1 + 1e-9) & (s >= -JOINT) & (s <= 1 + JOINT)
             self.free[d][cy[hit], cx[hit]] = False
 
     def _allowed(self, size):

@@ -337,7 +337,7 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
         """Lot 6 (MV-26) : trajet proposé pour un déplacement, qui contourne les murs (A*)."""
         query(request, {'x', 'y'})
         principal = await actor(request)
-        rooms.rate(principal['sub'])
+        rooms.rate_preview(principal['sub'])  # asked while a token is dragged: the moves keep their own bucket
         return await rooms.path(principal, str(ident), 'token/' + str(token), x, y, request.state.request_id)
 
     async def vision_command(ident, body, request, action):

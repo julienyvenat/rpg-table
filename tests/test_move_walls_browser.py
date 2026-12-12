@@ -47,6 +47,27 @@ def test_the_gm_sees_the_proposed_path_and_the_refusal(server, browser, views):
     page.wait_for_function("document.querySelector('rpg-battlemap').shadowRoot.querySelector('.status').textContent.includes('Waiting')")
     moves = [c for c in table.sent if c['type'] == 'token.move']
     assert moves and moves[-1]['payload']['x'] == 9 and moves[-1]['payload']['y'] == 4  # the table decides
+    # Shift: the GM places freely, through walls (override_speed), with no path asked.
+    asked.clear()
+    before = len(table.sent)
+    box = lyra.bounding_box()  # the status line above may have moved the map
+    start = (box['x'] + cell / 2, box['y'] + cell / 2)
+    page.keyboard.down('Shift')
+    page.mouse.move(*start)
+    page.mouse.down()
+    page.mouse.move(start[0] + 7 * cell, start[1], steps=6)
+    page.mouse.up()
+    page.keyboard.up('Shift')
+    for _ in range(50):
+        if len(table.sent) > before:
+            break
+        page.wait_for_timeout(100)
+    moves = [c for c in table.sent if c['type'] == 'token.move']
+    assert moves[-1]['payload']['override_speed'] is True and moves[-1]['payload']['x'] == 9 and asked == []
+    # MV-25: the GM lets a creature through walls from the list of tokens.
+    page.get_by_role('button', name='Passe-muraille').first.click()
+    updates = [c for c in table.sent if c['type'] == 'token.update']
+    assert updates and updates[-1]['payload']['through_walls'] is True
     table.shot('trajet-mj')
     assert not table.errors, table.errors
     page.close()

@@ -97,13 +97,26 @@ def test_a_player_plans_only_through_the_cells_their_character_knows(live):
                             json=operation(version(live)) | {'ambiance': 'underground'})
     assert dark.status_code == 200, dark.text
     assert update(live, door='open').status_code == 200
-    # In the dark, without light nor darkvision, the far side stays unexplored: no path across it is shown.
-    assert blocked(plan(live, 'alice', ids['alice'], 12, 5))
-    assert blocked(move(live, 'alice', ids['alice'], 12, 5))
+    # In the dark, without light nor darkvision, the far side stays unexplored: no path across it is shown, nor any
+    # verdict on what lies there.
+    unknown = plan(live, 'alice', ids['alice'], 12, 5)
+    assert unknown.status_code == 200 and unknown.json() == {'token_id': ids['alice'], 'path': None, 'cells': None}
+    assert plan(live, 'alice', ids['alice'], 12, 2).json()['path'] is None  # beyond a wall: the same answer
+    known = plan(live, 'alice', ids['alice'], 6, 3)
+    assert known.json()['path'][-1] == [6, 3] and known.json()['cells'] == 2
     gm = plan(live, 'gm', ids['alice'], 12, 5)
     assert gm.status_code == 200 and gm.json()['cells'] == 4  # the GM knows the whole map
-    assert move(live, 'alice', ids['alice'], 9, 5).status_code == 200
-    assert move(live, 'alice', ids['alice'], 10, 5).status_code == 200  # one step into the dark
+    # The move itself goes by the real walls: through the open door into the dark, not through a wall.
+    assert move(live, 'alice', ids['alice'], 12, 5).status_code == 200
+    assert update(live, door='closed').status_code == 200
+    assert blocked(move(live, 'alice', ids['alice'], 8, 5))
+
+
+def test_a_move_off_the_map_is_invalid_not_blocked(live):
+    ids = scene(live)
+    off = move(live, 'alice', ids['alice'], 25, 5)
+    assert off.status_code == 422, off.text
+    assert plan(live, 'alice', ids['alice'], 25, 5).status_code == 422
 
 
 def test_without_walls_nothing_changes(live):

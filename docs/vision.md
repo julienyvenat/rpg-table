@@ -142,22 +142,25 @@ Code : `rpg_table/pathing.py`. Sur une carte avec murs :
 - Un **mur**, une **fenêtre** et une porte **fermée ou verrouillée** (secrète ou non) bloquent le passage ; une porte
   **ouverte** ne bloque rien (MV-4, MV-19). Un pas d'une case à l'une de ses huit voisines est libre quand le segment
   entre les deux centres ne traverse aucun de ces murs (même géométrie que la vue : extrémités fermées, pas de diagonale
-  qui se glisse entre deux murs joints ou au bout d'un mur). Un grand jeton demande un pas libre pour chaque case de son
+  qui se glisse entre deux murs joints ou au bout d'un mur ; un mur qui passe par le centre d'une case la coupe). Un grand jeton demande un pas libre pour chaque case de son
   emprise et aucun mur à l'intérieur de son emprise.
 - `POST /tokens/{uuid}/move` (WS `token.move`, MCP `move_token`) part du **plus court chemin** (A*, une diagonale
   compte une case comme dans les règles de grille du SRD 5.2.1) : sans chemin, refus `409 move_blocked` (« Aucun
   passage : un mur ou une porte fermée bloque le chemin. »), sans nouvelle version. En combat, le déplacement coûte la
   longueur de ce chemin, et non plus la distance à vol d'oiseau.
-- Les murs bloquent aussi le **MJ** (humain ou IA) ; son placement libre (`override_speed: true`) passe outre, comme
-  pour la vitesse.
-- **Passe-muraille** (MV-25) : `PATCH /tokens/{uuid}` `through_walls: true` (MJ seulement) laisse ce jeton traverser
-  les murs, `false` l'arrête de nouveau. Donnée du MJ, jamais envoyée aux joueurs.
+- Les murs bloquent aussi le **MJ** (humain ou IA) ; son placement libre (`override_speed: true`, Maj enfoncée en
+  glissant un jeton ou avec les flèches) passe outre, comme pour la vitesse.
+- **Passe-muraille** (MV-25) : `PATCH /tokens/{uuid}` `through_walls: true` (MJ seulement, bouton « Passe-muraille »
+  de la liste des pions) laisse ce jeton traverser les murs, `false` l'arrête de nouveau. Donnée du MJ, jamais envoyée
+  aux joueurs.
 - **Trajet proposé** (MV-26) : `GET /tokens/{uuid}/path?x=&y=` (MCP `find_path`), mêmes droits que le déplacement,
   rend `{token_id, path, cells}` (`path` : cases successives du coin haut gauche du jeton, départ et arrivée compris)
-  ou `409 move_blocked`. La carte le trace pendant qu'on glisse un jeton et affiche le refus.
-- Un **joueur** ne planifie qu'à travers les cases que connaissent ses personnages (explorées ou en vue) ; seule la
-  case d'arrivée peut être inconnue (un pas dans le noir). Un trajet ne montre ainsi jamais ce qui se trouve au-delà de
-  ce qu'ils ont vu, et le refus est le même qu'un mur bloque ou que le chemin passe par l'inconnu.
+  ou, pour le MJ, `409 move_blocked`. La carte le trace pendant qu'on glisse un jeton et affiche le refus au MJ.
+- L'aperçu d'un **joueur** ne passe que par les cases que connaissent ses personnages (explorées ou en vue), vers une
+  case connue ; sinon il rend `path: null` (aucun tracé, aucun verdict) : il ne montre jamais ce qui se trouve au-delà
+  de ce qu'ils ont vu. Le déplacement lui-même suit les vrais murs : on peut avancer dans le noir, un mur arrête
+  toujours avec le même refus clair. Le calcul tourne hors de la boucle d'événements ; l'aperçu a son propre quota de
+  requêtes, distinct de celui des déplacements.
 - Carte sans murs : rien ne change. Un calcul en échec est journalisé (`route_failed`) et ne bloque jamais le
   déplacement.
 
