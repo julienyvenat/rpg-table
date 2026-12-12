@@ -30,7 +30,7 @@ class Characters:
 
     def __init__(self, campaign):
         self.campaign, self.items, self.loots, self.purse = campaign, {}, {}, {}
-        self.operations, self.calls, self.fail = {}, [], None
+        self.operations, self.calls, self.fail, self.denied, self.gone = {}, [], None, None, set()
 
     def add_loot(self, title, items, status='found', coins=None):
         ident = 'loot/' + str(uuid4())
@@ -46,8 +46,12 @@ class Characters:
 
     async def overview(self, context, rid):
         self.calls.append(('overview',))
-        return {'loots': [loot | {'items': [deepcopy(item) for item in self.items.values() if item['holder'] == ident]}
-                          for ident, loot in self.loots.items()], 'purse': dict(self.purse)}
+
+        def held(holder):
+            return [deepcopy(item) for item in self.items.values() if item['holder'] == holder]
+        characters = sorted({item['holder'] for item in self.items.values() if item['holder'].startswith('character/')})
+        return {'loots': [loot | {'items': held(ident)} for ident, loot in self.loots.items()], 'purse': dict(self.purse),
+                'stash': {'items': held('party')}, 'characters': [{'id': ref, 'items': held(ref)} for ref in characters]}
 
     def replay(self, kind, body):
         self.calls.append((kind, deepcopy(body)))
@@ -89,6 +93,10 @@ class Characters:
     async def move(self, context, body, rid):
         if (old := self.replay('move', body)) is not None:
             return old
+        if self.denied:
+            raise TableError(self.denied)
+        if body['to'] in self.gone:
+            raise TableError(422)  # fiche sortie de la campagne
         item = self.items.get(body['item_id'])
         if item is None:
             raise TableError(404)
@@ -398,6 +406,18 @@ def test_websocket_claim_reaches_every_screen_and_the_tv_cannot_claim(world):
         update = await tv.until(lambda m: m.get('type') == 'loot.updated')
         refused = tv.push('loot.claim', {'share_id': share['share_id'], 'item_id': sword})
         error = await tv.until(lambda m: m.get('type') == 'error' and m.get('request_id') == refused)
+        # Alice est la seule joueuse connectée (la télé ne compte pas) : « J'ai fini » lance le partage, que
+        # rpg-characters interrompt. La connexion reste ouverte, l'écran peut reprendre.
+        w.characters.fail = lambda kind, body: kind == 'share'
+        ready = alice.push('loot.ready', {'share_id': share['share_id'], 'ready': True})
+        cut = await alice.until(lambda m: m.get('type') == 'error' and m.get('request_id') == ready)
+        assert cut['payload']['error']['code'] == 'loot_share_interrupted'
+        ping = alice.push('ping')
+        await alice.until(lambda m: m.get('type') == 'pong' and m.get('request_id') == ping)
+        assert alice.closed is None
+        w.characters.fail = None
+        again = alice.push('loot.resolve', {'share_id': share['share_id']})
+        await alice.until(lambda m: m.get('type') == 'ack' and m.get('request_id') == again)
         for socket, task in sockets.values():
             socket.inbox.put_nowait({'type': 'websocket.disconnect'})
             await asyncio.wait_for(task, 5)
@@ -407,3 +427,66 @@ def test_websocket_claim_reaches_every_screen_and_the_tv_cannot_claim(world):
     assert update['payload']['claims'] == {ring: [w.alice_ref]}
     assert error['payload']['error']['code'] == 'forbidden'
     no_leak(everything)
+
+
+def test_lasting_errors_skip_one_item_and_never_leave_the_share_stuck(world):
+    """Revue : une fiche sortie de la campagne (422) ou un objet disparu (404) ne bloque pas le partage ; un 404 alors
+    que l'objet est toujours là (accès refusé à la campagne) l'interrompt sans rien marquer « pris ailleurs »."""
+    w = world
+    share, (sword, ring, rope) = opened(w)
+    claim(w, w.alice, share, sword)
+    claim(w, w.bob, share, rope)
+    w.characters.denied = 404
+    with pytest.raises(TableError) as error:
+        run(w.loot.resolve(w.gm, w.session, LootResolve(share_id=share['share_id']), 'rid'))
+    assert error.value.code == 'loot_share_interrupted'
+    [view] = w.loot.recent(w.session)
+    assert {entry['status'] for entry in view['outcome'].values() if entry['to'] != 'party'} == {'pending'}
+    w.characters.denied = None
+    w.characters.gone = {w.alice_ref.removeprefix('characters:')}
+    done = run(w.loot.resolve(w.gm, w.session, LootResolve(share_id=share['share_id']), 'rid'))
+    assert done['status'] == 'shared' and done['outcome'][sword]['status'] == 'skipped'
+    assert dict(w.characters.where()) == {'Épée longue': 'party', 'Anneau étrange': 'party',
+                                          'Corde': w.bob_ref.removeprefix('characters:')}
+
+
+def test_no_equal_shares_when_the_loot_was_shared_elsewhere(world):
+    """Revue : le butin déjà partagé autrement a mis ses pièces dans la caisse ; ce partage n'en verse aucune part."""
+    w = world
+    share, _ = opened(w, coins={'gp': 40})
+    run(w.loot.coins(w.alice, w.session, LootCoins(share_id=share['share_id'], mode='split'), 'rid'))
+    run(w.characters.share(None, share['loot_id'], str(uuid4()), 'rid'))
+    done = run(w.loot.resolve(w.gm, w.session, LootResolve(share_id=share['share_id']), 'rid'))
+    assert done['status'] == 'shared' and done['split'] == {} and w.characters.purse == {'gp': 40}
+    assert not [call for call in w.characters.calls if call[0] == 'purse']
+
+
+def test_one_open_share_per_loot_in_the_whole_campaign(world):
+    w = world
+    share, _ = opened(w)
+    with pytest.raises(TableError) as error:
+        run(w.loot.open(w.gm, str(uuid4()), LootOpen(operation_id=uuid4(), loot_id=share['loot_id']), 'rid'))
+    assert error.value.code == 'loot_already_open'
+
+
+def test_a_player_with_two_characters_counts_once_and_the_journal_names_characters(world):
+    w = world
+    extra = 'characters:character/' + str(uuid4())
+    w.hub.current_owners[extra] = 'alice'
+
+    async def character(ref, context, rid, **kwargs):
+        return {'name': {w.alice_ref: 'Lyra', w.bob_ref: 'Bram', extra: 'Lyra bis'}[ref]}
+    w.rooms.sources = SimpleNamespace(character=character)
+    share, (sword, ring, rope) = opened(w)
+    w.loot.room(w.session).peers.update({Peer(w.alice, 'player', 'default'), Peer(w.bob, 'player', 'default')})
+    claim(w, w.alice, share, ring)
+    claim(w, w.bob, share, ring)
+    w.dice(3, 19)
+    run(w.loot.ready(w.alice, w.session, LootReady(share_id=share['share_id']), 'rid'))
+    done = run(w.loot.ready(w.bob, w.session, LootReady(share_id=share['share_id']), 'rid'))
+    assert done['status'] == 'shared'
+    with Session(w.store.engine) as db:
+        [entry] = [row.entry for row in db.exec(select(JournalDelivery)).all() if 'loot_share' in row.entry['data']]
+    first, second = sorted([w.alice_ref, w.bob_ref])
+    names = {w.alice_ref: 'Lyra', w.bob_ref: 'Bram'}
+    assert entry['text'] == f'Butin · Anneau étrange : {names[first]} 3, {names[second]} 19 → {names[second]}'

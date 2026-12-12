@@ -291,8 +291,8 @@ class Loot:
                     if old.loot_id != command.loot_id:
                         raise TableError(409)
                     return share_view(old)
-                if db.exec(select(LootShare).where(LootShare.session_id == session_id, LootShare.loot_id == command.loot_id,
-                        LootShare.status != 'shared')).first() is not None:
+                if db.exec(select(LootShare).where(LootShare.campaign_ref == context['campaign_ref'],
+                        LootShare.loot_id == command.loot_id, LootShare.status != 'shared')).first() is not None:
                     raise TableError(409, code='loot_already_open')
             loot = next((row for row in (await self.inventory.overview(context, rid)).get('loots') or []
                          if row.get('id') == command.loot_id), None)
@@ -378,7 +378,9 @@ class Loot:
         subjects = {peer.actor['sub'] for peer in tuple(self.room(session_id).peers)
                     if peer.actor.get('token_use') == 'user' and peer.role == 'player' and peer.view != 'tv'}
         owners = await self.rooms.hub.owners(context, session_id, rid)
-        return {ref for ref, subject in owners.items() if subject in subjects}
+        # Comme character_of : un joueur réclame pour son premier personnage, il compte une fois.
+        return {min(ref for ref, owner in owners.items() if owner == subject) for subject in subjects
+                if subject in owners.values()}
 
     async def resolve(self, actor, session_id, command, rid):
         """Le MJ partage quand il veut ; un joueur ne fait que relancer un partage interrompu (coupure réseau)."""
@@ -411,7 +413,7 @@ class Loot:
                 row.split = plan_split(row.coins, list(owners)) if row.coin_mode == 'split' else {}
                 row.status = 'resolving'
             view = self.change(session_id, ident, apply)
-            await self.announce(session_id, view)
+            await self.announce(context, session_id, view, rid)
             await self.publish(session_id, view)
         with self.store.lock, Session(self.store.engine) as db:
             row = db.get(LootShare, ident)
@@ -430,28 +432,36 @@ class Loot:
                 try:
                     result = await self.inventory.move(context, body, rid)
                 except TableError as error:
-                    if error.status not in (404, 409):
+                    # 409 : déplacé ou changé entre-temps (MJ, autre écran), jamais repris à son porteur ; 422 : fiche
+                    # sortie de la campagne. Un 404 n'est un objet disparu que si l'inventaire ne l'a plus : sinon la
+                    # table n'a pas accès à la campagne, et le partage attend un renvoi.
+                    if error.status not in (404, 409, 422) or error.status == 404 and await self.exists(context, item_id, rid):
                         raise
-                    status = 'skipped'  # déplacé entre-temps (MJ, autre écran) : jamais repris à son porteur
+                    status = 'skipped'
                 level = ((result or {}).get('encumbrance') or {}).get('after_status')
                 self.mark(session_id, ident, item_id, status, level)
             try:
                 await self.inventory.share(context, loot_id, str(uuid5(base, 'share')), rid)
             except TableError as error:
-                if error.status != 409:
-                    raise  # 409 : le butin a déjà été partagé autrement ; son reste est au sac commun
+                if error.status not in (404, 409):
+                    raise
+                # Butin déjà partagé autrement : ses pièces ne viennent pas de ce partage, aucune part n'est versée.
+                split = {}
+                self.change(session_id, ident, lambda row: setattr(row, 'split', {}))
             for currency, part in split.items():
                 for ref in part['to']:
-                    if ref in part.get('paid', []):
+                    if ref in part.get('paid', []) or ref in part.get('missed', []):
                         continue
                     try:
                         await self.inventory.purse(context, {'operation_id': str(uuid5(base, f'split:{currency}:{ref}')),
                             'currency': currency, 'amount': -part['each'], 'reason': 'loot_share',
                             'character_id': holder(ref)}, rid)
+                        self.paid(session_id, ident, currency, ref, 'paid')
                     except TableError as error:
-                        if error.status != 409:
-                            raise  # 409 : la caisse a été dépensée entre-temps ; l'argent y reste
-                    self.paid(session_id, ident, currency, ref)
+                        if error.status not in (409, 422):
+                            raise
+                        # Caisse dépensée entre-temps ou fiche sortie de la campagne : l'argent reste dans la caisse.
+                        self.paid(session_id, ident, currency, ref, 'missed')
         except TableError:
             # Coupure vers rpg-characters : la décision et ce qui est déjà écrit sont gardés ; un renvoi termine.
             view = self.change(session_id, ident, lambda row: None)
@@ -464,6 +474,11 @@ class Loot:
         await self.publish(session_id, view)
         return view
 
+    async def exists(self, context, item_id, rid):
+        body = await self.inventory.overview(context, rid)
+        holders = [body.get('stash') or {}, *(body.get('characters') or []), *(body.get('loots') or [])]
+        return any(item.get('id') == item_id for place in holders for item in place.get('items') or [])
+
     def mark(self, session_id, ident, item_id, status, level):
         def apply(row):
             outcome = dict(row.outcome)
@@ -471,28 +486,42 @@ class Loot:
             row.outcome = outcome
         self.change(session_id, ident, apply)
 
-    def paid(self, session_id, ident, currency, ref):
+    def paid(self, session_id, ident, currency, ref, key):
         def apply(row):
             split = dict(row.split)
-            split[currency] = dict(split[currency], paid=sorted(set(split[currency].get('paid', [])) | {ref}))
+            split[currency] = dict(split[currency], **{key: sorted(set(split[currency].get(key, [])) | {ref})})
             row.split = split
         self.change(session_id, ident, apply)
 
-    async def announce(self, session_id, view):
+    async def names(self, context, refs, rid):
+        """Nom de chaque personnage pour le journal ; à défaut (fiche injoignable), le début de son identifiant."""
+        result = {}
+        for ref in refs:
+            try:
+                name = (await self.rooms.sources.character(ref, context, rid)).get('name')
+            except (TableError, AttributeError):
+                name = None
+            result[ref] = name if isinstance(name, str) and name.strip() else ref.rsplit('/', 1)[-1][:8]
+        return result
+
+    async def announce(self, context, session_id, view, rid):
         """Chaque dé de réclamation au journal de la partie (BU-6) : public, comme un jet ordinaire."""
         from rpg_table.store import JournalDelivery
         words = TEXT.get(view['lang'], TEXT['fr'])
         names = {item['item_id']: item['name'] for item in view['items']}
+        disputed = {roll['character_ref'] for entry in (view['outcome'] or {}).values() for rolls in entry['rounds']
+                    for roll in rolls}
+        who = await self.names(context, sorted(disputed), rid) if disputed else {}
         with self.store.lock, Session(self.store.engine) as db:
             for item_id, entry in (view['outcome'] or {}).items():
                 if not entry['rounds']:
                     continue
-                rolls = ' ; '.join(', '.join(f"{roll['character_ref'].rsplit('/', 1)[-1][:8]} {roll['total']}"
-                                             for roll in rolls) for rolls in entry['rounds'])
+                rolls = ' ; '.join(', '.join(f"{who[roll['character_ref']]} {roll['total']}" for roll in rolls)
+                                   for rolls in entry['rounds'])
                 ident = str(uuid4())
                 db.add(JournalDelivery(event_id=ident, session_id=session_id, entry={'event_id': ident, 'type': 'roll',
                     'text': words['contest'].format(name=names.get(item_id, ''), rolls=rolls,
-                                                    winner=entry['to'].rsplit('/', 1)[-1][:8])[:2000],
+                                                    winner=who[entry['to']])[:2000],
                     'visibility': 'public', 'data': {'loot_share': view['share_id'], 'item_id': item_id,
                         'rounds': entry['rounds'], 'winner': entry['to'], 'source_ref': 'table:table/' + session_id}}))
             db.commit()

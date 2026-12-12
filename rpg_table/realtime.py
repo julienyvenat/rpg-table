@@ -1035,8 +1035,16 @@ class Rooms:
                         # Écran du butin (CDC Butin, lot 1) : la télé ne fait qu'afficher.
                         if peer.view == 'tv':
                             raise TableError(403)
-                        result = await self.loot.command(actor, session_id, command.type, command.payload, rid)
-                        await self.queue(peer, {'v': 1, 'type': 'ack', 'request_id': rid, 'payload': result})
+                        try:
+                            result = await self.loot.command(actor, session_id, command.type, command.payload, rid)
+                        except TableError as error:
+                            if error.code != 'loot_share_interrupted':
+                                raise
+                            # rpg-characters injoignable pendant le partage : la connexion reste, l'écran propose de reprendre.
+                            outcome = error.code
+                            await self.queue(peer, {'v': 1, 'type': 'error', 'request_id': rid, 'payload': envelope(error, rid)})
+                        else:
+                            await self.queue(peer, {'v': 1, 'type': 'ack', 'request_id': rid, 'payload': result})
                     elif command.type == 'x_card.play':
                         # Carte X (garde-fous GF-8, GF-10) : anonyme, jamais de ligne de journal liée à son auteur.
                         result = await self.guard.x_card(actor, session_id, peer.role, rid)
