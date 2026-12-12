@@ -142,6 +142,11 @@ def test_players_never_receive_what_they_must_not_see():
     # A condition the players do not know about (redacted to `hidden`) is not shown either.
     hidden = plan([{'type': 'condition_applied', 'source': None, 'target': 'token/b', 'condition': 'hidden', 'element': POISON}], CODEX)
     assert public(hidden, {'token/b'}) == []
+    # Events name a condition by id: a secret instance on this creature stays secret even if the id is known elsewhere.
+    ended = plan([{'type': 'condition_removed', 'target': 'token/b', 'condition': 'condition/charmed', 'reason': 'ended',
+                   'element': POISON}], CODEX)
+    assert public(ended, {'token/b'}, hidden={('token/b', 'condition/charmed')}) == []
+    assert families(public(ended, {'token/b'}, hidden={('token/a', 'condition/charmed')})) == ['condition']
 
 
 class FxRules:
@@ -215,7 +220,7 @@ def test_fx_reach_each_screen_after_the_resolution_filtered_by_the_server(table)
         play(live, fireball(dragon, [hero, goblin], dropped=[goblin]))
         mine, full = after(alice, 'rules.resolved', 'fx.played'), after(gm, 'rules.resolved', 'fx.played')
     assert families(full['payload']['cues']) == ['projectile', 'zone_burst', 'impact', 'impact', 'death']
-    assert mine['event_id'] and mine['event_id'] != full['event_id']  # each screen plays it once (useFreshEvents)
+    assert mine['event_id'] and mine['event_id'] == full['event_id']  # one broadcast; each screen plays it once
     # Alice sees the blast and its victims, never the hidden dragon that cast it (EV-11, EV-13).
     assert families(mine['payload']['cues']) == ['zone_burst', 'impact', 'impact', 'death']
     assert dragon not in json.dumps(mine) and 'GM_SECRET' not in json.dumps(mine)
@@ -278,3 +283,31 @@ def test_the_codex_association_is_a_read_only_call_with_the_campaign_rights():
         asyncio.run(sources.visual_effects(context, [FIREBALL, BOW], 'rid-2'))
     with pytest.raises(TableError):
         asyncio.run(sources.visual_effects({**context, 'universe_ref': 'codex:universe/../x'}, [FIREBALL], 'rid-3'))
+
+
+def test_a_secret_condition_is_never_shown_even_when_known_on_another_token(table):
+    """EV-13 et ET-11 : le charme posé en secret sur le gobelin finit ; Alice, charmée au vu de tous, n'en voit rien."""
+    live, _, _, (hero, dragon, goblin) = table
+    current = state(live)
+    current['tokens'] = [{k: ({n: v for n, v in t[k].items() if v} if k == 'name' else t[k])
+                          for k in ('id', 'source_ref', 'name', 'x', 'y', 'size', 'visibility')} for t in current['tokens']]
+    for token in current['tokens']:
+        if token['id'] in (hero, goblin):
+            key = 'charmed#' + token['id']
+            token['rules'] = {'conditions': [{'id': 'condition/charmed', 'instance': key}],
+                              'condition_meta': {key: {'condition': 'condition/charmed',
+                                                       'visibility': 'hidden' if token['id'] == goblin else 'known'}}}
+    command = {'operation_id': str(uuid4()), 'expected_version': current['version'],
+               'state': {'map': body()['state']['map'], 'tokens': current['tokens'], 'phase': 'narrative'}}
+    response = live.client.put(path(live, "state"), headers=auth(live), json=command)
+    assert response.status_code == 200, response.text
+    charm = {**POISON, 'ref': 'condition/charmed'}
+    events = [{'type': 'condition_removed', 'target': goblin, 'condition': 'condition/charmed', 'reason': 'ended', 'element': charm},
+              {'type': 'condition_removed', 'target': hero, 'condition': 'condition/charmed', 'reason': 'ended', 'element': charm}]
+    with live.client.websocket_connect(path(live), headers=auth(live, 'alice'), subprotocols=['rpg-table.v1']) as alice, \
+            live.client.websocket_connect(path(live), headers=auth(live), subprotocols=['rpg-table.v1']) as gm:
+        resume(alice); resume(gm)
+        play(live, events)
+        mine, full = after(alice, 'rules.resolved', 'fx.played'), after(gm, 'rules.resolved', 'fx.played')
+    assert [c['target'] for c in full['payload']['cues']] == [goblin, hero]
+    assert [c['target'] for c in mine['payload']['cues']] == [hero]

@@ -108,6 +108,10 @@ export class Engine{
   start(cue:Cue){
     try{
       const made=this.effect(cue);
+      // A clip loaded for nothing (cue skipped, lighter tier meanwhile) stops downloading.
+      const media=this.prepared.get(cue);
+      if(media&&!made?.clip){media.removeAttribute('src');media.load();}
+      this.prepared.delete(cue);
       if(!made){this.stats.skipped++;return;}
       this.live.push(made);this.stats.played++;
       if(!this.app.ticker.started){this.window=null;this.app.ticker.start();}
@@ -210,7 +214,7 @@ export class Engine{
     const ready=()=>{
       if(gone||sprite)return;
       try{
-        texture=new Texture({source:new VideoSource({resource:media,autoPlay:true,loop:false,muted:true,playsinline:true,updateFPS:30})});
+        texture=new Texture({source:new VideoSource({resource:media,autoPlay:true,loop:false,muted:true,playsinline:true})});
         sprite=new Sprite(texture);
         if(chosen.tint)sprite.tint=colorOf(cue);
         const {cell}=this.host;
@@ -232,7 +236,9 @@ export class Engine{
     if(media.readyState>=3)ready();else media.addEventListener('canplay',ready,{once:true});
     const late=window.setTimeout(()=>{if(!sprite)gone=true;},350);
     return {update:(t:number)=>{if(sprite)sprite.alpha=t>.8?Math.max(0,(1-t)/.2):1;},
-      destroy:()=>{gone=true;clearTimeout(late);sprite?.destroy();texture?.destroy(true);media.pause();media.removeAttribute('src');media.load();}};
+      // autoUpdate off first: a VideoSource destroyed while playing stays on Pixi's shared ticker (8.23), and every
+      // clip played would slow every later frame.
+      destroy:()=>{gone=true;clearTimeout(late);if(texture)(texture.source as VideoSource).autoUpdate=false;sprite?.destroy();texture?.destroy(true);media.pause();media.removeAttribute('src');media.load();}};
   }
   destroy(){for(const t of this.timers)clearTimeout(t);this.timers.clear();for(const e of this.live)try{e.destroy();}catch{}this.live=[];this.app.destroy(true);}
 }

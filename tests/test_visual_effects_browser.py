@@ -90,6 +90,8 @@ def cues():
 def launch(p, **context):
     browser = p.chromium.launch(headless=True)
     page = browser.new_context(**context).new_page()
+    # A TV box or a PC, not the CI runner (2 cores would count as a slow device and lighten the effects).
+    page.add_init_script("Object.defineProperty(Navigator.prototype, 'hardwareConcurrency', {get: () => 8})")
     errors = []
     page.on('pageerror', lambda e: errors.append(str(e)))
     page.on('console', lambda m: errors.append(m.text) if m.type == 'error' else None)

@@ -13,8 +13,10 @@ const BUNDLE='/static/play/effects.js';
 let loading:Promise<Effects>|null=null;
 export function loadEffects(){return loading||=(import(BUNDLE) as Promise<Effects>).catch(error=>{loading=null;throw error;});}
 
-const engines=new WeakMap<HTMLElement,{key:string;engine:Promise<Engine>}>();
+const engines=new Map<HTMLElement,{key:string;engine:Promise<Engine>}>();
 async function engineFor(host:Host,feel:boolean){
+  // A closed map (the phone's « Voir la carte ») gives its WebGL context back.
+  for(const [board,item] of engines)if(!board.isConnected){engines.delete(board);item.engine.then(old=>old.destroy()).catch(()=>{});}
   const key=`${host.columns}x${host.rows}x${host.cell}`,known=engines.get(host.board);
   if(known?.key===key)return known.engine;
   if(known)known.engine.then(old=>old.destroy()).catch(()=>{});
@@ -28,8 +30,10 @@ type Options={enabled:boolean;feel:boolean;busy?:()=>boolean};
 const sleep=(ms:number)=>new Promise(resolve=>setTimeout(resolve,ms));
 export async function playOn(map:MapElement|null,cues:Cue[],options:Options){
   try{
-    // EV-6: never before the dice: wait while the dice tray still builds its suspense (4 s at most).
-    for(let waited=0;options.busy?.()&&waited<4000;waited+=100)await sleep(100);
+    // EV-6: never before the dice. The tray gets the rolls first (one render), then shows them one by one (about
+    // 3.3 s each); the effect waits until the last is revealed, 15 s at most.
+    await sleep(100);
+    for(let waited=0;options.busy?.()&&waited<15000;waited+=100)await sleep(100);
     const host=map?.fxHost?.();
     if(!host)return null;
     const engine=await engineFor(host,options.feel);

@@ -48,6 +48,8 @@ function TvScreen({table}:{table:Table}){
   const mapHandle=useRef<MapElement|null>(null);
   useCombatFx(game.events,game.connected,mapHandle,{enabled:true,feel:true});
   const map=<BattleMap snapshot={snapshot} session={session} subject="" role="player" view="tv" readonly lang={table.lang} move={()=>{}} zones={game.zones} conditions={catalog.byId} roundSeconds={catalog.roundSeconds} handle={mapHandle} fx/>;
+  // CC BY-NC-SA 4.0 credit wherever the JB2A animations play (docs/visual-effects-assets.md).
+  const fxCredit=snapshot.phase==='combat'&&<small className="fx-credit">Animations : JB2A (CC BY-NC-SA 4.0)</small>;
   return <div className={'screen tv mode-'+mode}>
     <header className="tv-bar"><ModePill mode={mode}/>{snapshot.scene?.title&&<h1>{snapshot.scene.title}</h1>}
       <button className="quiet" aria-pressed={sound} onClick={()=>setSound(!sound)}>{sound?'Couper le son':voice.available?'Activer le son et la voix':'Activer le son'}</button>
@@ -60,7 +62,7 @@ function TvScreen({table}:{table:Table}){
       {subtitle&&<p className="subtitle" aria-live="polite">{subtitle}</p>}
     </main>}
     {mode==='exploration'&&<main className="tv-exploration">
-      <section className="tv-map"><Breadcrumb map={snapshot.map}/>{map}</section>
+      <section className="tv-map"><Breadcrumb map={snapshot.map}/>{map}{fxCredit}</section>
       <aside className="tv-side">{scene&&<img className="tv-place" src={file(scene.media.asset_ref)} alt="Le lieu"/>}
         {ambience&&<audio ref={audio} src={file(ambience.media.asset_ref)} loop preload="none"/>}
         {snapshot.elements.filter(e=>e.visibility==='public').slice(-4).map(e=><p key={e.id} className="found">◆ {e.label.fr||e.label.en}</p>)}
@@ -69,7 +71,7 @@ function TvScreen({table}:{table:Table}){
     {mode==='combat'&&<main className="tv-combat">
       {/* CB-DA-3: the turn order runs across the top of the battlemap; CB-DA-5: the active combatant's resources beside it. */}
       <div className="tv-initiative"><InitiativeBar snapshot={snapshot} subject="" lang={table.lang} session={session}/></div>
-      <section className="tv-map">{map}</section>
+      <section className="tv-map">{map}{fxCredit}</section>
       <aside className="tv-side">{snapshot.combat?<TurnEconomy snapshot={snapshot} token={snapshot.tokens.find(t=>t.id===snapshot.combat?.active_token_id)} lang={table.lang} titled/>
         :<p className="muted">L’initiative n’est pas encore lancée.</p>}</aside>
     </main>}

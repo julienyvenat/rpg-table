@@ -279,3 +279,4 @@ p.waiting{color:var(--muted,#a3a2ad);font-style:italic;margin:.3rem 0}
 .table-guard{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center;justify-content:flex-end}
 .table-guard .x-card,.table-guard .correct{display:flex;flex-wrap:wrap;gap:.4rem;align-items:center}
 article.undone p{text-decoration:line-through;opacity:.65}
+.fx-credit{display:block;text-align:right;font-size:.7rem;color:#8a8995;margin-top:.2rem}

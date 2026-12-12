@@ -65,8 +65,11 @@ Au plus 40 effets par résolution.
 Sans projectile ni rayon, tout le plan avance de 450 ms : l'arrivée part à 0 ms.
 
 Un plan arrive toujours **après** la résolution (EV-6) : `roll.result`, puis `state.updated`, puis `rules.resolved`,
-puis `fx.played`. Le joueur et le MJ voient leurs dés dans le plateau de dés ; leurs écrans attendent qu'ils soient
-révélés avant de jouer l'effet (4 s au plus). Un effet ne montre donc jamais un résultat avant les dés.
+puis `fx.played`.
+
+Le joueur et le MJ voient leurs dés dans le plateau de dés, un par un (environ 3,3 s chacun). Le plateau reçoit les
+jets en premier. L'écran attend ensuite que le dernier jet soit révélé avant de jouer l'effet, 15 s au plus. Un effet
+ne montre donc jamais un résultat avant les dés.
 
 ## Ce que chaque écran reçoit (EV-13)
 
@@ -78,7 +81,8 @@ Le plan est calculé par le serveur deux fois :
   - pas d'effet sur une créature du MJ ;
   - un tireur invisible ne trahit pas sa position : son projectile est retiré, mais l'impact sur la cible visible reste ;
   - si un jet de la résolution est resté au MJ (EV-12), pas de `critical` ni de `miss` ;
-  - pas d'état `hidden`.
+  - pas d'état secret, posé ou retiré, même si le même état est connu sur une autre créature (les événements nomment
+    un état par son identifiant, pas par son instance).
 
 Ensuite, à la livraison, la projection par vision de chaque écran (murs, MV-27) retire tout effet qui vise une
 créature que cet écran ne perçoit pas, et efface toute source invisible. Une résolution secrète du MJ
@@ -91,9 +95,9 @@ Le lot 3 du CDC affinera ce filtrage : partie visible d'une zone (EV-11), tests 
 - **PixiJS v8**, dans son propre paquet `static/play/effects.js` (environ 580 Ko). Il n'est téléchargé qu'au premier
   effet ; `app.js` ne gagne que 2 Ko. Le calque est un `<canvas class="fx-layer">` posé sur le plateau de la
   battlemap (`fxHost()` de `static/battlemap.js`). Il suit donc le zoom et le déplacement de la carte et ne capte aucun
-  clic. Le moteur s'arrête dès qu'aucun effet n'est en cours.
+  clic. Le moteur s'arrête dès qu'aucun effet n'est en cours, et celui d'une carte fermée (« Voir la carte » du téléphone) rend son contexte WebGL.
 - **JB2A gratuit** : 20 clips WebM (7 Mo) dans `static/fx/jb2a/`, choisis par famille et par thème (feu, foudre,
-  physique, valeur par défaut), avec `LICENSE-JB2A.txt`. Ils sont lus comme texture vidéo et mis à jour à 30 i/s.
+  physique, valeur par défaut), avec `LICENSE-JB2A.txt`. Ils sont lus comme texture vidéo, mise à jour à chaque nouvelle image de la vidéo (`requestVideoFrameCallback`).
   Au plus 4 clips jouent en même temps : l'explosion, le projectile et le coup critique passent avant les impacts.
   Un clip qui ne démarre pas en 350 ms est abandonné.
 - **Particules** : un `ParticleContainer` par effet, avec une seule texture générée. Elles sont toujours présentes,
@@ -109,8 +113,10 @@ avec la propriété CSS `translate` : le zoom et le déplacement de la carte ne 
 aussi un ralenti de 380 ms.
 
 Le joueur et le MJ peuvent couper ce ressenti dans le menu « Effets » : « Tremblements et ralentis à l'impact »,
-actif par défaut et mémorisé dans `localStorage`. « Animations de jeu » coupe tous les effets. La télé joue toujours
-le ressenti ; les réglages du MJ pour la séance (EV-7) relèvent du lot 5.
+actif par défaut et mémorisé dans `localStorage`. « Animations de jeu » coupe tous les effets.
+
+La télé n'a pas de menu. Elle joue le ressenti, sauf avec `prefers-reduced-motion` (niveau `fixed`). Le couper pour la
+télé est un réglage du MJ pour la séance (EV-7, réglages du MJ) et relève du lot 5.
 
 ### Appareils et images par seconde (§7)
 
@@ -128,7 +134,7 @@ décodeur vidéo, ne suffit pas.
 
 Le menu « Effets » du joueur et du MJ affiche « Animations : JB2A (CC BY-NC-SA 4.0) », avec un lien vers
 `/static/fx/jb2a/LICENSE-JB2A.txt`. Ce fichier donne l'auteur, la licence, le commit source et la liste des fichiers,
-non modifiés. La télé n'a pas de menu : le crédit y reste accessible par ce fichier, servi à côté des clips.
+non modifiés. La télé affiche ce crédit sous la carte pendant un combat.
 
 ## Tests (§13)
 
@@ -137,6 +143,7 @@ non modifiés. La télé n'a pas de menu : le crédit y reste accessible par ce 
   - l'ordre et la durée du plan (2 s au plus) ;
   - le codex injoignable ou un élément inconnu ;
   - le filtrage des joueurs (jeton du MJ, tireur caché, jet caché, état caché) ;
+  - un état secret qui finit n'est pas montré, même connu sur un autre jeton (vrai hub) ;
   - avec le vrai hub et WebSocket : `fx.played` arrive après `rules.resolved`, filtré pour le joueur et complet pour
     le MJ ; résolution secrète, simulation et renvoi sans effet ;
   - l'appel au codex : `POST`, chemin, `campaign_ref`, jeton en lecture.
@@ -147,18 +154,23 @@ non modifiés. La télé n'a pas de menu : le crédit y reste accessible par ce 
     La CI n'a pas de GPU (rendu logiciel SwiftShader) : le test vérifie que le moteur se stabilise à au moins 75 % de
     la cible. Les mesures sont écrites dans le résumé de l'exécution GitHub Actions.
 
-Mesures locales du 12/12/2026, sur le NAS chargé (4 cœurs, charge 4 à 5, sans GPU), avec 14 salves de boule de feu,
-flèche critique et poison, une toutes les 600 ms :
+Mesures locales du 12/12/2026, sur le NAS (4 cœurs, charge 3 à 5, sans GPU : rendu logiciel SwiftShader). Chaque
+mesure couvre 8 à 14 salves de boule de feu, flèche critique et poison, une toutes les 600 ms. « Page » compte les
+`requestAnimationFrame` de la page, « moteur » les images mesurées par le moteur.
 
-| Écran | Niveau | i/s | Plus bas |
-| --- | --- | --- | --- |
-| Télé, `full` | clips et particules | 37 | 3 (démarrage des décodeurs) |
-| Télé, `lite` | particules | 40 | 27 |
-| Télé, `fixed` | anneaux | 45 à 49 | — |
-| Téléphone, `lite` | particules, 30 i/s | 28 à 29 | 22 |
+| Écran et niveau imposé | Page (i/s) | Moteur (i/s) |
+| --- | --- | --- |
+| Télé 1920 × 1080, `full` | 6 à 7 | 4 à 5 : l'envoi des vidéos au GPU est logiciel ici |
+| Télé, `lite` | 36 à 37 | 39 à 45 |
+| Télé, `fixed` | 51 à 53 | 45 à 55 |
+| Téléphone 390 × 844, `lite` (30 i/s) | — | 28 à 30 |
 
-Sur cette machine, la télé passe donc de `full` à `fixed`. Il reste à mesurer sur la vraie télé, avec un GPU, au lot 6
-du CDC (recette : combat complet, appareil lent).
+Avec l'allègement automatique, la télé passe de `full` à `fixed` et s'y stabilise à 50 i/s. Le test exige 75 % de
+la cible. Sans GPU, les clips JB2A ne tiennent donc pas : leur mesure sur la vraie télé, qui a un GPU, revient au
+lot 6 du CDC (recette : combat complet, appareil lent).
+
+Correctif lié : une `VideoSource` de PixiJS 8.23 détruite pendant la lecture restait sur le ticker partagé, et chaque
+clip ralentissait toutes les images suivantes. Le moteur coupe donc `autoUpdate` avant de détruire la source.
 
 ## Limites et suite
 

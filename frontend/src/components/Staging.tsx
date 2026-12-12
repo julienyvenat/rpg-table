@@ -16,14 +16,15 @@ export function useStaging(table:Table,names:Record<string,string>,mapHandle?:Mu
   const [sceneCard,setSceneCard]=useState<{key:string;title:string}|null>(null);
   const nameOf=(subject:string)=>{if(subject===me?.subject)return 'Vous';const person=context?.participants.find(item=>item.subject===subject);if(!person)return 'À la table';if(person.role==='gm')return 'Le MJ';return names[person.character_ref||'']||'Un joueur';};
   const dice=useDiceTray(fx.visual,fx.sound,nameOf);
-  // Combat visual effects (CDC Effets visuels, lot 2) on this screen's map, once the dice tray has shown its rolls (EV-6).
-  const queue=useRef(dice.queue),noMap=useRef<MapElement|null>(null);queue.current=dice.queue;
-  useCombatFx(game.events,game.connected&&Boolean(game.snapshot),mapHandle||noMap,{enabled:fx.visual,feel:fx.feel,busy:()=>queue.current.some(item=>!item.revealed)});
   useFreshEvents(game.events,game.connected&&Boolean(game.snapshot),event=>{
     if(event.type==='roll.result')dice.push(event);
     if(event.type==='agent.effect.applied'){const effect=effectLabels[event.payload?.data?.kind];const token=tokenForTarget(game.snapshot?.tokens||[],event.payload?.data?.target);if(effect&&token&&mapHandle?.current?.flash(token.id,effect.text,effect.tone))playCue(effect.cue,fx.sound);}
     if(event.type==='media.published'&&event.payload?.kind==='scene'){setSceneCard({key:event.event_id||String(event.seq),title:'Un nouveau décor se dévoile'});playCue('scene',fx.sound);}
   });
+  // Combat visual effects (CDC Effets visuels, lot 2) on this screen's map, once the dice tray has shown its rolls (EV-6):
+  // declared after the dice, so a roll and its effect arriving together reach the tray first.
+  const queue=useRef(dice.queue),noMap=useRef<MapElement|null>(null);queue.current=dice.queue;
+  useCombatFx(game.events,game.connected&&Boolean(game.snapshot),mapHandle||noMap,{enabled:fx.visual,feel:fx.feel,busy:()=>queue.current.some(item=>!item.revealed)});
   return {fx,dice,sceneCard};
 }
 export type StagingState=ReturnType<typeof useStaging>;

@@ -105,11 +105,12 @@ def plan(events, associations):
     return cues[:MAX_CUES]
 
 
-def public(cues, shown, *, hidden_rolls=False):
+def public(cues, shown, *, hidden=(), hidden_rolls=False):
     """The players' plan: no cue on a creature they cannot see, no source they cannot see (EV-13), no hidden result.
 
     `shown`: the token ids players see. `hidden_rolls`: a roll of the resolution stayed with the GM (EV-12), so a
-    critical or a miss would tell its result. A condition redacted to `hidden` (ET-11) is not shown either."""
+    critical or a miss would tell its result. `hidden`: (token, condition id) of the secret instances (ET-11), never shown
+    posed or ended, even when the same condition is known on another creature; nor a condition redacted to `hidden`."""
     kept = []
     for cue in deepcopy(cues):
         if cue.get('target') is not None and cue['target'] not in shown:
@@ -120,7 +121,7 @@ def public(cues, shown, *, hidden_rolls=False):
             cue['source'] = None
         if hidden_rolls and cue['family'] in ('critical', 'miss'):
             continue
-        if cue['family'] == 'condition' and cue.get('condition') == 'hidden':
+        if cue['family'] == 'condition' and (cue.get('condition') == 'hidden' or (cue.get('target'), cue.get('condition')) in hidden):
             continue
         kept.append(cue)
     return kept
