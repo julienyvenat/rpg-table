@@ -260,3 +260,6 @@ export class Engine{
 }
 
 export async function createEngine(host:Host,options?:{tier?:Tier;feel?:boolean;target?:number}){return new Engine(host,options).init();}
+
+// Lot 7 of the walls (clouds, grey explored areas, shadows): same bundle, one PixiJS.
+export {createFog} from './fog';

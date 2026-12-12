@@ -3,17 +3,22 @@ import {createElement,useEffect,useRef} from 'react';
 import type {MutableRefObject} from 'react';
 import type {Snapshot} from '../types';
 import type {ZoneFeed} from '../hooks/useGameWebSocket';
+import {useFog} from '../effects/useFog';
 export type MapElement=HTMLElement&{snapshot:Snapshot;role:string;subject:string;sessionId:string;lang:string;view:string;fx:boolean;placement:any;conditions:Record<string,unknown>;roundSeconds:number|null;confirm:(message:string)=>void;flash:(tokenId:string,text:string,tone?:string)=>boolean;
   fxHost:()=>import('../effects/engine').Host|null;
   zonePreview:(payload:any)=>void;zoneStatus:(status:any)=>void;clearZones:()=>void;clearArrows:()=>void;finishPlacement:()=>void};
-export function BattleMap({snapshot,session,subject,role,lang,move,view='default',readonly=false,fog,fx=false,handle,zones,placement,onDraft,onStop,conditions,roundSeconds=null,reveal,remove,door}:{snapshot:Snapshot;session:string;subject:string;role:string;lang:'en'|'fr';move:(value:any)=>void;view?:'default'|'tv';readonly?:boolean;fog?:(value:any)=>void;fx?:boolean;handle?:MutableRefObject<MapElement|null>;
-  zones?:ZoneFeed;placement?:any;onDraft?:(value:any)=>void;onStop?:(value:any)=>void;conditions?:Record<string,unknown>;roundSeconds?:number|null;reveal?:(value:any)=>void;remove?:(value:any)=>void;door?:(wall:string)=>void}){
+export function BattleMap({snapshot,session,subject,role,lang,move,view='default',readonly=false,fog,fx=false,handle,zones,placement,onDraft,onStop,conditions,roundSeconds=null,reveal,remove,door,clouds=true}:{snapshot:Snapshot;session:string;subject:string;role:string;lang:'en'|'fr';move:(value:any)=>void;view?:'default'|'tv';readonly?:boolean;fog?:(value:any)=>void;fx?:boolean;handle?:MutableRefObject<MapElement|null>;
+  zones?:ZoneFeed;placement?:any;onDraft?:(value:any)=>void;onStop?:(value:any)=>void;conditions?:Record<string,unknown>;roundSeconds?:number|null;reveal?:(value:any)=>void;remove?:(value:any)=>void;door?:(wall:string)=>void;clouds?:boolean}){
   const element=useRef<MapElement|null>(null);
   // Zones d'effet: live frames of the room (ZE-4), and this device's own template while placing (ZE-2).
   useEffect(()=>{const map=element.current;if(!map||!zones)return;return zones.subscribe(frame=>{if(frame.state==='reset')map.clearZones();else map.zonePreview(frame);});},[zones]);
   useEffect(()=>{const map=element.current;if(!map||!onDraft)return;const listener=(event:any)=>onDraft(event.detail);map.addEventListener('zone-draft',listener);return()=>map.removeEventListener('zone-draft',listener);},[onDraft]);
   useEffect(()=>{const map=element.current;if(!map||!onStop)return;const listener=(event:any)=>onStop(event.detail);map.addEventListener('zone-stop',listener);return()=>map.removeEventListener('zone-stop',listener);},[onStop]);
   useEffect(()=>{const map=element.current;if(!map)return;map.role=role;map.subject=subject;map.sessionId=session;map.lang=lang;map.view=view;map.snapshot=snapshot;map.confirm(readonly?'':'État confirmé par la table');},[snapshot,role,subject,session,lang,view,readonly]);
+  // Lot 7 (CDC Murs, portes, vision et éclairage): clouds, grey explored areas and shadows from the server's vision; the
+  // GM's are semi-transparent and may be switched off (`clouds`).
+  const vision=snapshot?.vision as {cells?:string;light?:string}|undefined;
+  useFog(element,vision?.cells?{cells:vision.cells,light:vision.light??null}:null,{gm:role==='gm'&&view!=='tv',clouds});
   useEffect(()=>{const map=element.current;if(map)map.placement=placement||null;},[placement,snapshot?.version]);
   useEffect(()=>{const map=element.current;if(map)map.fx=fx;},[fx]);
   // Condition names, effects and round length from the rules system (CDC États, ET-13).

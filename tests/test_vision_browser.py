@@ -84,7 +84,8 @@ def test_tv_shows_what_the_whole_party_sees(server, browser, views):
 
 
 def test_gm_sees_everything(server, browser, views):
-    assert views['gm']['vision'] == {'walls': 2, 'status': 'ok'}
+    assert {key: views['gm']['vision'][key] for key in ('walls', 'status')} == {'walls': 2, 'status': 'ok'}
+    assert views['gm']['vision']['cells'] == views['tv']['vision']['cells']  # lot 7: the party's clouds
     page = browser.new_page(viewport={'width': 1280, 'height': 900})
     table = Table(page, 'gm', GM, views['gm'])
     page.goto(f'{server}/sessions/{SESSION}')

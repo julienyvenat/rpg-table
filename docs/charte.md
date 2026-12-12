@@ -42,4 +42,4 @@ Cinzel, Spectral et Geist sont auto-hébergées (sous-ensemble latin en WOFF2, F
 
 ## Hors lot 0
 
-Le rendu de la battlemap (`static/battlemap.js` : fond, grille, jetons) est livré au lot 3 (voir [battlemap](battlemap.md) et [combat](combat.md)) ; la carte d'exploration du lot 2 (voir [modes.md](modes.md#carte-dexploration-cdc-direction-artistique-lot-2)) ; les nuages du lot 4.
+Le rendu de la battlemap (`static/battlemap.js` : fond, grille, jetons) est livré au lot 3 (voir [battlemap](battlemap.md) et [combat](combat.md)) ; la carte d'exploration du lot 2 (voir [modes.md](modes.md#carte-dexploration-cdc-direction-artistique-lot-2))  ; les nuages du lot 4, dessinés par le lot 7 du CDC Murs, portes, vision et éclairage (voir [vision.md](vision.md#rendu-lot-7-mv-11-mv-13-mv-28)), dont les constantes d’apparence restent à juger ici.

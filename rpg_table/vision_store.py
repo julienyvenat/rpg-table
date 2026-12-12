@@ -18,7 +18,7 @@ from sqlmodel import SQLModel, Field as Db, Session, select
 from rpg_table.battlemap import Versioned
 from rpg_table.schemas import Strict
 from rpg_table.state import REF, Rect
-from rpg_table.vision import BRIGHT, DARK, AMBIANCES, Walls, ambiance_of, lighting, origin, pack, perceive, unpack
+from rpg_table.vision import BRIGHT, DARK, AMBIANCES, Walls, ambiance_of, cell_states, lighting, origin, pack, perceive, unpack
 
 log = logging.getLogger('rpg_table.vision')
 MAX_WALLS = 5000
@@ -535,12 +535,21 @@ class VisionStore:
             if index is None:
                 return None
             levels, ambiance = self.lighting_of(campaign, state, index)
+            grid = state['map']
             if role == 'gm':
                 lit = self.map_lights(campaign, key)
-                return {'walls': len(self.map_walls(campaign, key)[1]),
+                view = {'walls': len(self.map_walls(campaign, key)[1]),
                         'status': 'failed' if (campaign, key) in self.vision_failed else 'ok'} | (
                     {'ambiance': ambiance, 'ambiance_setting': lit[2]} if lit else {})
-            grid = state['map']
+                # Lot 7 (MV-9, MV-13): the GM's semi-transparent clouds show what the party sees (the TV's cells)
+                # over the real light of the whole map.
+                seen = np.zeros((grid['height'], grid['width']), dtype=bool)
+                for token in party(state):
+                    seen |= eyes(index, token, levels, grid)[0]
+                view['cells'] = cell_states(seen, self.remembered(campaign, key, grid['width'], grid['height'], None))
+                if levels is not None:
+                    view['light'] = (levels.astype(np.uint8) + ord('0')).tobytes().decode('ascii')
+                return view
             viewers = [t for t in party(state) if subject is None or t.get('owner_sub') == subject]
             visible = np.zeros((grid['height'], grid['width']), dtype=bool)
             light = np.zeros((grid['height'], grid['width']), dtype=np.int8)
@@ -575,6 +584,12 @@ class VisionStore:
             return {'visible': empty, 'explored': empty, 'characters': set()}
 
 
+def without_drawing(view: dict) -> dict:
+    """The GM's vision without what only the screen draws (lot 7: the party's cells, the light of every cell), for
+    the readers that are not a screen (REST state, history): an AI GM would only pay for them in its context."""
+    return {key: value for key, value in view.items() if key not in ('cells', 'light')}
+
+
 class _same:
     """Reuse the caller's open session as a context manager without closing it."""
     def __init__(self, db):
@@ -597,7 +612,10 @@ class Audience:
 
     def view(self, state):
         # A past state never becomes the "last vision" kept when the computation fails.
-        return self.store.vision_view(state, self.campaign, self.role, self.subject, remember=not self.history)
+        view = self.store.vision_view(state, self.campaign, self.role, self.subject, remember=not self.history)
+        if self.history and self.role == 'gm' and view:
+            view = without_drawing(view)
+        return view
 
     def unseen(self, state=None):
         if self.role == 'gm':

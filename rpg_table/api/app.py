@@ -288,7 +288,12 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
         query(request, {'lang'})
         principal = await actor(request)
         context = await hub.authorize(principal, str(ident), request.state.request_id, permission='read', running=False)
-        return store.snapshot(str(ident), context['campaign_ref'], role=context['role'], subject=viewer(principal)) | {
+        snapshot = store.snapshot(str(ident), context['campaign_ref'], role=context['role'], subject=viewer(principal))
+        if context['role'] == 'gm' and snapshot.get('vision'):
+            # Read by the AI GM (MCP `get_table_state`): the screens get the drawing over the WebSocket.
+            from rpg_table.vision_store import without_drawing
+            snapshot['vision'] = without_drawing(snapshot['vision'])
+        return snapshot | {
             'lang': lang, 'session_id': str(ident), 'campaign_ref': context['campaign_ref'],
             'universe_ref': context['universe_ref'], 'edition_id': context['edition_id'],
             'session_state': context['session']['state'], 'gm_type': context['gm_type']}

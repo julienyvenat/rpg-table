@@ -1,7 +1,7 @@
 # Murs, portes, vision et éclairage par personnage (lots 3, 4, 5 et 8)
 
 CDC « Murs, portes, vision et éclairage » (v1.0), lot 3 : MV-5 à MV-13, MV-27, MV-28 ; lot 4 (éclairage) : MV-14 à
-MV-18 ; lot 5 (portes) : MV-19 à MV-23 ; lot 8 (MJ IA) : MV-29. Chaque joueur ne reçoit que ce
+MV-18 ; lot 5 (portes) : MV-19 à MV-23 ; lot 7 (rendu) : MV-11, MV-13, MV-28 ; lot 8 (MJ IA) : MV-29. Chaque joueur ne reçoit que ce
 que voit son personnage, calculé par la table ; la télé reçoit la vision du groupe ; le MJ voit tout. Code :
 `rpg_table/vision.py` (lignes de vue), `rpg_table/vision_store.py` (murs, mémoire, audiences), `state.project_state`.
 Tests : `tests/test_vision.py`, `tests/test_vision_roles.py`, `tests/test_vision_browser.py`,
@@ -52,7 +52,7 @@ Rejeu idempotent comme les autres commandes de carte.
 |---|---|
 | Joueur | Union des jetons de PJ publics qu'il contrôle (`owner_sub`, MV-5, MV-6) |
 | Télé appairée (jeton TV) | Union de tous les PJ publics de la carte (MV-8) ; un MJ en vue télé la reçoit aussi |
-| MJ, MJ IA | Tout (MV-9) ; `vision: {walls, status}` dans son état |
+| MJ, MJ IA | Tout (MV-9) ; `vision: {walls, status, cells, light?}` dans son état (cases du groupe et vraie lumière, pour ses nuages, lot 7) |
 
 Un joueur qui demande la vue télé (`view: tv`, « Voir la carte ») reçoit la projection publique, mais toujours avec la
 vision de **ses** personnages : la vue télé n'ajoute jamais ce qu'ils ne voient pas.
@@ -133,6 +133,33 @@ pour oublier) ; c'est une donnée du MJ.
   PJ (`senses.passive_perception`) à 10 ft au plus qui voit la porte : passive ≥ `dc` (−5 en pénombre perçue, rien dans
   l'obscurité). Rien n'est annoncé : la porte devient une porte normale dans `vision.doors` ; le MJ le lit dans
   `GET /walls` (`discovered`) et le journal du service (`secret_door_noticed`).
+
+## Rendu (lot 7, MV-11, MV-13, MV-28)
+
+Code : `frontend/src/effects/fog.ts` (dans le bundle des effets `static/play/effects.js`, un seul PixiJS),
+`frontend/src/effects/useFog.ts`, branché par `BattleMap.tsx`. Tests : `tests/test_fog_browser.py`,
+`tests/test_fog_gm.py`.
+
+- Le navigateur ne fait que **dessiner** ce que le serveur lui a envoyé : `vision.cells` et `vision.light`. Rien de
+  caché n'y arrive, le rendu ne peut donc rien révéler (le test inspecte la page : aucune créature hors de vue).
+- Un calque WebGL au-dessus de l'image et de la grille, sous les jetons (le groupe sait toujours où sont ses
+  personnages) : une texture d'un pixel par case, étirée avec un filtrage linéaire, donc des bords doux d'une case :
+  - **nuages** opaques couleur nuit (`#0b0c16`) sur les cases non explorées, avec des volutes qui dérivent lentement ;
+  - **grisé** (même nuit à 55 %) sur les cases explorées hors de vue ;
+  - **ombres** : sur les cases vues, la pénombre (30 %) et l'obscurité (60 %) perçues ; les zones éclairées par une
+    lumière restent claires, ce qui dessine les flaques de lumière.
+- **Joueur et télé** : nuages opaques. **MJ** : son état reçoit les cases du groupe (`vision.cells`, celles de la
+  télé) et la vraie lumière de toute la carte (`vision.light`) ; nuages à 45 %, grisé à 22 %, ombres atténuées, et une
+  case « Nuages des joueurs » pour les masquer (gardée par écran).
+- **Silhouettes** des créatures repérées : jetons `perception: "spotted"` dessinés en silhouette par la carte
+  (lot 3, CB-DA-4).
+- L'apparence (couleurs, opacités, volutes) reste à juger au lot 4 de la Direction artistique : ce sont des constantes
+  en tête de `fog.ts`.
+- **Fluidité** (§7) : 30 images/s visées sur téléphone (`maxFPS`), 60 sur télé et PC ; téléphone, Safari ou appareil
+  lent dessinent à demi-résolution ; mouvement réduit demandé : nuages immobiles. Mesure continue des images/s
+  (`canvas.vision-layer[data-fps]`) : deux secondes de suite sous 80 % de la cible et les nuages s'arrêtent (dessin à
+  la demande seulement). Mesures sur le NAS, sans GPU (Chromium en rendu logiciel) : téléphone 390 px 20 à 30 i/s,
+  télé 1920 × 1080 8 à 12 i/s, donc nuages immobiles ; à mesurer sur un vrai téléphone et la télé au lot 9.
 
 ## MJ IA (lot 8, MV-29)
 
