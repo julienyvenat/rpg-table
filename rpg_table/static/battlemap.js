@@ -112,12 +112,15 @@ export class BattleMap extends HTMLElement {
       .token.dragging { z-index:4; opacity:.85; transition:none !important; box-shadow:0 10px 24px #000c; }
       :host([effects]) .token { transition:left .45s cubic-bezier(.2,.9,.3,1.2), top .45s cubic-bezier(.2,.9,.3,1.2), transform .12s; }
       :host([effects]) .token.hit { animation:shake .4s; }
+      :host([effects]) .viewport.quake .board { animation:quake .32s; }
       .float { position:absolute; z-index:5; pointer-events:none; transform:translate(-50%,0); font-weight:800; font-size:16px; white-space:nowrap; padding:2px 8px; border-radius:999px; background:#000a; text-shadow:0 1px 2px #000; animation:rise 1.6s ease-out forwards; }
       .float.damage { color:#ff8a7a; } .float.heal { color:#8fe0a0; } .float.condition { color:#c7a8ff; } .float.resource { color:#8fd0ff; }
       @keyframes pulse { 0%,100% { transform:scale(1); opacity:.9; } 50% { transform:scale(1.12); opacity:.35; } }
       @keyframes bob { 0%,100% { transform:translate(-50%,0); } 50% { transform:translate(-50%,-4px); } }
       @keyframes rise { 0% { opacity:0; transform:translate(-50%,6px) scale(.8); } 15% { opacity:1; transform:translate(-50%,0) scale(1.15); } 100% { opacity:0; transform:translate(-50%,-38px) scale(1); } }
       @keyframes shake { 0%,100% { transform:translateX(0); } 25% { transform:translateX(-4px); } 75% { transform:translateX(4px); } }
+      /* \`translate\`, not \`transform\`: the board's pan and zoom stay untouched while the screen shakes (EV-4). */
+      @keyframes quake { 0%,100% { translate:0 0; } 25% { translate:-5px 3px; } 50% { translate:4px -3px; } 75% { translate:-3px -2px; } }
       :host(:not([effects])) .token.active::before, :host(:not([effects])) .token.active::after { animation:none; }
       :host(:not([effects])) .float { animation:fade 1.6s forwards; }
       @keyframes fade { 0%,70% { opacity:1; } 100% { opacity:0; } }
@@ -472,6 +475,21 @@ export class BattleMap extends HTMLElement {
       Object.assign(node.style, {left:`${rect.x*cell}px`, top:`${rect.y*cell}px`, width:`${rect.w*cell}px`, height:`${rect.h*cell}px`});
       return node;
     }));
+  }
+  /** Where the combat visual effects draw (CDC Effets visuels, lot 2): the board, its grid, the shown tokens, and
+   * the EV-4 feel (token and screen shake) that only plays with effects on and motion allowed. */
+  fxHost() {
+    if (!this.state) return null;
+    const map = this.state.map;
+    return {board: this.board, cell: map.cell_size, columns: map.width, rows: map.height, feet: cellFeet(map),
+      token: id => {
+        const node = this.nodes.get(id);
+        if (!node) return null;
+        const size = parseFloat(node.style.width);
+        return {x: parseFloat(node.style.left) + size / 2, y: parseFloat(node.style.top) + size / 2, r: size / 2};
+      },
+      shake: id => { const node = this.nodes.get(id); if (node) { node.classList.remove('hit'); void node.offsetWidth; node.classList.add('hit'); setTimeout(() => node.classList.remove('hit'), 450); } },
+      quake: () => { this.viewport.classList.remove('quake'); void this.viewport.offsetWidth; this.viewport.classList.add('quake'); setTimeout(() => this.viewport.classList.remove('quake'), 350); }};
   }
   /** Short floating label above a token, e.g. "Dégâts" or "Soin". Purely cosmetic. */
   flash(tokenId, text, tone = 'damage') {

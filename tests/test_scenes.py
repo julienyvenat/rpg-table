@@ -482,5 +482,45 @@ def test_a_codex_outage_never_blocks_the_scene_nor_the_off_script_state(table):
         relaunched = post(live, '/dock/launch')
         assert relaunched.status_code == 200, relaunched.text
     finally:
-        codex.__class__.__call__ = FakeCodex.__call__
+        codex.__class__.__call__ = original.__func__  # la méthode d'origine : FakeCodex.__call__ est déjà la panne
     assert original
+
+
+def test_a_slow_codex_still_shows_the_launched_scene_within_one_second(table):
+    """Démo de recette, étape arrivee-scene-preparee (YVE-323) : la scène lancée s'affiche en moins d'une seconde même si
+    chaque lecture du codex prend 0,4 s ; seules celles dont l'affichage a besoin passent avant la diffusion, ensemble."""
+    from datetime import datetime, timezone
+    live, codex = table.live, table.codex
+
+    async def slow(request):
+        if request.method == 'GET' and '/media/' not in request.url.path:
+            await asyncio.sleep(.4)
+        return codex(request)
+    table.scenes.sources.transport = httpx.MockTransport(slow)
+    begin = datetime.now(timezone.utc)
+    assert post(live, '/dock/launch').status_code == 200
+    events = live.client.get(path(live, 'events') + '?limit=200', headers=auth(live, 'alice')).json()['items']
+    shown = [e for e in events if e['type'] in ('narration.published', 'scene.stage')]
+    assert {e['type'] for e in shown} == {'narration.published', 'scene.stage'}
+    seconds = max((datetime.fromisoformat(e['created_at'].replace('Z', '+00:00')) - begin).total_seconds() for e in shown)
+    assert seconds < 1.0, f'scène affichée en {seconds:.1f} s'
+    stage = live.client.get(path(live, 'scenes/stage'), headers=auth(live, 'alice')).json()
+    assert stage['scene'] == {'id': 'scene/dock', 'title': 'Le quai'}
+    # Les textes d'attente de l'univers sont lus après la diffusion, toujours au lancement (mémoire pour le tour suivant).
+    assert any(c[2].get('owner_id') == 'universe/aria' for c in codex.calls if c[1] == '/prepared')
+
+
+def test_a_launch_over_one_second_says_which_step_was_slow(table):
+    """Le lancement au-delà d'une seconde laisse un WARNING relevable par `journaux` : durée du hub, du codex, de l'écriture."""
+    from rpg_table.logging_utils import JOURNAL
+    live, codex = table.live, table.codex
+
+    async def slow(request):
+        if request.method == 'GET' and request.url.path.endswith('/prepared'):
+            await asyncio.sleep(1.1)
+        return codex(request)
+    table.scenes.sources.transport = httpx.MockTransport(slow)
+    assert post(live, '/dock/launch').status_code == 200
+    slow_lines = [json.loads(text) for _, text in JOURNAL.lines if '"scene.launch_slow"' in text]
+    assert slow_lines and slow_lines[-1]['level'] == 'WARNING' and slow_lines[-1]['codex_ms'] >= 1000
+    assert slow_lines[-1]['authorize_ms'] < 1000 and slow_lines[-1]['publish_ms'] < 1000

@@ -5,6 +5,7 @@ import {api} from '../api';
 import {BattleMap} from './BattleMap';
 import {Breadcrumb} from './Exploration';
 import type {MapElement} from './BattleMap';
+import type {MutableRefObject} from 'react';
 import {label,op,pretty} from '../modes';
 import type {Table} from '../hooks/useTable';
 import type {Token} from '../types';
@@ -52,7 +53,7 @@ const FRAME_MS=40;
 
 /** ZE-1: the same public view as the TV, on a phone or a tablet (backup TV, remote play). On a map with walls
  *  (CDC Murs, portes, vision, lot 3), the player's own view: what their character sees, the map image included. */
-export function MapScreen({table,onClose,token}:{table:Table;onClose:()=>void;token?:Token}){
+export function MapScreen({table,onClose,token,handle,fx=false}:{table:Table;onClose:()=>void;token?:Token;handle?:MutableRefObject<MapElement|null>;fx?:boolean}){
   const snapshot=table.game.snapshot!;
   const own=Boolean(snapshot.vision);
   // Lots 4 and 5: on a map with walls, the doors the character knows of open in one click; its light switches.
@@ -62,7 +63,7 @@ export function MapScreen({table,onClose,token}:{table:Table;onClose:()=>void;to
     <header className="bar"><h2>Carte de la table</h2><span className="muted small">{own?'Ce que voit votre personnage':'Même vue que la télé'}</span>{own&&<MyLight table={table} token={token}/>}<button className="quiet" onClick={onClose}>Fermer la carte</button></header>
     {snapshot.mode==='exploration'&&<Breadcrumb map={snapshot.map}/>}
     {own&&<DoorDialog doors={doors}/>}
-    <BattleMap snapshot={snapshot} session={table.session} subject="" role="player" view={own?'default':'tv'} readonly lang={table.lang} move={()=>{}} zones={table.game.zones} door={own&&token?door:undefined}/>
+    <BattleMap snapshot={snapshot} session={table.session} subject="" role="player" view={own?'default':'tv'} readonly lang={table.lang} move={()=>{}} zones={table.game.zones} handle={handle} fx={fx} door={own&&token?door:undefined}/>
   </div>;
 }
 

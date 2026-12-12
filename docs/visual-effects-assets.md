@@ -65,6 +65,9 @@ redistribuer le fichier. Si un jour on publie des fichiers recolorés, la condit
 
 ## Choix des bibliothèques (pour le lot 2)
 
+Mis en œuvre au lot 2 : [visual-effects.md](visual-effects.md) (sélection de 20 clips dans `rpg_table/static/fx/jb2a/`,
+crédit dans le menu « Effets » et dans `LICENSE-JB2A.txt`).
+
 - **Rendu : PixiJS v8** (MIT), en calque au-dessus de la battlemap actuelle (`static/battlemap.js`). Le calque ne capte
   aucun clic, et la table ne dépend de lui pour rien : un effet en erreur est ignoré (§7 du CDC).
 - **Animations : JB2A gratuit**, en lecture vidéo comme texture PixiJS (`VideoSource`). On ne prend qu'une **sélection**

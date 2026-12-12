@@ -4,6 +4,7 @@ import type {MutableRefObject} from 'react';
 import type {Snapshot} from '../types';
 import type {ZoneFeed} from '../hooks/useGameWebSocket';
 export type MapElement=HTMLElement&{snapshot:Snapshot;role:string;subject:string;sessionId:string;lang:string;view:string;fx:boolean;placement:any;conditions:Record<string,unknown>;roundSeconds:number|null;confirm:(message:string)=>void;flash:(tokenId:string,text:string,tone?:string)=>boolean;
+  fxHost:()=>import('../effects/engine').Host|null;
   zonePreview:(payload:any)=>void;zoneStatus:(status:any)=>void;clearZones:()=>void;clearArrows:()=>void;finishPlacement:()=>void};
 export function BattleMap({snapshot,session,subject,role,lang,move,view='default',readonly=false,fog,fx=false,handle,zones,placement,onDraft,onStop,conditions,roundSeconds=null,reveal,remove,door}:{snapshot:Snapshot;session:string;subject:string;role:string;lang:'en'|'fr';move:(value:any)=>void;view?:'default'|'tv';readonly?:boolean;fog?:(value:any)=>void;fx?:boolean;handle?:MutableRefObject<MapElement|null>;
   zones?:ZoneFeed;placement?:any;onDraft?:(value:any)=>void;onStop?:(value:any)=>void;conditions?:Record<string,unknown>;roundSeconds?:number|null;reveal?:(value:any)=>void;remove?:(value:any)=>void;door?:(wall:string)=>void}){
