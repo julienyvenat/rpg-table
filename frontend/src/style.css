@@ -300,3 +300,10 @@ article.undone p{text-decoration:line-through;opacity:.65}
 .report-problem>button{min-height:44px}
 .report-form{display:grid;gap:.6rem;width:100%}
 .report-form textarea{width:100%}
+/* Écran du butin (CDC Butin, lot 1) : un objet par ligne, réclamation en un geste, choix de l'argent, résultat des dés. */
+.loot-share{display:grid;gap:.4rem;padding:.6rem 0;border-top:1px solid #3a3944}.loot-share:first-of-type{border-top:0}
+.loot-item{display:flex;flex-direction:column;gap:.15rem;flex:1;min-width:12rem}.loot-item small{color:var(--muted)}
+.loot-items li.chosen strong{color:var(--gold)}.loot-items li button{min-height:44px}
+.loot-coins{display:flex;gap:1rem;flex-wrap:wrap;border:1px solid #3a3944;border-radius:8px}.loot-coins label{display:flex;align-items:center;gap:.4rem;min-height:44px;margin:0}
+.loot-item .da-chip{align-self:flex-start}.loot-coins input{width:22px;min-height:22px;margin:0}
+.loot-assign{display:flex;gap:.4rem;align-items:end}.loot-assign label{margin:0}.loot-result .danger{color:var(--da-danger)}
