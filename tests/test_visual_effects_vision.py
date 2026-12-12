@@ -178,7 +178,7 @@ def test_hidden_rolls_never_tell_their_result_on_any_screen(board):
         # A save asked of Alice with a hidden difficulty: she rolls, nothing plays its success or failure.
         asked = live.client.post(path(live, 'hidden-rolls'), headers=auth(live), json=requested(live))
         assert asked.status_code == 200, asked.text
-        assert step(live, asked.json()['id'], 'roll', who='alice').status_code == 200
+        assert step(live, asked.json()['hidden_roll_id'], 'roll', who='alice').status_code == 200
         # The GM resolves in secret a critical hit and a miss: neither the hit, nor the critical, nor the miss shows.
         secret = play(live, arrow(ids['goblin'], ids['alice'], critical=True) + arrow(ids['goblin'], ids['bob'], hit=False),
                       visibility='gm')
