@@ -1,5 +1,6 @@
-"""Effets visuels de combat, lot 2, dans un vrai navigateur (CDC §13) : chaque famille se joue sur la battlemap,
-un effet manquant est ignoré, le mouvement réduit est respecté et les images/s sont mesurées sur télé et téléphone.
+"""Effets visuels de combat, lots 2 et 4, dans un vrai navigateur (CDC §13) : chaque famille se joue sur la battlemap,
+un effet manquant est ignoré, le mouvement réduit est respecté, le style de l'univers change le rendu et les images/s
+sont mesurées sur télé et téléphone.
 
 La page est servie avec la politique de sécurité de la table (pas d'`unsafe-eval`) : PixiJS doit s'en passer. Les
 indices viennent du vrai plan du serveur (`rpg_table.visual_effects.plan`), sur les événements des tests du lot.
@@ -160,6 +161,34 @@ def test_missing_clips_and_broken_cues_are_skipped_and_reduced_motion_is_still()
             page.wait_for_timeout(2300)
             stats = page.evaluate('engine.stats')
             assert stats['played'] == len(cues()['zone']) and stats['videos'] == 0 and page.evaluate('marks') == []
+            browser.close()
+    finally:
+        server.shutdown()
+
+
+def test_the_universe_style_changes_how_the_effects_look():
+    """Lot 4 (EV-10, §14 critère 1) : le même sort, dans un univers glacé et cristallin puis sombre et fumeux, se joue avec
+    d'autres particules (éclats scintillants ajoutés à la lumière, fumée qui couvre) ; sans style, le rendu du lot 2."""
+    server = serve()
+    try:
+        with sync_playwright() as p:
+            browser, page, errors = launch(p, viewport={'width': 1280, 'height': 800})
+            page.goto(f'http://127.0.0.1:{server.server_port}/')
+            # A low target: without a GPU (CI, NAS) the engine would lighten itself to `fixed` (no particles) midway.
+            page.evaluate(SETUP, [IDS, {'tier': 'lite', 'target': 10}])
+            looks = {}
+            for style in (None, 'crystalline', 'smoky'):
+                styled = {k: {**v, 'params': {**v['params'], 'style': style}} for k, v in CODEX.items()}
+                zone = [{**c, 'start_ms': 0} for c in plan(fireball(HERO, [FOES[0]]), styled) if c['family'] == 'zone_burst']
+                assert [c['style'] for c in zone] == [style]
+                page.evaluate('cues => engine.play(cues)', zone)
+                page.wait_for_timeout(250)
+                looks[style] = page.evaluate("engine.layer.children.map(c => [c.label, c.blendMode])")
+                page.wait_for_timeout(1500)
+            assert looks == {None: [['fx:zone_burst:default', 'add']], 'crystalline': [['fx:zone_burst:crystalline', 'add']],
+                             'smoky': [['fx:zone_burst:smoky', 'normal']]}
+            stats = page.evaluate('engine.stats')
+            assert stats['played'] == 3 and stats['errors'] == 0 and not errors
             browser.close()
     finally:
         server.shutdown()

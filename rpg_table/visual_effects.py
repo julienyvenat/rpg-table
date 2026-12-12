@@ -1,7 +1,8 @@
 """Combat visual effects (CDC « Effets visuels de combat », lot 2 : EV-3 to EV-6, EV-13).
 
 The table turns the events of a resolved action (rpg-rules `events[]`, lot 1) into a short plan of cues, with the
-family and theme the codex associates with each element (EV-8, lot 1). The plan is computed after the resolution
+family and theme the codex associates with each element (EV-8, lot 1), as modified in the Studio and in the universe's
+style (EV-9, EV-10, lot 4). The plan is computed after the resolution
 (EV-6), filtered here for players and per screen by the room's projection (EV-13); browsers only draw it.
 Nothing here is a game rule: the events already say who hit whom, and how.
 """
@@ -15,6 +16,7 @@ TRAVEL, LAND, REACT = 0, 450, 800
 LENGTH = {'projectile': 450, 'ray': 700, 'zone_burst': 1100, 'aura': 1200, 'impact': 700, 'healing': 1100,
           'condition': 1100, 'critical': 900, 'miss': 700, 'death': 1100}
 ZONE_KEYS = ('shape', 'size_feet', 'width_feet', 'origin', 'direction', 'feet_per_cell')
+STYLES = ('default', 'crystalline', 'smoky')  # rendu du style de l'univers (rpg-codex, lot 4, EV-10)
 
 
 def element_key(element):
@@ -48,7 +50,8 @@ def plan(events, associations):
     def style(event):
         found = associations.get(element_key(event.get('element'))) or {}
         params = found.get('params') if isinstance(found.get('params'), dict) else {}
-        return found.get('effect'), {'theme': params.get('theme'), 'color': params.get('color'), 'size': params.get('size')}
+        return found.get('effect'), {'theme': params.get('theme'), 'color': params.get('color'), 'size': params.get('size'),
+                                     'style': params.get('style') if params.get('style') in STYLES else None}
 
     def cue(family, start, look, **fields):
         cues.append({'family': family, **look, 'start_ms': start, 'duration_ms': LENGTH[family], **fields})
