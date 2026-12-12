@@ -30,6 +30,7 @@ def test_the_ai_gm_gets_the_vision_of_each_character(live):
     assert ids['orc'] not in {c['token_id'] for c in alice['creatures']}  # behind the closed door
     bob = next(c for c in vision['characters'] if c['token_id'] == ids['bob'])
     assert bob['creatures'] == [] or all(c['perception'] in ('seen', 'spotted') for c in bob['creatures'])
+    assert all('identified' in c for c in alice['creatures']) and all('identified' in c for c in vision['creatures'])
     perceived = {c['token_id']: c['perceived'] for c in vision['creatures']}
     assert perceived[ids['orc']] is None and next(c for c in vision['creatures'] if c['token_id'] == ids['orc'])['source_ref'] == 'codex:npc/orc'
     denied = tool(live, 'get_party_vision', {'session_id': live.session_id}, who='alice')

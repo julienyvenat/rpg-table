@@ -168,3 +168,38 @@ def test_senses_come_from_the_sheet_or_stat_block_when_a_token_is_placed_or_the_
     assert response.status_code == 200, response.text
     assert asked[-1] == 'codex:npc/rat'
     assert 'passive_perception' not in str(state(live, 'alice'))
+
+
+def test_a_hidden_creature_light_neither_lights_the_map_nor_is_named_to_players(live):
+    """Review of YVE-195: a GM-only creature carrying a torch would show where it stands, and its toggle would name it."""
+    ids = scene(live)
+    secret = token('codex:npc/cultist', 'GM_CULTIST', 9, 1, visibility='gm', light=TORCH)
+    body = {'map': {'width': 20, 'height': 3}, 'phase': 'narrative', 'clock': {'seconds': 0, 'visible': True},
+            'tokens': [t for t in state(live, 'gm')['tokens']] + [secret]}
+    body['tokens'] = [{k: v for k, v in t.items() if k != 'owner_sub'} for t in body['tokens']]
+    response = live.client.put(path(live, 'state'), headers=auth(live), json=operation(version(live)) | {'state': body})
+    assert response.status_code == 200, response.text
+    walls(live)
+    ambiance(live, 'underground')
+    assert set(state(live, 'alice')['vision']['light']) == {'0'} or state(live, 'alice')['vision']['light'][20 + 9] == '0'
+    with live.client.websocket_connect(path(live), headers=auth(live, 'alice'), subprotocols=['rpg-table.v1']) as socket:
+        socket.send_json({'v': 1, 'type': 'resume', 'request_id': str(uuid4()),
+                          'payload': {'after_seq': state(live, 'gm')['last_seq']}})
+        until(socket, 'state.snapshot')
+        assert toggle(live, token_id=secret['id'], on=False).status_code == 200
+        event = until(socket, 'state.updated')
+        assert secret['id'] not in str(event) and event['payload']['change'] == {'type': 'light.toggle', 'on': False}
+    history = live.client.get(path(live, 'events'), headers=auth(live, 'alice')).json()
+    assert secret['id'] not in str(history) and 'GM_CULTIST' not in str(history)
+    assert ids['alice']
+
+
+def test_senses_set_to_null_are_read_again_from_the_sources(live):
+    async def senses(token, context, rid):
+        return {'darkvision_ft': 90}
+    live.app.state.rooms.resolver.senses = senses
+    ids = scene(live)
+    patch(live, ids['goblin'], senses={'darkvision_ft': 10})
+    patch(live, ids['goblin'], senses=None)
+    gm = {t['id']: t for t in state(live, 'gm')['tokens']}
+    assert gm[ids['goblin']]['senses'] == {'darkvision_ft': 90, 'passive_perception': None}

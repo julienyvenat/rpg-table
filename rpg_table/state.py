@@ -403,9 +403,9 @@ def project_vision(result: dict, view: dict):
     if view.get('ambiance'):
         result['vision']['ambiance'] = view['ambiance']
     if view.get('walls'):
-        # Lot 5: the doors the audience knows of, next to what it explored (never a secret, a difficulty or a lock).
+        # Lot 5: the doors the audience knows of, next to what it sees (never a secret, a difficulty or a lock).
         from rpg_table.doors import player_doors
-        doors = player_doors(view['walls'], grid['width'], grid['height'], explored)
+        doors = player_doors(view['walls'], grid['width'], grid['height'], visible)
         if doors:
             result['vision']['doors'] = doors
 

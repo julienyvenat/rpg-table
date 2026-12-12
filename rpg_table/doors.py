@@ -28,7 +28,7 @@ class DoorUpdate(Versioned):
     discovered: StrictBool | None = None
 
     @model_validator(mode='after')
-    def something(self):
+    def not_empty(self):
         if self.door is None and self.discovered is None:
             raise ValueError('Nothing to change')
         return self
@@ -61,12 +61,13 @@ def around(wall: dict, width: int, height: int):
             for dx in (-.5, .5) for dy in (-.5, .5)}
 
 
-def player_doors(walls, width: int, height: int, explored: np.ndarray) -> list:
-    """`vision.doors` of an audience: the doors it knows of next to a cell it explored or sees. A locked door looks
-    closed; no secret, difficulty nor discovery flag leaves the server."""
+def player_doors(walls, width: int, height: int, visible: np.ndarray) -> list:
+    """`vision.doors` of an audience: the doors it knows of next to a cell it sees now (a door out of sight would show
+    what an unseen creature did to it). A locked door looks closed; no secret, difficulty nor discovery flag leaves
+    the server."""
     result = []
     for wall in walls or []:
-        if known(wall) and any(explored[y, x] for x, y in around(wall, width, height)):
+        if known(wall) and any(visible[y, x] for x, y in around(wall, width, height)):
             result.append({'id': wall['id'], 'c': list(wall['c']), 'door': 'open' if wall.get('door') == 'open' else 'closed'})
     return result
 

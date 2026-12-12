@@ -339,7 +339,8 @@ class VisionStore:
         sources = [(light['x'] * grid['width'], light['y'] * grid['height'], light['bright'], light['dim'])
                    for light in lights if light.get('on', True)]
         sources += [(*origin(token), token['light']['bright'], token['light']['dim'])
-                    for token in state['tokens'] if (token.get('light') or {}).get('on')]
+                    # A GM-only creature's light stays dark until the GM reveals it: it would show where it stands.
+                    for token in state['tokens'] if (token.get('light') or {}).get('on') and token['visibility'] == 'public']
         cache_key = (index, ambiance, feet_per_cell(grid), tuple(sorted(sources)))
         with self.vision_lock:
             if cache_key in self.lighting_cache:
@@ -473,6 +474,7 @@ class VisionStore:
             return {'walls': False, 'characters': []}
         levels, ambiance = self.lighting_of(campaign, state, index)
         walls = self.map_walls(campaign, key)[1]
+        real = {t['id']: t for t in state['tokens']}
         characters = []
         for token in party(state):
             seen, level, clear = eyes(index, token, levels, grid)
@@ -485,8 +487,8 @@ class VisionStore:
             characters.append({
                 'token_id': token['id'], 'character_ref': ref, 'name': token['name'],
                 'light': LEVELS[int(level[token['y']:token['y'] + size, token['x']:token['x'] + size].max())],
-                'creatures': [{'token_id': t['id'], 'name': next((o['name'] for o in state['tokens'] if o['id'] == t['id']), t['name']),
-                               'perception': t['perception'], 'x': t['x'], 'y': t['y']}
+                'creatures': [{'token_id': t['id'], 'name': real[t['id']]['name'], 'perception': t['perception'],
+                               'identified': real[t['id']].get('identified', True), 'x': t['x'], 'y': t['y']}
                               for t in shown['tokens'] if t.get('perception') and t['id'] != token['id']],
                 'doors': shown['vision'].get('doors', [])})
         # Every other creature of the map with the best perception the party has of it (None: unseen), for the
@@ -496,7 +498,8 @@ class VisionStore:
             for creature in character['creatures']:
                 if best.get(creature['token_id']) != 'seen':
                     best[creature['token_id']] = creature['perception']
-        creatures = [{'token_id': t['id'], 'source_ref': t['source_ref'], 'name': t['name'], 'perceived': best.get(t['id'])}
+        creatures = [{'token_id': t['id'], 'source_ref': t['source_ref'], 'name': t['name'], 'perceived': best.get(t['id']),
+                      'identified': t.get('identified', True), 'visibility': t['visibility']}
                      for t in state['tokens'] if not t['source_ref'].startswith('characters:')]
         return {'walls': True, 'ambiance': ambiance, 'characters': characters, 'creatures': creatures}
 

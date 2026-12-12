@@ -322,12 +322,16 @@ class Rooms:
                             if entry['token_id'] == token_id:
                                 entry['walk_speed_ft'] = speed
                     candidate = change_state(current, action, command, token_id, actor=actor, role=context['role'], owners=owners)
-                    if action == 'create' and getattr(self, 'resolver', None) is not None and candidate.tokens[-1].senses is None:
-                        # MV-15, MV-23: what the vision reads of the creature, from its sheet or stat block.
+                    target = candidate.tokens[-1] if action == 'create' else next(
+                        (t for t in candidate.tokens if t.id == token_id), None) if action == 'patch' and \
+                        'senses' in command.model_fields_set and command.senses is None else None
+                    if target is not None and target.senses is None and getattr(self, 'resolver', None) is not None:
+                        # MV-15, MV-23: what the vision reads of the creature, from its sheet or stat block (a new
+                        # token, or the GM asks to read it again with `senses: null`).
                         from rpg_table.state import Senses
-                        found = await self.resolver.senses(candidate.tokens[-1].model_dump(mode='json'), context, rid)
+                        found = await self.resolver.senses(target.model_dump(mode='json'), context, rid)
                         if found:
-                            candidate.tokens[-1].senses = Senses.model_validate(found)
+                            target.senses = Senses.model_validate(found)
                     if self.sources:
                         await self.sources.validate_state(candidate, context, rid, existing_tokens=current['tokens'])
                     # Assignment can change while source/media validation is in flight.
@@ -655,8 +659,8 @@ class Rooms:
                         self.store.switch_light(db, campaign, state, command.light_id, command.on)
                 event, created = self.store.update_state(session_id, campaign, actor['sub'], command, owners,
                     action='light.toggle', transform=transform, finish=finish,
-                    change={'type': 'light.toggle', 'on': command.on} | (
-                        {'token_id': command.token_id} if command.token_id else {}))
+                    # Never the token: a GM-only creature carrying the light must not be named to players.
+                    change={'type': 'light.toggle', 'on': command.on})
             if created:
                 await self.broadcast(room, event)
         return {'operation_id': str(command.operation_id), 'event_id': event['event_id'],
@@ -704,6 +708,10 @@ class Rooms:
                 for event in events:
                     await self.broadcast(room, event)
                 result = {'success': success, 'roll': roll}
+                if success is None:
+                    # The rules engine could not decide (referral, unavailable): the GM decides, told privately.
+                    await self.broadcast(room, {'v': 1, 'type': 'door.referral', 'visibility': 'gm', 'payload': {
+                        'wall_id': command.wall_id, 'token_id': token['id'], 'method': command.method, 'actor_sub': actor['sub']}})
                 if not success:
                     # Still locked (or the GM decides when the engine cannot): no new version, the die stays rolled.
                     return {'operation_id': str(command.operation_id), 'door': 'locked'} | result

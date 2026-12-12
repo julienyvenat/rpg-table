@@ -88,7 +88,8 @@ pour oublier) ; c'est une donnée du MJ.
   l'image, rayons en pieds), copiées avec ses murs, ou données par le MJ (`PUT /walls`, `lights`). Table `maplights`,
   par campagne et image de carte, comme les murs ; jamais envoyées aux joueurs (`GET /walls` les donne au MJ).
 - **Lumières portées** : `light` d'un jeton (`{bright, dim, color?, on}`, posée par le MJ, `PATCH /tokens`) ; elle part
-  du centre du jeton et le suit.
+  du centre du jeton et le suit. La lumière d'un jeton réservé au MJ (`visibility: gm`) n'éclaire rien tant qu'il n'est
+  pas révélé : elle montrerait où il se tient. Allumer ou éteindre ne nomme jamais le jeton dans l'événement.
 - **Ambiance** de la carte : `clock` suit l'horloge de jeu (`clock.seconds` modulo 24 h) : jour de 7 h à 18 h
   (lumière vive), crépuscule de 6 h à 7 h et de 18 h à 20 h (pénombre), nuit sinon (obscurité) ; `day`, `dusk`,
   `night`, `underground` (obscurité) sont forcés par le MJ. **Une carte sans lumière ni ambiance est éclairée partout**
@@ -102,20 +103,22 @@ pour oublier) ; c'est une donnée du MJ.
 - Une créature sur une case vue en **pénombre sans vision dans le noir** arrive en silhouette (`perception: "spotted"`,
   MV-12) ; vue en lumière vive ou à portée de vision dans le noir : `seen`.
 - Projection joueur et télé : `vision.light` (même forme que `cells` : `0` obscurité, `1` pénombre, `2` lumière vive,
-  telle que l'audience la perçoit, `0` hors de vue) et `vision.ambiance`. Le MJ reçoit `vision.ambiance` et
+  telle que l'audience la perçoit, `0` hors de vue) et `vision.ambiance` (envoyée même quand l'horloge est cachée :
+  les personnages voient s'il fait jour). Le MJ reçoit `vision.ambiance` et
   `vision.ambiance_setting`.
 - **Sens** d'un jeton (`senses` : `darkvision_ft`, `passive_perception`) : remplis par la table à la création du jeton
   et au chargement des murs, depuis la fiche (`rules-context` de rpg-characters) ou, pour un PNJ avec stat block, le
-  catalogue de rpg-rules (`light.monster_darkvision_ft`) ; le MJ les corrige (`PATCH /tokens`). Jamais envoyés aux
-  joueurs.
+  catalogue de rpg-rules (`light.monster_darkvision_ft`) ; le MJ les corrige (`PATCH /tokens`), `senses: null` les
+  relit à la source (après une montée de niveau). Jamais envoyés aux joueurs.
 - **Moteur de règles** (MV-18) : sur une carte éclairée, chaque créature envoyée à rpg-rules porte `light` (meilleur
   niveau de son emprise) et `darkvision_ft` (correction du MJ d'abord) ; le paquet 1.5.0 en tire les effets (désavantage
   en Perception dans la pénombre, échec de ce qui demande la vue dans l'obscurité).
 
 ## Portes (lot 5, MV-19 à MV-23)
 
-- Projection joueur et télé : `vision.doors`, les portes que l'audience connaît près d'une case explorée ou visible :
-  `{id, c, door}` avec `door` `open` ou `closed` (une porte verrouillée paraît fermée : on l'apprend en essayant). Une
+- Projection joueur et télé : `vision.doors`, les portes que l'audience connaît près d'une case **visible** (une porte
+  hors de vue montrerait ce qu'en fait une créature invisible) : `{id, c, door}` avec `door` `open` ou `closed` (une
+  porte verrouillée paraît fermée : on l'apprend en essayant). Une
   porte secrète non découverte, une difficulté, `secret`, `discovered` ne sont jamais envoyés.
 - **Un clic** (`door.use`) : le joueur ouvre ou ferme une porte connue touchant l'emprise de son PJ ou une case voisine
   (`409 door_not_adjacent` sinon). Une porte inconnue (secrète non découverte) répond `404`, comme une porte absente.
@@ -123,7 +126,9 @@ pour oublier) ; c'est une donnée du MJ.
   `"force"` (Force, Athlétisme) : rpg-rules résout un test de caractéristique au DD de la porte (`dc`, 15 par défaut),
   la table tire le dé en public (total visible, jamais le DD : même principe que les jets cachés) ; réussite = porte
   ouverte ; échec = rien ne change (`door: "locked"`, sans nouvelle version). Une relance du même `operation_id` rend le
-  même dé. Le moteur ne connaît pas encore la maîtrise des outils de voleur : l'Escamotage la remplace.
+  même dé. Si rpg-rules ne tranche pas (renvoi, indisponible), le joueur reçoit `success: null`, la porte reste
+  verrouillée et le MJ seul reçoit l'événement `door.referral` (`wall_id`, `token_id`, `method`) : il décide. Le moteur
+  ne connaît pas encore la maîtrise des outils de voleur : l'Escamotage la remplace.
 - **Porte secrète** : découverte par le MJ (`discovered: true`) ou automatiquement par la **Perception passive** d'un
   PJ (`senses.passive_perception`) à 10 ft au plus qui voit la porte : passive ≥ `dc` (−5 en pénombre perçue, rien dans
   l'obscurité). Rien n'est annoncé : la porte devient une porte normale dans `vision.doors` ; le MJ le lit dans
@@ -132,7 +137,7 @@ pour oublier) ; c'est une donnée du MJ.
 ## MJ IA (lot 8, MV-29)
 
 `GET /vision/party` (MCP `get_party_vision`) donne au MJ, pour chaque PJ de la carte, ce que reçoit son joueur : sa
-lumière, les créatures vues (`seen`) ou en silhouette (`spotted`), les portes connues, l'ambiance ; puis `creatures`,
+lumière, les créatures vues (`seen`) ou en silhouette (`spotted`), avec `identified`, les portes connues, l'ambiance ; puis `creatures`,
 chaque autre créature de la carte avec la meilleure perception du groupe (`perceived` : `seen`, `spotted` ou `null`),
 que la relecture du MJ IA (rpg-gm-agents) utilise. Le MJ IA voit toute
 la carte (`get_map_walls`) mais ne raconte que cela. Outils : `update_door`, `use_door`, `toggle_light`, `set_ambiance`.

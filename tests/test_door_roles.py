@@ -194,3 +194,42 @@ def test_passive_perception_below_the_difficulty_or_in_the_dark_finds_nothing(li
     move(live, ids['alice'], 8, 9)
     assert not gm_door(live, 'hidden-passage').get('discovered')
     assert 'hidden-passage' not in str(state(live, 'alice'))
+
+
+def test_a_door_out_of_sight_is_not_sent_with_its_live_state(live):
+    """Review of YVE-195: an unseen creature opening a remembered door must not show to the players."""
+    ids = scene(live)
+    assert [d['id'] for d in state(live, 'alice')['vision']['doors']] == ['gate']
+    dark = live.client.post(path(live, 'ambiance'), headers=auth(live), json=operation(version(live)) | {'ambiance': 'underground'})
+    assert dark.status_code == 200  # no light: the door is now out of sight (only remembered)
+    assert 'doors' not in state(live, 'alice')['vision']
+    assert update(live, door='open').status_code == 200
+    assert 'gate' not in json.dumps(state(live, 'alice'))
+
+
+class UndecidedRules(DoorRules):
+    def __call__(self, request):
+        payload = json.loads(request.content)
+        self.requests.append(payload)
+        envelope = {'contract_version': '1', 'catalog': {'version': '9.9.9', 'sha256': 'c' * 64}, 'request_digest': 'd' * 64,
+                    'action': {'kind': 'ability_check', 'label': None}}
+        data = {'outcome': 'gm_referral', 'referral': {'reason': 'insufficient_context', 'missing': ['abilities']}}
+        return httpx.Response(200, json={'data': envelope | data, 'lang': 'en', 'license': 'CC-BY-4.0', 'attribution': 'SRD'})
+
+
+def test_when_the_engine_cannot_decide_a_lock_only_the_gm_is_told(live):
+    live.app.state.rooms.sources = Sources(UndecidedRules())
+    ids = scene(live)
+    assert update(live, door='locked').status_code == 200
+    with live.client.websocket_connect(path(live), headers=auth(live), subprotocols=['rpg-table.v1']) as gm, \
+            live.client.websocket_connect(path(live), headers=auth(live, 'alice'), subprotocols=['rpg-table.v1']) as alice:
+        for socket in (gm, alice):
+            socket.send_json({'v': 1, 'type': 'resume', 'request_id': str(uuid4()), 'payload': {'after_seq': 0}})
+            until(socket, 'state.snapshot')
+        result = use(live, 'alice', ids['alice'], method='force').json()
+        assert result['door'] == 'locked' and result['success'] is None
+        told = until(gm, 'door.referral')['payload']
+        assert told['wall_id'] == 'gate' and told['method'] == 'force'
+        alice.send_json({'v': 1, 'type': 'ping', 'request_id': str(uuid4()), 'payload': {}})
+        seen = [alice.receive_json() for _ in range(3)]
+        assert not [e for e in seen if e['type'] == 'door.referral']
