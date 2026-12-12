@@ -22,7 +22,7 @@ from uuid import NAMESPACE_URL, uuid5
 import httpx
 from fastapi import Request
 from fastapi.responses import Response
-from pydantic import Field
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import Column, JSON
 from sqlmodel import Field as Column_, Session, SQLModel
 
@@ -38,6 +38,7 @@ MIMES = ('image/png', 'image/jpeg', 'audio/wav', 'audio/mpeg')
 MAXIMUM = 8 * 1024 * 1024
 FIRST_TEXT = .8  # PS-10, §7 : moins d'une seconde de silence avant le premier texte d'attente
 MAX_USED = 500
+PLAYABLE = ('narration', 'npc_line', 'image', 'music')  # le reste (textes d'attente, butin) ne se « joue » pas
 CACHE_SECONDS = 300
 
 
@@ -74,6 +75,29 @@ class Improvise(Operation):
     type: Literal['npc', 'location', 'scene']
     name: str = Field(min_length=1, max_length=200, strict=True)
     description: str = Field(default='', max_length=4000, strict=True)
+    lang: Literal['en', 'fr'] = 'fr'
+
+
+class LootItem(BaseModel):
+    """Objet d'un butin improvisé : nom montré aux joueurs (obligatoire pour un objet inconnu) ou référence du SRD.
+    Le codex valide le reste (docs/preparation.md du codex, « Butin préparé et improvisé »)."""
+    model_config = ConfigDict(extra='forbid')
+    name: str | None = Field(default=None, min_length=1, max_length=200, strict=True)
+    description: str = Field(default='', max_length=2000, strict=True)
+    quantity: int = Field(default=1, ge=1, le=10_000, strict=True)
+    weight_lb: float | None = Field(default=None, ge=0, le=100_000)
+    price: dict[str, int] = Field(default_factory=dict, max_length=10)
+    ref: str | None = Field(default=None, max_length=200)
+    identified: bool = True
+    properties: dict = Field(default_factory=dict, max_length=50)
+
+
+class ImproviseLoot(Operation):
+    """Butin, lot 2 (BU-9) : butin improvisé en partie, écrit dans la version de la campagne (MJ seul, jamais diffusé)."""
+    title: str = Field(min_length=1, max_length=200, strict=True)
+    discovery: str = Field(default='', max_length=2000, strict=True)
+    items: list[LootItem] = Field(default_factory=list, max_length=100)
+    coins: dict[str, int] = Field(default_factory=dict, max_length=10)
     lang: Literal['en', 'fr'] = 'fr'
 
 
@@ -340,8 +364,8 @@ class Scenes:
         played = set(self.read(session)['played'])
         result = []
         for item in items:
-            if item.get('kind') == 'waiting_text':
-                continue
+            if item.get('kind') not in PLAYABLE:
+                continue  # textes d'attente comptés à part ; le butin passe par l'inventaire du groupe
             result.append({'id': item['id'], 'kind': item['kind'], 'key': item.get('key'), 'npc_id': item.get('npc_id'),
                            'text': pick(item.get('text'), lang)[:600], 'media': len(assets(item)),
                            'improvised': bool(item.get('improvised')), 'played': item['id'] in played})
@@ -508,8 +532,8 @@ class Scenes:
             item = next((value for value in await self.elements(context, owner, rid) if value['id'] == command.element_id), None)
             if item:
                 break
-        if item is None or item.get('kind') == 'waiting_text':
-            raise TableError(404)
+        if item is None or item.get('kind') not in PLAYABLE:
+            raise TableError(404)  # texte d'attente ou butin (BU-8) : jamais diffusé par « jouer »
         speaker = npc = None
         if item['kind'] == 'npc_line' and item.get('npc_id'):
             with suppress(TableError):
@@ -618,6 +642,41 @@ class Scenes:
         receipt = {'operation_id': str(command.operation_id), 'resource_id': ident, 'type': command.type,
                    'name': command.name, 'author_kind': self.author(actor)}
         hashed = digest({'kind': 'scene.improvise', 'body': command.model_dump(mode='json')})
+        with self.store.lock, Session(self.store.engine) as db:
+            self.store.transaction(db)
+            if self.receipt(db, session, actor, receipt['operation_id'], hashed) is None:
+                db.add(AgentControl(session_id=session, actor_sub=actor['sub'], operation_id=receipt['operation_id'],
+                                    command_hash=hashed, response=receipt))
+                db.commit()
+        return receipt
+
+    async def improvise_loot(self, actor, session, command, rid):
+        """Butin, lot 2 (BU-9) : butin improvisé par le MJ ou le MJ IA, écrit dans la version de la campagne avec la
+        session et l'auteur. Rien n'est diffusé : il parvient aux joueurs par l'inventaire du groupe (rpg-characters).
+        La clé du codex dérive de l'opération : un renvoi après une coupure n'écrit jamais deux butins."""
+        context = await self.gm(actor, session, rid, write=True)
+        old = self.replay(session, actor, 'scene.improvise_loot', command)
+        if old is not None:
+            return old
+        scene = self.read(session)['scene_id']
+        if not scene:
+            raise TableError(409)  # un butin appartient à une scène : lancer la scène d'abord
+        text = lambda value: {command.lang: value}
+        data = {'title': text(command.title),
+                'items': [{key: value for key, value in item.model_dump(exclude_none=True).items() if key != 'description'}
+                          | ({'name': text(item.name)} if item.name else {})
+                          | ({'description': text(item.description)} if item.description.strip() else {})
+                          for item in command.items],
+                'coins': command.coins}
+        if command.discovery.strip():
+            data['discovery'] = text(command.discovery)
+        key = 'live-' + uuid5(NAMESPACE_URL, f'rpg-table:loot:{session}:{command.operation_id}').hex[:12]
+        element = await self.codex_write('POST', '/prepared', context, rid, {
+            'owner_id': scene, 'kind': 'loot', 'data': data, 'session_ref': context['session']['id'],
+            'author_kind': self.author(actor), 'key': key})
+        receipt = {'operation_id': str(command.operation_id), 'element_id': element.get('id'), 'scene_id': scene,
+                   'author_kind': self.author(actor)}
+        hashed = digest({'kind': 'scene.improvise_loot', 'body': command.model_dump(mode='json')})
         with self.store.lock, Session(self.store.engine) as db:
             self.store.transaction(db)
             if self.receipt(db, session, actor, receipt['operation_id'], hashed) is None:
@@ -798,6 +857,11 @@ def attach_scenes(app, rooms, actor, query, scenes):
     async def scene_improvise(ident: UUID, body: Improvise, request: Request):
         query(request, set())
         return await write(request, scenes.improvise, str(ident), body)
+
+    @app.post(path('/improvise-loot'))
+    async def scene_improvise_loot(ident: UUID, body: ImproviseLoot, request: Request):
+        query(request, set())
+        return await write(request, scenes.improvise_loot, str(ident), body)
 
     @app.post(path('/off-script'))
     async def scene_off_script(ident: UUID, body: OffScript, request: Request):

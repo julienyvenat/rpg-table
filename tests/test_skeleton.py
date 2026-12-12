@@ -25,3 +25,5 @@ def test_mcp_lists_tools():
         assert client.post("/mcp", json=init, headers=MCP_HEADERS).status_code == 200
         r = client.post("/mcp", json={"jsonrpc": "2.0", "id": 2, "method": "tools/list"}, headers=MCP_HEADERS)
         assert "service_info" in [t["name"] for t in r.json()["result"]["tools"]]
+        loot = next(t for t in r.json()["result"]["tools"] if t["name"] == "improvise_loot")  # butin, lot 2 (BU-9)
+        assert {"session_id", "operation_id", "title"} <= set(loot["inputSchema"]["required"])

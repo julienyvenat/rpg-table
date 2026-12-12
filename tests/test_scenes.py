@@ -524,3 +524,44 @@ def test_a_launch_over_one_second_says_which_step_was_slow(table):
     slow_lines = [json.loads(text) for _, text in JOURNAL.lines if '"scene.launch_slow"' in text]
     assert slow_lines and slow_lines[-1]['level'] == 'WARNING' and slow_lines[-1]['codex_ms'] >= 1000
     assert slow_lines[-1]['authorize_ms'] < 1000 and slow_lines[-1]['publish_ms'] < 1000
+
+
+def test_prepared_loot_is_never_played_to_players_and_improvised_loot_goes_to_the_campaign_version(table):
+    """Butin, lot 2 (BU-8, BU-9) : un butin préparé n'est jamais diffusé par la table (il passe par l'inventaire du
+    groupe) ; le butin improvisé par le MJ ou le MJ IA est écrit dans la version de la campagne, sans doublon."""
+    live, codex = table.live, table.codex
+    codex.elements.append({'id': 'prepared/dock-loot', 'owner_id': 'scene/dock', 'kind': 'loot', 'key': 'encounter/ambush',
+                           'text': None, 'data': {'title': {'fr': 'COFFRE_SECRET'}, 'coins': {'gp': 12}}, 'status': 'ready'})
+    assert post(live, '/improvise-loot', {'title': 'Bourse'}).status_code == 409  # aucune scène en cours
+    assert post(live, '/dock/launch').status_code == 200
+    assert post(live, '/play', {'element_id': 'prepared/dock-loot'}).status_code == 404
+    listed = live.client.get(path(live, 'scenes/dock'), headers=auth(live)).json()
+    assert 'prepared/dock-loot' not in [item['id'] for item in listed['elements']]
+    events = live.client.get(path(live, 'events') + '?limit=200', headers=auth(live, 'alice')).json()['items']
+    assert 'COFFRE_SECRET' not in json.dumps(events) and 'dock-loot' not in json.dumps(events)
+
+    body = {'operation_id': str(uuid4()), 'title': 'Bourse du noyé', 'discovery': 'Dans la vase',
+            'items': [{'name': 'Fiole trouble', 'identified': False, 'properties': {'on_use': {'consumable': True}}},
+                      {'ref': 'rules:equipment/rope-hempen', 'quantity': 2}],
+            'coins': {'gp': 3}}
+    assert live.client.post(path(live, 'scenes/improvise-loot'), headers=auth(live, 'alice'), json=body).status_code == 403
+    first = live.client.post(path(live, 'scenes/improvise-loot'), headers=auth(live), json=body)
+    assert first.status_code == 200, first.text
+    written = [c for c in codex.calls if c[0] == 'POST' and c[1] == '/prepared']
+    assert len(written) == 1 and written[0][2]['campaign_ref'] == live.campaign.id
+    sent = written[0][3]
+    assert sent['owner_id'] == 'scene/dock' and sent['kind'] == 'loot' and sent['author_kind'] == 'human_gm'
+    assert sent['session_ref'] == 'session/' + live.session_id and sent['key'].startswith('live-')
+    assert sent['data'] == {'title': {'fr': 'Bourse du noyé'}, 'discovery': {'fr': 'Dans la vase'}, 'coins': {'gp': 3},
+                            'items': [{'name': {'fr': 'Fiole trouble'}, 'identified': False, 'quantity': 1, 'price': {},
+                                       'properties': {'on_use': {'consumable': True}}},
+                                      {'ref': 'rules:equipment/rope-hempen', 'quantity': 2, 'identified': True, 'price': {},
+                                       'properties': {}}]}
+    assert first.json()['element_id'] == 'prepared/dock-npc_line-live' and first.json()['scene_id'] == 'scene/dock'
+    # Même opération renvoyée : même réponse, aucune deuxième écriture ; même identifiant, autre contenu : refusé.
+    again = live.client.post(path(live, 'scenes/improvise-loot'), headers=auth(live), json=body)
+    assert again.json() == first.json() and len([c for c in codex.calls if c[0] == 'POST' and c[1] == '/prepared']) == 1
+    assert live.client.post(path(live, 'scenes/improvise-loot'), headers=auth(live),
+                            json=body | {'title': 'Autre'}).status_code == 409
+    events = live.client.get(path(live, 'events') + '?limit=200', headers=auth(live, 'alice')).json()['items']
+    assert 'Bourse du noyé' not in json.dumps(events)  # rien n'est diffusé : le butin passe par l'inventaire du groupe
