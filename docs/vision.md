@@ -146,7 +146,7 @@ Code : `rpg_table/pathing.py`. Sur une carte avec murs :
   emprise et aucun mur à l'intérieur de son emprise.
 - `POST /tokens/{uuid}/move` (WS `token.move`, MCP `move_token`) part du **plus court chemin** (A*, une diagonale
   compte une case comme dans les règles de grille du SRD 5.2.1) : sans chemin, refus `409 move_blocked` (« Aucun
-  passage : un mur ou une porte fermée bloque le chemin. »), sans nouvelle version. En combat, le déplacement coûte la
+  passage : un mur ou une porte fermée bloque le chemin. » pour le MJ), sans nouvelle version. En combat, le déplacement coûte la
   longueur de ce chemin, et non plus la distance à vol d'oiseau.
 - Les murs bloquent aussi le **MJ** (humain ou IA) ; son placement libre (`override_speed: true`, Maj enfoncée en
   glissant un jeton ou avec les flèches) passe outre, comme pour la vitesse.
@@ -155,12 +155,16 @@ Code : `rpg_table/pathing.py`. Sur une carte avec murs :
   aux joueurs.
 - **Trajet proposé** (MV-26) : `GET /tokens/{uuid}/path?x=&y=` (MCP `find_path`), mêmes droits que le déplacement,
   rend `{token_id, path, cells}` (`path` : cases successives du coin haut gauche du jeton, départ et arrivée compris)
-  ou, pour le MJ, `409 move_blocked`. La carte le trace pendant qu'on glisse un jeton et affiche le refus au MJ.
-- L'aperçu d'un **joueur** ne passe que par les cases que connaissent ses personnages (explorées ou en vue), vers une
-  case connue ; sinon il rend `path: null` (aucun tracé, aucun verdict) : il ne montre jamais ce qui se trouve au-delà
-  de ce qu'ils ont vu. Le déplacement lui-même suit les vrais murs : on peut avancer dans le noir, un mur arrête
-  toujours avec le même refus clair. Le calcul tourne hors de la boucle d'événements ; l'aperçu a son propre quota de
-  requêtes, distinct de celui des déplacements.
+  ou `409 move_blocked`, le même verdict que le déplacement. La carte le trace pendant qu'on glisse un jeton et
+  affiche le refus.
+- Pour un **joueur**, le chemin (aperçu comme déplacement) ne passe que par les cases que connaissent ses personnages
+  (explorées ou en vue) ; seule la case d'arrivée peut être inconnue : dans le noir ou l'inexploré, on avance pas à
+  pas. Ni un refus ni un coût de déplacement ne disent donc ce qui se trouve au-delà de ce qu'ils ont vu (une salle
+  derrière une porte secrète non découverte répond comme une salle ouverte). Message : « Aucun passage connu : un mur
+  ou une porte fermée bloque le chemin, ou il passe par où votre personnage n'est pas encore allé (avancez pas à
+  pas). » Le MJ (humain ou IA) planifie sur toute la carte.
+- Le calcul tourne hors de la boucle d'événements et s'arrête au-delà de 12 000 positions explorées (sans verdict :
+  rien n'est bloqué) ; l'aperçu a son propre quota de requêtes, distinct de celui des déplacements.
 - Carte sans murs : rien ne change. Un calcul en échec est journalisé (`route_failed`) et ne bloque jamais le
   déplacement.
 

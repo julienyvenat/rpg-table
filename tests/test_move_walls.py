@@ -91,25 +91,27 @@ def test_the_proposed_path_goes_around_the_walls(live):
     assert plan(live, 'alice', ids['orc'], 9, 5).status_code in (403, 404)
 
 
-def test_a_player_plans_only_through_the_cells_their_character_knows(live):
+def test_a_player_moves_only_through_the_cells_their_character_knows(live):
     ids = scene(live)  # Alice has seen the left half only: the door was closed
     dark = live.client.post(path(live, 'ambiance'), headers=auth(live),
                             json=operation(version(live)) | {'ambiance': 'underground'})
     assert dark.status_code == 200, dark.text
+    # In the dark, without light nor darkvision, the far side stays unexplored: whether a way exists there or not
+    # (the closed door, the undiscovered secret door), a player probing it gets the same answer (MV-22, MV-27).
+    closed = [blocked(move(live, 'alice', ids['alice'], x, y)) for x, y in ((12, 5), (15, 9), (12, 2))]
     assert update(live, door='open').status_code == 200
-    # In the dark, without light nor darkvision, the far side stays unexplored: no path across it is shown, nor any
-    # verdict on what lies there.
-    unknown = plan(live, 'alice', ids['alice'], 12, 5)
-    assert unknown.status_code == 200 and unknown.json() == {'token_id': ids['alice'], 'path': None, 'cells': None}
-    assert plan(live, 'alice', ids['alice'], 12, 2).json()['path'] is None  # beyond a wall: the same answer
+    assert update(live, wall='hidden-passage', door='open').status_code == 200
+    opened = [blocked(move(live, 'alice', ids['alice'], x, y)) for x, y in ((12, 5), (15, 9), (12, 2))]
+    assert closed == opened == [True, True, True]
+    assert blocked(plan(live, 'alice', ids['alice'], 12, 5))  # the preview says the same
     known = plan(live, 'alice', ids['alice'], 6, 3)
     assert known.json()['path'][-1] == [6, 3] and known.json()['cells'] == 2
     gm = plan(live, 'gm', ids['alice'], 12, 5)
     assert gm.status_code == 200 and gm.json()['cells'] == 4  # the GM knows the whole map
-    # The move itself goes by the real walls: through the open door into the dark, not through a wall.
-    assert move(live, 'alice', ids['alice'], 12, 5).status_code == 200
-    assert update(live, door='closed').status_code == 200
-    assert blocked(move(live, 'alice', ids['alice'], 8, 5))
+    # Step by step into the dark: each step ends on one unknown cell.
+    for x in (9, 10, 11, 12):
+        assert move(live, 'alice', ids['alice'], x, 5).status_code == 200, x
+    assert position(live, ids['alice']) == (12, 5)
 
 
 def test_a_move_off_the_map_is_invalid_not_blocked(live):

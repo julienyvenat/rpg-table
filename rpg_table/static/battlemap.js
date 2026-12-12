@@ -580,8 +580,8 @@ export class BattleMap extends HTMLElement {
     this.pan = {x:this.drag.pan.x+e.clientX-this.drag.x, y:this.drag.pan.y+e.clientY-this.drag.y}; this.transform();
   }
   /** Lot 6 (MV-26): on a map with walls, the path the table proposes around them while a token is dragged; the
-   * table computes it (a player's only crosses the cells their character knows: beyond them, no path is drawn and the
-   * move decides) and tells the GM when no way goes through. */
+   * table computes it (a player's only crosses the cells their character knows, as the move itself) and says when no
+   * way goes through. */
   previewPath(token, x, y) {
     const key = `${token.id}:${x}:${y}`;
     if (!this.state.vision || !/^[0-9a-f-]{36}$/.test(this.sessionId || '') || key === this.pathKey) return;
@@ -596,8 +596,10 @@ export class BattleMap extends HTMLElement {
       } catch { /* no preview: the move itself is still checked by the table */ }
       if (this.pathKey !== key) return;
       this.drawPath(path, token.size || 1);
-      this.confirm(refused ? (this.lang === 'en' ? 'No way through: a wall or a closed door blocks the path (Shift: free placement).'
-        : 'Aucun passage : un mur ou une porte fermée bloque le chemin (Maj : placement libre).') : '');
+      const gm = this.role === 'gm';
+      this.confirm(!refused ? '' : this.lang === 'en'
+        ? (gm ? 'No way through: a wall or a closed door blocks the path (Shift: free placement).' : 'No known way: a wall or a closed door blocks the path, or it goes where your character has not been yet (move step by step).')
+        : (gm ? 'Aucun passage : un mur ou une porte fermée bloque le chemin (Maj : placement libre).' : 'Aucun passage connu : un mur ou une porte fermée bloque le chemin, ou il passe par où votre personnage n’est pas encore allé (avancez pas à pas).'));
     }, 120);
   }
   drawPath(path, size = 1) {

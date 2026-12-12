@@ -117,3 +117,14 @@ def test_in_combat_a_move_costs_its_path_around_the_walls():
     with pytest.raises(TableError) as refused:  # around the wall: 5 cells, 25 ft for a speed of 20 ft
         move_in_combat(state, token, SimpleNamespace(x=5, y=0, override_speed=False), 'player', cells=5)
     assert refused.value.code == 'movement_exceeded'
+
+
+def test_a_search_too_long_gives_no_verdict(monkeypatch):
+    import pytest
+    from rpg_table import pathing
+    monkeypatch.setattr(pathing, 'LIMIT', 50)
+    # The far corner is walled in: proving it unreachable would explore the whole map.
+    moves = Moves([{'id': 'a', 'kind': 'wall', 'c': [.95, .95, .95, 1]}, {'id': 'b', 'kind': 'wall', 'c': [.95, .95, 1, .95]}], 40, 40)
+    with pytest.raises(pathing.TooLong):
+        moves.route((0, 0), (39, 39))
+    assert moves.route((0, 0), (3, 3)) == [[0, 0], [1, 1], [2, 2], [3, 3]]

@@ -12,9 +12,15 @@ import numpy as np
 
 from rpg_table.vision import JOINT, TINY
 
+# Bound of one search (positions expanded): a long search on a big map neither blocks nor slows the table.
+LIMIT = 12000
 STEPS = ((1, 0), (0, 1), (-1, 0), (0, -1), (1, 1), (-1, 1), (1, -1), (-1, -1))
 # Among paths of the same length, a tiny surcharge per diagonal keeps the straightest one.
 DIAGONAL = 1 + 1e-6
+
+
+class TooLong(Exception):
+    """The search went beyond `LIMIT` positions: no verdict."""
 
 
 def blocks_move(wall: dict) -> bool:
@@ -95,7 +101,7 @@ class Moves:
         """MV-26: the shortest path from `start` to `goal` (top-left cells of the footprint), `[[x, y], ...]` both
         included, or None when walls close every way. `known` (cells, (height, width) booleans): a player plans only
         through the cells their characters know (explored or in view), so a path never shows what lies beyond; the
-        destination itself may be unknown (one step into the dark)."""
+        destination itself may be unknown (one step into the dark). Beyond `LIMIT` positions: `TooLong`."""
         w, steps = self._allowed(size)
         h = self.height - size + 1
         (sx, sy), (gx, gy) = start, goal
@@ -114,8 +120,12 @@ class Moves:
         cost = {begin: 0.0}
         came = {}
         heap = [(0.0, begin)]
+        expanded = 0
         while heap:
             _, node = heapq.heappop(heap)
+            expanded += 1
+            if expanded > LIMIT:
+                raise TooLong()
             if node == end:
                 path = [node]
                 while node in came:
