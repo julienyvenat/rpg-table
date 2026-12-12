@@ -1,6 +1,7 @@
-# Effets visuels de combat : moteur d'effets et familles (lot 2)
+# Effets visuels de combat : moteur d'effets, familles et filtrage par vision (lots 2 et 3)
 
-Source : CDC « Effets visuels de combat » v1.0, validé le 02/12/2026, lot 2 : EV-1, EV-3 à EV-6, EV-13, §7 et §13.
+Source : CDC « Effets visuels de combat » v1.0, validé le 02/12/2026, lot 2 : EV-1, EV-3 à EV-6, EV-13, §7 et §13 ;
+lot 3 : EV-11 à EV-13, §13 (tests par rôle) et critère 2 du §14 (aucun secret trahi).
 Licence des ressources et choix des bibliothèques : [visual-effects-assets.md](visual-effects-assets.md) (lot 0).
 
 ## Principe
@@ -44,6 +45,8 @@ Pas d'effet pour une simulation (`apply: false`), une demande de dés (`roll_req
 - `source`, `target` : des jetons. `at` : un point en cases. `zone` : la géométrie de zone donnée par rpg-rules.
 - `condition` (avec `removed`) pour un état.
 - `shake`, `quake`, `slow` : le ressenti d'EV-4 (voir plus bas).
+- `clip` (lot 3, joueurs et télé seulement) : les cases d'une zone que cet écran voit, en segments `[x, y, longueur]`
+  ligne par ligne, quand il n'en voit qu'une partie. Le navigateur ne dessine l'effet que là.
 
 Au plus 40 effets par résolution.
 
@@ -84,11 +87,39 @@ Le plan est calculé par le serveur deux fois :
   - pas d'état secret, posé ou retiré, même si le même état est connu sur une autre créature (les événements nomment
     un état par son identifiant, pas par son instance).
 
-Ensuite, à la livraison, la projection par vision de chaque écran (murs, MV-27) retire tout effet qui vise une
-créature que cet écran ne perçoit pas, et efface toute source invisible. Une résolution secrète du MJ
-(`visibility: gm`) ne produit qu'un `fx.played` réservé au MJ.
+Une résolution secrète du MJ (`visibility: gm`) ne produit qu'un `fx.played` réservé au MJ.
 
-Le lot 3 du CDC affinera ce filtrage : partie visible d'une zone (EV-11), tests par rôle des jets cachés.
+### Vision de chaque écran (lot 3, EV-11)
+
+Ensuite, à la livraison, chaque écran qui n'est pas celui du MJ reçoit le plan filtré par ce que perçoivent ses
+personnages (`visual_effects.perceived`, appelé par `state.conceal`), sur l'état courant projeté pour lui
+([vision](vision.md)) : la vision de ses PJ pour un joueur, celle du groupe pour la télé (écran à distance, ou MJ en
+vue télé). Une case compte si elle est **visible** (`vision.cells` vaut `2`) ; une case explorée hors de vue ne compte
+pas. Sans murs, ce sont les cases que laisse le brouillard du MJ.
+
+- Un effet qui vise une créature dont aucune case n'est vue n'est pas montré. Cela vaut aussi pour un PJ, que l'on
+  envoie toujours : on ne voit pas ce qui lui arrive derrière un mur. Une créature repérée au bruit (silhouette hors de
+  vue) n'a pas d'effet non plus.
+- Une silhouette vue dans la pénombre (MV-12) montre l'impact, jamais l'état posé ou retiré : ses états ne sont pas
+  envoyés.
+- Un projectile ou un rayon dont le tireur n'est pas vu n'est pas montré ; pour une zone, la source est effacée.
+- Un projectile vers un point non vu (boule de feu lancée dans le noir) n'est pas montré.
+- Une **zone** (explosion, aura, ligne) est découpée : le serveur calcule les cases où le navigateur la dessine
+  (comme `zoneGeometry` d'`engine.ts`, avec la marge du clip et des particules). Toutes vues : l'effet part tel quel.
+  Une partie seulement : il porte `clip`, et le navigateur le masque hors de ces cases (masque PixiJS, aussi au niveau
+  `fixed`). Aucune : il n'est pas montré, ni le tremblement d'écran qui va avec. Un `clip` illisible cache l'effet.
+- S'il ne reste rien, l'écran ne reçoit **pas** `fx.played`, pas même un plan vide.
+- Si le calcul de vision échoue, aucune case n'est vue : rien n'est montré.
+
+### Jets cachés (EV-12)
+
+Un jet caché ne produit aucun effet qui en trahirait le résultat :
+
+- un jet secret du MJ ou un jet demandé à difficulté cachée ([jets cachés](hidden-rolls.md)) ne résout aucune action :
+  il ne produit aucun effet, pour personne ;
+- une résolution du MJ en secret tire ses dés en secret, et son plan (coup critique, échec, impact, état) ne part
+  qu'au MJ ;
+- si un jet d'une résolution publique restait au MJ, le plan des joueurs perdrait `critical` et `miss`.
 
 ## Rendu (EV-1, `frontend/src/effects/engine.ts`)
 
@@ -138,6 +169,14 @@ non modifiés. La télé affiche ce crédit sous sa carte.
 
 ## Tests (§13)
 
+- `tests/test_visual_effects_vision.py` (lot 3, vrai hub, carte coupée par un mur) :
+  - une explosion n'est dessinée que sur les cases vues (`clip`), ou pas du tout ;
+  - créature ou point hors de vue, PJ derrière un mur, silhouette sans état, brouillard du MJ, vision en échec ;
+  - par rôle, en WebSocket : Alice et Bob reçoivent chacun leur côté de l'explosion, la télé tout le groupe, le MJ
+    tout ; un écran à qui il ne reste rien ne reçoit pas `fx.played` ;
+  - jets cachés : un jet secret et une résolution secrète du MJ (coup critique, échec) ne donnent rien au joueur, à la
+    télé ni à l'autre joueur ; le MJ reçoit tout.
+
 - `tests/test_visual_effects.py` :
   - chaque famille se déclenche sur son événement ;
   - l'ordre et la durée du plan (2 s au plus) ;
@@ -150,6 +189,8 @@ non modifiés. La télé affiche ce crédit sous sa carte.
 - `tests/test_visual_effects_browser.py` (Chromium, page servie avec la CSP des pages de jeu) :
   - chaque famille se joue sur la carte, avec des clips JB2A et les tremblements, et tout est fini en 2 s ;
   - clips introuvables, indices invalides et mouvement réduit ;
+  - lot 3 : une explosion découpée ne dessine rien hors de ses cases (niveaux `full` et `fixed`) ; un `clip`
+    illisible cache l'effet ;
   - **images par seconde** pendant 8 s de combat chargé, sur une télé 1920 × 1080 et sur un téléphone 390 × 844 tactile.
     La CI n'a pas de GPU (rendu logiciel SwiftShader) : le test vérifie que le moteur se stabilise à au moins 75 % de
     la cible. Les mesures sont écrites dans le résumé de l'exécution GitHub Actions.
@@ -174,7 +215,9 @@ clip ralentissait toutes les images suivantes. Le moteur coupe donc `autoUpdate`
 
 ## Limites et suite
 
-- Lot 3 : partie visible d'une zone (EV-11), tests par rôle des jets cachés (EV-12).
+- Lot 3 : la découpe suit les cases où le navigateur dessine la zone, pas la géométrie exacte de rpg-rules, que les
+  événements ne donnent pas case par case. Une zone vue en partie dévoile donc son étendue sur les cases vues, jamais
+  au-delà.
 - Lot 4 : association modifiée dans le Studio (EV-9), style de l'univers (EV-10). Les clips ne sont pas recolorés,
   sauf l'aura (clip blanc teinté à la couleur du thème).
 - Lot 5 : couper ou rejouer les effets pour la séance (EV-7), réglages du MJ.
