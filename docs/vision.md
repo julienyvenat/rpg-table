@@ -1,9 +1,11 @@
-# Murs, portes et vision par personnage (lot 3)
+# Murs, portes, vision et éclairage par personnage (lots 3, 4, 5 et 8)
 
-CDC « Murs, portes, vision et éclairage » (v1.0), lot 3 : MV-5 à MV-13, MV-27, MV-28. Chaque joueur ne reçoit que ce
+CDC « Murs, portes, vision et éclairage » (v1.0), lot 3 : MV-5 à MV-13, MV-27, MV-28 ; lot 4 (éclairage) : MV-14 à
+MV-18 ; lot 5 (portes) : MV-19 à MV-23 ; lot 8 (MJ IA) : MV-29. Chaque joueur ne reçoit que ce
 que voit son personnage, calculé par la table ; la télé reçoit la vision du groupe ; le MJ voit tout. Code :
 `rpg_table/vision.py` (lignes de vue), `rpg_table/vision_store.py` (murs, mémoire, audiences), `state.project_state`.
-Tests : `tests/test_vision.py`, `tests/test_vision_roles.py`, `tests/test_vision_browser.py`.
+Tests : `tests/test_vision.py`, `tests/test_vision_roles.py`, `tests/test_vision_browser.py`,
+`tests/test_light_vision.py`, `tests/test_light_roles.py`, `tests/test_door_roles.py`, `tests/test_vision_mcp.py`.
 
 ## Murs de la carte
 
@@ -17,6 +19,12 @@ les `state.updated`.
 |---|---|---|
 | `PUT /walls`, WS `walls.update` | `operation_id`, `expected_version` et soit `walls` (liste complète, 5 000 au plus, `[]` retire tout), soit `source: "codex:map/<slug>"` | MJ courant (`table:write`) |
 | `GET /walls` | `{map_key, revision, walls}` de la carte courante, secrets et difficultés compris | MJ courant |
+| `PUT /walls` (lot 4) | `lights` facultatif : lumières de la carte, remplacées si données ; avec `source`, celles de la carte du codex | MJ courant |
+| `POST /ambiance`, WS `ambiance.set` | `operation_id`, `expected_version`, `ambiance` : `clock`, `day`, `dusk`, `night`, `underground` ou `null` | MJ courant |
+| `POST /lights/toggle`, WS `light.toggle` | `operation_id`, `expected_version`, `on`, `light_id` (lumière de la carte) ou `token_id` (lumière portée) | MJ ; joueur pour la lumière portée par son PJ |
+| `POST /doors`, WS `door.update` | `operation_id`, `expected_version`, `wall_id`, `door?` (`open`, `closed`, `locked`), `discovered?` | MJ courant |
+| `POST /doors/use`, WS `door.use` | `operation_id`, `expected_version`, `wall_id`, `token_id`, `method?` (`pick`, `force`) | MJ ; joueur pour son PJ adjacent |
+| `GET /vision/party` | ce que perçoit chaque PJ (MV-29) | MJ courant (MJ IA) |
 | `POST /vision/explored`, WS `vision.explore` | `operation_id`, `expected_version`, `action` `reveal` ou `reset`, `area` `{x, y, w, h}` (absent : toute la carte), `characters` (absent : tout le groupe) | MJ courant |
 
 `source` copie les murs d'une carte du codex (importée de Foundry VTT ou d'un fichier Universal VTT, détectée ou
@@ -36,7 +44,7 @@ Rejeu idempotent comme les autres commandes de carte.
 - Calcul par balayage angulaire (numpy) : le mur le plus proche ne change qu'aux extrémités et aux croisements de
   murs ; chaque case n'est comparée qu'aux murs des intervalles voisins. Résultat mis en cache par position ; un
   déplacement ne recalcule que le jeton déplacé.
-- **Lot 4** (lumière, vision dans le noir) restreindra cette ligne de vue : point d'extension `vision.sight`.
+- Lumière et vision dans le noir (lot 4) restreignent cette ligne de vue, voir « Éclairage ».
 
 ## Audiences
 
@@ -74,6 +82,59 @@ Projection joueur et télé sur une carte avec murs :
 `PATCH /tokens/{uuid}` (WS `token.update`) accepte `spotted_by` (liste de `characters:character/…`, 20 au plus, `[]`
 pour oublier) ; c'est une donnée du MJ.
 
+## Éclairage (lot 4, MV-14 à MV-18)
+
+- **Lumières posées** : celles de la carte du codex (`{id, x, y, bright, dim, color, on}`, position en fractions de
+  l'image, rayons en pieds), copiées avec ses murs, ou données par le MJ (`PUT /walls`, `lights`). Table `maplights`,
+  par campagne et image de carte, comme les murs ; jamais envoyées aux joueurs (`GET /walls` les donne au MJ).
+- **Lumières portées** : `light` d'un jeton (`{bright, dim, color?, on}`, posée par le MJ, `PATCH /tokens`) ; elle part
+  du centre du jeton et le suit.
+- **Ambiance** de la carte : `clock` suit l'horloge de jeu (`clock.seconds` modulo 24 h) : jour de 7 h à 18 h
+  (lumière vive), crépuscule de 6 h à 7 h et de 18 h à 20 h (pénombre), nuit sinon (obscurité) ; `day`, `dusk`,
+  `night`, `underground` (obscurité) sont forcés par le MJ. **Une carte sans lumière ni ambiance est éclairée partout**
+  (comme au lot 3) ; dès qu'elle a des lumières sans ambiance choisie, l'ambiance suit l'horloge. `null` éteint
+  l'éclairage.
+- Niveau d'une case : celui de l'ambiance, relevé par chaque lumière allumée qui la voit (les murs et portes fermées
+  arrêtent la lumière, pas les fenêtres) : lumière vive jusqu'à `bright`, pénombre jusqu'à `dim`.
+- Un personnage voit une case en ligne de vue si elle est éclairée (pénombre ou mieux) ou à portée de sa **vision dans
+  le noir**, qui y relève la lumière d'un cran (pénombre vue vive, obscurité vue en pénombre). Sans vision dans le noir,
+  dans l'obscurité, il ne voit que sa lumière et les zones éclairées au loin.
+- Une créature sur une case vue en **pénombre sans vision dans le noir** arrive en silhouette (`perception: "spotted"`,
+  MV-12) ; vue en lumière vive ou à portée de vision dans le noir : `seen`.
+- Projection joueur et télé : `vision.light` (même forme que `cells` : `0` obscurité, `1` pénombre, `2` lumière vive,
+  telle que l'audience la perçoit, `0` hors de vue) et `vision.ambiance`. Le MJ reçoit `vision.ambiance` et
+  `vision.ambiance_setting`.
+- **Sens** d'un jeton (`senses` : `darkvision_ft`, `passive_perception`) : remplis par la table à la création du jeton
+  et au chargement des murs, depuis la fiche (`rules-context` de rpg-characters) ou, pour un PNJ avec stat block, le
+  catalogue de rpg-rules (`light.monster_darkvision_ft`) ; le MJ les corrige (`PATCH /tokens`). Jamais envoyés aux
+  joueurs.
+- **Moteur de règles** (MV-18) : sur une carte éclairée, chaque créature envoyée à rpg-rules porte `light` (meilleur
+  niveau de son emprise) et `darkvision_ft` (correction du MJ d'abord) ; le paquet 1.5.0 en tire les effets (désavantage
+  en Perception dans la pénombre, échec de ce qui demande la vue dans l'obscurité).
+
+## Portes (lot 5, MV-19 à MV-23)
+
+- Projection joueur et télé : `vision.doors`, les portes que l'audience connaît près d'une case explorée ou visible :
+  `{id, c, door}` avec `door` `open` ou `closed` (une porte verrouillée paraît fermée : on l'apprend en essayant). Une
+  porte secrète non découverte, une difficulté, `secret`, `discovered` ne sont jamais envoyés.
+- **Un clic** (`door.use`) : le joueur ouvre ou ferme une porte connue touchant l'emprise de son PJ ou une case voisine
+  (`409 door_not_adjacent` sinon). Une porte inconnue (secrète non découverte) répond `404`, comme une porte absente.
+- **Porte verrouillée** : sans méthode, `409 door_locked` ; `method: "pick"` (test de Dextérité, Escamotage) ou
+  `"force"` (Force, Athlétisme) : rpg-rules résout un test de caractéristique au DD de la porte (`dc`, 15 par défaut),
+  la table tire le dé en public (total visible, jamais le DD : même principe que les jets cachés) ; réussite = porte
+  ouverte ; échec = rien ne change (`door: "locked"`, sans nouvelle version). Une relance du même `operation_id` rend le
+  même dé. Le moteur ne connaît pas encore la maîtrise des outils de voleur : l'Escamotage la remplace.
+- **Porte secrète** : découverte par le MJ (`discovered: true`) ou automatiquement par la **Perception passive** d'un
+  PJ (`senses.passive_perception`) à 10 ft au plus qui voit la porte : passive ≥ `dc` (−5 en pénombre perçue, rien dans
+  l'obscurité). Rien n'est annoncé : la porte devient une porte normale dans `vision.doors` ; le MJ le lit dans
+  `GET /walls` (`discovered`) et le journal du service (`secret_door_noticed`).
+
+## MJ IA (lot 8, MV-29)
+
+`GET /vision/party` (MCP `get_party_vision`) donne au MJ, pour chaque PJ de la carte, ce que reçoit son joueur : sa
+lumière, les créatures vues (`seen`) ou en silhouette (`spotted`), les portes connues, l'ambiance. Le MJ IA voit toute
+la carte (`get_map_walls`) mais ne raconte que cela. Outils : `update_door`, `use_door`, `toggle_light`, `set_ambiance`.
+
 ## Mémoire d'exploration (MV-7, MV-10)
 
 Après chaque changement d'état, chaque PJ public ajoute ce qu'il voit à sa mémoire (table `exploration` : campagne,
@@ -89,12 +150,13 @@ montré). Le statut revient à `ok` au calcul suivant réussi.
 
 ## Performance
 
-`tests/test_vision.py` mesure, sur la carte de référence (60 × 60 cases, 500 murs, 20 jetons ; les 30 lumières
-viennent avec le lot 4), le coût de la vision après un déplacement : vue du jeton déplacé, mémoire, vues de quatre
-joueurs et de la télé, comparé au même déplacement sans murs : quelques dizaines de millisecondes, sous les 100 ms du
-CDC.
+`tests/test_vision.py` mesure, sur la carte de référence (60 × 60 cases, 500 murs, 20 jetons, 30 lumières dont les
+torches des quatre héros, de nuit), le coût de la vision après un déplacement : éclairage, vue du jeton déplacé,
+mémoire, vues de quatre joueurs et de la télé, comparé au même déplacement sans murs : quelques millisecondes de plus,
+sous les 100 ms du CDC. L'éclairage est mis en cache par carte, ambiance et position des lumières.
 
 ## Migration
 
-Tables additives `mapwalls` et `exploration`, créées si absentes au démarrage (même règle que les zones) ; aucune donnée
-existante n'est modifiée. Dépendance `numpy`.
+Tables additives `mapwalls`, `exploration` et `maplights` (lot 4), créées si absentes au démarrage (même règle que
+les zones) ; aucune donnée existante n'est modifiée. Champs de jeton `light` et `senses` facultatifs. Dépendance
+`numpy`.

@@ -459,6 +459,37 @@ class VisionStore:
                 found.add(wall['id'])
         return found
 
+    def party_vision(self, session_id, campaign):
+        """MV-29, for the AI GM (who sees everything): what each character of the party perceives, as its player
+        receives it: its light, the creatures it sees or only spots (silhouette) and the doors it knows of. `walls:
+        false`: a map without walls, everything is visible as before."""
+        from rpg_table.state import project_state
+        from rpg_table.vision import LEVELS
+        state = self.current_state(session_id)
+        key, grid = map_key(state), state['map']
+        index = self.walls_index(campaign, state)
+        if index is None:
+            return {'walls': False, 'characters': []}
+        levels, ambiance = self.lighting_of(campaign, state, index)
+        walls = self.map_walls(campaign, key)[1]
+        characters = []
+        for token in party(state):
+            seen, level, clear = eyes(index, token, levels, grid)
+            ref = token['source_ref']
+            explored = self.remembered(campaign, key, grid['width'], grid['height'], [ref]) | seen
+            view = {'visible': seen, 'explored': explored, 'characters': {ref}, 'clear': clear, 'walls': walls,
+                    'light': level if levels is not None else None, 'ambiance': ambiance}
+            shown = project_state(state, 'player', view)
+            size = token.get('size', 1)
+            characters.append({
+                'token_id': token['id'], 'character_ref': ref, 'name': token['name'],
+                'light': LEVELS[int(level[token['y']:token['y'] + size, token['x']:token['x'] + size].max())],
+                'creatures': [{'token_id': t['id'], 'name': next((o['name'] for o in state['tokens'] if o['id'] == t['id']), t['name']),
+                               'perception': t['perception'], 'x': t['x'], 'y': t['y']}
+                              for t in shown['tokens'] if t.get('perception') and t['id'] != token['id']],
+                'doors': shown['vision'].get('doors', [])})
+        return {'walls': True, 'ambiance': ambiance, 'characters': characters}
+
     def edit_exploration(self, db, campaign, state, command):
         grid, key = state['map'], map_key(state)
         width, height = grid['width'], grid['height']

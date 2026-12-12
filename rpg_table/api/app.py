@@ -349,6 +349,14 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
         context = await hub.authorize(await actor(request), str(ident), request.state.request_id, permission='write', gm=True, running=False)
         return store.walls_view(str(ident), context['campaign_ref'])
 
+    @app.get('/api/v1/sessions/{ident}/vision/party')
+    async def vision_party(ident: UUID, request: Request):
+        """MV-29 : ce que perçoit chaque personnage (lumière, créatures vues ou en silhouette, portes connues), pour le
+        MJ IA qui voit tout mais ne raconte que cela. MJ courant."""
+        query(request, set())
+        context = await hub.authorize(await actor(request), str(ident), request.state.request_id, permission='write', gm=True, running=False)
+        return store.party_vision(str(ident), context['campaign_ref'])
+
     @app.post('/api/v1/sessions/{ident}/vision/explored')
     async def vision_explored(ident: UUID, body: ExplorationEdit, request: Request):
         return await vision_command(ident, body, request, 'vision.explore')
