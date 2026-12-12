@@ -489,8 +489,9 @@ def test_a_player_with_two_characters_counts_once_and_the_journal_names_characte
     assert done['status'] == 'shared'
     with Session(w.store.engine) as db:
         [entry] = [row.entry for row in db.exec(select(JournalDelivery)).all() if 'loot_share' in row.entry['data']]
-    first, second = sorted([w.alice_ref, w.bob_ref])
-    names = {w.alice_ref: 'Lyra', w.bob_ref: 'Bram'}
+    mine = min(w.alice_ref, extra)  # Alice réclame pour son premier personnage
+    first, second = sorted([mine, w.bob_ref])
+    names = {w.alice_ref: 'Lyra', w.bob_ref: 'Bram', extra: 'Lyra bis'}
     assert entry['text'] == f'Butin · Anneau étrange : {names[first]} 3, {names[second]} 19 → {names[second]}'
 
 
