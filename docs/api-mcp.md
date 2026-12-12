@@ -33,6 +33,7 @@ partie ; `POST /table` par le MJ effectue cette initialisation explicite.
 |---|---|---|
 | État et reprise | `GET/PUT /state`, `GET /events`, `GET /presence`, `POST /chat` | [Salles](rooms.md), [protocole WS](websocket-v1.md) |
 | Carte et jetons | `PATCH /map`, `POST /tokens`, `PATCH/DELETE /tokens/{uuid}`, `POST /tokens/{uuid}/move` | [Battlemap](battlemap.md) |
+| Murs et vision | `PUT/GET /walls`, `POST /vision/explored` | [Vision](vision.md) |
 | Dés | `POST/GET /rolls` | [Dés](dice.md) |
 | Combat | `POST /combat/start`, `/combat/next`, `/combat/end`, `/combat/end-turn`, `/combat/spend` | [Combat](combat.md), [Modes](modes.md) |
 | Modes et visibilité | `POST /mode`, `PATCH /fog`, `PATCH /notes`, `POST /elements`, `PATCH/DELETE /elements/{uuid}`, `GET /party` | [Modes de jeu](modes.md) |
@@ -94,6 +95,7 @@ source, langues et informations légales sont conservées dans les sorties autor
 | `say_npc_line` | `session_id`, `operation_id`, `npc_id` (`npc/<slug>` ou `monster/<slug>`), `key?` (réplique fétiche) ou `text?`, `to?`, `lang?` | write MJ ; portrait et voix du PNJ, rend `event_id`, `voice` (line, cry, live, narrator…), `wait_ms`, voir [npc-speech.md](npc-speech.md) |
 | `attach_npc_voice` | `session_id`, `event_id`, `operation_id`, `asset_ref` (voix rpg-media de la campagne) | write MJ ; voix clonée d'une réplique improvisée (`voice: live`) |
 | `set_off_script` | `session_id`, `operation_id`, `off_script` | write MJ ; même effet que le bouton « Hors scénario » |
+| `report_provider_relief` | `session_id`, `operation_id`, `reason` cap/withdrawn/key_refused/provider_error, `at`, `from_provider?`, `to_provider?` (`{member, user_id, provider, model, model_name}`) | service gm-agents seul ; relève du fournisseur de la partie, voir [host-console.md](host-console.md) |
 
 Un MJ IA suspendu par l'hôte (console, H-5) reçoit `isError:true` avec le code `ai_gm_suspended` pour toute
 écriture ; ses lectures restent permises.

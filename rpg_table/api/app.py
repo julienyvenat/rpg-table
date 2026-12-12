@@ -2,26 +2,30 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import asynccontextmanager, suppress
-import json
-import logging
+import hmac
 import os
+import re
 from pathlib import Path
 from time import monotonic
 from typing import Literal
 from uuid import UUID
 
-from fastapi import FastAPI, Request, Query, WebSocket
+from fastapi import Depends, FastAPI, Request, Query, WebSocket
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from mcp.server.transport_security import TransportSecuritySettings
+from sqlalchemy import text
 from sqlalchemy.engine import make_url
 from starlette.exceptions import HTTPException
+from starlette.concurrency import run_in_threadpool
+from starlette.requests import HTTPConnection
 from starlette.routing import Route
 
 from rpg_table.auth import IdentityVerifier, bearer
 from rpg_table.config import Settings
 from rpg_table.errors import TableError, envelope, request_id
+from rpg_table.logging_utils import CONTEXT, JOURNAL, STARTED_AT, begin, bind, log_event, propagate_request_id
 from rpg_table.hub import Hub
 from rpg_table.mcp.server import create_mcp
 from rpg_table.realtime import Rooms, Chat, deliver_outbox
@@ -30,14 +34,13 @@ from rpg_table.state import Update
 from rpg_table.dice import RollCommand
 from rpg_table.battlemap import MapPatch, FogPatch, TokenCreate, TokenPatch, Versioned, Move
 from rpg_table.combat import Start, Spend
+from rpg_table.vision_store import WallsUpdate, ExplorationEdit
 from rpg_table.table_modes import ModeSet, FogUpdate, NotesUpdate, ElementCreate, ElementPatch
 from rpg_table.actions import AgentSetup, ActionCommand, Operation, RosterSync
+from rpg_table.guard import Correction
 from rpg_table.preparation import Preparation, PrepareCommand
 from rpg_table.rules import RulesCommand, ReferralDecision, ClockCommand, ConditionCommand, ConditionChange, ConcentrationEnd
 from rpg_table.zones import Apply, Cancel, MoveZone, Placement, Reveal, Submit, TemplateQuery
-
-logger = logging.getLogger('rpg-table.requests')
-
 
 def create_app(settings: Settings | None = None, *, hub_transport=None, identity_transport=None, sources=None, bridge_transport=None) -> FastAPI:
     settings = settings or Settings.from_env()
@@ -71,13 +74,20 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
     from rpg_table.console import Console
     console = Console(rooms)
     rooms.console = preparation.console = console
+    from rpg_table.guard import TableGuard
+    rooms.guard = TableGuard(rooms)  # carte X, « Corriger », « Annuler le dernier tour » (garde-fous lots 2 et 3)
     hub.gate = console.gate
     from rpg_table.scenes import Scenes
     scenes = Scenes(rooms)
     rooms.scenes = scenes
     from rpg_table.claude_gm import ClaudeGm
     claude = rooms.claude = ClaudeGm(rooms, console)
+    from rpg_table.health_light import HealthLight
+    light = rooms.light = HealthLight(rooms)
     mcp = create_mcp(lambda: app)
+    # Page santé lot 1 : version déployée et jeton du collecteur (vide = ni métriques ni journaux).
+    version = os.environ.get('RPG_VERSION') or None
+    sante_token = os.environ.get('RPG_SANTE_TOKEN', '').encode()
     allowed_hosts = ['localhost', 'localhost:*', '127.0.0.1', '127.0.0.1:*', '[::1]', '[::1]:*']
     allowed_hosts.extend(h.strip() for h in os.environ.get('TABLE_ALLOWED_HOSTS', '').split(',') if h.strip())
     mcp_app = mcp.streamable_http_app(json_response=True, stateless_http=True,
@@ -89,6 +99,7 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
         worker = asyncio.create_task(deliver_outbox(hub, store))
         agents.start()
         claude.start()
+        light.start()
         try:
             async with mcp_app.router.lifespan_context(mcp_app):
                 yield
@@ -98,11 +109,19 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
                 await worker
             await agents.close()
             await claude.close()
+            await light.close()
             await rooms.close()
             store.engine.dispose()
 
+    async def session_context(request: HTTPConnection):
+        # Every /sessions/{…}/… route tags its log lines with the game it acts on.
+        found = re.search(r'/sessions/\{(\w+)\}', getattr(request.scope.get('route'), 'path', ''))
+        if found:
+            bind(session_id=request.path_params.get(found.group(1)))
+
+    propagate_request_id()
     app = FastAPI(title='rpg-table', version='0.1.0', docs_url='/api/docs', redoc_url=None,
-                  openapi_url='/api/openapi.json', lifespan=lifespan)
+                  openapi_url='/api/openapi.json', lifespan=lifespan, dependencies=[Depends(session_context)])
     app.state.mcp, app.state.store, app.state.hub = mcp, store, hub
     app.state.identity, app.state.rooms, app.state.settings = identity, rooms, settings
     app.state.sources, app.state.agents, app.state.human = sources, agents, human
@@ -111,6 +130,8 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
     app.state.zones = zones
     app.state.console = console
     app.state.claude = claude
+    app.state.light = light
+    app.state.health = {}
 
     def response(error, rid, headers=None):
         return JSONResponse(envelope(error, rid), status_code=error.status, headers=headers)
@@ -120,20 +141,21 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
         rid = request_id(request.headers.get('x-request-id'))
         request.state.request_id = rid
         started = monotonic()
+        token = begin(rid)
         try:
-            result = await call_next(request)
-        except Exception:
-            result = response(TableError(500), rid)
-        result.headers['X-Request-ID'] = rid
-        if request.url.path.startswith(('/api/v1/', '/auth/', '/sessions/')) or request.url.path == '/mcp':
-            result.headers['Cache-Control'] = 'no-store'
-        # Fixed field allowlist: never serialize URLs, exceptions, bodies or headers.
-        from datetime import datetime, timezone
-        logger.info(json.dumps({'timestamp': datetime.now(timezone.utc).isoformat().replace('+00:00', 'Z'),
-            'level': 'INFO', 'service': 'rpg-table', 'event': 'http.completed', 'message': 'Request completed',
-            'request_id': rid, 'method': request.method,
-            'route': getattr(request.scope.get('route'), 'path', 'unmatched'),
-            'status': result.status_code, 'duration_ms': round((monotonic() - started) * 1000, 2)}))
+            try:
+                result = await call_next(request)
+            except Exception:
+                result = response(TableError(500), rid)
+            result.headers['X-Request-ID'] = rid
+            if request.url.path.startswith(('/api/v1/', '/auth/', '/sessions/')) or request.url.path == '/mcp':
+                result.headers['Cache-Control'] = 'no-store'
+            # Fixed field allowlist: never serialize URLs, exceptions, bodies or headers.
+            log_event('http.completed', 'Request completed', request_id=rid, method=request.method,
+                route=getattr(request.scope.get('route'), 'path', 'unmatched'),
+                status=result.status_code, duration_ms=round((monotonic() - started) * 1000, 2))
+        finally:
+            CONTEXT.reset(token)
         return result
 
     @app.exception_handler(TableError)
@@ -151,6 +173,11 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
 
     async def actor(request):
         return await browser.actor(request)
+
+    def viewer(principal, role='player'):
+        """Whose vision applies on a map with walls: the party (None) for a paired TV or a GM, else the player's own,
+        even when they ask for the TV view (it never adds what their characters do not see)."""
+        return None if principal.get('token_use') == 'tv' or role == 'gm' else principal['sub']
 
     def query(request, allowed):
         if any(key not in allowed or len(request.query_params.getlist(key)) != 1 for key in request.query_params):
@@ -195,9 +222,49 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
     rooms.npc_voices = NpcVoices(rooms, scenes, app.state.voice)
     attach_npc_speech(app, rooms, actor, query, rooms.npc_voices)
 
+    def sante(request):
+        """Jeton du collecteur comparé à temps constant ; un jeton serveur vide n'ouvre jamais rien."""
+        given = request.headers.get('x-sante-token', '').encode()
+        return bool(sante_token) and hmac.compare_digest(given, sante_token)
+
+    def database_check():
+        started = monotonic()
+        try:
+            with app.state.store.engine.connect() as connection:
+                connection.execute(text('SELECT 1'))
+            status = 'ok'
+        except Exception:
+            # Aucun texte d'exception dans la réponse : l'état et la latence suffisent.
+            status = 'down'
+        return {'status': status, 'latency_ms': round((monotonic() - started) * 1000)}
+
     @app.get('/healthz', include_in_schema=False)
-    def healthz():
-        return {'status': 'ok', 'service': 'rpg-table'}
+    async def healthz(request: Request):
+        health = app.state.health
+        # Résultat gardé 10 s : les sondes rapprochées (Docker, collecteur) ne touchent la base qu'une fois.
+        if not health or monotonic() - health['at'] >= 10:
+            health.update(at=monotonic(), dependencies={'database': await run_in_threadpool(database_check)})
+        dependencies = health['dependencies']
+        body = {'status': 'ok' if all(d['status'] == 'ok' for d in dependencies.values()) else 'degraded',
+                'service': 'rpg-table', 'version': version, 'started_at': STARTED_AT, 'dependencies': dependencies}
+        if sante(request):
+            # Lu sur la boucle d'événements, comme les salles elles-mêmes.
+            body['metrics'] = {'connections': rooms.connections()}
+        return body
+
+    @app.get('/healthz/journaux', include_in_schema=False)
+    def journaux(request: Request):
+        # Sans le bon jeton, la même réponse qu'une route inconnue, avant toute validation des paramètres.
+        if not sante(request):
+            raise TableError(404)
+        query(request, {'after', 'limit'})
+        try:
+            after, limit = int(request.query_params.get('after', 0)), int(request.query_params.get('limit', 1000))
+        except ValueError:
+            raise TableError(422) from None
+        if after < 0 or not 1 <= limit <= 5000:
+            raise TableError(422)
+        return Response(content=JOURNAL.read(after, limit), media_type='application/json')
 
     @app.post('/api/v1/sessions/{ident}/table', status_code=201)
     async def create_table(ident: UUID, request: Request):
@@ -221,8 +288,9 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
     @app.get('/api/v1/sessions/{ident}/state')
     async def state(ident: UUID, request: Request, lang: Literal['en', 'fr'] = 'en'):
         query(request, {'lang'})
-        context = await hub.authorize(await actor(request), str(ident), request.state.request_id, permission='read', running=False)
-        return store.snapshot(str(ident), context['campaign_ref'], role=context['role']) | {
+        principal = await actor(request)
+        context = await hub.authorize(principal, str(ident), request.state.request_id, permission='read', running=False)
+        return store.snapshot(str(ident), context['campaign_ref'], role=context['role'], subject=viewer(principal)) | {
             'lang': lang, 'session_id': str(ident), 'campaign_ref': context['campaign_ref'],
             'universe_ref': context['universe_ref'], 'edition_id': context['edition_id'],
             'session_state': context['session']['state'], 'gm_type': context['gm_type']}
@@ -265,6 +333,27 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
     @app.post('/api/v1/sessions/{ident}/tokens/{token}/move')
     async def token_move(ident: UUID, token: UUID, body: Move, request: Request):
         return await map_command(ident, body, request, 'move', token)
+
+    async def vision_command(ident, body, request, action):
+        query(request, set())
+        principal = await actor(request)
+        rooms.rate(principal['sub'])
+        return await rooms.vision_command(principal, str(ident), body, request.state.request_id, action=action)
+
+    # Murs, portes, vision (lot 3) : murs de la carte courante et mémoire d'exploration, MJ seulement.
+    @app.put('/api/v1/sessions/{ident}/walls')
+    async def walls_replace(ident: UUID, body: WallsUpdate, request: Request):
+        return await vision_command(ident, body, request, 'walls.update')
+
+    @app.get('/api/v1/sessions/{ident}/walls')
+    async def walls_read(ident: UUID, request: Request):
+        query(request, set())
+        context = await hub.authorize(await actor(request), str(ident), request.state.request_id, permission='write', gm=True, running=False)
+        return store.walls_view(str(ident), context['campaign_ref'])
+
+    @app.post('/api/v1/sessions/{ident}/vision/explored')
+    async def vision_explored(ident: UUID, body: ExplorationEdit, request: Request):
+        return await vision_command(ident, body, request, 'vision.explore')
 
     async def combat_command(ident, body, request, action):
         query(request, set())
@@ -486,7 +575,7 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
         principal = await actor(request)
         context = await hub.authorize(principal, str(ident), request.state.request_id, permission='read', running=False)
         role, subject = ('player', None) if view == 'tv' else (context['role'], principal['sub'])
-        snapshot = store.snapshot(str(ident), context['campaign_ref'], role=role)
+        snapshot = store.snapshot(str(ident), context['campaign_ref'], role=role, subject=viewer(principal, context['role']))
         result = await party_summary(sources, hub, context, str(ident), snapshot, role, subject, request.state.request_id)
         await hub.authorize(principal, str(ident), request.state.request_id, permission='read', running=False)
         return result
@@ -512,8 +601,9 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
     @app.get('/api/v1/sessions/{ident}/lifecycle')
     async def session_lifecycle(ident: UUID, request: Request):
         query(request, set())
-        context = await hub.authorize(await actor(request), str(ident), request.state.request_id, permission='read', running=False)
-        return store.lifecycle(str(ident), context['campaign_ref'], role=context['role'])
+        principal = await actor(request)
+        context = await hub.authorize(principal, str(ident), request.state.request_id, permission='read', running=False)
+        return store.lifecycle(str(ident), context['campaign_ref'], role=context['role'], subject=viewer(principal))
 
     @app.post('/api/v1/sessions/{ident}/agent-session')
     async def agent_setup(ident: UUID, body: AgentSetup, request: Request):
@@ -552,6 +642,14 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
         principal = await actor(request)
         rooms.rate(principal['sub'])
         return await agents.enqueue(principal, str(ident), body, request.state.request_id)
+
+    @app.post('/api/v1/sessions/{ident}/corrections', status_code=202)
+    async def correction_enqueue(ident: UUID, body: Correction, request: Request):
+        """« Corriger » (garde-fous GF-12) : un joueur signale une erreur du MJ IA en une phrase."""
+        query(request, set())
+        principal = await actor(request)
+        rooms.rate(principal['sub'])
+        return await rooms.guard.correct(principal, str(ident), body, request.state.request_id)
 
     @app.get('/api/v1/sessions/{ident}/actions')
     async def action_list(ident: UUID, request: Request,
@@ -594,7 +692,7 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
         principal = await actor(request)
         context = await hub.authorize(principal, str(ident), request.state.request_id, permission='read', running=False)
         role = 'player' if view == 'tv' else context['role']
-        snapshot = store.snapshot(str(ident), context['campaign_ref'], role=role)
+        snapshot = store.snapshot(str(ident), context['campaign_ref'], role=role, subject=viewer(principal, context['role']))
         ref = 'media:asset/' + str(asset)
         is_map = snapshot['map']['asset_ref'] == ref
         if not is_map and not any(t['asset_ref'] == ref for t in snapshot['tokens']):
@@ -607,9 +705,9 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
                 raise TableError(404) from None
             raise
         from rpg_table.fog import mask, needed
-        if is_map and role != 'gm' and needed(snapshot['fog']):
-            # Fogged cells are erased from the bytes themselves, not just hidden by the client.
-            raw, mime = mask(raw, snapshot['map'], snapshot['fog'])
+        if is_map and role != 'gm' and (needed(snapshot['fog']) or 'vision' in snapshot):
+            # Fogged and unexplored cells are erased from the bytes themselves, not just hidden by the client.
+            raw, mime = mask(raw, snapshot['map'], snapshot['fog'], (snapshot.get('vision') or {}).get('cells'))
         await hub.authorize(principal, str(ident), request.state.request_id, permission='read', running=False)
         return Response(raw, media_type=mime, headers={'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'})
 
@@ -617,9 +715,11 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
     async def events(ident: UUID, request: Request, lang: Literal['en', 'fr'] = 'en',
                      limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0), after_seq: int = Query(0, ge=0)):
         query(request, {'lang', 'limit', 'offset', 'after_seq'})
-        context = await hub.authorize(await actor(request), str(ident), request.state.request_id, permission='read', running=False)
+        principal = await actor(request)
+        context = await hub.authorize(principal, str(ident), request.state.request_id, permission='read', running=False)
         store.snapshot(str(ident), context['campaign_ref'])
-        items, total = store.messages(str(ident), after_seq, limit, offset, role=context['role'], subject=context.actor['sub'])
+        items, total = store.messages(str(ident), after_seq, limit, offset, role=context['role'], subject=principal['sub'],
+                                      seer=viewer(principal))
         return {'items': items, 'total': total, 'limit': limit, 'offset': offset, 'lang': lang}
 
     @app.get('/api/v1/sessions/{ident}/presence')

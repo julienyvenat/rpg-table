@@ -1,4 +1,5 @@
 /** GM tablet: the same three modes, omniscient (whole map, hidden elements, every statistic). */
+import {HealthLight} from '../components/HealthLight';
 import {useCallback,useEffect,useRef,useState} from 'react';
 import {api} from '../api';
 import {BattleMap} from '../components/BattleMap';
@@ -75,6 +76,7 @@ export function GmView({table}:{table:Table}){
       <a className="quiet link" href={`/sessions/${session}/screen`} target="_blank" rel="noopener">Écran de présentation</a>
       <FxSettings fx={staging.fx}/>
       <span className={'connection '+(game.connected?'live':'')}>{game.connected?'En direct':'En attente'}</span>
+      <HealthLight health={game.health} lang={table.lang}/>
     </header>
     <main className="gm-main">
       <Notice table={table}/>

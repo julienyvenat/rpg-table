@@ -271,3 +271,19 @@ p.waiting{color:var(--muted,#a3a2ad);font-style:italic;margin:.3rem 0}
 .ambiance-sliders{border:0;padding:0;margin:.6rem 0;display:grid;gap:.3rem}.ambiance-sliders legend{font-weight:600;margin-bottom:.2rem}
 .ambiance-sliders label{display:grid;grid-template-columns:6rem 1fr 2.5rem;align-items:center;gap:.6rem;margin:0}.ambiance-sliders input{min-height:44px;width:100%}
 .remote-sound .credit{position:static;display:block;margin-top:.4rem}
+/* PRS-8: help bubbles of a player's first session, and their switch with « Comment jouer » in the settings. */
+.help-tip{border:1px solid var(--gold);border-radius:10px;background:#d4af6418;padding:.6rem .8rem;margin:.4rem 0}.help-tip p{margin:0 0 .4rem;color:#ecebf1}.help-tip .controls{display:flex;flex-wrap:wrap;gap:.5rem}
+.fx-settings>label:nth-of-type(2):not(:last-child){border-radius:0}.fx-settings>label:nth-of-type(3){top:136px;border-top:0;border-radius:0}
+.fx-settings>a.how-to-play{position:absolute;right:0;top:180px;z-index:30;display:flex;align-items:center;min-height:44px;padding:.5rem .7rem;background:#1f1f25;border:1px solid #4a4955;border-top:0;border-radius:0 0 8px 8px;white-space:nowrap;width:max-content;color:var(--gold)}
+.fx-settings:not([open])>a{display:none}
+/* Page santé, lot 3 : voyant discret de la plateforme et message manuel de l'admin. */
+.health{display:inline-flex;align-items:center;gap:.4rem;font-size:.8rem;color:#a3a2ad;max-width:28rem}
+.health-dot{width:.6rem;height:.6rem;border-radius:50%;background:#a3a2ad;flex:0 0 auto}
+.health-green .health-dot{background:#5fc98a}.health-orange .health-dot{background:#d4af64}.health-red .health-dot{background:#e5675a}
+.health-unknown .health-dot{background:transparent;border:1px solid #a3a2ad}
+.health-notice{border:1px solid #d4af64;border-radius:6px;padding:.1rem .45rem;color:#ecebf1}
+
+/* Garde-fous de table : carte X et « Corriger » discrets ; ce qu'un tour annulé a produit reste lisible, barré. */
+.table-guard{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center;justify-content:flex-end}
+.table-guard .x-card,.table-guard .correct{display:flex;flex-wrap:wrap;gap:.4rem;align-items:center}
+article.undone p{text-decoration:line-through;opacity:.65}

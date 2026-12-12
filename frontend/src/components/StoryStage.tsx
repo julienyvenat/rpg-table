@@ -11,7 +11,7 @@ const narrationOf=(event:Event):Line|null=>{
     speaker:typeof event.payload.speaker==='string'&&event.payload.speaker?event.payload.speaker:'Le Maître de jeu',secret:event.payload.visibility==='gm',
     event:event.payload.npc?event:undefined};
   if(event.type==='recap.published'&&typeof event.payload?.text==='string')return {key:event.event_id||String(event.seq),text:event.payload.text,speaker:'Précédemment dans la campagne…',secret:false};
-  if(event.type==='agent.narration'&&typeof event.payload?.data?.text==='string')return {key:event.event_id||String(event.seq),text:event.payload.data.text,speaker:'Le MJ IA',secret:false};
+  if(event.type==='agent.narration'&&typeof event.payload?.data?.text==='string'&&!event.payload.retracted&&!event.payload.undone)return {key:event.event_id||String(event.seq),text:event.payload.data.text,speaker:'Le MJ IA',secret:false};
   return null;
 };
 

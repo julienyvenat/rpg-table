@@ -5,11 +5,21 @@ from contextlib import suppress
 from time import monotonic, time
 from uuid import UUID, uuid5, NAMESPACE_URL
 
+from rpg_table.agent_client import TurnRefused
 from rpg_table.actions import action_view
 from rpg_table.config import DEFAULT_AGENT_TURN_TIMEOUT_S
 from rpg_table.auth import scope
 from rpg_table.errors import TableError, request_id
+from rpg_table.logging_utils import CONTEXT, begin, log_event
 from rpg_table.realtime import Room
+
+
+def handed_over_for_gm(frame):
+    """Relève sans fournisseur suivant (lot 4, FIP-19) : la table a déjà donné la main ; aucune erreur technique n'est
+    montrée aux joueurs, l'action se termine avec ce code (« l'hôte reprend la main »)."""
+    error = frame['data'].get('error') if frame['event'] == 'error' else None
+    handed = isinstance(error, dict) and error.get('code') == 'ai_gm_handed_over'
+    return frame | {'visibility': 'gm'} if handed else frame
 
 
 class Agents:
@@ -22,6 +32,9 @@ class Agents:
         self.hub, self.store, self.sources = rooms.hub, rooms.store, rooms.sources
         self.workers = {}
         self.dispatcher = None
+        # action id -> request id of the command that queued it, so the AI turn keeps that id (SA-7). In memory only:
+        # after a restart a recovered action gets a fresh id.
+        self.origins = {}
 
     def room(self, session):
         return self.rooms.rooms.setdefault(session, Room())
@@ -159,20 +172,27 @@ class Agents:
                 self.store.complete_control(session, actor['sub'], str(command.operation_id), value)
             return value
 
+    @staticmethod
+    def acts_for(context, owners, actor, payload):
+        """Le joueur de ce personnage ; pour une correction refusée appliquée quand même, l'hôte (garde-fous GF-13)."""
+        owner = owners.get(payload['character_ref'])
+        return owner == actor['sub'] or (owner is not None and payload.get('trigger') == 'correction_forced'
+                                         and context.get('role') == 'gm')
+
     async def action_context(self, actor, session, payload, rid):
         context = await self.human(actor, session, rid)
         if context['gm_type'] != 'ai':
             raise TableError(409, code='human_gm_session')
         owners = await self.hub.owners(context, session, rid)
         ref = payload['character_ref']
-        if owners.get(ref) != actor['sub']:
+        if not self.acts_for(context, owners, actor, payload):
             raise TableError(403)
         sheet = await self.sources.character(ref, context, rid, owners=owners)
         # Refresh after the character read: the original roster can already be stale.
         current = await self.human(actor, session, rid)
         fresh = await self.hub.owners(current, session, rid)
         scope(actor, 'state')
-        if (fresh.get(ref) != actor['sub'] or current['gm_type'] != 'ai'
+        if (not self.acts_for(current, fresh, actor, payload) or current['gm_type'] != 'ai'
                 or any(context[k] != current[k] for k in ('campaign_ref', 'universe_ref', 'edition_id'))):
             raise TableError(403)
         name = sheet.get('name')
@@ -194,6 +214,9 @@ class Agents:
                 # L'hôte a repris la main en MJ humain (H-5) : les joueurs s'adressent à lui, plus au MJ IA.
                 raise TableError(409, code='human_gm_control')
             action, event = self.store.enqueue_action(session, context['campaign_ref'], actor, command)
+            self.origins[action.id] = rid
+            while len(self.origins) > 1000:
+                self.origins.pop(next(iter(self.origins)))
             if event:
                 await self.rooms.broadcast(self.room(session), event)
         return action_view(action)
@@ -244,6 +267,11 @@ class Agents:
                 self.store.update_action(action.id, status=status, error_code=error_code))
             if event:
                 await self.rooms.broadcast(self.room(action.session_id), event)
+        if status in ('failed', 'uncertain'):
+            # Page santé : l'admin retrouve ce tour par l'identifiant de la commande qui l'a mis en file ; une erreur,
+            # gardée 60 jours (les avertissements ne passent pas 14 jours).
+            log_event('agent.action_failed', 'AI GM action did not complete', 'ERROR',
+                      action_id='action/' + action.id, status=status, error_code=error_code)
 
     async def refresh_events(self, actor, session, ident, rid):
         # Late media events are private to the CURRENT human GM, regardless of the
@@ -298,7 +326,7 @@ class Agents:
         status, turn, frames = await self.client.lookup_turn(link.gm_session_id, self.upstream_operation(action), action.actor_sub, rid)
         self.store.update_action(action.id, gm_turn_id=turn)
         for frame in frames:
-            await self.emit(action, frame=frame)
+            await self.emit(action, frame=handed_over_for_gm(frame))
         return status
 
     async def execute(self, action):
@@ -328,26 +356,39 @@ class Agents:
         body = {'subject_sub': action.actor_sub, 'operation_id': self.upstream_operation(action),
             'actor': {'character_ref': action.payload['character_ref'], 'name': name},
             'text': action.payload['text'], 'lang': action.payload['lang'], 'mode': 'ai_gm'}
-        if action.payload.get('trigger') == 'hidden_roll':
-            body['trigger'] = 'hidden_roll'  # gm-agents narrates the outcome of the AI GM's hidden roll
+        trigger = action.payload.get('trigger')
+        if trigger in ('hidden_roll', 'correction', 'correction_forced'):
+            body['trigger'] = trigger  # gm-agents narrates a hidden roll's outcome, or rewrites its last narration
+        guard = getattr(self.rooms, 'guard', None)
+        if guard is not None and action.kind == 'action' and trigger not in ('correction', 'correction_forced'):
+            # Garde-fous (GF-9, GF-14) : instantané d'avant le tour, et carte X jouée depuis le tour précédent.
+            await guard.prepare(action, context, rid)
+            if guard.x_card_take(action.session_id):
+                body['x_card'] = True
         terminal, error_code = None, None
         # PS-10 : pendant la réflexion du MJ IA, musique et textes d'attente préparés ; arrêtés dès sa réponse.
         scenes = getattr(self.rooms, 'scenes', None)
         waiting, filler = scenes.thinking(action.session_id, context, rid) if scenes is not None else (asyncio.Event(), None)
         async def consume():
             nonlocal terminal, error_code
-            async for frame in self.client.stream(link.gm_session_id, body, rid):
-                if frame['event'] in ('narration', 'error', 'turn.completed', 'turn.cancelled'):
-                    waiting.set()
-                await self.emit(action, frame=frame)
-                if frame['event'] in ('turn.completed', 'turn.cancelled'):
-                    terminal = 'completed' if frame['event'] == 'turn.completed' else 'cancelled'
-                elif frame['event'] == 'error':
-                    # gm-agents ends a failed turn with `error`, even when its guard refuses any later lookup (YVE-167).
-                    error = frame['data'].get('error')
-                    code = error.get('code') if isinstance(error, dict) else None
-                    terminal = 'failed'
-                    error_code = code if isinstance(code, str) and re.fullmatch(r'[a-z_]{1,64}', code) else 'service_unavailable'
+            try:
+                async for frame in self.client.stream(link.gm_session_id, body, rid):
+                    if frame['event'] in ('narration', 'error', 'turn.completed', 'turn.cancelled'):
+                        waiting.set()
+                    await self.emit(action, frame=handed_over_for_gm(frame))
+                    if guard is not None:
+                        await guard.on_frame(action, frame)
+                    if frame['event'] in ('turn.completed', 'turn.cancelled'):
+                        terminal = 'completed' if frame['event'] == 'turn.completed' else 'cancelled'
+                    elif frame['event'] == 'error':
+                        # gm-agents ends a failed turn with `error`, even when its guard refuses any later lookup (YVE-167).
+                        error = frame['data'].get('error')
+                        code = error.get('code') if isinstance(error, dict) else None
+                        terminal = 'failed'
+                        error_code = code if isinstance(code, str) and re.fullmatch(r'[a-z_]{1,64}', code) else 'service_unavailable'
+            except TurnRefused as error:
+                # Refusé avant d'être créé : rien en amont, la relecture répondrait 404 et bloquerait la séance (YVE-198).
+                terminal, error_code = 'failed', error.code
         stream = asyncio.create_task(consume())
         deadline = monotonic() + min(self.turn_timeout, max(0, action.actor['exp'] - time()))
         cancel_sent = False
@@ -373,7 +414,9 @@ class Agents:
             if terminal:
                 await self.emit(action, status=terminal, error_code=error_code)
                 return
-            # Broken SSE is reconciled through the durable upstream operation, never a second POST.
+            # Broken SSE is reconciled through the durable upstream operation, never a second POST. A passing lookup
+            # failure (timeout, 5xx, 429) is retried until the deadline: an uncertain action blocks the session (YVE-301).
+            failure = None
             while monotonic() < deadline:
                 try:
                     status = await self.recover(action, rid)
@@ -384,9 +427,12 @@ class Agents:
                     if current.cancel_requested:
                         with suppress(TableError):
                             await self.remote_cancel(action, rid)
-                except TableError:
-                    break
-                await asyncio.sleep(.2)
+                    failure = None
+                except TableError as error:
+                    failure = error.code
+                    if error.status not in (429, 503):
+                        break
+                await asyncio.sleep(.2 if failure is None else 1)
             if monotonic() >= deadline:
                 with suppress(TableError):
                     await self.remote_cancel(action, rid)
@@ -403,8 +449,10 @@ class Agents:
                     if status != 'running':
                         await self.emit(action, status=status)
                         return
-            except TableError:
-                pass
+            except TableError as error:
+                failure = error.code
+            log_event('agent.action.uncertain', 'AI GM turn outcome unknown: reconciliation required', 'WARNING',
+                      action_id='action/' + action.id, lookup_error=failure)
             await self.emit(action, status='uncertain', error_code='reconciliation_required')
         finally:
             waiting.set()
@@ -421,14 +469,19 @@ class Agents:
             action = self.store.claim_action(session)
             if not action:
                 return
+            token = begin(self.origins.pop(action.id, None) or request_id(), session_id=session, user_id=action.actor_sub)
             try:
                 await self.execute(action)
             except asyncio.CancelledError:
                 raise
-            except Exception:
+            except Exception as error:
                 # Unexpected failures after claim also forbid automatically replaying side effects.
+                log_event('agent.action.uncertain', 'AI GM turn outcome unknown: reconciliation required', 'WARNING',
+                          action_id='action/' + action.id, error_type=type(error).__name__)
                 await self.emit(action, status='uncertain', error_code='reconciliation_required')
                 return
+            finally:
+                CONTEXT.reset(token)
 
     async def dispatch(self):
         while True:

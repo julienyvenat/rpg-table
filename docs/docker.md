@@ -19,6 +19,16 @@ umask077. Le volume `/var/lib/table`, mode0700, contient le SQLite persistant
 (mode0600), ses migrations, événements et reçus. Le HEALTHCHECK lit `/healthz` ;
 il vérifie la vie du processus, pas les credentials ou la disponibilité du hub.
 
+`/healthz` (page santé lot 1, contrat dans `docs/conventions-inter-services.md`
+de rpg-platform) répond toujours 200 : `status` (`degraded` si la base ne répond
+pas au `SELECT 1`, résultat gardé 10 s), `version` (argument de construction
+`RPG_VERSION`, `null` sinon), `started_at` et `dependencies.database`. Avec
+`X-Sante-Token` égal à `RPG_SANTE_TOKEN` (vide = jamais), il ajoute
+`metrics.connections` (sessions actives, connexions WebSocket, latence p50/max
+déclarée par les clients dans leur `ping`). Avec le même en-tête,
+`GET /healthz/journaux?after=&limit=` rend les 5 000 dernières lignes de log
+filtrées, numérotées `seq`, sans les accès à `/healthz` ; sinon 404.
+
 ```sh
 cp .env.example .env
 docker compose config --quiet

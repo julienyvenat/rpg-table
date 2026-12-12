@@ -2,6 +2,7 @@ import asyncio
 from contextlib import suppress
 from dataclasses import dataclass, field
 import json
+from statistics import median
 from time import monotonic, time
 from typing import Literal
 from uuid import UUID
@@ -12,15 +13,17 @@ from pydantic import Field, StrictInt, ValidationError
 from rpg_table.schemas import Strict
 from rpg_table.auth import bearer
 from rpg_table.errors import TableError, envelope, request_id
+from rpg_table.logging_utils import CONTEXT, begin, log_event
 
 
 DISPLAY_FIELDS = ('mode', 'fog', 'elements', 'notes', 'scene', 'clock')
 PREVIEW_RECHECK = 2
+X_CARD_RECHECK = 60
 
 
 class Command(Strict):
     v: StrictInt = Field(ge=1, le=1)
-    type: Literal['resume', 'ping', 'chat.send', 'state.replace', 'roll.request', 'map.update', 'token.create', 'token.update', 'token.delete', 'token.move', 'combat.start', 'combat.next', 'combat.end', 'combat.end_turn', 'combat.spend', 'mode.set', 'fog.update', 'element.create', 'element.update', 'element.delete', 'notes.update', 'action.submit', 'action.cancel', 'narration.publish', 'consult.request', 'hidden_roll.create', 'hidden_roll.roll', 'hidden_roll.resolve', 'hidden_roll.reveal', 'hidden_roll.cancel', 'zone.preview', 'ambiance.set', 'ambiance.sfx']
+    type: Literal['resume', 'ping', 'chat.send', 'state.replace', 'roll.request', 'map.update', 'token.create', 'token.update', 'token.delete', 'token.move', 'combat.start', 'combat.next', 'combat.end', 'combat.end_turn', 'combat.spend', 'mode.set', 'fog.update', 'element.create', 'element.update', 'element.delete', 'notes.update', 'action.submit', 'action.cancel', 'narration.publish', 'consult.request', 'hidden_roll.create', 'hidden_roll.roll', 'hidden_roll.resolve', 'hidden_roll.reveal', 'hidden_roll.cancel', 'zone.preview', 'x_card.play', 'walls.update', 'vision.explore', 'ambiance.set', 'ambiance.sfx']
     request_id: UUID
     payload: dict
 
@@ -56,10 +59,17 @@ class Peer:
     checked: float = -1e9
     delivered: float = -1e9
     seen_role: str = 'player'
+    # Aller-retour ping/pong mesuré par le client et renvoyé dans le ping suivant (page santé lot 1).
+    latency_ms: int | None = None
 
     def audience(self, role):
         """Projection role and subject; the TV view is always a public, subject-less audience."""
         return ('player', None) if self.view == 'tv' else (role, self.actor['sub'])
+
+    def seer(self, role):
+        """Whose eyes on a map with walls: the party only for a paired TV (or a GM); a player who asks for the TV view
+        keeps their own characters' vision (MV-5), so the public screen never adds what they do not see."""
+        return None if self.actor.get('token_use') == 'tv' or role == 'gm' else self.actor['sub']
 
 
 class Room:
@@ -79,6 +89,7 @@ class Rooms:
         self.preview_rates = {}
         self.browser = None
         self.preparation = None
+        self.light = None
 
     async def resume_preparation(self, actor, session_id, context):
         """OT-3 : à la connexion d'un joueur, la table finit seule une préparation demandée par l'hôte."""
@@ -88,6 +99,20 @@ class Rooms:
             owners = await self.hub.owners(context, session_id, request_id())
             own = next((ref for ref, subject in owners.items() if subject == actor['sub']), None)
             await self.preparation.resume(session_id, request_id(), own)
+
+    def connections(self):
+        """Mesures de /healthz (page santé lot 1) : connexions ouvertes et latence déclarée, sans aucune identité."""
+        def p50(values):
+            return round(median(values)) if values else None
+        sessions, latencies = [], []
+        for session_id, room in list(self.rooms.items()):
+            peers = list(room.peers)
+            if peers:
+                known = [peer.latency_ms for peer in peers if peer.latency_ms is not None]
+                latencies += known
+                sessions.append({'session_id': session_id, 'connections': len(peers), 'latency_ms_p50': p50(known)})
+        return {'active_sessions': len(sessions), 'connections': sum(s['connections'] for s in sessions),
+                'latency_ms_p50': p50(latencies), 'latency_ms_max': max(latencies, default=None), 'sessions': sessions}
 
     def rate(self, sub):
         self.take(self.rates, sub, 20, 10)
@@ -144,7 +169,10 @@ class Rooms:
                     context = await self.hub.authorize(peer.actor, peer.session_id, request_id(), permission='read')
                     role, peer.seen_role, peer.delivered = context['role'], context['role'], monotonic()
                 from rpg_table.state import project_event
-                projected = project_event(message, *peer.audience(role))
+                audience, subject = peer.audience(role)
+                from rpg_table.vision_store import Audience
+                projected = project_event(message, audience, subject,
+                    vision=Audience(self.store, peer.session_id, peer.campaign, audience, peer.seer(role)))
                 if projected is not None:
                     await asyncio.wait_for(peer.socket.send_json(projected), timeout=5)
         except (WebSocketDisconnect, RuntimeError, asyncio.TimeoutError):
@@ -525,6 +553,43 @@ class Rooms:
             'version': event['payload']['version'], 'seq': event['seq'],
             'mode': event['payload']['state'].get('mode', 'narration')}
 
+    async def vision_command(self, actor, session_id, command, rid, *, action):
+        """GM only (CDC Murs, portes, vision, lot 3): walls of the current map (`walls.update`), revealing or resetting
+        the party's exploration (`vision.explore`, MV-10). Versioned like the battlemap; every audience gets its view."""
+        from rpg_table.auth import scope
+        from rpg_table.state import State
+        room = self.rooms.setdefault(session_id, Room())
+        async with room.lock:
+            context = await self.hub.authorize(actor, session_id, rid, permission='write', gm=True)
+            scope(actor, 'write')
+            campaign = context['campaign_ref']
+            old = self.store.state_operation(session_id, campaign, actor['sub'], command, action=action)
+            if old:
+                event, created = old, False
+            else:
+                walls = None
+                if action == 'walls.update':
+                    from rpg_table.vision_store import codex_walls
+                    walls = (codex_walls(await self.sources.map_walls(command.source, context, rid)) if command.source
+                             else [wall.model_dump(mode='json') for wall in command.walls])
+                    context = await self.hub.authorize(actor, session_id, rid, permission='write', gm=True)
+                    scope(actor, 'write')
+                owners = await self.hub.owners(context, session_id, rid)
+                def finish(db, record, row, state):
+                    if action == 'walls.update':
+                        self.store.write_walls(db, campaign, state, walls)
+                    else:
+                        self.store.edit_exploration(db, campaign, state, command)
+                change = {'type': action} | ({'walls': len(walls)} if action == 'walls.update' else {'action': command.action})
+                event, created = self.store.update_state(session_id, campaign, actor['sub'], command, owners, action=action,
+                    transform=lambda state: State.model_validate({k: v for k, v in state.items() if k in State.model_fields}
+                        | {'tokens': [{k: v for k, v in t.items() if k != 'owner_sub'} for t in state['tokens']]}),
+                    finish=finish, change=change)
+            if created:
+                await self.broadcast(room, event)
+        return {'operation_id': str(command.operation_id), 'event_id': event['event_id'],
+            'version': event['payload']['version'], 'seq': event['seq']}
+
     async def roll(self, actor, session_id, command, rid, *, check_rate=True):
         if check_rate:
             self.rate(actor['sub'])
@@ -575,6 +640,8 @@ class Rooms:
     async def connect(self, socket, session_id):
         peer = None
         room = None
+        # The handshake is an action of its own (X-Request-ID as in REST); each command then opens its own context.
+        handshake = begin(request_id(socket.headers.get('x-request-id')), session_id=session_id)
         try:
             if socket.query_params or 'rpg-table.v1' not in socket.scope.get('subprotocols', []):
                 await socket.close(code=1002)
@@ -604,11 +671,13 @@ class Rooms:
             peer.task = asyncio.create_task(self.sender(peer))
             audience, subject = peer.audience(context['role'])
             async with room.lock:
-                snapshot = self.store.snapshot(session_id, context['campaign_ref'], role=audience)
+                snapshot = self.store.snapshot(session_id, context['campaign_ref'], role=audience, subject=peer.seer(context['role']))
                 if resume.after_seq > snapshot['last_seq']:
                     raise TableError(409)
                 if sum(len(r.peers) for r in self.rooms.values()) >= 500:
                     raise TableError(429)
+                if self.light is not None:  # voyant de la plateforme (page santé, lot 3), avant tout le reste
+                    await self.queue(peer, self.light.event())
                 await self.queue(peer, {'v': 1, 'type': 'session.ready', 'request_id': str(command.request_id),
                     'payload': {'session_id': session_id, 'role': context['role'], 'lang': resume.lang, 'view': resume.view}})
                 await self.queue(peer, {'v': 1, 'type': 'state.snapshot', 'payload': snapshot})
@@ -618,7 +687,8 @@ class Rooms:
                     await self.queue(peer, {'v': 1, 'type': 'hidden_rolls.snapshot', 'payload': {'items': hidden}})
                 after = resume.after_seq
                 while after < snapshot['last_seq']:
-                    events, _ = self.store.messages(session_id, after, limit=50, role=audience, subject=subject)
+                    events, _ = self.store.messages(session_id, after, limit=50, role=audience, subject=subject,
+                                                    seer=peer.seer(context['role']))
                     if not events:
                         break
                     for event in events:
@@ -631,11 +701,19 @@ class Rooms:
                 if remaining <= 0:
                     raise TableError(401)
                 rid = request_id()
+                command, outcome, context_token = None, 'ok', None
                 try:
                     command = await self.read_command(socket, min(30, remaining), actor)
                     rid = str(command.request_id)
-                    if command.type != 'zone.preview' or monotonic() - peer.checked >= PREVIEW_RECHECK:
-                        context = await self.hub.authorize(actor, session_id, rid, permission='read')
+                    # Carte X (GF-10) : ni sujet ni identifiant du client dans le contexte de journal, et pas d'appel au hub
+                    # daté de la carte tant que la connexion a été revérifiée récemment (ping toutes les 25 s).
+                    anonymous = command.type == 'x_card.play'
+                    context_token, started = (begin(request_id(), session_id=session_id) if anonymous else
+                                              begin(rid, session_id=session_id, user_id=actor.get('sub'))), monotonic()
+                    recheck = PREVIEW_RECHECK if command.type == 'zone.preview' else X_CARD_RECHECK if anonymous else 0
+                    if not recheck or monotonic() - peer.checked >= recheck:
+                        context = await self.hub.authorize(actor, session_id, request_id() if anonymous else rid,
+                                                           permission='read')
                         peer.checked, peer.role = monotonic(), context['role']
                     if command.type == 'zone.preview':
                         # Live template frames: relayed to the room, never acknowledged, never stored (ZE-4, ZE-5b).
@@ -644,8 +722,12 @@ class Rooms:
                         scope(actor, 'state')
                         await self.zones.preview(peer, actor, session_id, Preview.model_validate(command.payload))
                     elif command.type == 'ping':
-                        if command.payload:
+                        if set(command.payload) - {'latency_ms'}:
                             raise TableError(400)
+                        # Mesure facultative : une valeur hors bornes est ignorée, le ping reste valide (anciens clients).
+                        latency = command.payload.get('latency_ms')
+                        if type(latency) is int and 0 <= latency <= 60000:
+                            peer.latency_ms = latency
                         await self.queue(peer, {'v': 1, 'type': 'pong', 'request_id': rid, 'payload': {}})
                     elif command.type == 'chat.send':
                         result = await self.chat(actor, session_id, Chat.model_validate(command.payload), rid, check_rate=False)
@@ -715,6 +797,16 @@ class Rooms:
                         else:
                             result = await self.ambiance.sfx(actor, session_id, Sfx.model_validate(command.payload), rid, view=peer.view)
                         await self.queue(peer, {'v': 1, 'type': 'ack', 'request_id': rid, 'payload': result})
+                    elif command.type in ('walls.update', 'vision.explore'):
+                        from rpg_table.vision_store import WallsUpdate, ExplorationEdit
+                        model = WallsUpdate if command.type == 'walls.update' else ExplorationEdit
+                        result = await self.vision_command(actor, session_id, model.model_validate(command.payload), rid,
+                            action=command.type)
+                        await self.queue(peer, {'v': 1, 'type': 'ack', 'request_id': rid, 'payload': result})
+                    elif command.type == 'x_card.play':
+                        # Carte X (garde-fous GF-8, GF-10) : anonyme, jamais de ligne de journal liée à son auteur.
+                        result = await self.guard.x_card(actor, session_id, peer.role, rid)
+                        await self.queue(peer, {'v': 1, 'type': 'ack', 'request_id': rid, 'payload': result})
                     elif command.type == 'state.replace':
                         from rpg_table.state import Update
                         result = await self.replace_state(actor, session_id, Update.model_validate(command.payload), rid)
@@ -724,11 +816,24 @@ class Rooms:
                 except asyncio.TimeoutError:
                     await self.hub.authorize(actor, session_id, rid, permission='read')
                 except (ValidationError, ValueError, KeyError, TypeError):
+                    outcome = 'validation_error'
                     await self.queue(peer, {'v': 1, 'type': 'error', 'request_id': rid, 'payload': envelope(TableError(422), rid)})
                 except TableError as error:
+                    outcome = error.code
                     if error.status in (401,404,429,503):
                         raise
                     await self.queue(peer, {'v': 1, 'type': 'error', 'request_id': rid, 'payload': envelope(error, rid)})
+                except BaseException as exc:
+                    outcome = 'disconnected' if isinstance(exc, WebSocketDisconnect) else 'internal_error'
+                    raise
+                finally:
+                    if context_token is not None:
+                        # Live frames and heartbeats are too frequent to be worth a line each.
+                        # x_card.play : l'auteur d'une carte X n'apparaît dans aucun journal (GF-10).
+                        if command.type not in ('zone.preview', 'ping', 'x_card.play'):
+                            log_event('ws.command', 'WebSocket command completed', 'INFO' if outcome == 'ok' else 'WARNING',
+                                type=command.type, status=outcome, duration_ms=round((monotonic() - started) * 1000, 2))
+                        CONTEXT.reset(context_token)
         except (WebSocketDisconnect, RuntimeError):
             pass
         except asyncio.TimeoutError:
@@ -752,6 +857,7 @@ class Rooms:
                     peer.task.cancel()
                     with suppress(asyncio.CancelledError):
                         await peer.task
+            CONTEXT.reset(handshake)
 
     async def close(self):
         for room in tuple(self.rooms.values()):

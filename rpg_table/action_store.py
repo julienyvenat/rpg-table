@@ -196,11 +196,19 @@ class ActionStore:
             pending = (row.data.get('relief') or {}).get('pending') if row else None
             if pending:
                 control['handover'] = pending['to']['kind']  # « Changement de MJ » annoncé (CM-21), pour qui arrive
+            if row and (row.data.get('provider') or {}).get('relieved'):
+                control['provider'] = row.data['provider']['current']  # relève du fournisseur (lot 4) ; None : l'hôte mène
             if control.get('driver') == 'claude':
                 from rpg_table.claude_gm import ClaudeLink
                 link = db.get(ClaudeLink, session_id)
                 control |= {'thinking': bool(link and link.thinking), 'unresponsive': bool(link and link.alert == 'unresponsive')}
             return control
+
+    def ai_provider(self, session_id, context):
+        """FIP-21 : qui fait tourner le MJ IA, pour tous les écrans : le fournisseur choisi au hub (contexte de séance),
+        ou celui de la dernière relève (None si l'hôte a repris la main) ; jamais de montant."""
+        control = self.ai_control(session_id)
+        return control['provider'] if 'provider' in control else context.get('ai_provider')
 
     def ai_driver(self, db, session_id):
         """« internal » ou « claude » : avec Claude, la file attend Claude au lieu de partir vers le MJ IA interne."""
@@ -305,7 +313,8 @@ class ActionStore:
             kind, payload, visibility = frame['event'], frame['data'], frame['visibility']
             # Authoritative dice already have their event and hub outbox in this service.
             event = None
-            if kind != 'roll':
+            # x_card.applied ne s'inscrit pas sous l'action du joueur qui a parlé ensuite : il n'a pas joué la carte (GF-10).
+            if kind not in ('roll', 'x_card.applied'):
                 stable = str(uuid5(NAMESPACE_URL, 'gm-agents:' + frame['turn_id'] + ':' + str(frame['seq'])))
                 event = self._activity(db, room, action.actor_sub, 'agent.' + kind,
                     {'action_id': 'action/' + ident, 'turn_id': frame['turn_id'], 'upstream_seq': frame['seq'], 'data': payload},

@@ -108,7 +108,7 @@ def action_view(action):
         'created_at': action.created_at, 'kind': action.kind}
 
 
-def activity_view(row, role='gm'):
+def activity_view(row, role='gm', vision=None):
     from rpg_table.state import project_event
     return project_event({'v': 1, 'type': row.type, 'event_id': row.id, 'seq': row.seq,
-        'visibility': row.visibility, 'created_at': row.created_at, 'payload': row.payload}, role)
+        'visibility': row.visibility, 'created_at': row.created_at, 'payload': row.payload}, role, vision=vision)

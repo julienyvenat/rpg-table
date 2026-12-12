@@ -1,7 +1,7 @@
 /** NAS "video game" staging shared by the player and GM screens: settings, combat banners, staged dice,
  * effect bubbles on the map and scene cards. Presentation only: the table stays the authority. */
 import {useState} from 'react';
-import type {MutableRefObject} from 'react';
+import type {MutableRefObject,ReactNode} from 'react';
 import {CombatBanner} from './CombatBanner';
 import {DiceTray,useDiceTray} from './DiceTray';
 import type {MapElement} from './BattleMap';
@@ -29,8 +29,8 @@ export function Staging({table,staging}:{table:Table;staging:StagingState}){
     <DiceTray queue={staging.dice.queue} setQueue={staging.dice.setQueue} sound={staging.fx.sound}/></>;
 }
 
-export function FxSettings({fx}:{fx:Settings}){
+export function FxSettings({fx,children}:{fx:Settings;children?:ReactNode}){
   return <details className="fx-settings"><summary>Effets</summary>
     <label className="check"><input type="checkbox" checked={fx.visual} onChange={event=>fx.setVisual(event.target.checked)}/>Animations de jeu</label>
-    <label className="check"><input type="checkbox" checked={fx.sound} onChange={event=>fx.setSound(event.target.checked)}/>Bruitages (dés, combat)</label></details>;
+    <label className="check"><input type="checkbox" checked={fx.sound} onChange={event=>fx.setSound(event.target.checked)}/>Bruitages (dés, combat)</label>{children}</details>;
 }

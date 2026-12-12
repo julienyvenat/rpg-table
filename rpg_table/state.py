@@ -118,6 +118,9 @@ class Token(Strict):
     rules: TokenRules | None = None
     # CB-DA-4: a spotted creature the party has not identified reaches players as a nameless silhouette.
     identified: StrictBool = True
+    # MV-12: characters who perceive this creature without seeing it (noise, Perception, GM's call); GM bookkeeping.
+    spotted_by: list[Annotated[str, StringConstraints(pattern=r'^characters:character/' + REF + r'$', max_length=160)]] = Field(
+        default_factory=list, max_length=20)
 
     @model_serializer(mode='wrap')
     def omit_empty_rules(self, handler):
@@ -127,6 +130,8 @@ class Token(Strict):
             value.pop('rules', None)
         if value.get('identified') is True:
             value.pop('identified', None)
+        if not value.get('spotted_by'):
+            value.pop('spotted_by', None)
         return value
 
     @field_validator('id')
@@ -354,8 +359,60 @@ def revealed(fog: dict, x: int, y: int, size: int = 1):
     return any(overlaps(r, x, y, size) for r in fog.get('revealed', []))
 
 
-def project_state(state: dict, role: str):
+def project_vision(result: dict, view: dict):
+    """MV-5 to MV-13: on a map with walls, keep only what the audience's characters see or remember.
+
+    `view` comes from the store: `visible` and `explored` cell masks of the audience (a player's characters, or the
+    whole party for the TV) and `characters`, the refs that may have spotted a creature (None: any, for the TV).
+    The GM's fog tools still apply on top. Creatures out of sight are not sent at all, unless spotted (silhouette)."""
+    import numpy as np
+    from rpg_table.vision import cell_states, manual
+    grid = result['map']
+    open_cells = manual(result['fog'], grid['width'], grid['height'])
+    visible, explored = view['visible'] & open_cells, (view['explored'] | view['visible']) & open_cells
+    tokens = []
+    for token in result['tokens']:
+        if token['source_ref'].startswith('characters:') or token.get('perception') == 'spotted':
+            # The party always knows where its own characters stand; a silhouette is already projected (snapshot).
+            tokens.append(token)
+            continue
+        size = token.get('size', 1)
+        if np.any(visible[token['y']:token['y'] + size, token['x']:token['x'] + size]):
+            tokens.append(token | {'perception': 'seen'})
+        elif token.get('spotted_by') and (view['characters'] is None or set(token['spotted_by']) & view['characters']):
+            # Position perceived without a clear view: nothing that names or shows the creature.
+            tokens.append({'id': token['id'], 'source_ref': UNKNOWN_REF, 'name': dict(UNKNOWN), 'x': token['x'],
+                           'y': token['y'], 'size': size, 'visibility': 'public', 'asset_ref': None,
+                           'identified': False, 'perception': 'spotted'})
+    hidden = {t['id'] for t in result['tokens']} - {t['id'] for t in tokens}
+    for token in tokens:
+        if token.get('rules') and hidden:
+            # A condition names its source creature (`source`, keys, instances): blanked when it is not perceived.
+            token['rules'] = unname(token['rules'], hidden)
+    result['tokens'] = tokens
+    result['elements'] = [element for element in result['elements']
+                          if element.get('x') is None or explored[element['y'], element['x']]]
+    result['vision'] = {'cells': cell_states(visible, explored)}
+
+
+def unname(value, hidden: set):
+    if isinstance(value, dict):
+        return {unname(key, hidden): unname(item, hidden) for key, item in value.items()}
+    if isinstance(value, list):
+        return [unname(item, hidden) for item in value]
+    if isinstance(value, str) and any(ident in value for ident in hidden):
+        if value in hidden:
+            return None
+        for ident in hidden:
+            value = value.replace(ident, '')
+    return value
+
+
+def project_state(state: dict, role: str, view: dict | None = None):
+    """`view`: vision of the audience on a map with walls (lot 3), None elsewhere; for the GM, the vision status."""
     result = with_defaults(state)
+    if role == 'gm' and view is not None:
+        result['vision'] = view
     if role != 'gm':
         fog = result['fog']
         # Player characters stay visible; other public tokens must also be outside the fog.
@@ -365,6 +422,21 @@ def project_state(state: dict, role: str):
         result['elements'] = [{k: v for k, v in element.items() if k != 'visited'}
             for element in result['elements'] if element['visibility'] == 'public'
             and (element.get('x') is None or not cell_fogged(fog, element['x'], element['y']))]
+        if view is not None:
+            try:
+                project_vision(result, view)
+            except Exception:
+                # Fail closed, never block: the party's characters only, nothing seen nor explored; the GM is told.
+                import logging
+                logging.getLogger('rpg_table.vision').exception('vision_failed')
+                if view.get('failed') is not None:
+                    view['failed']()
+                result['tokens'] = [{k: v for k, v in t.items() if k != 'rules'} for t in result['tokens']
+                                    if str(t.get('source_ref', '')).startswith('characters:')]
+                result['elements'] = [e for e in result['elements'] if e.get('x') is None]
+                result['vision'] = {'cells': '0' * (result['map']['width'] * result['map']['height'])}
+        for token in result['tokens']:
+            token.pop('spotted_by', None)
         result.pop('notes', None)
         if not result['clock']['visible']:
             result['clock'] = {'seconds': None, 'visible': False}
@@ -420,7 +492,48 @@ def chat_visible(payload: dict, role: str, subject: str | None):
     return subject is not None and subject in (payload.get('actor_sub'), recipient)
 
 
-def project_event(event: dict, role: str, subject: str | None = None):
+def project_event(event: dict, role: str, subject: str | None = None, vision=None):
+    """`vision`: the audience (`vision_store.Audience`) on a map with walls: its view of states, and no event names a
+    creature it does not perceive."""
+    result = audience_event(event, role, subject, vision)
+    if result is None or role == 'gm' or vision is None:
+        return result
+    return conceal(event, result, vision)
+
+
+def conceal(event: dict, result: dict, vision):
+    """MV-27: no event names a creature out of the audience's perception, not even by its opaque id. Entries naming it
+    are removed and any other mention blanked, so the event (and its version) still reaches the audience."""
+    import json
+    if event.get('type') in ('state.updated', 'state.snapshot'):
+        raw = event['payload']['state'] if event['type'] == 'state.updated' else event['payload']
+        shown = result['payload']['state'] if event['type'] == 'state.updated' else result['payload']
+        if 'vision' not in shown:
+            return result  # no walls: the existing projections already decide
+        unseen = {t['id'] for t in raw.get('tokens', [])} - {t['id'] for t in shown.get('tokens', [])}
+    elif 'token/' not in json.dumps(result):
+        return result
+    else:
+        unseen = vision.unseen()
+    return scrub(result, unseen) if unseen else result
+
+
+def scrub(value, unseen: set):
+    def named(item):
+        return any(ident in json.dumps(item) for ident in unseen)
+    import json
+    if isinstance(value, dict):
+        return {key: scrub(item, unseen) for key, item in value.items()}
+    if isinstance(value, list):
+        # An entry about the creature itself goes; any other entry stays, its mention blanked.
+        return [scrub(item, unseen) for item in value if not (isinstance(item, str) and named(item)) and not (
+            isinstance(item, dict) and any(item.get(key) in unseen for key in ('creature', 'token_id', 'target', 'id')))]
+    if isinstance(value, str) and named(value):
+        return None
+    return value
+
+
+def audience_event(event: dict, role: str, subject: str | None = None, vision=None):
     if event.get('visibility') == 'gm' and role != 'gm':
         return None
     if str(event.get('type', '')).startswith('zone.'):
@@ -445,7 +558,8 @@ def project_event(event: dict, role: str, subject: str | None = None):
     if role == 'gm' and gm_payload is not None:
         result['payload'] = gm_payload
     if event.get('type') == 'state.updated':
-        result['payload']['state'] = project_state(event['payload']['state'], role)
+        state = event['payload']['state']
+        result['payload']['state'] = project_state(state, role, vision.view(state) if vision else None)
         change = result['payload'].get('change')
         if role != 'gm' and isinstance(change, dict) and change.get('type') == 'clock.advanced' and not change.get('visible', True):
             change.pop('seconds', None)  # a hidden clock hides how much time passed (rest, ellipse)
@@ -474,5 +588,5 @@ def project_event(event: dict, role: str, subject: str | None = None):
     elif role != 'gm' and event.get('type') == 'agent.error':
         result['payload']['data'] = {'code': 'service_unavailable', 'message': 'Agent turn failed'}
     elif event.get('type') == 'state.snapshot':
-        result['payload'] = project_state(event['payload'], role)
+        result['payload'] = project_state(event['payload'], role, vision.view(event['payload']) if vision else None)
     return result

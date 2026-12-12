@@ -91,6 +91,12 @@ pour les créatures), taille selon la créature, mini-barre de PV quand la table
 (PJ ; toutes les créatures pour le MJ), initiales sans portrait, silhouette dessinée par le
 navigateur pour une créature non identifiée.
 
+## Murs et vision par personnage
+
+Sur une carte avec murs (CDC Murs, portes, vision et éclairage, lot 3), chaque joueur ne reçoit que ce que voit son
+personnage, la télé ce que voit le groupe, le MJ tout ; les zones explorées restent en mémoire. Les outils de brouillard
+ci-dessous s'appliquent en plus. Contrat complet : [vision](vision.md).
+
 ## Brouillard de guerre
 
 Deux outils MJ complémentaires partagent `state.fog = {enabled, revealed, hidden}`

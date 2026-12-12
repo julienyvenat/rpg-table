@@ -26,11 +26,12 @@ d'abord. Le journal ne copie rien : il relit les écritures déjà durables de l
 | `referral` | `RulesReferral` | Effets renvoyés au MJ (RM-31), avec leur statut |
 | `command` | `Activity` `console.*`, `StateEvent` `console.undo`, mode forcé | Interventions de l'hôte |
 | `turn`, `roll`, `command` | `narration.published` du MJ IA, `HiddenRoll` du MJ IA, `ai.tool`, `ai.summary`, `ai.alert`, `narration.retracted` | Claude MJ (YVE-71) : narrations (retirables par `entry_id: narration/…`), jets demandés, lectures, résumé, alerte |
+| `safety` | `x_card.played`, corrections (`action.queued` d'un tour `correction` ou `correction_forced`, `agent.correction.*`, `narration.retracted` d'une correction), `agent.resolution.warning` de la relecture, `StateEvent` `turn.undone` | Garde-fous (lot 6, GF-24) : voir [garde-fous](table-safety.md#journal-de-la-console-de-lhôte-lot-6-gf-24) |
 
-Chaque entrée porte les champs suivants : `id`, `at`, `actor` (`ai`, `host` ou `player`),
+Chaque entrée porte les champs suivants : `id`, `at`, `actor` (`ai`, `host`, `player`, ou `anonymous` pour une carte X),
 `summary` (en français), `hidden`, `undone`, `undoable` et `undo_target`. L'interface relit
 le journal au plus deux fois par seconde, à chaque événement WebSocket qui l'alimente. Elle
-le filtre par « Actions du MJ IA », « Jets cachés », « Renvois au MJ » et « Commandes ». Les
+le filtre par « Actions du MJ IA », « Jets cachés », « Renvois au MJ », « Commandes » et « Garde-fous ». Les
 consultations privées d'un MJ humain n'y figurent pas.
 
 ## Commandes (H-5)
@@ -42,6 +43,8 @@ consultations privées d'un MJ humain n'y figurent pas.
 | `POST console/ai/resume` | gm-agents est repris d'abord (un échec donne 503 et rien ne change), puis la table. La file repart. |
 | `POST console/ai/driver` `{operation_id, driver: internal\|claude, operator?}` | Choisir le MJ IA qui mène : l'interne, ou le Claude d'un MJ de la campagne (YVE-71). |
 | `POST console/undo` `{operation_id, entry_id, expected_version}` | `action/…` : annule un tour du MJ IA en file ou en cours (annulation persistante habituelle). `state/…` : rétablit l'état qui précédait le **dernier** changement du MJ IA. Code 409 `undo_superseded` si un changement plus récent existe, 409 `undo_unavailable` pour un changement de l'hôte ou des effets des règles (les fiches vivent dans rpg-characters). |
+| `POST console/undo-turn` `{operation_id}` | « Annuler le dernier tour » (garde-fous GF-14, GF-15) : retour à l'instantané pris avant le dernier tour de jeu du MJ IA. Voir [garde-fous](table-safety.md). 409 `undo_unavailable` (aucun tour, ou déjà annulé), 409 `turn_running` (un tour en file ou en cours). |
+| `POST console/corrections/{action}/force` `{operation_id}` | Une correction refusée par le MJ IA s'applique quand même (GF-13) : tour `correction_forced` au nom de l'hôte, pour le personnage du joueur. |
 | `POST /mode` | Forcer un mode : inchangé (lot 5), permis à l'hôte même pendant une suspension. |
 | `POST /prepare` | « Réessayer » le lancement (OT-4) : le point idempotent « prépare-toi ». |
 
@@ -79,6 +82,37 @@ Une relève déjà annoncée n'est jamais écrasée par une nouvelle annonce (40
 ou la redirige d'abord. Un MJ IA suspendu n'annonce rien (409 `ai_gm_suspended`). Les événements de relève
 (`console.relief_*`) restent réservés au MJ (`visibility: gm`). Les joueurs reçoivent seulement l'événement public
 `ai.handover`.
+
+### Relève du fournisseur de la partie (Fournisseurs d'IA en production, lots 4 et 5)
+
+Le MJ IA interne tourne avec la clé d'un membre, choisie au hub par l'hôte avec un ordre de relève (rpg-hub
+`docs/ai-providers.md`). Plafond atteint, clé refusée, crédit épuisé, accord retiré ou erreur du fournisseur : gm-agents
+passe au fournisseur suivant de cet ordre et l'annonce à la table (`POST console/ai/provider-relief`, outil MCP
+`report_provider_relief`, réservé au jeton de service gm-agents ; rpg-gm-agents `docs/member-providers.md`). Corps :
+`{operation_id, reason: cap|withdrawn|key_refused|provider_error, at, from_provider?, to_provider?}`, chaque fournisseur
+`{member, user_id, provider: claude_api|openrouter|claude_subscription, model, model_name}` ; jamais de clé ni de montant. Une
+annonce rejouée (même opération) rend son reçu sans rien refaire.
+
+| `to_provider` | Effet |
+|---|---|
+| clé d'un membre (`claude_api`, `openrouter`) | le MJ IA interne continue ; annonce « Le MJ IA continue avec la clé de Léa » |
+| abonnement Claude d'un MJ de la campagne | le Claude de ce membre mène (comme `ai/driver`) ; « Changement de MJ » appliqué |
+| abonnement Claude d'un membre qui n'est pas MJ, ou absent | l'hôte reprend la main (`controller: human`, `reason: provider_relief`), comme `ai/take-over` |
+
+Les joueurs reçoivent `ai.provider_relief` (`outcome` et, sauf passage à l'hôte, le membre, la façon, le modèle et le
+destinataire des échanges ; ni montant ni raison), plus `console.taken_over` ou `console.driver` et `ai.handover` quand la
+main change. L'hôte reçoit `console.provider_relief` (horodatage, raison, fournisseurs précédent et suivant), qui entre
+au journal (« Relève du fournisseur (plafond atteint) : clé de Marc → clé de Léa »). Un tour que gm-agents termine par
+`ai_gm_handed_over` (plus de relève pendant le tour) finit en `action.failed` avec ce code ; sa trame d'erreur reste
+réservée au MJ et le joueur lit « Le MJ IA a passé la main… », jamais une erreur technique. Quand le MJ IA interne reprend
+la main après un passage de main (`ai/resume`, `ai/driver internal` ou relève de la vigie vers le MJ IA interne), gm-agents
+repart du fournisseur principal (au premier tour qui lui est confié) et les écrans reviennent au choix du hub
+(`browser-context.ai_provider_chosen`) ; une relève vers une clé reste affichée après une simple pause.
+
+Tous les écrans savent qui fait tourner le MJ IA (FIP-21, FIP-22) : `browser-context` porte `ai_provider` (le choix du
+hub, `ai_provider` du contexte de séance, puis la dernière relève ; `null` si l'hôte a repris la main), et l'écran du
+joueur affiche « MJ IA : Claude Sonnet 5.5, clé de Marc · Les échanges de la partie sont envoyés à Anthropic. » (FR + EN).
+Le salon du hub montre la même chose avant la partie, avec « Quitter la partie ».
 
 MJ assistants (CM-19, YVE-72) : `POST console/ai/assistants {assistants: [sub…]}`. Ce sont les Claude d'autres MJ de la
 campagne : ils proposent au principal sans parler à la table.
@@ -124,6 +158,10 @@ La migration de schéma 13 ajoute deux tables (la 12 est celle des jets cachés)
   tour refusé par gm-agents, reprise, tour joué, journal complet.
 - `tests/test_console_browser.py` : parcours tablette et 390 px de l'hôte, plus l'indicateur
   du joueur à 390 px. Captures : `docs/proofs/v12-console/`.
+- `tests/test_provider_relief.py` (vrai hub) : relève annoncée par rôle sur les trames WebSocket, sans montant ; passage
+  à l'hôte ; relève vers le Claude d'un MJ ; idempotence et droits ; `ai_provider` des écrans ; tour terminé par
+  `ai_gm_handed_over` sans erreur technique. `tests/test_provider_relief_browser.py` : le joueur à 390 px voit le
+  fournisseur, la relève annoncée puis l'hôte aux commandes.
 
 La maquette validée (artefact Claude) n'a pas pu être lue depuis l'environnement de
 développement. La console suit le texte du CDC v1.2 et la charte des vues MJ existantes.

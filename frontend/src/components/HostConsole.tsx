@@ -5,6 +5,7 @@ import {api} from '../api';
 import {GameEvent} from './GameEvent';
 import {messages} from '../hooks/useTable';
 import type {Table} from '../hooks/useTable';
+import {HostGuard} from './TableGuard';
 
 /** driver : MJ IA qui mène (l'interne, ou le Claude d'un MJ de la campagne, YVE-71) ; thinking/unresponsive : indicateur public. */
 /** handover : « Changement de MJ » (CM-21) annoncé, ou appliqué et pas encore suivi d'une narration. */
@@ -13,11 +14,11 @@ export type AiControl={suspended:boolean;controller:'ai'|'human';driver?:'intern
 type ReliefEntry={kind:'ai'|'claude'|'human';subject:string|null};
 type Pending={to:ReliefEntry;announced_by:string;announced_at:string;chosen:boolean;auto?:boolean;apply_at?:number}|null;
 type ConsoleState={revision:number;ai:AiControl&{updated_by:string|null;updated_at:string|null;reason:string|null;claude:{operator_sub:string;since:string}|null;assistants?:{operator_sub:string}[]};
-  relief:{order:ReliefEntry[];pending:Pending};settings:{return_delay_minutes:number;assistance:{all:boolean;players:Record<string,boolean>}};agents_ready:boolean};
-type Entry={id:string;at:string;actor:'ai'|'host'|'player';kind:string;type:string;summary:string;hidden:boolean;undone:boolean;undoable:boolean;undo_target:string|null};
+  relief:{order:ReliefEntry[];pending:Pending};settings:{return_delay_minutes:number;assistance:{all:boolean;players:Record<string,boolean>}};agents_ready:boolean;undo_turn?:boolean};
+type Entry={id:string;at:string;actor:'ai'|'host'|'player'|'anonymous';actor_sub?:string|null;kind:string;type:string;summary:string;hidden:boolean;undone:boolean;undoable:boolean;undo_target:string|null};
 
 const CONTROL_EVENTS=['console.suspended','console.resumed','console.taken_over','console.driver'];
-const JOURNAL_EVENTS=/^(state\.updated|roll\.result|chat\.message|agent\.|action\.|console\.|rules\.|narration\.|ai\.|hidden_roll\.)/;
+const JOURNAL_EVENTS=/^(state\.updated|roll\.result|chat\.message|agent\.|action\.|console\.|rules\.|narration\.|ai\.|hidden_roll\.|turn\.undone|x_card\.)/;
 
 /** H-5 : état public du MJ IA (en pause, ou l'hôte a repris la main, et quel MJ IA mène), connu de tous les écrans. */
 export function useAiControl(table:Table):AiControl{
@@ -55,7 +56,8 @@ export const consoleMessages:Record<string,string>={ai_gm_suspended:'Le MJ IA es
   undo_superseded:'Un changement plus récent a eu lieu : cette action ne peut plus être annulée.',undo_unavailable:'Cette action ne peut pas être annulée depuis la console.',
   relief_not_pending:'Aucun changement de MJ n’est annoncé.',relief_order_empty:'Définissez d’abord un ordre de relève.',human_gm_session:'Cette partie est menée par un MJ humain.',
   claude_operator_not_gm:'Seul le Claude d’un MJ de la campagne peut mener la partie.',claude_not_designated:'Ce Claude n’est pas le MJ IA choisi pour cette partie.',
-  claude_assistant_is_principal:'Ce Claude mène déjà la partie : il ne peut pas être aussi assistant.'};
+  claude_assistant_is_principal:'Ce Claude mène déjà la partie : il ne peut pas être aussi assistant.',
+  turn_running:'Un tour du MJ IA est en cours : annulez après sa fin.',correction_not_refused:'Cette correction n’a pas été refusée.'};
 
 export function useHostConsole(table:Table){
   const {base,me,game}=table;
@@ -122,13 +124,14 @@ export function HostConsole({table,players,members}:{table:Table;players:{subjec
             <button className="warn" disabled={hc.busy} onClick={async()=>{if(await hc.send('/ai/suspend',reason.trim()?{reason:reason.trim()}:{}))setReason('');}}>⏸ Suspendre le MJ IA</button></>}
           {control.suspended&&<button disabled={hc.busy} onClick={()=>hc.send('/ai/resume')}>▶ {control.controller==='human'?'Rendre la main au MJ IA':'Reprendre le MJ IA'}</button>}
           {control.controller!=='human'&&<button className="secondary" disabled={hc.busy} onClick={()=>{if(window.confirm('Reprendre la main en MJ humain ? Le MJ IA est suspendu et les joueurs s’adressent à vous.'))hc.send('/ai/take-over');}}>✋ Reprendre la main (MJ humain)</button>}
+          <HostGuard table={table} send={hc.send} busy={hc.busy} undo={Boolean(hc.state?.undo_turn)}/>
           <button className="secondary" disabled={table.busy} onClick={retry}>↻ Réessayer le lancement de la partie</button>
           <button className="quiet" onClick={()=>{table.refresh().catch(()=>{});hc.load();}}>Actualiser l’état</button>
         </div>
         {problems.length>0&&<><h3>Derniers blocages</h3><div className="events">{problems.map(e=><GameEvent key={e.event_id||e.seq} event={e} subject={table.me!.subject} host/>)}</div></>}
         <p className="muted small">Forcer un mode : boutons en haut de l’écran. Le MJ IA garde la main ensuite, sauf s’il est suspendu.</p>
       </div>
-      <Journal entries={hc.journal} busy={hc.busy} undo={entry=>{if(window.confirm((entry.undo_target?.startsWith('narration/')?'Retirer cette narration des écrans ?\n':'Annuler cette action du MJ IA ?\n')+entry.summary))hc.send('/undo',{entry_id:entry.undo_target,expected_version:table.game.snapshot!.version});}}/>
+      <Journal entries={hc.journal} busy={hc.busy} members={members} undo={entry=>{if(window.confirm((entry.undo_target?.startsWith('narration/')?'Retirer cette narration des écrans ?\n':'Annuler cette action du MJ IA ?\n')+entry.summary))hc.send('/undo',{entry_id:entry.undo_target,expected_version:table.game.snapshot!.version});}}/>
       <Relief state={hc.state} busy={hc.busy} members={members} send={hc.send}/>
       <Settings state={hc.state} busy={hc.busy} players={players} send={hc.send}/>
     </div>
@@ -136,10 +139,18 @@ export function HostConsole({table,players,members}:{table:Table;players:{subjec
 }
 
 const FILTERS:[string,string,(e:Entry)=>boolean][]=[['all','Tout',()=>true],['ai','Actions du MJ IA',e=>e.actor==='ai'],['roll','Jets cachés',e=>e.kind==='roll'&&e.hidden],
-  ['referral','Renvois au MJ',e=>e.kind==='referral'||e.kind==='rules'],['command','Commandes',e=>e.kind==='command']];
-const ICONS:Record<string,string>={state:'◆',roll:'🎲',message:'🔒',turn:'🤖',command:'✋',referral:'⚖',rules:'📜'};
+  ['referral','Renvois au MJ',e=>e.kind==='referral'||e.kind==='rules'],['command','Commandes',e=>e.kind==='command'],['safety','Garde-fous',e=>e.kind==='safety']];
+const ICONS:Record<string,string>={state:'◆',roll:'🎲',message:'🔒',turn:'🤖',command:'✋',referral:'⚖',rules:'📜',safety:'🛡'};
 
-function Journal({entries,busy,undo}:{entries:Entry[];busy:boolean;undo:(entry:Entry)=>void}){
+/** Auteur d'une entrée : le joueur qui demande une correction est nommé pour l'hôte ; une carte X reste anonyme (GF-10, GF-24). */
+function author(entry:Entry,members:{subject:string;label:string}[]){
+  if(entry.actor==='anonymous')return 'Anonyme';
+  if(entry.actor==='ai')return 'MJ IA';
+  if(entry.actor==='host')return 'Hôte';
+  return (entry.kind==='safety'&&members.find(m=>m.subject===entry.actor_sub)?.label)||'Joueur';
+}
+
+function Journal({entries,busy,members,undo}:{entries:Entry[];busy:boolean;members:{subject:string;label:string}[];undo:(entry:Entry)=>void}){
   const [filter,setFilter]=useState('all');
   const shown=entries.filter(FILTERS.find(f=>f[0]===filter)![2]);
   return <div className="host-block journal" aria-label="Journal du MJ IA">
@@ -147,7 +158,7 @@ function Journal({entries,busy,undo}:{entries:Entry[];busy:boolean;undo:(entry:E
     <div className="chips" role="group" aria-label="Filtrer le journal">{FILTERS.map(([key,name])=><button key={key} className={'chip'+(filter===key?' current':'')} aria-pressed={filter===key} onClick={()=>setFilter(key)}>{name}</button>)}</div>
     {shown.length?<ol className="journal-list">{shown.map(entry=><li key={entry.id} className={'journal-entry '+entry.kind+(entry.hidden?' hidden':'')+(entry.undone?' undone':'')}>
       <span className="journal-icon" aria-hidden="true">{ICONS[entry.kind]||'•'}</span>
-      <span className="journal-text"><small>{time(entry.at)} · {entry.actor==='ai'?'MJ IA':entry.actor==='host'?'Hôte':'Joueur'}{entry.hidden?' · caché aux joueurs':''}{entry.undone?' · annulé':''}</small>{entry.summary}</span>
+      <span className="journal-text"><small>{time(entry.at)} · {author(entry,members)}{entry.hidden?' · caché aux joueurs':''}{entry.undone?' · annulé':''}</small>{entry.summary}</span>
       {entry.undoable&&entry.undo_target&&<button className="quiet small" disabled={busy} onClick={()=>undo(entry)}>Annuler</button>}</li>)}</ol>
       :<p className="muted small">Aucune entrée pour ce filtre.</p>}
   </div>;

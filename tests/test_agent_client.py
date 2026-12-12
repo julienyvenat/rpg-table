@@ -7,7 +7,7 @@ from uuid import uuid4
 import httpx
 import pytest
 
-from rpg_table.agent_client import AgentClient
+from rpg_table.agent_client import AgentClient, TurnRefused
 from rpg_table.errors import TableError
 
 
@@ -261,3 +261,91 @@ def test_long_turn_profile_reserves_its_actual_token_lifetime(tmp_path,monkeypat
         assert len([f async for f in client.stream(TURN,{},'rid')])==1
     asyncio.run(exercise())
     assert minted==[True] and posted==['Bearer fresh-token']
+
+
+async def silent_turn(keepalive):
+    """Un vrai socket : en-têtes, 0,6 s sans événement (signe de vie toutes les 0,1 s ou rien), puis la narration."""
+    async def serve(reader, writer):
+        await reader.readuntil(b'\r\n\r\n')
+        writer.write(b'HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n')
+        for _ in range(6):
+            await writer.drain()
+            await asyncio.sleep(0.1)
+            if keepalive:
+                writer.write(b': keepalive\n\n')
+        writer.write(b'id: 1\nevent: narration\ndata: ' + json.dumps(frame()).encode() + b'\n\n')
+        await writer.drain()
+        writer.close()
+
+    server = await asyncio.start_server(serve, '127.0.0.1', 0)
+    port = server.sockets[0].getsockname()[1]
+    client = AgentClient(SimpleNamespace(gm_agents_origin=f'http://127.0.0.1:{port}'), Tokens())
+    client.stream_read_timeout = 0.3  # 15 s en vrai : le tour se tait deux fois plus longtemps
+    try:
+        return [event async for event in client.stream(TURN, {}, 'rid')]
+    finally:
+        server.close()
+
+
+def test_a_turn_silent_longer_than_the_read_timeout_survives_thanks_to_keepalive():
+    # YVE-198 : un appel au vrai modèle dépasse le délai de lecture ; sans signe de vie, la table coupait le flux.
+    with pytest.raises(TableError) as error:
+        asyncio.run(silent_turn(keepalive=False))
+    assert error.value.status == 503
+    events = asyncio.run(silent_turn(keepalive=True))
+    assert [event['data']['text'] for event in events] == ['Narration sûre']
+
+
+@pytest.mark.parametrize('status,code', [(409, 'conflict'), (429, 'rate_limited')])
+def test_a_turn_refused_before_it_starts_is_a_refusal_with_the_upstream_reason(monkeypatch, status, code):
+    # YVE-198 : gm-agents refuse le tour avant de le créer (tour en cours, MJ IA suspendu…) ; la table le sait sans relecture.
+    logged = []
+    monkeypatch.setattr('rpg_table.agent_client.log_event', lambda *args, **fields: logged.append((args, fields)))
+    body = {'error': {'code': code, 'message': 'Refused', 'details': [{'code': 'turn_in_progress'}]}, 'request_id': 'r'}
+    client, _, _ = client_for_response(httpx.Response(status, json=body))
+
+    async def run():
+        return [event async for event in client.stream(TURN, {}, 'rid')]
+    with pytest.raises(TurnRefused) as error:
+        asyncio.run(run())
+    assert (error.value.status, error.value.code) == (status, code)
+    assert logged[0][1] == {'upstream': 'rpg-gm-agents', 'status': status, 'reason': 'turn_in_progress'}
+
+
+def test_an_unreadable_refusal_keeps_its_status_without_reason(monkeypatch):
+    logged = []
+    monkeypatch.setattr('rpg_table.agent_client.log_event', lambda *args, **fields: logged.append((args, fields)))
+    client, _, _ = client_for_response(httpx.Response(409, content=b'<html>' + b'x' * 10000))
+
+    async def run():
+        return [event async for event in client.stream(TURN, {}, 'rid')]
+    with pytest.raises(TurnRefused) as error:
+        asyncio.run(run())
+    assert error.value.status == 409 and logged[0][1]['reason'] is None
+
+
+class Broken(httpx.AsyncByteStream):
+    async def __aiter__(self):
+        yield b'{"error": '
+        raise httpx.ReadTimeout('coupé')
+
+
+@pytest.mark.parametrize('stream', [Broken(), Chunks([b'[' * 4000 + b']' * 4000])])
+def test_a_refusal_whose_body_cannot_be_read_is_still_a_refusal(monkeypatch, stream):
+    # Revue YVE-198 : un corps coupé ou piégé ne doit pas ramener l'action à « incertaine » (503 puis relecture 404).
+    monkeypatch.setattr('rpg_table.agent_client.log_event', lambda *args, **fields: None)
+    client, _, _ = client_for_response(httpx.Response(409, stream=stream))
+
+    async def run():
+        return [event async for event in client.stream(TURN, {}, 'rid')]
+    with pytest.raises(TurnRefused) as error:
+        asyncio.run(run())
+    assert error.value.status == 409
+
+
+def test_gm_only_events_of_a_player_turn_are_kept_for_the_gm_only():
+    """gm-agents envoie à la table tout le tour d'un joueur (garde-fous GF-24, YVE-188) : ses événements MJ connus sont
+    rangés pour le MJ seul, jamais publics, et ne font jamais échouer le tour."""
+    for kind in ('resolution.warning', 'narration.corrected', 'hidden_roll.narrated'):
+        assert AgentClient.frame(kind, frame(event_visibility='gm'))['visibility'] == 'gm'
+        assert AgentClient.frame(kind, frame())['visibility'] == 'gm'

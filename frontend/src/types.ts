@@ -7,6 +7,8 @@ export type Name={en?:string|null;fr?:string|null};
 export type Token={id:string;source_ref:string;name:Name;x:number;y:number;size:number;visibility:'public'|'gm';asset_ref:string|null;owner_sub?:string|null;
   // CB-DA-4: false for a spotted creature not identified yet; players then receive « Créature inconnue » and no portrait.
   identified?:boolean;
+  // MV-12 (CDC Murs, portes, vision) on a map with walls: seen clearly, or only spotted (silhouette, nothing else).
+  perception?:'seen'|'spotted';
   // Rules engine data kept by the table (lot 9): conditions as returned by rpg-rules, NPC hit points, limited uses.
   rules?:{conditions:{id:string;level?:number|null;instance?:string;source?:string|null;parent?:string|null;expires_at?:number|null}[];
     // Who posed each condition and who sees it (CDC États §9); hidden ones never reach players.
@@ -14,7 +16,7 @@ export type Token={id:string;source_ref:string;name:Name;x:number;y:number;size:
 export type Element={id:string;kind:'clue'|'item'|'trap'|'door'|'place'|'note';label:Name;detail:string;x:number|null;y:number|null;visibility:'public'|'gm';visited?:boolean};
 export type Rect={x:number;y:number;w:number;h:number};
 export type Combatant={token_id:string;initiative:number;bonus:number;walk_speed_ft:number;source_ref:string};
-export type Snapshot={version:number;last_seq:number;phase:string;mode:Mode;map:{width:number;height:number;cell_size:number;asset_ref:string|null;distance_per_cell:number;unit:string;grid?:boolean;kind?:'world'|'region'|'place';path?:string[]};tokens:Token[];combat:{round:number;active_token_id:string|null;order:Combatant[];moved_ft:number;spent?:Record<string,('action'|'bonus'|'reaction')[]>}|null;fog:{enabled:boolean;revealed:Rect[];hidden?:Rect[]};elements:Element[];notes?:{scenario:string;next_step:string;goal:string;current_scene?:string;off_script?:boolean};scene:{title:string};clock?:{seconds:number|null;visible:boolean};[key:string]:any};
+export type Snapshot={version:number;last_seq:number;phase:string;mode:Mode;map:{width:number;height:number;cell_size:number;asset_ref:string|null;distance_per_cell:number;unit:string;grid?:boolean;kind?:'world'|'region'|'place';path?:string[]};tokens:Token[];vision?:{cells:string}|{walls:number|null;status:'ok'|'failed'};combat:{round:number;active_token_id:string|null;order:Combatant[];moved_ft:number;spent?:Record<string,('action'|'bonus'|'reaction')[]>}|null;fog:{enabled:boolean;revealed:Rect[];hidden?:Rect[]};elements:Element[];notes?:{scenario:string;next_step:string;goal:string;current_scene?:string;off_script?:boolean};scene:{title:string};clock?:{seconds:number|null;visible:boolean};[key:string]:any};
 export type Event={type:string;event_id?:string;seq?:number;payload:any;request_id?:string;[key:string]:any};
 export type Hp={current:number|null;max:number|null;temp:number};
 export type Character={ref:string;name?:string|null;owner_sub?:string|null;hp?:Hp;ac?:number|null;speed_ft?:number|null;conditions?:string[];level?:number|null;unavailable?:boolean;

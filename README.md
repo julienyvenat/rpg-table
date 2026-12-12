@@ -29,12 +29,14 @@ Tests avec le vrai hub local : disposer de `../rpg-hub` et `../rpg-kit`, install
 Dés REST/WS/MCP : [docs/dice.md](docs/dice.md). Le MCP stdio transmet les appels
 au serveur HTTP configuré par `TABLE_SERVICE_ORIGIN` ; lancer ce serveur pour jouer.
 
-Battlemap, sources et déplacements : [docs/battlemap.md](docs/battlemap.md).
+Battlemap, sources et déplacements : [docs/battlemap.md](docs/battlemap.md). Murs et vision par personnage :
+[docs/vision.md](docs/vision.md).
 Composant de carte testé à390px avec Chromium (`playwright install chromium`).
 
 Combat, initiative et budgets de déplacement : [docs/combat.md](docs/combat.md).
 
 Mise en scène « jeu vidéo » (initiative, dés, récit, brouillard) : [docs/game-feel.md](docs/game-feel.md).
+Bulles d'aide de la première séance et lien « Comment jouer » : [docs/help-tips.md](docs/help-tips.md).
 
 Pont MJ IA, file persistante, annulation et reprise : [docs/agents.md](docs/agents.md).
 
@@ -51,3 +53,5 @@ Pupitre d'ambiance (musique, bruitages, fondus, trois curseurs, ducking, pupitre
 Pause, reprise et fin de session, sauvegarde/restauration : [docs/session-lifecycle.md](docs/session-lifecycle.md).
 
 Zones d'effet (« Voir la carte », pavé tactile, créatures touchées, correction du MJ) : [docs/zones.md](docs/zones.md).
+
+Effets visuels de combat, licence des ressources (JB2A gratuit en CC BY-NC-SA 4.0, PixiJS v8 en MIT) et choix des bibliothèques : [docs/visual-effects-assets.md](docs/visual-effects-assets.md).
