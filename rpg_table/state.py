@@ -144,6 +144,8 @@ class Token(Strict):
         default_factory=list, max_length=20)
     light: CarriedLight | None = None
     senses: Senses | None = None
+    # MV-25: the GM lets this creature move through walls (passe-muraille, forme gazeuse); GM data.
+    through_walls: StrictBool = False
 
     @model_serializer(mode='wrap')
     def omit_empty_rules(self, handler):
@@ -155,6 +157,8 @@ class Token(Strict):
             value.pop('identified', None)
         if not value.get('spotted_by'):
             value.pop('spotted_by', None)
+        if not value.get('through_walls'):
+            value.pop('through_walls', None)
         for key in ('light', 'senses'):
             if value.get(key) is None:
                 value.pop(key, None)
@@ -461,6 +465,7 @@ def project_state(state: dict, role: str, view: dict | None = None):
         for token in result['tokens']:
             token.pop('spotted_by', None)
             token.pop('senses', None)
+            token.pop('through_walls', None)
         result.pop('notes', None)
         if not result['clock']['visible']:
             result['clock'] = {'seconds': None, 'visible': False}

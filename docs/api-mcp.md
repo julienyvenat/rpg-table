@@ -100,6 +100,7 @@ source, langues et informations légales sont conservées dans les sorties autor
 | `get_map_walls` | `session_id` | MJ ; murs, portes (secrètes, `dc`), fenêtres, lumières, ambiance |
 | `update_door` | `session_id`, `operation_id`, `expected_version`, `wall_id`, `door?` open/closed/locked, `discovered?` | write MJ |
 | `use_door` | `session_id`, `operation_id`, `expected_version`, `wall_id`, `token_id` UUID, `method?` pick/force | MJ, ou joueur pour son PJ adjacent ; jet de rpg-rules à DD caché |
+| `find_path` | `session_id`, `token_id` UUID, `x`, `y` | mêmes droits que `move_token` ; trajet qui contourne les murs (lot 6, MV-26), `409 move_blocked` sans passage |
 | `toggle_light` | `session_id`, `operation_id`, `expected_version`, `on`, `light_id?` ou `token_id?` | MJ ; joueur pour la lumière portée par son PJ |
 | `set_ambiance` | `session_id`, `operation_id`, `expected_version`, `ambiance` clock/day/dusk/night/underground/null | write MJ |
 | `report_provider_relief` | `session_id`, `operation_id`, `reason` cap/withdrawn/key_refused/provider_error, `at`, `from_provider?`, `to_provider?` (`{member, user_id, provider, model, model_name}`) | service gm-agents seul ; relève du fournisseur de la partie, voir [host-console.md](host-console.md) |

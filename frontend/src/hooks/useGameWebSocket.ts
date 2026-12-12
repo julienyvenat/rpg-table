@@ -29,6 +29,8 @@ export class ZoneFeed{
 /** onExpire (1008 close) resolves whether the socket may reconnect: a transient outage keeps the presence. */
 export function useGameWebSocket(session:string,enabled:boolean,onExpire:()=>boolean|void|Promise<boolean|void>,lang:'en'|'fr'='fr',view:'default'|'tv'='default',subject?:string){
   const [online,setOnline]=useState<string[]>([]);
+  // Remplaçant de l'hôte (messages d'erreur guidés, lot 3) : sujet qui tient ses boutons pendant son absence.
+  const [standIn,setStandIn]=useState<string|null>(null);
   const [health,setHealth]=useState<HealthStatus|null>(null);
   const identity=useRef('');
   const [connected,setConnected]=useState(false),[snapshot,setSnapshot]=useState<Snapshot|null>(null),[events,setEvents]=useState<Event[]>([]),[error,setError]=useState('');
@@ -37,7 +39,7 @@ export function useGameWebSocket(session:string,enabled:boolean,onExpire:()=>boo
   expire.current=onExpire;
   useEffect(()=>{
     const key=session+':'+(subject||'');
-    if(identity.current!==key){identity.current=key;sequence.current=0;pending.current.clear();seen.current.clear();setEvents([]);setSnapshot(null);setOnline([]);setHealth(null);setError('');zones.current.reset();}
+    if(identity.current!==key){identity.current=key;sequence.current=0;pending.current.clear();seen.current.clear();setEvents([]);setSnapshot(null);setOnline([]);setStandIn(null);setHealth(null);setError('');zones.current.reset();}
     if(!enabled)return;
     let stopped=false,retry:ReturnType<typeof setTimeout>|undefined,heartbeat:ReturnType<typeof setInterval>|undefined;
     let backoff=1000;
@@ -56,7 +58,7 @@ export function useGameWebSocket(session:string,enabled:boolean,onExpire:()=>boo
           if(event.type==='session.ready'){for(const command of pending.current.values())ws.send(JSON.stringify(command));return;}
           if(event.type==='ack'){pending.current.delete(event.request_id||'');return;}
           if(event.type==='error'){pending.current.delete(event.request_id||'');setError(event.payload?.error?.code||'request_failed');return;}
-          if(event.type==='presence.updated'){setOnline(Array.isArray(event.payload.subjects)?event.payload.subjects.filter((v:unknown)=>typeof v==='string'):[]);return;}
+          if(event.type==='presence.updated'){setOnline(Array.isArray(event.payload.subjects)?event.payload.subjects.filter((v:unknown)=>typeof v==='string'):[]);setStandIn(typeof event.payload.stand_in==='string'?event.payload.stand_in:null);return;}
           if(event.type==='pong'){if(event.request_id&&event.request_id===ping.id){latency=Math.min(60000,Math.round(performance.now()-ping.at));ping.id='';}return;}
           if(event.type==='zone.preview'){zones.current.push(event.payload);return;}
           if(event.type==='health.status'){setHealth(event.payload);return;}
@@ -81,5 +83,5 @@ export function useGameWebSocket(session:string,enabled:boolean,onExpire:()=>boo
   const send=useCallback((type:string,payload:Record<string,unknown>)=>{const ws=socket.current;if(!ws||ws.readyState!==WebSocket.OPEN){setError('connection_required');return false;}if(pending.current.size>=100){setError('connection_required');return false;}const command={v:1,type,request_id:crypto.randomUUID(),payload};pending.current.set(command.request_id,command);ws.send(JSON.stringify(command));return true;},[]);
   // Fire-and-forget frames (live zone templates): never queued for replay, never acknowledged by the table.
   const transient=useCallback((type:string,payload:Record<string,unknown>)=>{const ws=socket.current;if(!ws||ws.readyState!==WebSocket.OPEN||ws.bufferedAmount>65536)return false;ws.send(JSON.stringify({v:1,type,request_id:crypto.randomUUID(),payload}));return true;},[]);
-  return {connected,snapshot,events,online,error,setError,send,setSnapshot,transient,zones:zones.current,health};
+  return {connected,snapshot,events,online,standIn,error,setError,send,setSnapshot,transient,zones:zones.current,health};
 }

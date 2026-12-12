@@ -190,13 +190,20 @@ def create_mcp(app_getter=None, *, transport='http') -> MCPServer:
     async def get_table_state(session_id: UUID, ctx: Context, lang: Literal['en', 'fr'] = 'en') -> CallToolResult:
         return await call(ctx, 'GET', f'/api/v1/sessions/{session_id}/state', params={'lang': lang})
 
-    @server.tool(description='Déplacer un jeton par intention serveur : case x/y, expected_version et operation_id stable. table:state et PJ révélé actuellement assigné, ou table:write et MJ. Le serveur valide empreinte et version ; le client ne donne jamais de propriétaire.')
+    @server.tool(description='Déplacer un jeton par intention serveur : case x/y, expected_version et operation_id stable. table:state et PJ révélé actuellement assigné, ou table:write et MJ. Le serveur valide empreinte et version ; le client ne donne jamais de propriétaire. Murs, fenêtres et portes fermées bloquent : 409 move_blocked (voir find_path) ; override_speed=true (placement libre du MJ) passe outre.')
     async def move_token(session_id: UUID, token_id: UUID, operation_id: UUID,
                          expected_version: Annotated[int, Field(ge=1, strict=True)],
                          x: Annotated[int, Field(ge=0, strict=True)], y: Annotated[int, Field(ge=0, strict=True)],
                          ctx: Context, override_speed: Annotated[bool, Field(strict=True)] = False) -> CallToolResult:
         return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/tokens/{token_id}/move', body={
             'operation_id': str(operation_id), 'expected_version': expected_version, 'x': x, 'y': y, 'override_speed': override_speed})
+
+    @server.tool(description=('Trajet proposé (lot 6) : le plus court chemin du jeton jusqu’à la case x/y en contournant murs, '
+        'fenêtres et portes fermées ; path = cases successives, cells = longueur (une diagonale compte une case). '
+        '409 move_blocked : aucun passage. Mêmes droits que move_token ; lecture seule.'))
+    async def find_path(session_id: UUID, token_id: UUID, x: Annotated[int, Field(ge=0, strict=True)],
+                        y: Annotated[int, Field(ge=0, strict=True)], ctx: Context) -> CallToolResult:
+        return await call(ctx, 'GET', f'/api/v1/sessions/{session_id}/tokens/{token_id}/path', params={'x': x, 'y': y})
 
     @server.tool(description='Démarrer le combat et tirer les initiatives autoritaires depuis les paramètres characters/codex/rules épinglés. MJ courant + table:write. Donnée absente refusée avant tout jet ; opération/version obligatoires pour éviter les relances.')
     async def start_combat(session_id: UUID, operation_id: UUID,

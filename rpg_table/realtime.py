@@ -1,6 +1,7 @@
 import asyncio
 from contextlib import suppress
 from dataclasses import dataclass, field
+from itertools import count
 import json
 from statistics import median
 from time import monotonic, time
@@ -72,12 +73,34 @@ class Peer:
         return None if self.actor.get('token_use') == 'tv' or role == 'gm' else self.actor['sub']
 
 
+ARRIVALS = count()
+
+
 class Room:
     def __init__(self):
         self.peers = set()
         self.lock = asyncio.Lock()
         # Subjects who declared a private audio (earpiece, remote play): private GM voice may reach them (lot 5).
         self.private_audio = set()
+        # Remplaçant de l'hôte (messages d'erreur guidés, ME-15, ME-16) : ordre d'arrivée des personnes connectées et
+        # hôte/remplaçant désigné, relus du contexte du hub à chaque contrôle de présence.
+        self.arrivals = {}
+        self.host = None
+        # Un MJ humain est venu dans la salle : avant, l'hôte n'est pas « déconnecté », il n'est pas encore arrivé.
+        self.host_seen = False
+
+
+def stand_in(room):
+    """Qui tient les boutons de l'hôte : personne tant qu'un MJ humain est connecté ; sinon le remplaçant désigné au
+    hub s'il est là, à défaut le premier joueur arrivé parmi ceux qui sont là. Rendu à l'hôte dès sa reconnexion."""
+    people = [peer for peer in tuple(room.peers) if peer.actor.get('token_use') == 'user']
+    if not room.host_seen or any(peer.role == 'gm' for peer in people):
+        return None
+    players = {peer.actor['sub'] for peer in people if peer.role == 'player'}
+    chosen = (room.host or {}).get('substitute_id')
+    if chosen in players:
+        return chosen
+    return min(players, key=lambda sub: room.arrivals.get(sub, float('inf')), default=None)
 
 
 class Rooms:
@@ -197,7 +220,9 @@ class Rooms:
         subjects = set()
         for peer in tuple(room.peers):
             try:
-                await self.hub.authorize(peer.actor, peer.session_id, request_id(), permission='read')
+                context = await self.hub.authorize(peer.actor, peer.session_id, request_id(), permission='read')
+                if peer.actor.get('token_use') == 'user':
+                    room.host = context.get('host')
                 subjects.add(peer.actor['sub'])
             except TableError as error:
                 room.peers.discard(peer)
@@ -209,7 +234,12 @@ class Rooms:
 
     async def presence(self, room):
         subjects = await self.subjects(room)
-        await self.broadcast(room, {'v': 1, 'type': 'presence.updated', 'payload': {'subjects': subjects}})
+        await self.broadcast(room, {'v': 1, 'type': 'presence.updated',
+                                    'payload': {'subjects': subjects, 'stand_in': stand_in(room)}})
+
+    def stand_in(self, session_id):
+        room = self.rooms.get(session_id)
+        return stand_in(room) if room is not None else None
 
     async def chat(self, actor, session_id, body, rid, *, check_rate=True):
         if check_rate:
@@ -323,7 +353,15 @@ class Rooms:
                         for entry in current['combat']['order']:
                             if entry['token_id'] == token_id:
                                 entry['walk_speed_ft'] = speed
-                    candidate = change_state(current, action, command, token_id, actor=actor, role=context['role'], owners=owners)
+                    cells = None
+                    if action == 'move' and not (context['role'] == 'gm' and command.override_speed):
+                        # Lot 6 (MV-24, MV-26): walls block the move; in combat it costs its path around them. The GM's
+                        # free placement (`override_speed`) and a token let through walls (MV-25) go straight.
+                        route = await self.route(session_id, context['campaign_ref'], token_id, command.x, command.y,
+                                                 None if context['role'] == 'gm' else actor['sub'])
+                        cells = len(route) - 1 if route else None
+                    candidate = change_state(current, action, command, token_id, actor=actor, role=context['role'], owners=owners,
+                                             cells=cells)
                     target = candidate.tokens[-1] if action == 'create' else next(
                         (t for t in candidate.tokens if t.id == token_id), None) if action == 'patch' and \
                         'senses' in command.model_fields_set and command.senses is None else None
@@ -357,6 +395,51 @@ class Rooms:
             with suppress(Exception):
                 await zones.after_move(actor, session_id, current, token_id, str(command.operation_id), rid)
         return receipt
+
+    async def route(self, session_id, campaign, token_id, x, y, subject=None):
+        """Path of a token around the walls (`VisionStore.route`), off the event loop (a big map takes a while); a
+        failed computation never blocks the move."""
+        import asyncio
+        state = self.store.current_state(session_id)
+        token = next((t for t in state['tokens'] if t['id'] == token_id), None)
+        if token is None:
+            return None
+        try:
+            return await asyncio.to_thread(self.store.route, campaign, state, token, x, y, subject)
+        except TableError:
+            raise
+        except Exception:
+            import logging
+            logging.getLogger('rpg_table.vision').exception('route_failed', extra={'campaign_ref': campaign})
+            return None
+
+    async def path(self, actor, session_id, token_id, x, y, rid):
+        """MV-26: the path proposed for a move, before it is made: the GM for any token, a player for their character,
+        planned through the cells their characters know, with the same verdict as the move. `path`: cells from the
+        token to (x, y); without walls, or through walls, a straight line."""
+        from rpg_table.auth import scope
+        writer = bool(actor['campaigns']) and 'table:write' in actor['scope']
+        context = await self.hub.authorize(actor, session_id, rid, permission='write' if writer else 'state')
+        gm = context['role'] == 'gm'
+        scope(actor, 'write' if gm else 'state')
+        current = self.store.snapshot(session_id, context['campaign_ref'], role='gm')
+        token = next((t for t in current['tokens'] if t['id'] == token_id), None)
+        if token is None or not gm and token['visibility'] != 'public':
+            raise TableError(404)
+        if not gm:
+            owners = await self.hub.owners(context, session_id, rid)
+            if not token['source_ref'].startswith('characters:') or owners.get(token['source_ref']) != actor['sub']:
+                raise TableError(403)
+        grid = current['map']
+        size = token.get('size', 1)
+        if not (0 <= x <= grid['width'] - size and 0 <= y <= grid['height'] - size):
+            raise TableError(422)
+        route = await self.route(session_id, context['campaign_ref'], token_id, x, y, None if gm else actor['sub'])
+        if route is None:
+            # No walls in the way: a straight line, as long as the move it proposes.
+            straight = [[token['x'], token['y']]] + ([[x, y]] if (x, y) != (token['x'], token['y']) else [])
+            return {'token_id': token_id, 'path': straight, 'cells': max(abs(x - token['x']), abs(y - token['y']))}
+        return {'token_id': token_id, 'path': route, 'cells': len(route) - 1}
 
     async def combat(self, actor, session_id, command, rid, *, action):
         from copy import deepcopy
@@ -839,6 +922,9 @@ class Rooms:
                         await asyncio.wait_for(peer.queue.put(event), timeout=5)
                     after = events[-1]['seq']
                 room.peers.add(peer)
+                room.arrivals.setdefault(actor['sub'], next(ARRIVALS))
+                if peer.role == 'gm' and actor.get('token_use') == 'user':
+                    room.host_seen = True
                 await self.presence(room)
             while True:
                 remaining = actor['exp'] - time()
@@ -1001,6 +1087,8 @@ class Rooms:
             if peer:
                 if room:
                     room.peers.discard(peer)
+                    if not any(other.actor['sub'] == peer.actor['sub'] for other in tuple(room.peers)):
+                        room.arrivals.pop(peer.actor['sub'], None)  # revenu plus tard, il arrive après les autres
                     await self.presence(room)
                 if peer.task:
                     peer.task.cancel()
