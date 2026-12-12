@@ -346,7 +346,8 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
     @app.get('/api/v1/sessions/{ident}/walls')
     async def walls_read(ident: UUID, request: Request):
         query(request, set())
-        context = await hub.authorize(await actor(request), str(ident), request.state.request_id, permission='write', gm=True, running=False)
+        # A GM read (role checked by gm=True): the AI GM reads it with its table:read token.
+        context = await hub.authorize(await actor(request), str(ident), request.state.request_id, permission='read', gm=True, running=False)
         return store.walls_view(str(ident), context['campaign_ref'])
 
     @app.get('/api/v1/sessions/{ident}/vision/party')
@@ -354,7 +355,7 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
         """MV-29 : ce que perçoit chaque personnage (lumière, créatures vues ou en silhouette, portes connues), pour le
         MJ IA qui voit tout mais ne raconte que cela. MJ courant."""
         query(request, set())
-        context = await hub.authorize(await actor(request), str(ident), request.state.request_id, permission='write', gm=True, running=False)
+        context = await hub.authorize(await actor(request), str(ident), request.state.request_id, permission='read', gm=True, running=False)
         return store.party_vision(str(ident), context['campaign_ref'])
 
     @app.post('/api/v1/sessions/{ident}/vision/explored')
