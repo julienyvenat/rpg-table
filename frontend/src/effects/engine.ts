@@ -1,11 +1,11 @@
-/** Combat visual effects on the battlemap (CDC « Effets visuels de combat », lot 2 : EV-1, EV-3, EV-4, §7).
+/** Combat visual effects on the battlemap (CDC « Effets visuels de combat », lot 2 : EV-1, EV-3, EV-4, §7 ; lot 4 : EV-10).
  * Draws the cues the server already planned and filtered (`fx.played`, EV-13): JB2A animations and PixiJS
  * particles, never game state. Built as its own bundle (`/static/play/effects.js`), loaded on the first effect. */
 import 'pixi.js/unsafe-eval';
 import {Application,Container,Graphics,Particle,ParticleContainer,Sprite,Texture,VideoSource} from 'pixi.js';
 
 export type Zone={shape:string|null;size_feet:number|null;width_feet:number|null;origin:{x:number;y:number}|null;direction:{x:number;y:number}|null;feet_per_cell:number|null};
-export type Cue={family:string;theme:string|null;color:string|null;size:string|null;start_ms:number;duration_ms:number;
+export type Cue={family:string;theme:string|null;color:string|null;size:string|null;style?:string|null;start_ms:number;duration_ms:number;
   source?:string|null;target?:string|null;at?:{x:number;y:number};zone?:Zone;condition?:string;removed?:boolean;shake?:boolean;quake?:boolean;slow?:boolean;
   /** EV-11: a zone this screen sees only in part, drawn on these runs of cells `[x, y, length]` only. */
   clip?:[number,number,number][]};
@@ -64,11 +64,13 @@ export function deviceTier():Tier{
 export function targetFps():number{return typeof matchMedia==='function'&&matchMedia('(pointer: coarse)').matches?30:60;}
 
 type Live={update:(ms:number)=>boolean;destroy:()=>void;clip?:boolean};
+/** The universe's style (EV-10, from the codex): how its particles look. Colours already come styled from the server. */
+type Look={texture:Texture;smoke:boolean;twinkle:boolean;scale:number;alpha:number};
 const colorOf=(cue:Cue)=>{const parsed=/^#[0-9a-f]{6}$/i.test(cue.color||'')?parseInt(cue.color!.slice(1),16):null;return parsed??PALETTE[cue.theme||'']??DEFAULT[cue.family]??0xa98bff;};
 const ease=(t:number)=>1-Math.pow(1-Math.min(1,Math.max(0,t)),3);
 
 export class Engine{
-  app=new Application();layer=new Container();dot:Texture=Texture.WHITE;live:Live[]=[];timers=new Set<number>();
+  app=new Application();layer=new Container();dot:Texture=Texture.WHITE;shard:Texture=Texture.WHITE;puff:Texture=Texture.WHITE;live:Live[]=[];timers=new Set<number>();
   prepared=new WeakMap<Cue,HTMLVideoElement>();
   stats:Stats;host:Host;feel:boolean;window:{start:number;frames:number}|null=null;slowUntil=0;low=0;
   constructor(host:Host,options:{tier?:Tier;feel?:boolean;target?:number}={}){
@@ -88,6 +90,11 @@ export class Engine{
     const g=new Graphics();
     for(let i=8;i>=1;i--)g.circle(16,16,i*2).fill({color:0xffffff,alpha:.13});
     this.dot=this.app.renderer.generateTexture({target:g,resolution:1});g.destroy();
+    // Crystalline: a sharp four-point glint. Smoky: a wide, faint puff.
+    const shard=new Graphics().poly([16,0,18.5,13.5,32,16,18.5,18.5,16,32,13.5,18.5,0,16,13.5,13.5]).fill({color:0xffffff,alpha:.9}).circle(16,16,3).fill({color:0xffffff});
+    this.shard=this.app.renderer.generateTexture({target:shard,resolution:1});shard.destroy();
+    const puff=new Graphics();for(let i=8;i>=1;i--)puff.circle(32,32,i*4).fill({color:0xffffff,alpha:.07});
+    this.puff=this.app.renderer.generateTexture({target:puff,resolution:1});puff.destroy();
     // A phone is held to 30 i/s; at 60 the screen's own rhythm is the cap (Pixi's cap would drop frames just under 16.7 ms).
     if(this.stats.target<60)this.app.ticker.maxFPS=this.stats.target;
     this.app.ticker.add(ticker=>this.frame(ticker.deltaMS));
@@ -192,12 +199,19 @@ export class Engine{
     parent.addChild(g);let age=0;
     return {update:ms=>{age+=ms;g.alpha=1-age/700;return age<700;},destroy:()=>g.destroy()};
   }
+  look(cue:Cue):Look{
+    if(cue.style==='crystalline')return {texture:this.shard,smoke:false,twinkle:true,scale:.8,alpha:1};
+    if(cue.style==='smoky')return {texture:this.puff,smoke:true,twinkle:false,scale:.9,alpha:.75};
+    return {texture:this.dot,smoke:false,twinkle:false,scale:1,alpha:1};
+  }
   particles(parent:Container,cue:Cue,from:{x:number;y:number}|null,to:{x:number;y:number},radius:number,color:number,length:number){
-    const lite=this.stats.tier==='lite',{cell}=this.host;
+    const lite=this.stats.tier==='lite',{cell}=this.host,look=this.look(cue);
     const count=Math.round(({zone_burst:90,aura:60,ray:60,projectile:40,impact:30,healing:36,condition:24,critical:60,miss:18,death:40} as Record<string,number>)[cue.family]??30)*(lite?.5:1);
-    const box=new ParticleContainer<Particle>({texture:this.dot,dynamicProperties:{position:true,vertex:true,color:true}});
-    box.blendMode=cue.family==='death'||cue.family==='miss'?'normal':'add';
-    const items:{p:Particle;x:number;y:number;vx:number;vy:number;life:number;delay:number;size:number}[]=[];
+    const box=new ParticleContainer<Particle>({texture:look.texture,dynamicProperties:{position:true,vertex:true,color:true}});
+    box.label=`fx:${cue.family}:${look.texture===this.dot?'default':cue.style}`;
+    // Smoke darkens what it covers: it is not added to the light.
+    box.blendMode=cue.family==='death'||cue.family==='miss'||look.smoke?'normal':'add';
+    const items:{p:Particle;x:number;y:number;vx:number;vy:number;life:number;delay:number;size:number;phase:number}[]=[];
     const rnd=(a:number,b:number)=>a+Math.random()*(b-a);
     for(let i=0;i<count;i++){
       const angle=rnd(0,Math.PI*2),speed=rnd(.2,1);let x=to.x,y=to.y,vx=Math.cos(angle)*speed,vy=Math.sin(angle)*speed,delay=0,size=rnd(.25,.7);
@@ -207,8 +221,9 @@ export class Engine{
       else if(cue.family==='healing'||cue.family==='death'){x=to.x+rnd(-radius,radius)*.7;y=to.y+rnd(-radius,radius)*.5;vx=rnd(-.1,.1);vy=-rnd(.3,.8);}
       else if(cue.family==='condition'){x=to.x+Math.cos(angle)*radius;y=to.y+Math.sin(angle)*radius*.5;vx=-Math.sin(angle)*.5;vy=Math.cos(angle)*.25;size*=.7;}
       else if(cue.family==='miss'){x=to.x+radius*.9;y=to.y+rnd(-radius,radius)*.5;vx=rnd(.3,.9);vy=rnd(-.2,.2);size*=1.4;}
-      const p=new Particle({texture:this.dot,x,y,anchorX:.5,anchorY:.5,scaleX:size,scaleY:size,tint,alpha:0});
-      items.push({p,x,y,vx,vy,life:rnd(.55,1),delay,size});box.addParticle(p);
+      size*=look.scale;
+      const p=new Particle({texture:look.texture,x,y,anchorX:.5,anchorY:.5,scaleX:size,scaleY:size,tint,alpha:0});
+      items.push({p,x,y,vx,vy,life:rnd(.55,1),delay,size,phase:rnd(0,Math.PI*2)});box.addParticle(p);
     }
     parent.addChild(box);
     const reach=Math.max(cell,radius)*(cue.family==='zone_burst'?1:cue.family==='critical'?1.4:.8);
@@ -217,9 +232,10 @@ export class Engine{
         const local=(t-it.delay)/Math.max(.05,it.life-it.delay*.5);
         if(local<0){it.p.alpha=0;continue;}
         const k=ease(local);
-        it.p.x=it.x+it.vx*reach*k;it.p.y=it.y+it.vy*reach*k;
-        it.p.alpha=Math.max(0,local<.15?local/.15:1-(local-.15)/.85)*(cue.removed?.5:1);
-        const s=it.size*(cue.family==='zone_burst'||cue.family==='critical'?1+k:1);it.p.scaleX=s;it.p.scaleY=s;
+        // Smoke drifts up and spreads; glints flicker.
+        it.p.x=it.x+it.vx*reach*k;it.p.y=it.y+it.vy*reach*k-(look.smoke?reach*.35*k:0);
+        it.p.alpha=Math.max(0,local<.15?local/.15:1-(local-.15)/.85)*(cue.removed?.5:1)*look.alpha*(look.twinkle?.55+.45*Math.abs(Math.sin(it.phase+local*14)):1);
+        const s=it.size*(cue.family==='zone_burst'||cue.family==='critical'?1+k:1)*(look.smoke?1+.8*k:1);it.p.scaleX=s;it.p.scaleY=s;
       }
     },destroy:()=>box.destroy()};
   }

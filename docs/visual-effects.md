@@ -1,7 +1,8 @@
-# Effets visuels de combat : moteur d'effets, familles et filtrage par vision (lots 2 et 3)
+# Effets visuels de combat : moteur d'effets, familles, style et filtrage par vision (lots 2 à 4)
 
 Source : CDC « Effets visuels de combat » v1.0, validé le 02/12/2026, lot 2 : EV-1, EV-3 à EV-6, EV-13, §7 et §13 ;
-lot 3 : EV-11 à EV-13, §13 (tests par rôle) et critère 2 du §14 (aucun secret trahi).
+lot 3 : EV-11 à EV-13, §13 (tests par rôle) et critère 2 du §14 (aucun secret trahi) ; lot 4 : EV-9 et EV-10
+(association modifiée dans le Studio, style de l'univers).
 Licence des ressources et choix des bibliothèques : [visual-effects-assets.md](visual-effects-assets.md) (lot 0).
 
 ## Principe
@@ -29,7 +30,7 @@ Pas d'effet pour une simulation (`apply: false`), une demande de dés (`roll_req
 ```json
 {"v": 1, "type": "fx.played", "event_id": "…", "visibility": "public",
  "payload": {"resolution_id": "resolution/…", "cues": [
-   {"family": "projectile", "theme": "fire", "color": "#ff6a1a", "size": "large", "start_ms": 0, "duration_ms": 450,
+   {"family": "projectile", "theme": "fire", "color": "#ff6a1a", "size": "large", "style": "default", "start_ms": 0, "duration_ms": 450,
     "source": "token/…", "at": {"x": 8, "y": 4}},
    {"family": "zone_burst", "theme": "fire", "color": "#ff6a1a", "size": "large", "start_ms": 450, "duration_ms": 1100,
     "zone": {"shape": "sphere", "size_feet": 20, "width_feet": null, "origin": {"x": 8, "y": 4}, "direction": null,
@@ -39,7 +40,9 @@ Pas d'effet pour une simulation (`apply: false`), une demande de dés (`roll_req
 ```
 
 - `family` : une famille d'EV-3, voir le tableau ci-dessous.
-- `theme`, `color`, `size` : l'association du codex. Ils valent `null` sans association.
+- `theme`, `color`, `size`, `style` : l'association du codex, telle que le Studio l'a peut-être modifiée, dans le style
+  de l'univers (lot 4). `style` vaut `default`, `crystalline` ou `smoky` ; toute autre valeur devient `null`. Ils valent
+  `null` sans association.
 - `start_ms` et `duration_ms` : le moment et la durée de l'effet. Un effet se termine au plus tard à 2 s (`MAX_MS`), et
   toute la séquence d'une résolution aussi.
 - `source`, `target` : des jetons ; une zone porte aussi la `source` qui l'a posée (le navigateur ne s'en sert pas). `at` : un point en cases. `zone` : la géométrie de zone donnée par rpg-rules.
@@ -145,6 +148,23 @@ Un jet caché ne produit aucun effet qui en trahirait le résultat :
   `unsafe-eval`. `media-src` accepte `data:` pour la petite vidéo de test que PixiJS lit afin de savoir comment le
   navigateur gère la transparence.
 
+### Style de l'univers (lot 4, EV-10)
+
+Le codex applique la partie « effets » de la direction artistique de l'univers : il ajuste les couleurs (`color`) et
+indique le rendu (`style`). Le moteur choisit alors l'aspect des particules :
+
+| `style` | Particules |
+| --- | --- |
+| `default` ou `null` | points lumineux ajoutés à la lumière (rendu du lot 2) |
+| `crystalline` (glacé et cristallin) | éclats à quatre branches qui scintillent, ajoutés à la lumière |
+| `smoky` (sombre et fumeux) | volutes larges et pâles, en mélange normal : elles couvrent la carte, montent et s'étalent |
+
+Le nombre de particules ne change pas, ni la durée. Les clips JB2A ne sont pas recolorés, sauf l'aura (clip blanc
+teinté). Le niveau `fixed` garde son anneau fixe, à la couleur du style.
+
+Une association modifiée dans le Studio du codex (EV-9) s'applique dès l'action suivante : la table redemande
+l'association à chaque résolution, sans cache.
+
 ### Ressenti (EV-4)
 
 Sur un impact, le jeton tremble (`.token.hit`). Sur une explosion ou un coup critique, l'écran tremble (`quake`,
@@ -195,12 +215,15 @@ non modifiés. La télé affiche ce crédit sous sa carte.
   - un état secret qui finit n'est pas montré, même connu sur un autre jeton (vrai hub) ;
   - avec le vrai hub et WebSocket : `fx.played` arrive après `rules.resolved`, filtré pour le joueur et complet pour
     le MJ ; résolution secrète, simulation et renvoi sans effet ;
-  - l'appel au codex : `POST`, chemin, `campaign_ref`, jeton en lecture.
+  - l'appel au codex : `POST`, chemin, `campaign_ref`, jeton en lecture ;
+  - lot 4 : le style de l'univers suit chaque effet ; une association modifiée dans le Studio change l'effet de
+    l'action suivante (vrai hub et WebSocket).
 - `tests/test_visual_effects_browser.py` (Chromium, page servie avec la CSP des pages de jeu) :
   - chaque famille se joue sur la carte, avec des clips JB2A et les tremblements, et tout est fini en 2 s ;
   - clips introuvables, indices invalides et mouvement réduit ;
   - lot 3 : une explosion découpée ne dessine rien hors de ses cases (niveaux `full` et `fixed`) ; un `clip`
     illisible cache l'effet ;
+  - lot 4 : le même sort en style glacé puis fumeux se joue avec d'autres particules ;
   - **images par seconde** pendant 8 s de combat chargé, sur une télé 1920 × 1080 et sur un téléphone 390 × 844 tactile.
     La CI n'a pas de GPU (rendu logiciel SwiftShader) : le test vérifie que le moteur se stabilise à au moins 75 % de
     la cible. Les mesures sont écrites dans le résumé de l'exécution GitHub Actions.
@@ -228,7 +251,5 @@ clip ralentissait toutes les images suivantes. Le moteur coupe donc `autoUpdate`
 - Lot 3 : la découpe suit les cases où le navigateur dessine la zone, pas la géométrie exacte de rpg-rules, que les
   événements ne donnent pas case par case. Une zone vue en partie dévoile donc son étendue sur les cases vues, jamais
   au-delà.
-- Lot 4 : association modifiée dans le Studio (EV-9), style de l'univers (EV-10). Les clips ne sont pas recolorés,
-  sauf l'aura (clip blanc teinté à la couleur du thème).
 - Lot 5 : couper ou rejouer les effets pour la séance (EV-7), réglages du MJ.
 - Lot 6 : passage de la démo de recette et liste de contrôle (PRS-14), mesure sur la vraie télé.
