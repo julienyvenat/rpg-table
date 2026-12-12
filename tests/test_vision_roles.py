@@ -214,7 +214,7 @@ def test_failed_vision_warns_the_gm_keeps_the_last_vision_and_never_blocks_the_t
 
     def broken(*args, **kwargs):
         raise RuntimeError('boom')
-    monkeypatch.setattr(module, 'sight', broken)
+    monkeypatch.setattr(module, 'eyes', broken)
     move(live, ids['goblin'], 5, 8)  # the turn goes on
     gm = state(live, 'gm')
     assert gm['vision']['status'] == 'failed'
@@ -257,9 +257,10 @@ def test_gm_loads_the_walls_of_a_codex_map(live):
         async def validate_state(self, *args, **kwargs):
             return {}
 
-        async def map_walls(self, ref, context, rid):
+        async def map_layout(self, ref, context, rid):
             calls.append((ref, context['campaign_ref']))
-            return [dict(WALLS[0], kind='window'), dict(WALLS[1], door='open'), dict(WALLS[2], kind='window')]
+            return {'walls': [dict(WALLS[0], kind='window'), dict(WALLS[1], door='open'), dict(WALLS[2], kind='window')],
+                    'lights': [{'id': 'torch', 'x': .1, 'y': .1, 'bright': 20, 'dim': 40, 'on': True}]}
     live.app.state.rooms.sources = Codex()
     version = state(live, 'gm')['version']
     command = operation(version) | {'source': 'codex:map/donjon'}
@@ -267,7 +268,12 @@ def test_gm_loads_the_walls_of_a_codex_map(live):
     assert response.status_code == 200, response.text
     assert live.client.put(path(live, 'walls'), headers=auth(live), json=command).json() == response.json()
     assert len(calls) == 1 and calls[0][0] == 'codex:map/donjon'
-    assert live.client.get(path(live, 'walls'), headers=auth(live)).json()['walls'][1]['door'] == 'open'
+    read = live.client.get(path(live, 'walls'), headers=auth(live)).json()
+    assert read['walls'][1]['door'] == 'open' and [light['id'] for light in read['lights']] == ['torch']  # lot 4
+    # The codex lights turn lighting on (midnight on the game clock): the GM forces daylight.
+    day = live.client.post(path(live, 'ambiance'), headers=auth(live), json=operation(version + 1) | {'ambiance': 'day'})
+    assert day.status_code == 200, day.text
     assert 'RIGHT_ORC' in str(state(live, 'alice'))  # windows and an open door: the view goes through
+    version += 1
     for bad in ({'source': 'codex:npc/donjon'}, {'source': 'codex:map/donjon', 'walls': []}, {}):
         assert live.client.put(path(live, 'walls'), headers=auth(live), json=operation(version + 1) | bad).status_code == 422

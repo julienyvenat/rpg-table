@@ -187,8 +187,12 @@ class Sources:
         return associations
 
     async def map_walls(self, ref, context, rid):
-        """Walls of a codex map of the campaign's universe (CDC Murs, portes, vision, lot 3): the table reads them in
-        full with its delegated service token; players never get them from the codex either."""
+        """Walls of a codex map of the campaign's universe (CDC Murs, portes, vision, lot 3)."""
+        return (await self.map_layout(ref, context, rid))['walls']
+
+    async def map_layout(self, ref, context, rid):
+        """Walls and lights (lot 4) of a codex map of the campaign's universe: the table reads them in full with its
+        delegated service token; players never get them from the codex either."""
         if not re.fullmatch('codex:map/' + SLUG, ref):
             raise TableError(422)
         universe = context['universe_ref']
@@ -199,9 +203,9 @@ class Sources:
         body = await self.read('codex', path, rid, params={'campaign_ref': context['campaign_ref']}, maximum=4 * 1024 * 1024)
         if body.get('id') != ref.removeprefix('codex:') or body.get('universe_id') != universe.removeprefix('codex:'):
             raise TableError(422)
-        if not isinstance(body.get('walls'), list):
+        if not isinstance(body.get('walls'), list) or not isinstance(body.get('lights', []), list):
             raise TableError(503)  # the codex did not give the full map: the table is not delegated on it
-        return body['walls']
+        return {'walls': body['walls'], 'lights': body.get('lights', [])}
 
     async def combat_mechanics(self, token, context, rid, *, owners=None):
         from rpg_table.combat import mechanics

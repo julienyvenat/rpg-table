@@ -163,6 +163,12 @@ export class BattleMap extends HTMLElement {
       .zone-hint:empty { display:none; }
       .viewport.placing { cursor:crosshair; }
       :host([readonly]) nav { display:none; }
+      .door-layer { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; overflow:visible; z-index:2; }
+      .door-layer .door { stroke:#c8925a; stroke-width:.22; stroke-linecap:round; }
+      .door-layer .door.open { stroke:#e7d2a8; stroke-dasharray:.18 .14; stroke-width:.12; }
+      .door-layer .hit { stroke:transparent; stroke-width:.8; stroke-linecap:round; }
+      :host([doors]) .door-layer .hit { pointer-events:stroke; cursor:pointer; }
+      .door-layer g:focus-visible .door { stroke:#fff3c4; }
     </style><nav aria-label="Map controls">
       <button type="button" data-action="out" aria-label="Zoom out">−</button>
       <output aria-label="Zoom">100%</output>
@@ -178,7 +184,7 @@ export class BattleMap extends HTMLElement {
         <button type="button" data-action="fog-all">Tout cacher</button>
         <button type="button" data-action="fog-clear">Tout révéler</button>
       </span>
-    </nav><div class="viewport" role="group" aria-label="Battle map"><div class="board"><div class="grid"></div><svg class="zone-layer" aria-hidden="true"><defs><marker id="zone-arrowhead" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="4" markerHeight="4" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z"/></marker></defs><g class="zones"></g></svg><div class="fog-layer"></div></div><div class="zone-hint" role="status" aria-live="polite"></div></div>
+    </nav><div class="viewport" role="group" aria-label="Battle map"><div class="board"><div class="grid"></div><svg class="zone-layer" aria-hidden="true"><defs><marker id="zone-arrowhead" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="4" markerHeight="4" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z"/></marker></defs><g class="zones"></g></svg><div class="fog-layer"></div><svg class="door-layer" preserveAspectRatio="none"></svg></div><div class="zone-hint" role="status" aria-live="polite"></div></div>
       <div class="status" role="status" aria-live="polite"></div>`;
     this.viewport = this.shadowRoot.querySelector('.viewport');
     this.board = this.shadowRoot.querySelector('.board');
@@ -186,6 +192,11 @@ export class BattleMap extends HTMLElement {
     this.zoneLayer = this.shadowRoot.querySelector('.zone-layer');
     this.zoneGroup = this.shadowRoot.querySelector('.zone-layer .zones');
     this.zoneHint = this.shadowRoot.querySelector('.zone-hint');
+    this.doorLayer = this.shadowRoot.querySelector('.door-layer');
+    // Lot 5: a click on a door never starts a drag of the map; it asks the table to open or close it.
+    this.doorLayer.addEventListener('pointerdown', e => { if (e.target.closest('g[data-door]')) e.stopPropagation(); });
+    this.doorLayer.addEventListener('click', e => this.useDoor(e.target.closest('g[data-door]')));
+    this.doorLayer.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); this.useDoor(e.target.closest('g[data-door]')); } });
     // placement_id -> {payload, local, expires}; the local draft of this device is never overwritten by its echo.
     this.zones = new Map();
     this.placementSpec = null;
@@ -304,11 +315,40 @@ export class BattleMap extends HTMLElement {
     this.renderConditions(cell, seen);
     this.renderFog();
     this.renderZones();
+    this.renderDoors();
     // Under tokens: a player's own character stays visible even when standing in the fog.
     const fog = this.state.fog;
     if (fog && !Array.isArray(fog) && fog.enabled) this.board.querySelector('.grid').after(this.revealLayer(map, fog.revealed || []));
     if (this.hasAttribute('readonly')) this.control('reset');
     else this.transform();
+  }
+  /** Lot 5 (MV-20): the doors the server says this screen knows of (`vision.doors`); clickable when `doors` is set. */
+  set doors(value) { this.toggleAttribute('doors', Boolean(value)); this.renderDoors(); }
+  renderDoors() {
+    if (!this.state || !this.doorLayer) return;
+    const map = this.state.map, clickable = this.hasAttribute('doors');
+    this.doorLayer.setAttribute('viewBox', `0 0 ${map.width} ${map.height}`);
+    this.doorLayer.replaceChildren();
+    for (const door of this.state.vision?.doors || []) {
+      const group = document.createElementNS(SVG, 'g');
+      group.dataset.door = door.id;
+      const state = door.door === 'open' ? 'Porte ouverte' : 'Porte fermée';
+      if (clickable) {
+        group.setAttribute('role', 'button'); group.setAttribute('tabindex', '0');
+        group.setAttribute('aria-label', `${state} : ${door.door === 'open' ? 'fermer' : 'ouvrir'}`);
+      } else { group.setAttribute('role', 'img'); group.setAttribute('aria-label', state); }
+      const [x0, y0, x1, y1] = door.c;
+      for (const kind of ['door' + (door.door === 'open' ? ' open' : ''), 'hit']) {
+        const line = document.createElementNS(SVG, 'line');
+        Object.entries({x1: x0 * map.width, y1: y0 * map.height, x2: x1 * map.width, y2: y1 * map.height, class: kind}).forEach(([k, v]) => line.setAttribute(k, v));
+        group.append(line);
+      }
+      this.doorLayer.append(group);
+    }
+  }
+  useDoor(group) {
+    if (!group || !this.hasAttribute('doors')) return;
+    this.dispatchEvent(new CustomEvent('door-use', {bubbles:true, composed:true, detail:{wall_id: group.dataset.door}}));
   }
   /** EX-DA-4: one gold pin above the middle of the party's characters (always visible to everyone, server-side too). */
   renderPartyPin(cell) {

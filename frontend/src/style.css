@@ -280,3 +280,10 @@ p.waiting{color:var(--muted,#a3a2ad);font-style:italic;margin:.3rem 0}
 .table-guard .x-card,.table-guard .correct{display:flex;flex-wrap:wrap;gap:.4rem;align-items:center}
 article.undone p{text-decoration:line-through;opacity:.65}
 .fx-credit{display:block;text-align:right;font-size:.7rem;color:#8a8995;margin-top:.2rem}
+/* Murs, portes, vision et éclairage, lots 4 et 5 : porte verrouillée, lumière portée, panneau du MJ. */
+.door-dialog{margin:0 .6rem;padding:.6rem .8rem;border:1px solid var(--line,#444);border-radius:10px;background:var(--panel,#1c1c22)}
+.door-dialog p{margin:0 0 .4rem}
+.door-message{margin:0 .6rem}
+.my-light{display:flex;align-items:center;gap:.4rem}
+.vision-controls fieldset{border:1px solid var(--line,#444);border-radius:8px;margin:.5rem 0;padding:.4rem .6rem}
+.vision-controls .door-row{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem;margin:.25rem 0}
