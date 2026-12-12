@@ -307,3 +307,4 @@ article.undone p{text-decoration:line-through;opacity:.65}
 .loot-coins{display:flex;gap:1rem;flex-wrap:wrap;border:1px solid #3a3944;border-radius:8px}.loot-coins label{display:flex;align-items:center;gap:.4rem;min-height:44px;margin:0}
 .loot-item .da-chip{align-self:flex-start}.loot-coins input{width:22px;min-height:22px;margin:0}
 .loot-assign{display:flex;gap:.4rem;align-items:end}.loot-assign label{margin:0}.loot-result .danger{color:var(--da-danger)}
+.loot-open summary{min-height:44px;display:flex;align-items:center;cursor:pointer}
