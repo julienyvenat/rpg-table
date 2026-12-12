@@ -49,7 +49,7 @@ function TvScreen({table}:{table:Table}){
   useCombatFx(game.events,game.connected,mapHandle,{enabled:true,feel:true});
   const map=<BattleMap snapshot={snapshot} session={session} subject="" role="player" view="tv" readonly lang={table.lang} move={()=>{}} zones={game.zones} conditions={catalog.byId} roundSeconds={catalog.roundSeconds} handle={mapHandle} fx/>;
   // CC BY-NC-SA 4.0 credit wherever the JB2A animations play (docs/visual-effects-assets.md).
-  const fxCredit=snapshot.phase==='combat'&&<small className="fx-credit">Animations : JB2A (CC BY-NC-SA 4.0)</small>;
+  const fxCredit=<small className="fx-credit">Animations : JB2A (CC BY-NC-SA 4.0)</small>;
   return <div className={'screen tv mode-'+mode}>
     <header className="tv-bar"><ModePill mode={mode}/>{snapshot.scene?.title&&<h1>{snapshot.scene.title}</h1>}
       <button className="quiet" aria-pressed={sound} onClick={()=>setSound(!sound)}>{sound?'Couper le son':voice.available?'Activer le son et la voix':'Activer le son'}</button>

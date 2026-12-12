@@ -134,7 +134,7 @@ décodeur vidéo, ne suffit pas.
 
 Le menu « Effets » du joueur et du MJ affiche « Animations : JB2A (CC BY-NC-SA 4.0) », avec un lien vers
 `/static/fx/jb2a/LICENSE-JB2A.txt`. Ce fichier donne l'auteur, la licence, le commit source et la liste des fichiers,
-non modifiés. La télé affiche ce crédit sous la carte pendant un combat.
+non modifiés. La télé affiche ce crédit sous sa carte.
 
 ## Tests (§13)
 
