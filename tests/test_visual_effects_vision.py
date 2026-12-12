@@ -190,8 +190,8 @@ def test_each_screen_gets_only_what_its_characters_see(board):
 
 
 def test_a_gm_only_caster_never_shows_where_it_stands(board):
-    """Revue du lot 3 : le dragon réservé au MJ lance une ligne et une émanation sur des cases vues de tous ; aucun
-    écran sauf le MJ ne reçoit d'effet qui partirait de sa case."""
+    """Revue du lot 3 : le dragon réservé au MJ lance une ligne et une émanation depuis une case qu'Alice et la télé
+    voient ; aucun écran sauf le MJ ne reçoit d'effet qui partirait de sa case."""
     live, ids = board
     raw = screens(live)
     alice, bob, tv, gm, bob_tv = connect(raw)
