@@ -28,7 +28,7 @@ def test_the_gm_sees_the_proposed_path_and_the_refusal(server, browser, views):
     lyra = page.locator('rpg-battlemap .token', has_text='Lyra')
     lyra.wait_for()
     lyra.scroll_into_view_if_needed()
-    box = lyra.bounding_box()
+    box = home = lyra.bounding_box()
     cell = box['width']
     start = (box['x'] + cell / 2, box['y'] + cell / 2)
     page.mouse.move(*start)
@@ -50,7 +50,11 @@ def test_the_gm_sees_the_proposed_path_and_the_refusal(server, browser, views):
     # Shift: the GM places freely, through walls (override_speed), with no path asked.
     asked.clear()
     before = len(table.sent)
-    box = lyra.bounding_box()  # the status line above may have moved the map
+    # The table did not apply the drag: wait for Lyra to be drawn back on her square before grabbing her again.
+    page.wait_for_function("([x, y]) => { const r = document.querySelector('rpg-battlemap').shadowRoot"
+                           ".querySelector('.token[aria-label^=\"Lyra\"]').getBoundingClientRect();"
+                           " return Math.abs(r.x - x) < 1 && Math.abs(r.y - y) < 1; }", arg=[home['x'], home['y']])
+    box = lyra.bounding_box()
     start = (box['x'] + cell / 2, box['y'] + cell / 2)
     page.keyboard.down('Shift')
     page.mouse.move(*start)

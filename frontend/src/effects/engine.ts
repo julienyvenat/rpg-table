@@ -6,7 +6,9 @@ import {Application,Container,Graphics,Particle,ParticleContainer,Sprite,Texture
 
 export type Zone={shape:string|null;size_feet:number|null;width_feet:number|null;origin:{x:number;y:number}|null;direction:{x:number;y:number}|null;feet_per_cell:number|null};
 export type Cue={family:string;theme:string|null;color:string|null;size:string|null;style?:string|null;start_ms:number;duration_ms:number;
-  source?:string|null;target?:string|null;at?:{x:number;y:number};zone?:Zone;condition?:string;removed?:boolean;shake?:boolean;quake?:boolean;slow?:boolean};
+  source?:string|null;target?:string|null;at?:{x:number;y:number};zone?:Zone;condition?:string;removed?:boolean;shake?:boolean;quake?:boolean;slow?:boolean;
+  /** EV-11: a zone this screen sees only in part, drawn on these runs of cells `[x, y, length]` only. */
+  clip?:[number,number,number][]};
 /** What the battlemap lends the effects: its board, its grid, its tokens and the EV-4 feel on them. */
 export type Host={board:HTMLElement;cell:number;columns:number;rows:number;feet:number;
   token:(id:string)=>{x:number;y:number;r:number}|null;shake:(id:string)=>void;quake:()=>void};
@@ -162,12 +164,27 @@ export class Engine{
     }else if(cue.zone?.origin){const z=this.zoneGeometry(cue.zone);to=z.center;radius=z.radius;}
     else if(target){to=target;radius=target.r;}
     else return null;
-    if(this.stats.tier==='fixed')return this.still(to,radius,color,cue.family);
-    const parts=this.particles(cue,from,to!,radius,color,length);
-    const art=this.stats.tier==='full'&&this.prepared.has(cue)?this.video(cue,from,to!,radius,length):null;
+    const parent=this.clipped(cue);
+    if(!parent)return null;
+    const own=(live:Live):Live=>parent===this.layer?live:{...live,destroy:()=>{live.destroy();parent.destroy({children:true});}};
+    if(this.stats.tier==='fixed')return own(this.still(parent,to,radius,color,cue.family));
+    const parts=this.particles(parent,cue,from,to!,radius,color,length);
+    const art=this.stats.tier==='full'&&this.prepared.has(cue)?this.video(parent,cue,from,to!,radius,length):null;
     let age=0,wall=performance.now();
-    return {clip:Boolean(art),update:(ms:number)=>{age+=ms;parts.update(age/length);art?.update(age/length);return age<length&&performance.now()-wall<MAX_MS;},
-      destroy:()=>{parts.destroy();art?.destroy();}};
+    return own({clip:Boolean(art),update:(ms:number)=>{age+=ms;parts.update(age/length);art?.update(age/length);return age<length&&performance.now()-wall<MAX_MS;},
+      destroy:()=>{parts.destroy();art?.destroy();}});
+  }
+  /** EV-11: the server sends `clip` when this screen sees a zone only in part; nothing is drawn off those cells.
+   * A clip that cannot be read hides the effect rather than show it whole. */
+  clipped(cue:Cue):Container|null{
+    if(cue.clip===undefined)return this.layer;
+    const runs=Array.isArray(cue.clip)?cue.clip.filter(run=>Array.isArray(run)&&run.length===3&&run.every(n=>Number.isFinite(n))):[];
+    if(!runs.length||runs.length!==cue.clip.length)return null;
+    const {cell}=this.host,mask=new Graphics(),group=new Container();
+    for(const [x,y,w] of runs)mask.rect(x*cell,y*cell,w*cell,cell);
+    mask.fill(0xffffff);
+    group.addChild(mask);group.mask=mask;this.layer.addChild(group);
+    return group;
   }
   zoneGeometry(zone:Zone){
     const {cell}=this.host,feet=zone.feet_per_cell||this.host.feet||5,size=(zone.size_feet||0)/feet,o=zone.origin!;
@@ -177,9 +194,9 @@ export class Engine{
       from:{x:o.x*cell,y:o.y*cell},to:{x:(o.x+ux*size)*cell,y:(o.y+uy*size)*cell}};
   }
   /** Reduced motion or a device too slow: a still glow that only fades. */
-  still(at:{x:number;y:number},radius:number,color:number,family:string):Live{
+  still(parent:Container,at:{x:number;y:number},radius:number,color:number,family:string):Live{
     const g=new Graphics().circle(at.x,at.y,Math.max(8,radius*.9)).stroke({width:family==='miss'?2:4,color,alpha:.9});
-    this.layer.addChild(g);let age=0;
+    parent.addChild(g);let age=0;
     return {update:ms=>{age+=ms;g.alpha=1-age/700;return age<700;},destroy:()=>g.destroy()};
   }
   look(cue:Cue):Look{
@@ -187,7 +204,7 @@ export class Engine{
     if(cue.style==='smoky')return {texture:this.puff,smoke:true,twinkle:false,scale:.9,alpha:.75};
     return {texture:this.dot,smoke:false,twinkle:false,scale:1,alpha:1};
   }
-  particles(cue:Cue,from:{x:number;y:number}|null,to:{x:number;y:number},radius:number,color:number,length:number){
+  particles(parent:Container,cue:Cue,from:{x:number;y:number}|null,to:{x:number;y:number},radius:number,color:number,length:number){
     const lite=this.stats.tier==='lite',{cell}=this.host,look=this.look(cue);
     const count=Math.round(({zone_burst:90,aura:60,ray:60,projectile:40,impact:30,healing:36,condition:24,critical:60,miss:18,death:40} as Record<string,number>)[cue.family]??30)*(lite?.5:1);
     const box=new ParticleContainer<Particle>({texture:look.texture,dynamicProperties:{position:true,vertex:true,color:true}});
@@ -208,7 +225,7 @@ export class Engine{
       const p=new Particle({texture:look.texture,x,y,anchorX:.5,anchorY:.5,scaleX:size,scaleY:size,tint,alpha:0});
       items.push({p,x,y,vx,vy,life:rnd(.55,1),delay,size,phase:rnd(0,Math.PI*2)});box.addParticle(p);
     }
-    this.layer.addChild(box);
+    parent.addChild(box);
     const reach=Math.max(cell,radius)*(cue.family==='zone_burst'?1:cue.family==='critical'?1.4:.8);
     return {update:(t:number)=>{
       for(const it of items){
@@ -223,7 +240,7 @@ export class Engine{
     },destroy:()=>box.destroy()};
   }
   /** A JB2A clip as a video texture; if it cannot start quickly it is dropped and the particles stay (§7). */
-  video(cue:Cue,from:{x:number;y:number}|null,to:{x:number;y:number},radius:number,length:number){
+  video(parent:Container,cue:Cue,from:{x:number;y:number}|null,to:{x:number;y:number},radius:number,length:number){
     const chosen=clipFor(cue);if(!chosen)return null;
     const media=this.prepared.get(cue)!;
     let sprite:Sprite|null=null,texture:Texture|null=null,gone=false;
@@ -244,7 +261,7 @@ export class Engine{
           const size=radius*2*(scale[cue.family]||1);
           sprite.anchor.set(.5);sprite.position.set(to.x,to.y);sprite.width=size;sprite.height=size*chosen.h/chosen.w;
         }
-        this.layer.addChildAt(sprite,0);this.stats.videos++;
+        parent.addChildAt(sprite,0);this.stats.videos++;
         if(this.app.ticker.speed<1)media.playbackRate=.5;
       }catch{this.stats.errors++;}
     };
