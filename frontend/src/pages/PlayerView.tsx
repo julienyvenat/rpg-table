@@ -20,6 +20,7 @@ import {WaitingLine} from '../components/PreparedScenes';
 import {ActiveZones,MapScreen,ZonePad,useActiveZones} from '../components/Zones';
 import type {Zone} from '../components/Zones';
 import {Staging,FxSettings,useStaging} from '../components/Staging';
+import type {MapElement} from '../components/BattleMap';
 import {HelpSettings,HelpTip,useHelpTips} from '../components/HelpTips';
 import {useAiAction} from '../hooks/useAiAction';
 import {useChoices} from '../hooks/useChoices';
@@ -49,7 +50,8 @@ export function PlayerView({table}:{table:Table}){
   const voice=useVoice(table,'default',audio.enabled===true);
   const whisper=useWhisper(table,tab==='recit');
   const choices=useChoices(table);
-  const staging=useStaging(table,choices.names);
+  const mapHandle=useRef<MapElement|null>(null);  // « Voir la carte » : the combat effects play there (lot 2, 30 i/s)
+  const staging=useStaging(table,choices.names,mapHandle);
   const ai=useAiAction(table);
   // ZE-1: the TV's public map on this phone; ZE-2: the touch pad of a zone of effect.
   const [view,setView]=useState<'map'|'zone'|null>(null),[moving,setMoving]=useState<Zone|null>(null);
@@ -78,7 +80,7 @@ export function PlayerView({table}:{table:Table}){
       {audio.enabled!==null&&<button className="quiet small audio-toggle" aria-pressed={audio.enabled} onClick={()=>audio.set(!audio.enabled)} title="Audio privé : oreillette ou jeu à distance">{audio.enabled?'🎧 Audio privé':'🔇 Texte seul'}</button>}
       <FxSettings fx={staging.fx}><HelpSettings help={help}/></FxSettings>
       <span className={'connection '+(game.connected?'live':'')}>{game.connected?'En direct':'En attente'}</span><HealthLight health={game.health} lang={table.lang}/></header>
-    {view==='map'&&<MapScreen table={table} onClose={()=>setView(null)}/>}
+    {view==='map'&&<MapScreen table={table} handle={mapHandle} fx={staging.fx.visual} onClose={()=>setView(null)}/>}
     {view==='zone'&&own&&<ZonePad table={table} caster={own.id} spells={spells} onClose={()=>setView(null)}/>}
     {moving&&own&&<ZonePad table={table} caster={own.id} spells={moving.spell?[moving.spell]:[]} moving={moving} onClose={()=>setMoving(null)}/>}
     <main className="player-main">

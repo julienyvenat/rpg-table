@@ -17,6 +17,8 @@ import {useTable} from '../hooks/useTable';
 import {useVoice} from '../hooks/useVoice';
 import {NpcPortrait,lastNpcLine} from '../components/NpcPortrait';
 import type {Table} from '../hooks/useTable';
+import type {MapElement} from '../components/BattleMap';
+import {useCombatFx} from '../effects/useCombatFx';
 
 export function Tv(){
   const table=useTable('tv');
@@ -42,7 +44,10 @@ function TvScreen({table}:{table:Table}){
   useEffect(()=>{const node=audio.current;if(!node)return;if(sound&&mode==='exploration')node.play().catch(()=>{});else node.pause();},[sound,mode,ambience?.event_id]);
   const catalog=useConditionCatalog(table);
   useActiveZones(table,true);  // ZE-12: lingering zones stay on the TV map, public view even under a GM login
-  const map=<BattleMap snapshot={snapshot} session={session} subject="" role="player" view="tv" readonly lang={table.lang} move={()=>{}} zones={game.zones} conditions={catalog.byId} roundSeconds={catalog.roundSeconds}/>;
+  // Combat visual effects (CDC Effets visuels, lot 2): the TV is their main screen, 60 i/s; no dice tray to wait for here.
+  const mapHandle=useRef<MapElement|null>(null);
+  useCombatFx(game.events,game.connected,mapHandle,{enabled:true,feel:true});
+  const map=<BattleMap snapshot={snapshot} session={session} subject="" role="player" view="tv" readonly lang={table.lang} move={()=>{}} zones={game.zones} conditions={catalog.byId} roundSeconds={catalog.roundSeconds} handle={mapHandle} fx/>;
   return <div className={'screen tv mode-'+mode}>
     <header className="tv-bar"><ModePill mode={mode}/>{snapshot.scene?.title&&<h1>{snapshot.scene.title}</h1>}
       <button className="quiet" aria-pressed={sound} onClick={()=>setSound(!sound)}>{sound?'Couper le son':voice.available?'Activer le son et la voix':'Activer le son'}</button>

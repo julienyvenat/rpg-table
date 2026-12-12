@@ -215,6 +215,7 @@ def test_fx_reach_each_screen_after_the_resolution_filtered_by_the_server(table)
         play(live, fireball(dragon, [hero, goblin], dropped=[goblin]))
         mine, full = after(alice, 'rules.resolved', 'fx.played'), after(gm, 'rules.resolved', 'fx.played')
     assert families(full['payload']['cues']) == ['projectile', 'zone_burst', 'impact', 'impact', 'death']
+    assert mine['event_id'] and mine['event_id'] != full['event_id']  # each screen plays it once (useFreshEvents)
     # Alice sees the blast and its victims, never the hidden dragon that cast it (EV-11, EV-13).
     assert families(mine['payload']['cues']) == ['zone_burst', 'impact', 'impact', 'death']
     assert dragon not in json.dumps(mine) and 'GM_SECRET' not in json.dumps(mine)

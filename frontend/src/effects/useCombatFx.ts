@@ -1,0 +1,49 @@
+/** Plays the server's combat visual effects (`fx.played`, CDC Effets visuels, lot 2) on a battlemap.
+ * Presentation only: the cues are already planned and filtered for this screen (EV-13). */
+import {useRef} from 'react';
+import type {MutableRefObject} from 'react';
+import type {Event} from '../types';
+import type {MapElement} from '../components/BattleMap';
+import {useFreshEvents} from '../fx';
+import type {Cue,Engine,Host} from './engine';
+
+type Effects=typeof import('./engine');
+// Its own bundle (PixiJS): only screens that show an effect download it.
+const BUNDLE='/static/play/effects.js';
+let loading:Promise<Effects>|null=null;
+export function loadEffects(){return loading||=(import(BUNDLE) as Promise<Effects>).catch(error=>{loading=null;throw error;});}
+
+const engines=new WeakMap<HTMLElement,{key:string;engine:Promise<Engine>}>();
+async function engineFor(host:Host,feel:boolean){
+  const key=`${host.columns}x${host.rows}x${host.cell}`,known=engines.get(host.board);
+  if(known?.key===key)return known.engine;
+  if(known)known.engine.then(old=>old.destroy()).catch(()=>{});
+  const engine=loadEffects().then(effects=>effects.createEngine(host,{feel}));
+  engines.set(host.board,{key,engine});
+  engine.catch(()=>{if(engines.get(host.board)?.engine===engine)engines.delete(host.board);});
+  return engine;
+}
+
+type Options={enabled:boolean;feel:boolean;busy?:()=>boolean};
+const sleep=(ms:number)=>new Promise(resolve=>setTimeout(resolve,ms));
+export async function playOn(map:MapElement|null,cues:Cue[],options:Options){
+  try{
+    // EV-6: never before the dice: wait while the dice tray still builds its suspense (4 s at most).
+    for(let waited=0;options.busy?.()&&waited<4000;waited+=100)await sleep(100);
+    const host=map?.fxHost?.();
+    if(!host)return null;
+    const engine=await engineFor(host,options.feel);
+    engine.feel=options.feel;
+    engine.play(cues);
+    return engine;
+  }catch{return null;}  // an effect in error is ignored, never the turn (§7)
+}
+
+export function useCombatFx(events:Event[],ready:boolean,map:MutableRefObject<MapElement|null>,options:Options){
+  const current=useRef(options);current.current=options;
+  useFreshEvents(events,ready,event=>{
+    if(event.type!=='fx.played'||!current.current.enabled)return;
+    const cues=event.payload?.cues;
+    if(Array.isArray(cues)&&cues.length)void playOn(map.current,cues,current.current);
+  });
+}

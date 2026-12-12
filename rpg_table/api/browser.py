@@ -13,6 +13,10 @@ from rpg_table.browser import canonical, digest
 from rpg_table.errors import TableError, request_id
 
 HEADERS = {'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff'}
+# Play pages. `media-src data:`: PixiJS probes how the browser uploads a transparent video with a tiny `data:` clip
+# (combat visual effects, lot 2); a media URL runs no code. No `unsafe-eval`: PixiJS uses its static polyfills.
+CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob:; media-src 'self' blob: data:; "
+       "connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self' ")
 
 
 def attach_browser(app, browser):
@@ -25,7 +29,7 @@ def attach_browser(app, browser):
 
     def page(body):
         return HTMLResponse('<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Table de jeu RPG</title><link rel="stylesheet" href="/static/play/app.css"></head><body>' + body + '</body></html>', headers=HEADERS | {
-            'Referrer-Policy': 'same-origin', 'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob:; media-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self' " + browser.settings.hub_origin})
+            'Referrer-Policy': 'same-origin', 'Content-Security-Policy': CSP + browser.settings.hub_origin})
 
     async def fields(request, allowed):
         raw = bytearray()

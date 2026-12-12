@@ -5,6 +5,7 @@ import {api} from '../api';
 import {BattleMap} from './BattleMap';
 import {Breadcrumb} from './Exploration';
 import type {MapElement} from './BattleMap';
+import type {MutableRefObject} from 'react';
 import {label,op,pretty} from '../modes';
 import type {Table} from '../hooks/useTable';
 import type {Token} from '../types';
@@ -51,13 +52,13 @@ const FRAME_MS=40;
 
 /** ZE-1: the same public view as the TV, on a phone or a tablet (backup TV, remote play). On a map with walls
  *  (CDC Murs, portes, vision, lot 3), the player's own view: what their character sees, the map image included. */
-export function MapScreen({table,onClose}:{table:Table;onClose:()=>void}){
+export function MapScreen({table,onClose,handle,fx=false}:{table:Table;onClose:()=>void;handle?:MutableRefObject<MapElement|null>;fx?:boolean}){
   const snapshot=table.game.snapshot!;
   const own=Boolean(snapshot.vision);
   return <div className="map-screen" role="dialog" aria-modal="true" aria-label="Carte de la table">
     <header className="bar"><h2>Carte de la table</h2><span className="muted small">{own?'Ce que voit votre personnage':'Même vue que la télé'}</span><button className="quiet" onClick={onClose}>Fermer la carte</button></header>
     {snapshot.mode==='exploration'&&<Breadcrumb map={snapshot.map}/>}
-    <BattleMap snapshot={snapshot} session={table.session} subject="" role="player" view={own?'default':'tv'} readonly lang={table.lang} move={()=>{}} zones={table.game.zones}/>
+    <BattleMap snapshot={snapshot} session={table.session} subject="" role="player" view={own?'default':'tv'} readonly lang={table.lang} move={()=>{}} zones={table.game.zones} handle={handle} fx={fx}/>
   </div>;
 }
 

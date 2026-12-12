@@ -784,7 +784,9 @@ class Resolver:
             if not cues:
                 return
             players = fx.public(fx.plan(public_data.get('events'), associations), shown, hidden_rolls=hidden_rolls)
-            await self.rooms.broadcast(room, {'v': 1, 'type': 'fx.played', 'visibility': 'gm' if gm_only else 'public',
+            # Ephemeral (never replayed); its own id lets each screen play it once.
+            await self.rooms.broadcast(room, {'v': 1, 'type': 'fx.played', 'event_id': str(uuid4()),
+                                              'visibility': 'gm' if gm_only else 'public',
                                               'payload': {'resolution_id': resolution, 'cues': players},
                                               'gm_payload': {'resolution_id': resolution, 'cues': cues}})
         except Exception:  # noqa: BLE001 - an effect in error is skipped, never the turn (§7)
