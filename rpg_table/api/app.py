@@ -35,6 +35,7 @@ from rpg_table.dice import RollCommand
 from rpg_table.battlemap import MapPatch, FogPatch, TokenCreate, TokenPatch, Versioned, Move
 from rpg_table.combat import Start, Spend
 from rpg_table.vision_store import AmbianceSet, LightToggle, WallsUpdate, ExplorationEdit
+from rpg_table.doors import DoorUpdate, DoorUse
 from rpg_table.table_modes import ModeSet, FogUpdate, NotesUpdate, ElementCreate, ElementPatch
 from rpg_table.actions import AgentSetup, ActionCommand, Operation, RosterSync
 from rpg_table.guard import Correction
@@ -363,6 +364,18 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
         principal = await actor(request)
         rooms.rate(principal['sub'])
         return await rooms.light_command(principal, str(ident), body, request.state.request_id)
+
+    # Portes (lot 5) : le MJ ouvre, ferme, verrouille ou révèle ; un joueur ouvre d'un clic, crochète ou force.
+    @app.post('/api/v1/sessions/{ident}/doors')
+    async def door_update(ident: UUID, body: DoorUpdate, request: Request):
+        return await vision_command(ident, body, request, 'door.update')
+
+    @app.post('/api/v1/sessions/{ident}/doors/use')
+    async def door_use(ident: UUID, body: DoorUse, request: Request):
+        query(request, set())
+        principal = await actor(request)
+        rooms.rate(principal['sub'])
+        return await rooms.door_command(principal, str(ident), body, request.state.request_id)
 
     async def combat_command(ident, body, request, action):
         query(request, set())

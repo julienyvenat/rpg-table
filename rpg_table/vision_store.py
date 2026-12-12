@@ -278,6 +278,21 @@ class VisionStore:
         return {'map_key': map_key(state), 'revision': found[0] if found else 0, 'walls': found[1] if found else [],
                 'lights': lit[1] if lit else [], 'ambiance': lit[2] if lit else None}
 
+    def write_door(self, db, campaign, state, wall_id, **changes):
+        """Lot 5: change one door of the current map (state, discovery); anything else than a door is refused."""
+        from rpg_table.errors import TableError
+        row = db.get(MapWalls, (campaign, map_key(state)))
+        walls = list(row.walls) if row else []
+        door = next((wall for wall in walls if wall['id'] == wall_id), None)
+        if door is None or door.get('kind') != 'door':
+            raise TableError(404)
+        self.write_walls(db, campaign, state, [dict(wall, **changes) if wall['id'] == wall_id else wall for wall in walls])
+        return dict(door, **changes)
+
+    def door_of(self, campaign, state, wall_id):
+        found = self.map_walls(campaign, map_key(state))
+        return next((wall for wall in (found[1] if found else []) if wall['id'] == wall_id), None)
+
     # Lights (lot 4) --------------------------------------------------------------------------------------------
     def map_lights(self, campaign, key, db=None):
         """(revision, lights, ambiance setting) of a map, or None when it has no lighting (lit everywhere)."""
@@ -405,15 +420,44 @@ class VisionStore:
                 return
             grid, key = state['map'], map_key(state)
             levels, _ = self.lighting_of(campaign, state, index, db)
+            noticed = set()
             for token in party(state):
-                seen, _, _ = eyes(index, token, levels, grid)
+                seen, level, _ = eyes(index, token, levels, grid)
                 before = self.memory_of(campaign, key, token['source_ref'], grid['width'], grid['height'], db)
                 if before is None or np.any(seen & ~before):
                     self.remember(db, campaign, key, token['source_ref'], seen if before is None else before | seen)
+                noticed |= self.notice(campaign, state, token, seen, level, db)
+            if noticed:
+                walls = self.map_walls(campaign, key, db)[1]
+                self.write_walls(db, campaign, state, [dict(wall, discovered=True) if wall['id'] in noticed else wall
+                                                       for wall in walls])
+                log.info('secret_door_noticed', extra={'campaign_ref': campaign, 'count': len(noticed)})
             self.vision_failed.discard((campaign, map_key(state)))
         except Exception:
             log.exception('vision_failed', extra={'campaign_ref': campaign})
             self.vision_failed.add((campaign, map_key(state)))
+
+    def notice(self, campaign, state, token, seen, level, db=None):
+        """MV-23: the passive Perception of a character near a secret door it can see (within 10 ft) is compared with
+        the door's difficulty, like a hidden roll: nothing is said, the door simply becomes a known door. Dim light
+        (as the character perceives it) costs 5 (disadvantage), darkness hides the door."""
+        from rpg_table.doors import NOTICE_FT, around, distance
+        from rpg_table.vision import DIM
+        passive = (token.get('senses') or {}).get('passive_perception')
+        if passive is None:
+            return set()
+        grid = state['map']
+        width, height = grid['width'], grid['height']
+        found = set()
+        for wall in self.map_walls(campaign, map_key(state), db)[1]:
+            if wall.get('kind') != 'door' or not wall.get('secret') or wall.get('discovered') or wall.get('dc') is None:
+                continue
+            if distance(token, wall, width, height) * feet_per_cell(grid) > NOTICE_FT:
+                continue
+            lit = [int(level[y, x]) for x, y in around(wall, width, height) if seen[y, x]]
+            if lit and max(lit) > DARK and passive - (5 if max(lit) == DIM else 0) >= wall['dc']:
+                found.add(wall['id'])
+        return found
 
     def edit_exploration(self, db, campaign, state, command):
         grid, key = state['map'], map_key(state)
@@ -466,6 +510,7 @@ class VisionStore:
             explored = self.remembered(campaign, key, grid['width'], grid['height'], characters)
             # `clear`: seen clearly (identified); visible in dim light only, without darkvision: a silhouette (MV-12).
             view = {'visible': visible, 'explored': explored, 'characters': characters, 'clear': clear,
+                    'walls': self.map_walls(campaign, key)[1],
                     'light': light if levels is not None else None, 'ambiance': ambiance,
                     'failed': lambda: self.vision_failed.add((campaign, key))}
             if remember:

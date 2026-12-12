@@ -827,6 +827,24 @@ class Resolver:
                     values['darkvision_ft'] = darkvision
         return values or None
 
+    async def door_check(self, state, context, token, door, command, actor, session_id, rid):
+        """MV-21: pick or force a locked door: an ability check resolved by rpg-rules with the door's difficulty, never
+        sent to players. The table rolls the die in the open (its total, never the difficulty). Returns (success or
+        None when the GM decides, the roll seen by the player, the roll events)."""
+        from types import SimpleNamespace
+        from rpg_table.doors import DEFAULT_DC, METHODS
+        ability, skill = METHODS[command.method]
+        rules_context, _ = await self.context(state, context, rid, 'en', visible={token['id']})
+        action = {'kind': 'ability_check', 'ability': ability, 'skill': skill, 'dc': door.get('dc') or DEFAULT_DC,
+                  'rollers': [token['id']], 'label': {'pick': 'Pick a lock', 'force': 'Force a door'}[command.method]}
+        run = SimpleNamespace(dice='server', lang='en', visibility='public', operation_id=command.operation_id)
+        data, _, events, rolls = await self.run(state, context, {'contract_version': '1', 'context': rules_context,
+                                                                 'action': action, 'rolls': []}, run, actor, session_id, rid)
+        test = next((e for e in data.get('effects') or [] if isinstance(e, dict) and e.get('brick') == 'outcome.d20_test'), {})
+        success = test.get('success') if isinstance(test.get('success'), bool) else None
+        roll = {'dice': rolls[0]['dice'], 'total': test.get('total')} if rolls else None
+        return success, roll, events
+
     async def run(self, state, context, request, command, actor, session_id, rid, *, step_prefix='', visibility_of=None, trace=None):
         """Round trips with rpg-rules (RM-5); the table rolls each required die itself in server mode.
 

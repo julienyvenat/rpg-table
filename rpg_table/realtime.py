@@ -23,7 +23,7 @@ X_CARD_RECHECK = 60
 
 class Command(Strict):
     v: StrictInt = Field(ge=1, le=1)
-    type: Literal['resume', 'ping', 'chat.send', 'state.replace', 'roll.request', 'map.update', 'token.create', 'token.update', 'token.delete', 'token.move', 'combat.start', 'combat.next', 'combat.end', 'combat.end_turn', 'combat.spend', 'mode.set', 'fog.update', 'element.create', 'element.update', 'element.delete', 'notes.update', 'action.submit', 'action.cancel', 'narration.publish', 'consult.request', 'hidden_roll.create', 'hidden_roll.roll', 'hidden_roll.resolve', 'hidden_roll.reveal', 'hidden_roll.cancel', 'zone.preview', 'x_card.play', 'walls.update', 'vision.explore', 'ambiance.set', 'light.toggle']
+    type: Literal['resume', 'ping', 'chat.send', 'state.replace', 'roll.request', 'map.update', 'token.create', 'token.update', 'token.delete', 'token.move', 'combat.start', 'combat.next', 'combat.end', 'combat.end_turn', 'combat.spend', 'mode.set', 'fog.update', 'element.create', 'element.update', 'element.delete', 'notes.update', 'action.submit', 'action.cancel', 'narration.publish', 'consult.request', 'hidden_roll.create', 'hidden_roll.roll', 'hidden_roll.resolve', 'hidden_roll.reveal', 'hidden_roll.cancel', 'zone.preview', 'x_card.play', 'walls.update', 'vision.explore', 'ambiance.set', 'light.toggle', 'door.update', 'door.use']
     request_id: UUID
     payload: dict
 
@@ -596,11 +596,14 @@ class Rooms:
                             self.store.write_lights(db, campaign, state, lights=lights)
                     elif action == 'ambiance.set':
                         self.store.write_lights(db, campaign, state, ambiance=command.ambiance)
+                    elif action == 'door.update':
+                        self.store.write_door(db, campaign, state, command.wall_id, **command.model_dump(
+                            include={'door', 'discovered'}, exclude_none=True))
                     elif action == 'vision.explore':
                         self.store.edit_exploration(db, campaign, state, command)
                 change = {'type': action} | ({'walls': len(walls)} if action == 'walls.update' else
                                              {'action': command.action} if action == 'vision.explore' else
-                                             {'ambiance': command.ambiance})
+                                             {'ambiance': command.ambiance} if action == 'ambiance.set' else {})
                 event, created = self.store.update_state(session_id, campaign, actor['sub'], command, owners, action=action,
                     transform=lambda state: State.model_validate({k: v for k, v in state.items() if k in State.model_fields}
                         | {'tokens': [{k: v for k, v in t.items() if k != 'owner_sub'}
@@ -658,6 +661,66 @@ class Rooms:
                 await self.broadcast(room, event)
         return {'operation_id': str(command.operation_id), 'event_id': event['event_id'],
             'version': event['payload']['version'], 'seq': event['seq']}
+
+    async def door_command(self, actor, session_id, command, rid):
+        """MV-20, MV-21: a player opens or closes, in one click, a door they know of next to their character; the GM
+        any door. A locked door needs a method: the rules engine resolves the check, the table rolls the die in the
+        open and keeps the difficulty to itself; success opens the door. A retry never rolls again."""
+        from rpg_table.auth import scope
+        from rpg_table.doors import adjacent, known
+        from rpg_table.state import State
+        room = self.rooms.setdefault(session_id, Room())
+        writer = bool(actor['campaigns']) and 'table:write' in actor['scope']
+        async with room.lock:
+            context = await self.hub.authorize(actor, session_id, rid, permission='write' if writer else 'state')
+            gm = context['role'] == 'gm'
+            scope(actor, 'write' if gm else 'state')
+            campaign = context['campaign_ref']
+            old = self.store.state_operation(session_id, campaign, actor['sub'], command, action='door.use')
+            if old:
+                return {'operation_id': str(command.operation_id), 'event_id': old['event_id'],
+                        'version': old['payload']['version'], 'seq': old['seq'], 'door': (old['payload'].get('change') or {}).get('door')}
+            current = self.store.snapshot(session_id, campaign, role='gm')
+            owners = await self.hub.owners(context, session_id, rid)
+            token = next((t for t in current['tokens'] if t['id'] == command.token_id), None)
+            if token is None or not gm and token['visibility'] != 'public':
+                raise TableError(404)
+            if not gm and (not token['source_ref'].startswith('characters:') or owners.get(token['source_ref']) != actor['sub']):
+                raise TableError(403)
+            door = self.store.door_of(campaign, current, command.wall_id)
+            if door is None or door.get('kind') != 'door' or not gm and not known(door):
+                raise TableError(404)  # a secret door does not exist for players until it is found
+            grid = current['map']
+            if not gm and not adjacent(token, door, grid['width'], grid['height']):
+                raise TableError(409, code='door_not_adjacent')
+            result = {}
+            if door['door'] == 'locked':
+                if command.method is None:
+                    raise TableError(409, code='door_locked')
+                if getattr(self, 'resolver', None) is None:
+                    raise TableError(503)
+                success, roll, events = await self.resolver.door_check(current, context, token, door, command, actor,
+                                                                       session_id, rid)
+                for event in events:
+                    await self.broadcast(room, event)
+                result = {'success': success, 'roll': roll}
+                if not success:
+                    # Still locked (or the GM decides when the engine cannot): no new version, the die stays rolled.
+                    return {'operation_id': str(command.operation_id), 'door': 'locked'} | result
+                new = 'open'
+            else:
+                new = 'closed' if door['door'] == 'open' else 'open'
+
+            def finish(db, record, row, state):
+                self.store.write_door(db, campaign, state, command.wall_id, door=new)
+            event, created = self.store.update_state(session_id, campaign, actor['sub'], command, owners, action='door.use',
+                transform=lambda state: State.model_validate({k: v for k, v in state.items() if k in State.model_fields}
+                    | {'tokens': [{k: v for k, v in t.items() if k != 'owner_sub'} for t in state['tokens']]}),
+                finish=finish, change={'type': 'door.use', 'door': new})
+            if created:
+                await self.broadcast(room, event)
+        return {'operation_id': str(command.operation_id), 'event_id': event['event_id'],
+            'version': event['payload']['version'], 'seq': event['seq'], 'door': new} | result
 
     async def roll(self, actor, session_id, command, rid, *, check_rate=True):
         if check_rate:
@@ -858,11 +921,17 @@ class Rooms:
                         result = await self.battlemap(actor, session_id, model.model_validate(payload), rid,
                             action=action, token_id=token_id)
                         await self.queue(peer, {'v': 1, 'type': 'ack', 'request_id': rid, 'payload': result})
-                    elif command.type in ('walls.update', 'vision.explore', 'ambiance.set'):
+                    elif command.type in ('walls.update', 'vision.explore', 'ambiance.set', 'door.update'):
+                        from rpg_table.doors import DoorUpdate
                         from rpg_table.vision_store import AmbianceSet, WallsUpdate, ExplorationEdit
-                        model = {'walls.update': WallsUpdate, 'vision.explore': ExplorationEdit, 'ambiance.set': AmbianceSet}[command.type]
+                        model = {'walls.update': WallsUpdate, 'vision.explore': ExplorationEdit, 'ambiance.set': AmbianceSet,
+                                 'door.update': DoorUpdate}[command.type]
                         result = await self.vision_command(actor, session_id, model.model_validate(command.payload), rid,
                             action=command.type)
+                        await self.queue(peer, {'v': 1, 'type': 'ack', 'request_id': rid, 'payload': result})
+                    elif command.type == 'door.use':
+                        from rpg_table.doors import DoorUse
+                        result = await self.door_command(actor, session_id, DoorUse.model_validate(command.payload), rid)
                         await self.queue(peer, {'v': 1, 'type': 'ack', 'request_id': rid, 'payload': result})
                     elif command.type == 'light.toggle':
                         from rpg_table.vision_store import LightToggle

@@ -402,6 +402,12 @@ def project_vision(result: dict, view: dict):
         result['vision']['light'] = (np.where(visible, view['light'], 0).astype(np.uint8) + ord('0')).tobytes().decode('ascii')
     if view.get('ambiance'):
         result['vision']['ambiance'] = view['ambiance']
+    if view.get('walls'):
+        # Lot 5: the doors the audience knows of, next to what it explored (never a secret, a difficulty or a lock).
+        from rpg_table.doors import player_doors
+        doors = player_doors(view['walls'], grid['width'], grid['height'], explored)
+        if doors:
+            result['vision']['doors'] = doors
 
 
 def unname(value, hidden: set):
