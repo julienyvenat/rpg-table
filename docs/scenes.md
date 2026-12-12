@@ -59,4 +59,14 @@ hub pose sur la campagne. Le Studio montre ces éléments avec le badge « Impro
 ## Outils MCP
 
 `get_prepared_scenes`, `get_prepared_scene`, `launch_prepared_scene`, `play_prepared_element`, `add_live_content`,
-`improvise_element`, `set_off_script`, `get_unused_elements` : voir [api-mcp.md](api-mcp.md).
+`improvise_element`, `improvise_loot`, `set_off_script`, `get_unused_elements` : voir [api-mcp.md](api-mcp.md).
+
+## Butin (CDC Butin, lot 2 : BU-8, BU-9)
+
+- Un butin préparé (élément `loot` du codex) n'est **jamais diffusé** par la table : `play` répond 404 et la liste
+  d'une scène ne le montre pas. Il parvient aux joueurs par l'inventaire du groupe de rpg-characters, quand le MJ ou le
+  MJ IA le déclare trouvé.
+- `POST /sessions/{id}/scenes/improvise-loot` (outil `improvise_loot`, MJ courant + `table:write`) : butin improvisé
+  dans la scène en cours (409 sans scène), écrit dans la version de la campagne du codex avec la session et l'auteur
+  (`human_gm` / `ai_gm`). La clé du codex dérive de l'`operation_id` : un renvoi rend la même réponse sans deuxième
+  écriture. Rien n'est diffusé. Le MJ IA, qui n'a que la lecture sur le codex, passe par cette route.

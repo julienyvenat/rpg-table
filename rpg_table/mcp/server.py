@@ -597,6 +597,19 @@ def create_mcp(app_getter=None, *, transport='http') -> MCPServer:
         return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/scenes/improvise', body={
             'operation_id': str(operation_id), 'type': type, 'name': name, 'description': description, 'lang': lang})
 
+    @server.tool(description=('Noter un butin improvisé en partie (BU-9) dans la scène en cours : écrit dans la version de la '
+        'campagne avec la session et l’auteur, jamais diffusé (il parvient aux joueurs par l’inventaire du groupe de '
+        'rpg-characters). items : {name, description, quantity, weight_lb, price, ref rules:equipment/<slug>, identified, '
+        'properties} ; un objet inconnu (identified=false) porte le nom montré aux joueurs. Renvoie element_id. '
+        'MJ courant + table:write ; operation_id stable.'))
+    async def improvise_loot(session_id: UUID, operation_id: UUID, title: Annotated[str, Field(min_length=1, max_length=200)],
+                             ctx: Context, discovery: Annotated[str, Field(max_length=2000)] = '',
+                             items: Annotated[list[dict], Field(max_length=100)] | None = None,
+                             coins: dict[str, int] | None = None, lang: Literal['en', 'fr'] = 'fr') -> CallToolResult:
+        return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/scenes/improvise-loot', body={
+            'operation_id': str(operation_id), 'title': title, 'discovery': discovery, 'items': items or [],
+            'coins': coins or {}, 'lang': lang})
+
     @server.tool(description=('Signaler que les joueurs sortent du scénario (off_script=true, PS-18) ou y reviennent (false) : '
         'le MJ humain est prévenu et reçoit les éléments inutilisés ; le délai de retour part de ce signal. '
         'MJ courant + table:write ; operation_id stable.'))
