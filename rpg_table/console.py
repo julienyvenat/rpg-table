@@ -295,6 +295,7 @@ ZONE_STEPS = {'placed': 'posée', 'applied': 'appliquée', 'cancelled': 'annulé
 TURN_LABELS = {'agent.turn.started': 'Tour du MJ IA commencé', 'agent.intent': 'Intention comprise', 'agent.rule.cited': 'Règle citée',
     'agent.effect.proposed': 'Effet proposé', 'agent.effect.applied': 'Effet appliqué', 'agent.effect.rejected': 'Effet refusé',
     'agent.resolution.warning': 'Avertissement de résolution', 'agent.resolution.refused': 'Résolution refusée',
+    'agent.narration.corrected': 'Narration corrigée par le MJ IA', 'agent.hidden_roll.narrated': 'Jet caché raconté',
     'agent.narration': 'Narration', 'agent.error': 'Erreur du MJ IA', 'agent.turn.completed': 'Tour du MJ IA terminé',
     'agent.turn.cancelled': 'Tour du MJ IA annulé', 'action.queued': 'Action de joueur en file',
     'action.running': 'Le MJ IA traite l’action', 'action.completed': 'Action traitée', 'action.failed': 'Action en échec',

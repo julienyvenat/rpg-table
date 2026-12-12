@@ -14,7 +14,9 @@ from rpg_table.logging_utils import log_event
 EVENTS = {'turn.started', 'intent', 'roll', 'rule.cited', 'effect.proposed', 'effect.applied',
     'effect.rejected', 'resolution.refused', 'resolution.warning', 'narration',
     'turn.completed', 'turn.cancelled', 'error', 'media.requested', 'media.failed',
-    'x_card.applied', 'correction.applied', 'correction.refused'}
+    'x_card.applied', 'correction.applied', 'correction.refused',
+    # Événements MJ d'un tour de joueur, que gm-agents envoie à la table liée (garde-fous GF-24) : pour le MJ seul.
+    'narration.corrected', 'hidden_roll.narrated'}
 PUBLIC = {'turn.started', 'turn.completed', 'turn.cancelled', 'narration', 'effect.applied', 'rule.cited', 'error', 'roll',
     'correction.applied', 'correction.refused'}
 
