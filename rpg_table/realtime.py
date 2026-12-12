@@ -23,7 +23,7 @@ X_CARD_RECHECK = 60
 
 class Command(Strict):
     v: StrictInt = Field(ge=1, le=1)
-    type: Literal['resume', 'ping', 'chat.send', 'state.replace', 'roll.request', 'map.update', 'token.create', 'token.update', 'token.delete', 'token.move', 'combat.start', 'combat.next', 'combat.end', 'combat.end_turn', 'combat.spend', 'mode.set', 'fog.update', 'element.create', 'element.update', 'element.delete', 'notes.update', 'action.submit', 'action.cancel', 'narration.publish', 'consult.request', 'hidden_roll.create', 'hidden_roll.roll', 'hidden_roll.resolve', 'hidden_roll.reveal', 'hidden_roll.cancel', 'zone.preview', 'x_card.play', 'walls.update', 'vision.explore']
+    type: Literal['resume', 'ping', 'chat.send', 'state.replace', 'roll.request', 'map.update', 'token.create', 'token.update', 'token.delete', 'token.move', 'combat.start', 'combat.next', 'combat.end', 'combat.end_turn', 'combat.spend', 'mode.set', 'fog.update', 'element.create', 'element.update', 'element.delete', 'notes.update', 'action.submit', 'action.cancel', 'narration.publish', 'consult.request', 'hidden_roll.create', 'hidden_roll.roll', 'hidden_roll.resolve', 'hidden_roll.reveal', 'hidden_roll.cancel', 'zone.preview', 'x_card.play', 'walls.update', 'vision.explore', 'ambiance.set', 'light.toggle']
     request_id: UUID
     payload: dict
 
@@ -564,24 +564,81 @@ class Rooms:
             if old:
                 event, created = old, False
             else:
-                walls = None
+                walls = lights = None
                 if action == 'walls.update':
-                    from rpg_table.vision_store import codex_walls
-                    walls = (codex_walls(await self.sources.map_walls(command.source, context, rid)) if command.source
-                             else [wall.model_dump(mode='json') for wall in command.walls])
+                    from rpg_table.vision_store import codex_lights, codex_walls
+                    if command.source:
+                        layout = await self.sources.map_layout(command.source, context, rid)
+                        walls, lights = codex_walls(layout['walls']), codex_lights(layout['lights'])
+                    else:
+                        walls = [wall.model_dump(mode='json') for wall in command.walls]
+                        lights = None if command.lights is None else [light.model_dump(mode='json') for light in command.lights]
                     context = await self.hub.authorize(actor, session_id, rid, permission='write', gm=True)
                     scope(actor, 'write')
                 owners = await self.hub.owners(context, session_id, rid)
                 def finish(db, record, row, state):
                     if action == 'walls.update':
                         self.store.write_walls(db, campaign, state, walls)
-                    else:
+                        if lights is not None:
+                            self.store.write_lights(db, campaign, state, lights=lights)
+                    elif action == 'ambiance.set':
+                        self.store.write_lights(db, campaign, state, ambiance=command.ambiance)
+                    elif action == 'vision.explore':
                         self.store.edit_exploration(db, campaign, state, command)
-                change = {'type': action} | ({'walls': len(walls)} if action == 'walls.update' else {'action': command.action})
+                change = {'type': action} | ({'walls': len(walls)} if action == 'walls.update' else
+                                             {'action': command.action} if action == 'vision.explore' else
+                                             {'ambiance': command.ambiance})
                 event, created = self.store.update_state(session_id, campaign, actor['sub'], command, owners, action=action,
                     transform=lambda state: State.model_validate({k: v for k, v in state.items() if k in State.model_fields}
                         | {'tokens': [{k: v for k, v in t.items() if k != 'owner_sub'} for t in state['tokens']]}),
                     finish=finish, change=change)
+            if created:
+                await self.broadcast(room, event)
+        return {'operation_id': str(command.operation_id), 'event_id': event['event_id'],
+            'version': event['payload']['version'], 'seq': event['seq']}
+
+    async def light_command(self, actor, session_id, command, rid):
+        """MV-16: switch a light on or off. A light of the map: GM only. A carried light: the GM, or the player of that
+        character (a public token of theirs). Versioned; every audience gets its new view."""
+        from rpg_table.auth import scope
+        from rpg_table.state import State
+        room = self.rooms.setdefault(session_id, Room())
+        writer = bool(actor['campaigns']) and 'table:write' in actor['scope']
+        async with room.lock:
+            context = await self.hub.authorize(actor, session_id, rid, permission='write' if writer else 'state')
+            gm = context['role'] == 'gm'
+            scope(actor, 'write' if gm else 'state')
+            campaign = context['campaign_ref']
+            old = self.store.state_operation(session_id, campaign, actor['sub'], command, action='light.toggle')
+            if old:
+                event, created = old, False
+            else:
+                owners = await self.hub.owners(context, session_id, rid)
+                if command.light_id and not gm:
+                    raise TableError(403)
+
+                def transform(state):
+                    state = {k: v for k, v in state.items() if k in State.model_fields}
+                    tokens = [{k: v for k, v in t.items() if k != 'owner_sub'} for t in state['tokens']]
+                    if command.token_id:
+                        token = next((t for t in tokens if t['id'] == command.token_id), None)
+                        if token is None or not gm and token['visibility'] != 'public':
+                            raise TableError(404)
+                        if not gm and (not token['source_ref'].startswith('characters:')
+                                       or owners.get(token['source_ref']) != actor['sub']):
+                            raise TableError(403)
+                        if not token.get('light'):
+                            raise TableError(422)
+                        token['light'] = dict(token['light'], on=command.on)
+                    return State.model_validate(state | {'tokens': tokens})
+
+                def finish(db, record, row, state):
+                    if command.light_id:
+                        self.store.switch_light(db, campaign, state, command.light_id, command.on)
+                event, created = self.store.update_state(session_id, campaign, actor['sub'], command, owners,
+                    action='light.toggle', transform=transform, finish=finish,
+                    change={'type': 'light.toggle', 'on': command.on} | (
+                        {'token_id': command.token_id} if command.token_id else {}))
             if created:
                 await self.broadcast(room, event)
         return {'operation_id': str(command.operation_id), 'event_id': event['event_id'],
@@ -786,11 +843,15 @@ class Rooms:
                         result = await self.battlemap(actor, session_id, model.model_validate(payload), rid,
                             action=action, token_id=token_id)
                         await self.queue(peer, {'v': 1, 'type': 'ack', 'request_id': rid, 'payload': result})
-                    elif command.type in ('walls.update', 'vision.explore'):
-                        from rpg_table.vision_store import WallsUpdate, ExplorationEdit
-                        model = WallsUpdate if command.type == 'walls.update' else ExplorationEdit
+                    elif command.type in ('walls.update', 'vision.explore', 'ambiance.set'):
+                        from rpg_table.vision_store import AmbianceSet, WallsUpdate, ExplorationEdit
+                        model = {'walls.update': WallsUpdate, 'vision.explore': ExplorationEdit, 'ambiance.set': AmbianceSet}[command.type]
                         result = await self.vision_command(actor, session_id, model.model_validate(command.payload), rid,
                             action=command.type)
+                        await self.queue(peer, {'v': 1, 'type': 'ack', 'request_id': rid, 'payload': result})
+                    elif command.type == 'light.toggle':
+                        from rpg_table.vision_store import LightToggle
+                        result = await self.light_command(actor, session_id, LightToggle.model_validate(command.payload), rid)
                         await self.queue(peer, {'v': 1, 'type': 'ack', 'request_id': rid, 'payload': result})
                     elif command.type == 'x_card.play':
                         # Carte X (garde-fous GF-8, GF-10) : anonyme, jamais de ligne de journal liée à son auteur.

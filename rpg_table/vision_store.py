@@ -4,6 +4,7 @@ Walls are GM data, never part of the state sent to players: they live in their o
 so a door opened in one session is still open in the next. The exploration (MV-7) is kept per character and map, from
 one session to the next. Visibility itself is computed, never stored (`vision.py`).
 """
+from collections import OrderedDict
 from datetime import datetime, timezone
 import logging
 from threading import Lock
@@ -17,10 +18,11 @@ from sqlmodel import SQLModel, Field as Db, Session, select
 from rpg_table.battlemap import Versioned
 from rpg_table.schemas import Strict
 from rpg_table.state import REF, Rect
-from rpg_table.vision import Walls, pack, sight, unpack
+from rpg_table.vision import BRIGHT, DARK, AMBIANCES, Walls, ambiance_of, lighting, origin, pack, perceive, unpack
 
 log = logging.getLogger('rpg_table.vision')
 MAX_WALLS = 5000
+MAX_LIGHTS = 500
 CHARACTER = Annotated[str, StringConstraints(pattern=r'^characters:character/' + REF + r'$', max_length=160)]
 
 
@@ -29,6 +31,16 @@ class MapWalls(SQLModel, table=True):
     campaign_ref: str = Db(primary_key=True)
     map_key: str = Db(primary_key=True)
     walls: list = Db(sa_column=Column(JSON, nullable=False))
+    revision: int = 1
+
+
+class MapLights(SQLModel, table=True):
+    """Lights placed on one map of a campaign and its ambiance (lot 4, MV-14, MV-17): `ambiance` None and no light,
+    the map is lit everywhere as before; `clock` (or None with lights) follows the game clock; otherwise forced."""
+    campaign_ref: str = Db(primary_key=True)
+    map_key: str = Db(primary_key=True)
+    lights: list = Db(sa_column=Column(JSON, nullable=False))
+    ambiance: str | None = None
     revision: int = 1
 
 
@@ -64,10 +76,52 @@ class Wall(Strict):
         return self
 
 
+class Light(Strict):
+    """Same contract as rpg-codex: position in fractions of the map image, radii in feet."""
+    id: str = Field(pattern=r'^[a-z0-9][a-z0-9-]{0,39}$')
+    x: float = Field(ge=0, le=1, strict=False, allow_inf_nan=False)
+    y: float = Field(ge=0, le=1, strict=False, allow_inf_nan=False)
+    bright: float = Field(default=0, ge=0, le=1000, strict=False, allow_inf_nan=False)
+    dim: float = Field(gt=0, le=1000, strict=False, allow_inf_nan=False)
+    color: str | None = Field(default=None, pattern=r'^#[0-9a-f]{6}$')
+    on: StrictBool = True
+
+    @model_validator(mode='after')
+    def radii(self):
+        if self.dim < self.bright:
+            raise ValueError('Dim light reaches at least as far as bright light')
+        return self
+
+
+AMBIANCE = Literal['clock', 'day', 'dusk', 'night', 'underground']
+
+
+class LightToggle(Versioned):
+    """MV-16: switch a light on or off: a light of the map (GM) or the light a token carries (GM, or the player of
+    that character)."""
+    light_id: str | None = Field(default=None, pattern=r'^[a-z0-9][a-z0-9-]{0,39}$')
+    token_id: str | None = Field(default=None, pattern=r'^token/[0-9a-f-]{36}$')
+    on: StrictBool
+
+    @model_validator(mode='after')
+    def one_light(self):
+        if (self.light_id is None) == (self.token_id is None):
+            raise ValueError('Name a light of the map or a token')
+        return self
+
+
+class AmbianceSet(Versioned):
+    """MV-17: the GM forces the ambiance of the current map, `clock` follows the game clock, null turns lighting off
+    (the map is lit everywhere, as without lights)."""
+    ambiance: AMBIANCE | None
+
+
 class WallsUpdate(Versioned):
     """Replaces the walls of the current map in one block: given (`walls`, an empty list removes them and everything
     is visible), or copied from a codex map of the universe (`source`: imported, detected or drawn in the Studio)."""
     walls: list[Wall] | None = Field(default=None, max_length=MAX_WALLS)
+    # Lot 4: the lights of the map, replaced when given (with `source`, those of the codex map).
+    lights: list[Light] | None = Field(default=None, max_length=MAX_LIGHTS)
     source: str | None = Field(default=None, pattern=r'^codex:map/' + REF + r'$', max_length=160)
 
     @model_validator(mode='after')
@@ -76,12 +130,29 @@ class WallsUpdate(Versioned):
             raise ValueError('Send walls or a codex map')
         if self.walls is not None:
             check_walls(self.walls)
+        if self.lights is not None and self.source is not None:
+            raise ValueError('A codex map brings its own lights')
+        if self.lights is not None and len({light.id for light in self.lights}) != len(self.lights):
+            raise ValueError('Duplicate light id')
         return self
 
 
 def check_walls(walls):
     if len({wall.id for wall in walls}) != len(walls):
         raise ValueError('Duplicate wall id')
+
+
+def codex_lights(items) -> list:
+    """Lights read from the codex, checked like the GM's own."""
+    from pydantic import TypeAdapter, ValidationError
+    from rpg_table.errors import TableError
+    try:
+        lights = TypeAdapter(list[Light]).validate_python(items)
+        if len(lights) > MAX_LIGHTS or len({light.id for light in lights}) != len(lights):
+            raise ValueError('Invalid lights')
+    except (ValidationError, ValueError):
+        raise TableError(422) from None
+    return [light.model_dump(mode='json') for light in lights]
 
 
 def codex_walls(items) -> list:
@@ -109,6 +180,23 @@ def map_key(state: dict) -> str:
     return state['map'].get('asset_ref') or 'none'
 
 
+KEEP = object()
+
+
+def feet_per_cell(grid: dict) -> float:
+    """Light radii and darkvision are in feet (codex, rules); a grid in metres counts 1.5 m as 5 ft."""
+    return grid['distance_per_cell'] * (1 if grid.get('unit', 'ft') == 'ft' else 10 / 3)
+
+
+def eyes(index, token, levels, grid):
+    """(visible, perceived level, clear) of a token; without lighting (None) everything in line of sight is bright."""
+    if levels is None:
+        from rpg_table.vision import sight
+        mask = sight(index, token)
+        return mask, np.where(mask, BRIGHT, DARK).astype(np.int8), mask
+    return perceive(index, token, levels, feet_per_cell(grid), (token.get('senses') or {}).get('darkvision_ft'))
+
+
 def party(state: dict) -> list:
     """Characters whose eyes count: public player-character tokens on the map."""
     return [t for t in state['tokens'] if t['source_ref'].startswith('characters:') and t['visibility'] == 'public']
@@ -125,6 +213,8 @@ class VisionStore:
         self.last_view = {}      # (campaign, map key, role, subject) -> last view computed
         self.known = {}          # (campaign, map key) -> characters with a memory there
         self.vision_failed = set()
+        self.light_cache = {}    # (campaign, map key) -> (revision, lights, ambiance) or None
+        self.lighting_cache = OrderedDict()
 
     def forget_vision(self):
         """After a rolled back write: caches may hold walls or memory that were never stored."""
@@ -134,6 +224,8 @@ class VisionStore:
             self.memory.clear()
             self.known.clear()
             self.last_view.clear()
+            self.light_cache.clear()
+            self.lighting_cache.clear()
 
     # Walls -----------------------------------------------------------------------------------------------------
     def map_walls(self, campaign, key, db=None):
@@ -179,10 +271,73 @@ class VisionStore:
             self.wall_cache.pop((campaign, key), None)
 
     def walls_view(self, session_id, campaign):
-        """GM read of the current map's walls (secrets and difficulties included)."""
+        """GM read of the current map's walls (secrets and difficulties included), lights and ambiance."""
         state = self.current_state(session_id)
         found = self.map_walls(campaign, map_key(state))
-        return {'map_key': map_key(state), 'revision': found[0] if found else 0, 'walls': found[1] if found else []}
+        lit = self.map_lights(campaign, map_key(state))
+        return {'map_key': map_key(state), 'revision': found[0] if found else 0, 'walls': found[1] if found else [],
+                'lights': lit[1] if lit else [], 'ambiance': lit[2] if lit else None}
+
+    # Lights (lot 4) --------------------------------------------------------------------------------------------
+    def map_lights(self, campaign, key, db=None):
+        """(revision, lights, ambiance setting) of a map, or None when it has no lighting (lit everywhere)."""
+        with self.vision_lock:
+            if (campaign, key) in self.light_cache:
+                return self.light_cache[(campaign, key)]
+        with Session(self.engine) if db is None else _same(db) as session:
+            row = session.get(MapLights, (campaign, key))
+        value = (row.revision, row.lights, row.ambiance) if row and (row.lights or row.ambiance) else None
+        with self.vision_lock:
+            self.light_cache[(campaign, key)] = value
+        return value
+
+    def write_lights(self, db, campaign, state, *, lights=KEEP, ambiance=KEEP):
+        key = map_key(state)
+        row = db.get(MapLights, (campaign, key)) or MapLights(campaign_ref=campaign, map_key=key, lights=[], revision=0)
+        if lights is not KEEP:
+            row.lights = lights
+        if ambiance is not KEEP:
+            row.ambiance = ambiance
+        row.revision += 1
+        db.add(row)
+        with self.vision_lock:
+            self.light_cache.pop((campaign, key), None)
+
+    def switch_light(self, db, campaign, state, light_id, on):
+        """MV-16: the GM switches a light of the current map on or off; an unknown light is refused."""
+        from rpg_table.errors import TableError
+        row = db.get(MapLights, (campaign, map_key(state)))
+        lights = list(row.lights) if row else []
+        if not any(light['id'] == light_id for light in lights):
+            raise TableError(404)
+        self.write_lights(db, campaign, state, lights=[dict(light, on=on) if light['id'] == light_id else light
+                                                       for light in lights])
+
+    def lighting_of(self, campaign, state, index, db=None):
+        """(light level of every cell, effective ambiance) of the current map; (None, None) without lighting."""
+        found = self.map_lights(campaign, map_key(state), db)
+        if found is None:
+            return None, None
+        _, lights, setting = found
+        grid = state['map']
+        ambiance = ambiance_of(None if setting in (None, 'clock') else setting, (state.get('clock') or {}).get('seconds', 0))
+        sources = [(light['x'] * grid['width'], light['y'] * grid['height'], light['bright'], light['dim'])
+                   for light in lights if light.get('on', True)]
+        sources += [(*origin(token), token['light']['bright'], token['light']['dim'])
+                    for token in state['tokens'] if (token.get('light') or {}).get('on')]
+        cache_key = (index, ambiance, feet_per_cell(grid), tuple(sorted(sources)))
+        with self.vision_lock:
+            if cache_key in self.lighting_cache:
+                self.lighting_cache.move_to_end(cache_key)
+                return self.lighting_cache[cache_key], ambiance
+        levels = lighting(index, [{'x': x, 'y': y, 'bright': b, 'dim': d} for x, y, b, d in sources], ambiance,
+                          feet_per_cell(grid))
+        levels.setflags(write=False)
+        with self.vision_lock:
+            self.lighting_cache[cache_key] = levels
+            if len(self.lighting_cache) > 64:
+                self.lighting_cache.popitem(last=False)
+        return levels, ambiance
 
     def current_state(self, session_id):
         from rpg_table.store import PersistentState
@@ -249,8 +404,9 @@ class VisionStore:
             if index is None:
                 return
             grid, key = state['map'], map_key(state)
+            levels, _ = self.lighting_of(campaign, state, index, db)
             for token in party(state):
-                seen = sight(index, token)
+                seen, _, _ = eyes(index, token, levels, grid)
                 before = self.memory_of(campaign, key, token['source_ref'], grid['width'], grid['height'], db)
                 if before is None or np.any(seen & ~before):
                     self.remember(db, campaign, key, token['source_ref'], seen if before is None else before | seen)
@@ -290,17 +446,27 @@ class VisionStore:
             index = self.walls_index(campaign, state)
             if index is None:
                 return None
+            levels, ambiance = self.lighting_of(campaign, state, index)
             if role == 'gm':
+                lit = self.map_lights(campaign, key)
                 return {'walls': len(self.map_walls(campaign, key)[1]),
-                        'status': 'failed' if (campaign, key) in self.vision_failed else 'ok'}
+                        'status': 'failed' if (campaign, key) in self.vision_failed else 'ok'} | (
+                    {'ambiance': ambiance, 'ambiance_setting': lit[2]} if lit else {})
             grid = state['map']
             viewers = [t for t in party(state) if subject is None or t.get('owner_sub') == subject]
             visible = np.zeros((grid['height'], grid['width']), dtype=bool)
+            light = np.zeros((grid['height'], grid['width']), dtype=np.int8)
+            clear = np.zeros((grid['height'], grid['width']), dtype=bool)
             for token in viewers:
-                visible |= sight(index, token)
+                seen, level, sharp = eyes(index, token, levels, grid)
+                visible |= seen
+                clear |= sharp
+                light = np.maximum(light, level)
             characters = None if subject is None else {t['source_ref'] for t in viewers}
             explored = self.remembered(campaign, key, grid['width'], grid['height'], characters)
-            view = {'visible': visible, 'explored': explored, 'characters': characters,
+            # `clear`: seen clearly (identified); visible in dim light only, without darkvision: a silhouette (MV-12).
+            view = {'visible': visible, 'explored': explored, 'characters': characters, 'clear': clear,
+                    'light': light if levels is not None else None, 'ambiance': ambiance,
                     'failed': lambda: self.vision_failed.add((campaign, key))}
             if remember:
                 with self.vision_lock:

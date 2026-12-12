@@ -34,7 +34,7 @@ from rpg_table.state import Update
 from rpg_table.dice import RollCommand
 from rpg_table.battlemap import MapPatch, FogPatch, TokenCreate, TokenPatch, Versioned, Move
 from rpg_table.combat import Start, Spend
-from rpg_table.vision_store import WallsUpdate, ExplorationEdit
+from rpg_table.vision_store import AmbianceSet, LightToggle, WallsUpdate, ExplorationEdit
 from rpg_table.table_modes import ModeSet, FogUpdate, NotesUpdate, ElementCreate, ElementPatch
 from rpg_table.actions import AgentSetup, ActionCommand, Operation, RosterSync
 from rpg_table.guard import Correction
@@ -351,6 +351,18 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
     @app.post('/api/v1/sessions/{ident}/vision/explored')
     async def vision_explored(ident: UUID, body: ExplorationEdit, request: Request):
         return await vision_command(ident, body, request, 'vision.explore')
+
+    # Éclairage (lot 4) : ambiance de la carte courante (MJ), lumières allumées ou éteintes (MJ, joueur pour la sienne).
+    @app.post('/api/v1/sessions/{ident}/ambiance')
+    async def ambiance_set(ident: UUID, body: AmbianceSet, request: Request):
+        return await vision_command(ident, body, request, 'ambiance.set')
+
+    @app.post('/api/v1/sessions/{ident}/lights/toggle')
+    async def light_toggle(ident: UUID, body: LightToggle, request: Request):
+        query(request, set())
+        principal = await actor(request)
+        rooms.rate(principal['sub'])
+        return await rooms.light_command(principal, str(ident), body, request.state.request_id)
 
     async def combat_command(ident, body, request, action):
         query(request, set())

@@ -8,7 +8,8 @@ The visibility polygon is computed by an angular sweep. Seen from the viewer, th
 wall endpoint or where two walls cross: between two such events it is the wall hit by a ray cast in the middle of the
 interval. A cell is then tested against that wall and the walls of the two neighbouring intervals (a cell on a
 boundary may be hidden by either side) instead of every wall (numpy, a few milliseconds per viewer).
-Light and darkvision (lot 4) will narrow this line of sight; `sight` is the extension point.
+Light and darkvision (lot 4, MV-14, MV-15, MV-17) narrow this line of sight: `lighting` gives the light of each cell
+(ambiance raised by every light in its own line of sight) and `perceive` what a token sees of it.
 """
 from collections import OrderedDict
 from threading import Lock
@@ -20,6 +21,11 @@ JOINT = 1e-6
 TINY = 1e-12
 NUDGE = 1e-3
 CHUNK = 512
+# Light levels of a cell (MV-18): the rules engine names them darkness, dim and bright.
+DARK, DIM, BRIGHT = 0, 1, 2
+LEVELS = ('darkness', 'dim', 'bright')
+AMBIANCES = ('day', 'dusk', 'night', 'underground')
+AMBIENT = {'day': BRIGHT, 'dusk': DIM, 'night': DARK, 'underground': DARK}
 
 
 def blocks_sight(wall: dict) -> bool:
@@ -138,6 +144,52 @@ def sight(walls: Walls, token: dict) -> np.ndarray:
     size = token.get('size', 1)
     mask[token['y']:token['y'] + size, token['x']:token['x'] + size] = True
     return mask
+
+
+def ambiance_of(forced, seconds: int) -> str:
+    """MV-17: the GM's forced ambiance, else the game clock: day from 7 to 18 h, dusk around it (6-7 h, 18-20 h),
+    night otherwise. Underground is only ever forced."""
+    if forced:
+        return forced
+    hour = seconds % 86400 // 3600
+    if 7 <= hour < 18:
+        return 'day'
+    return 'dusk' if hour == 6 or 18 <= hour < 20 else 'night'
+
+
+def _distance(width, height, x, y):
+    ys, xs = np.mgrid[0:height, 0:width]
+    return np.hypot(xs + .5 - x, ys + .5 - y)
+
+
+def lighting(walls: Walls, lights, ambiance: str, feet_per_cell: float) -> np.ndarray:
+    """MV-14: light level of every cell. `lights`: lit sources `{x, y, bright, dim}`, position in cells, radii in feet;
+    a light reaches a cell only in its own line of sight (walls and closed doors stop it, windows do not)."""
+    levels = np.full((walls.height, walls.width), AMBIENT[ambiance], dtype=np.int8)
+    for light in lights:
+        feet = _distance(walls.width, walls.height, light['x'], light['y']) * feet_per_cell
+        reach = walls.los(light['x'], light['y']) & (feet <= light['dim'])
+        bright = reach & (feet <= light['bright'])
+        levels = np.maximum(levels, np.where(bright, BRIGHT, np.where(reach, DIM, DARK)).astype(np.int8))
+    return levels
+
+
+def perceive(walls: Walls, token: dict, levels: np.ndarray, feet_per_cell: float, darkvision_ft):
+    """MV-15: (visible, perceived level, clear) of a token. It sees a cell in line of sight that is lit, or within its
+    darkvision, where dim light counts as bright and darkness as dim. Its own footprint is always visible.
+
+    `clear` (MV-12): seen clearly, in bright light or within darkvision; a creature visible elsewhere (dim light
+    without darkvision) is only a silhouette."""
+    line = sight(walls, token)
+    perceived = levels.copy()
+    within = np.zeros(levels.shape, dtype=bool)
+    if darkvision_ft:
+        within = _distance(walls.width, walls.height, *origin(token)) * feet_per_cell <= darkvision_ft
+        perceived = np.where(within, np.minimum(perceived + 1, BRIGHT), perceived).astype(np.int8)
+    visible = line & (perceived > DARK)
+    size = token.get('size', 1)
+    visible[token['y']:token['y'] + size, token['x']:token['x'] + size] = True
+    return visible, np.where(visible, perceived, DARK).astype(np.int8), visible & ((perceived == BRIGHT) | within)
 
 
 def manual(fog: dict, width: int, height: int) -> np.ndarray:

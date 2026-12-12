@@ -106,6 +106,27 @@ class Clock(Strict):
     visible: StrictBool = True
 
 
+class CarriedLight(Strict):
+    """MV-14: a light carried by a token (torch, lantern, spell); it follows the token. Radii in feet."""
+    bright: float = Field(default=0, ge=0, le=1000, strict=False, allow_inf_nan=False)
+    dim: float = Field(gt=0, le=1000, strict=False, allow_inf_nan=False)
+    color: str | None = Field(default=None, pattern=r'^#[0-9a-f]{6}$')
+    on: StrictBool = True
+
+    @model_validator(mode='after')
+    def radii(self):
+        if self.dim < self.bright:
+            raise ValueError('Dim light reaches at least as far as bright light')
+        return self
+
+
+class Senses(Strict):
+    """What the vision and the secret doors read of a creature (MV-15, MV-23): filled from the sheet or the stat block,
+    corrected by the GM. GM data, never sent to players."""
+    darkvision_ft: StrictInt | None = Field(default=None, ge=0, le=1000)
+    passive_perception: StrictInt | None = Field(default=None, ge=0, le=60)
+
+
 class Token(Strict):
     id: str = Field(pattern=r'^token/[0-9a-f-]{36}$')
     source_ref: str = Field(pattern=r'^(characters:character|codex:(npc|monster))/' + REF + r'$', max_length=160)
@@ -121,6 +142,8 @@ class Token(Strict):
     # MV-12: characters who perceive this creature without seeing it (noise, Perception, GM's call); GM bookkeeping.
     spotted_by: list[Annotated[str, StringConstraints(pattern=r'^characters:character/' + REF + r'$', max_length=160)]] = Field(
         default_factory=list, max_length=20)
+    light: CarriedLight | None = None
+    senses: Senses | None = None
 
     @model_serializer(mode='wrap')
     def omit_empty_rules(self, handler):
@@ -132,6 +155,9 @@ class Token(Strict):
             value.pop('identified', None)
         if not value.get('spotted_by'):
             value.pop('spotted_by', None)
+        for key in ('light', 'senses'):
+            if value.get(key) is None:
+                value.pop(key, None)
         return value
 
     @field_validator('id')
@@ -345,6 +371,7 @@ def project_vision(result: dict, view: dict):
     grid = result['map']
     open_cells = manual(result['fog'], grid['width'], grid['height'])
     visible, explored = view['visible'] & open_cells, (view['explored'] | view['visible']) & open_cells
+    clear = visible if view.get('clear') is None else view['clear'] & visible
     tokens = []
     for token in result['tokens']:
         if token['source_ref'].startswith('characters:') or token.get('perception') == 'spotted':
@@ -352,10 +379,12 @@ def project_vision(result: dict, view: dict):
             tokens.append(token)
             continue
         size = token.get('size', 1)
-        if np.any(visible[token['y']:token['y'] + size, token['x']:token['x'] + size]):
+        if np.any(clear[token['y']:token['y'] + size, token['x']:token['x'] + size]):
             tokens.append(token | {'perception': 'seen'})
-        elif token.get('spotted_by') and (view['characters'] is None or set(token['spotted_by']) & view['characters']):
-            # Position perceived without a clear view: nothing that names or shows the creature.
+        elif np.any(visible[token['y']:token['y'] + size, token['x']:token['x'] + size]) or token.get('spotted_by') and (
+                view['characters'] is None or set(token['spotted_by']) & view['characters']):
+            # In dim light without darkvision (MV-12, MV-15), or spotted by the party: position perceived without a
+            # clear view, nothing that names or shows the creature.
             tokens.append({'id': token['id'], 'source_ref': UNKNOWN_REF, 'name': dict(UNKNOWN), 'x': token['x'],
                            'y': token['y'], 'size': size, 'visibility': 'public', 'asset_ref': None,
                            'identified': False, 'perception': 'spotted'})
@@ -368,6 +397,11 @@ def project_vision(result: dict, view: dict):
     result['elements'] = [element for element in result['elements']
                           if element.get('x') is None or explored[element['y'], element['x']]]
     result['vision'] = {'cells': cell_states(visible, explored)}
+    if view.get('light') is not None:
+        # MV-14 for the renderer: light perceived on each visible cell (0 dark, 1 dim, 2 bright), 0 out of sight.
+        result['vision']['light'] = (np.where(visible, view['light'], 0).astype(np.uint8) + ord('0')).tobytes().decode('ascii')
+    if view.get('ambiance'):
+        result['vision']['ambiance'] = view['ambiance']
 
 
 def unname(value, hidden: set):
@@ -412,6 +446,7 @@ def project_state(state: dict, role: str, view: dict | None = None):
                 result['vision'] = {'cells': '0' * (result['map']['width'] * result['map']['height'])}
         for token in result['tokens']:
             token.pop('spotted_by', None)
+            token.pop('senses', None)
         result.pop('notes', None)
         if not result['clock']['visible']:
             result['clock'] = {'seconds': None, 'visible': False}
