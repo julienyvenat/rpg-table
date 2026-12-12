@@ -1,11 +1,12 @@
 # Murs, portes, vision et éclairage par personnage (lots 3, 4, 5 et 8)
 
 CDC « Murs, portes, vision et éclairage » (v1.0), lot 3 : MV-5 à MV-13, MV-27, MV-28 ; lot 4 (éclairage) : MV-14 à
-MV-18 ; lot 5 (portes) : MV-19 à MV-23 ; lot 8 (MJ IA) : MV-29. Chaque joueur ne reçoit que ce
+MV-18 ; lot 5 (portes) : MV-19 à MV-23 ; lot 6 (déplacements) : MV-24 à MV-26 ; lot 8 (MJ IA) : MV-29. Chaque joueur ne reçoit que ce
 que voit son personnage, calculé par la table ; la télé reçoit la vision du groupe ; le MJ voit tout. Code :
 `rpg_table/vision.py` (lignes de vue), `rpg_table/vision_store.py` (murs, mémoire, audiences), `state.project_state`.
 Tests : `tests/test_vision.py`, `tests/test_vision_roles.py`, `tests/test_vision_browser.py`,
-`tests/test_light_vision.py`, `tests/test_light_roles.py`, `tests/test_door_roles.py`, `tests/test_vision_mcp.py`.
+`tests/test_light_vision.py`, `tests/test_light_roles.py`, `tests/test_door_roles.py`, `tests/test_vision_mcp.py`,
+`tests/test_pathing.py`, `tests/test_move_walls.py`, `tests/test_move_walls_browser.py`.
 
 ## Murs de la carte
 
@@ -134,6 +135,32 @@ pour oublier) ; c'est une donnée du MJ.
   l'obscurité). Rien n'est annoncé : la porte devient une porte normale dans `vision.doors` ; le MJ le lit dans
   `GET /walls` (`discovered`) et le journal du service (`secret_door_noticed`).
 
+## Déplacements (lot 6, MV-24 à MV-26)
+
+Code : `rpg_table/pathing.py`. Sur une carte avec murs :
+
+- Un **mur**, une **fenêtre** et une porte **fermée ou verrouillée** (secrète ou non) bloquent le passage ; une porte
+  **ouverte** ne bloque rien (MV-4, MV-19). Un pas d'une case à l'une de ses huit voisines est libre quand le segment
+  entre les deux centres ne traverse aucun de ces murs (même géométrie que la vue : extrémités fermées, pas de diagonale
+  qui se glisse entre deux murs joints ou au bout d'un mur). Un grand jeton demande un pas libre pour chaque case de son
+  emprise et aucun mur à l'intérieur de son emprise.
+- `POST /tokens/{uuid}/move` (WS `token.move`, MCP `move_token`) part du **plus court chemin** (A*, une diagonale
+  compte une case comme dans les règles de grille du SRD 5.2.1) : sans chemin, refus `409 move_blocked` (« Aucun
+  passage : un mur ou une porte fermée bloque le chemin. »), sans nouvelle version. En combat, le déplacement coûte la
+  longueur de ce chemin, et non plus la distance à vol d'oiseau.
+- Les murs bloquent aussi le **MJ** (humain ou IA) ; son placement libre (`override_speed: true`) passe outre, comme
+  pour la vitesse.
+- **Passe-muraille** (MV-25) : `PATCH /tokens/{uuid}` `through_walls: true` (MJ seulement) laisse ce jeton traverser
+  les murs, `false` l'arrête de nouveau. Donnée du MJ, jamais envoyée aux joueurs.
+- **Trajet proposé** (MV-26) : `GET /tokens/{uuid}/path?x=&y=` (MCP `find_path`), mêmes droits que le déplacement,
+  rend `{token_id, path, cells}` (`path` : cases successives du coin haut gauche du jeton, départ et arrivée compris)
+  ou `409 move_blocked`. La carte le trace pendant qu'on glisse un jeton et affiche le refus.
+- Un **joueur** ne planifie qu'à travers les cases que connaissent ses personnages (explorées ou en vue) ; seule la
+  case d'arrivée peut être inconnue (un pas dans le noir). Un trajet ne montre ainsi jamais ce qui se trouve au-delà de
+  ce qu'ils ont vu, et le refus est le même qu'un mur bloque ou que le chemin passe par l'inconnu.
+- Carte sans murs : rien ne change. Un calcul en échec est journalisé (`route_failed`) et ne bloque jamais le
+  déplacement.
+
 ## MJ IA (lot 8, MV-29)
 
 `GET /vision/party` (MCP `get_party_vision`) donne au MJ, pour chaque PJ de la carte, ce que reçoit son joueur : sa
@@ -165,5 +192,6 @@ sous les 100 ms du CDC. L'éclairage est mis en cache par carte, ambiance et pos
 ## Migration
 
 Tables additives `mapwalls`, `exploration` et `maplights` (lot 4), créées si absentes au démarrage (même règle que
-les zones) ; aucune donnée existante n'est modifiée. Champs de jeton `light` et `senses` facultatifs. Dépendance
+les zones) ; aucune donnée existante n'est modifiée. Champs de jeton `light`, `senses` et `through_walls` (lot 6)
+facultatifs. Dépendance
 `numpy`.

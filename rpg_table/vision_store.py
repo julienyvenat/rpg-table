@@ -208,6 +208,7 @@ class VisionStore:
     def init_vision(self):
         self.vision_lock = Lock()
         self.wall_index = {}     # (campaign, map key, width, height) -> (revision, Walls)
+        self.move_index = {}     # (campaign, map key, width, height) -> (revision, Moves)
         self.wall_cache = {}     # (campaign, map key) -> (revision, walls) or None
         self.memory = {}         # (campaign, map key, character) -> (width, height, mask)
         self.last_view = {}      # (campaign, map key, role, subject) -> last view computed
@@ -221,6 +222,7 @@ class VisionStore:
         with self.vision_lock:
             self.wall_cache.clear()
             self.wall_index.clear()
+            self.move_index.clear()
             self.memory.clear()
             self.known.clear()
             self.last_view.clear()
@@ -258,6 +260,34 @@ class VisionStore:
         with self.vision_lock:
             self.wall_index[cache_key] = (revision, index)
         return index
+
+    def route(self, campaign, state, token, x, y, subject=None):
+        """Lot 6 (MV-24 to MV-26): the shortest path of a token to (x, y) around the walls, `[[x, y], ...]`; None on a
+        map without walls or for a token the GM lets through walls (MV-25), where nothing changes. No way through:
+        `409 move_blocked`. `subject`: a player plans only through the cells their characters know (`Moves.route`)."""
+        from rpg_table.errors import TableError
+        from rpg_table.pathing import Moves
+        key, grid = map_key(state), state['map']
+        found = self.map_walls(campaign, key)
+        if found is None or token.get('through_walls'):
+            return None
+        cache_key = (campaign, key, grid['width'], grid['height'])
+        with self.vision_lock:
+            cached = self.move_index.get(cache_key)
+        if cached and cached[0] == found[0]:
+            moves = cached[1]
+        else:
+            moves = Moves(found[1], grid['width'], grid['height'])
+            with self.vision_lock:
+                self.move_index[cache_key] = (found[0], moves)
+        known = None
+        if subject is not None:
+            view = self.vision_view(state, campaign, 'player', subject, remember=False)
+            known = view['visible'] | view['explored']
+        path = moves.route((token['x'], token['y']), (x, y), token.get('size', 1), known)
+        if path is None:
+            raise TableError(409, code='move_blocked')
+        return path
 
     def write_walls(self, db, campaign, state, walls):
         key = map_key(state)

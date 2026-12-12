@@ -165,6 +165,8 @@ export class BattleMap extends HTMLElement {
       .door-layer .door.open { stroke:#e7d2a8; stroke-dasharray:.18 .14; stroke-width:.12; }
       .door-layer .hit { stroke:transparent; stroke-width:.8; stroke-linecap:round; }
       :host([doors]) .door-layer .hit { pointer-events:stroke; cursor:pointer; }
+      .path-layer { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; overflow:visible; z-index:3; }
+      .path-layer polyline { fill:none; stroke:#e7d2a8; stroke-width:.14; stroke-dasharray:.3 .18; stroke-linecap:round; stroke-linejoin:round; }
       .door-layer g:focus-visible .door { stroke:#fff3c4; }
     </style><nav aria-label="Map controls">
       <button type="button" data-action="out" aria-label="Zoom out">−</button>
@@ -181,7 +183,7 @@ export class BattleMap extends HTMLElement {
         <button type="button" data-action="fog-all">Tout cacher</button>
         <button type="button" data-action="fog-clear">Tout révéler</button>
       </span>
-    </nav><div class="viewport" role="group" aria-label="Battle map"><div class="board"><div class="grid"></div><svg class="zone-layer" aria-hidden="true"><defs><marker id="zone-arrowhead" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="4" markerHeight="4" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z"/></marker></defs><g class="zones"></g></svg><div class="fog-layer"></div><svg class="door-layer" preserveAspectRatio="none"></svg></div><div class="zone-hint" role="status" aria-live="polite"></div></div>
+    </nav><div class="viewport" role="group" aria-label="Battle map"><div class="board"><div class="grid"></div><svg class="zone-layer" aria-hidden="true"><defs><marker id="zone-arrowhead" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="4" markerHeight="4" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z"/></marker></defs><g class="zones"></g></svg><div class="fog-layer"></div><svg class="door-layer" preserveAspectRatio="none"></svg><svg class="path-layer" preserveAspectRatio="none" aria-hidden="true"></svg></div><div class="zone-hint" role="status" aria-live="polite"></div></div>
       <div class="status" role="status" aria-live="polite"></div>`;
     this.viewport = this.shadowRoot.querySelector('.viewport');
     this.board = this.shadowRoot.querySelector('.board');
@@ -190,6 +192,7 @@ export class BattleMap extends HTMLElement {
     this.zoneGroup = this.shadowRoot.querySelector('.zone-layer .zones');
     this.zoneHint = this.shadowRoot.querySelector('.zone-hint');
     this.doorLayer = this.shadowRoot.querySelector('.door-layer');
+    this.pathLayer = this.shadowRoot.querySelector('.path-layer');
     // Lot 5: a click on a door never starts a drag of the map; it asks the table to open or close it.
     this.doorLayer.addEventListener('pointerdown', e => { if (e.target.closest('g[data-door]')) e.stopPropagation(); });
     this.doorLayer.addEventListener('click', e => this.useDoor(e.target.closest('g[data-door]')));
@@ -569,11 +572,44 @@ export class BattleMap extends HTMLElement {
       // Visual preview only: the token snaps back until the table confirms the move.
       this.drag.node.classList.add('dragging');
       this.drag.node.style.transform = `translate(${(e.clientX-this.drag.x)/this.zoom}px,${(e.clientY-this.drag.y)/this.zoom}px)`;
+      const token = this.state?.tokens.find(t => t.id === this.drag.id), cell = this.state?.map.cell_size * this.zoom;
+      if (token) this.previewPath(token, token.x + Math.round((e.clientX-this.drag.x)/cell), token.y + Math.round((e.clientY-this.drag.y)/cell));
       return;
     }
     this.pan = {x:this.drag.pan.x+e.clientX-this.drag.x, y:this.drag.pan.y+e.clientY-this.drag.y}; this.transform();
   }
+  /** Lot 6 (MV-26): on a map with walls, the path the table proposes around them while a token is dragged; the
+   * table computes it (a player's only crosses the cells their character knows) and refuses a move with no way. */
+  previewPath(token, x, y) {
+    const key = `${token.id}:${x}:${y}`;
+    if (!this.state.vision || !/^[0-9a-f-]{36}$/.test(this.sessionId || '') || key === this.pathKey) return;
+    this.pathKey = key;
+    clearTimeout(this.pathTimer);
+    this.pathTimer = setTimeout(async () => {
+      let path = null, refused = false;
+      try {
+        const response = await fetch(`/api/v1/sessions/${this.sessionId}/tokens/${token.id.slice(6)}/path?x=${x}&y=${y}`, {credentials:'same-origin'});
+        if (response.ok) path = (await response.json()).path;
+        else refused = (await response.json().catch(() => ({})))?.error?.code === 'move_blocked';
+      } catch { /* no preview: the move itself is still checked by the table */ }
+      if (this.pathKey !== key) return;
+      this.drawPath(path, token.size || 1);
+      this.confirm(refused ? (this.lang === 'en' ? 'No way through: a wall or a closed door blocks the path.'
+        : 'Aucun passage : un mur ou une porte fermée bloque le chemin.') : '');
+    }, 120);
+  }
+  drawPath(path, size = 1) {
+    if (!this.pathLayer || !this.state) return;
+    const map = this.state.map;
+    this.pathLayer.setAttribute('viewBox', `0 0 ${map.width} ${map.height}`);
+    this.pathLayer.replaceChildren();
+    if (!path || path.length < 2) return;
+    const line = document.createElementNS(SVG, 'polyline');
+    line.setAttribute('points', path.map(([x, y]) => `${x + size / 2},${y + size / 2}`).join(' '));
+    this.pathLayer.append(line);
+  }
   cancelDrag() {
+    clearTimeout(this.pathTimer); this.pathKey = null; this.drawPath(null);
     const drag = this.drag; this.drag = null;
     drag?.draft?.remove();
     if (drag?.node) { drag.node.classList.remove('dragging'); drag.node.style.transform = ''; }

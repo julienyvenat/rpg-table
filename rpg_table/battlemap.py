@@ -44,12 +44,14 @@ class TokenPatch(Versioned):
     # MV-14, MV-15: a carried light (null removes it) and the senses read by the vision (null: read again).
     light: CarriedLight | None = None
     senses: Senses | None = None
+    # MV-25: the GM lets the creature through walls, or stops it again.
+    through_walls: StrictBool | None = None
 
     @model_validator(mode='after')
     def valid_patch(self):
         if not self.model_fields_set - {'operation_id', 'expected_version'}:
             raise ValueError('Empty patch')
-        if any(getattr(self, k) is None for k in self.model_fields_set & {'name', 'size', 'visibility', 'identified', 'spotted_by'}):
+        if any(getattr(self, k) is None for k in self.model_fields_set & {'name', 'size', 'visibility', 'identified', 'spotted_by', 'through_walls'}):
             raise ValueError('Null value')
         return self
 
@@ -65,7 +67,7 @@ class Move(Versioned):
     y: StrictInt = Field(ge=0)
 
 
-def change_state(state, action, command, token_id, *, actor, role, owners):
+def change_state(state, action, command, token_id, *, actor, role, owners, cells=None):
     """Apply only after operation lookup/version check in the write transaction."""
     # owner_sub is derived afresh; never accepted as an input field.
     state = {k: v for k, v in state.items() if k in State.model_fields}
@@ -100,7 +102,7 @@ def change_state(state, action, command, token_id, *, actor, role, owners):
             payload.pop('override_speed', None)
             if state['phase'] == 'combat':
                 from rpg_table.combat import move_in_combat
-                move_in_combat(state, token, command, role)
+                move_in_combat(state, token, command, role, cells)
             token.update(payload)
         elif action == 'patch':
             token.update(payload)
