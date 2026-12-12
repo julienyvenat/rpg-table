@@ -168,6 +168,8 @@ export class BattleMap extends HTMLElement {
       .door-layer .door.open { stroke:#e7d2a8; stroke-dasharray:.18 .14; stroke-width:.12; }
       .door-layer .hit { stroke:transparent; stroke-width:.8; stroke-linecap:round; }
       :host([doors]) .door-layer .hit { pointer-events:stroke; cursor:pointer; }
+      .path-layer { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; overflow:visible; z-index:3; }
+      .path-layer polyline { fill:none; stroke:#e7d2a8; stroke-width:.14; stroke-dasharray:.3 .18; stroke-linecap:round; stroke-linejoin:round; }
       .door-layer g:focus-visible .door { stroke:#fff3c4; }
     </style><nav aria-label="Map controls">
       <button type="button" data-action="out" aria-label="Zoom out">−</button>
@@ -184,7 +186,7 @@ export class BattleMap extends HTMLElement {
         <button type="button" data-action="fog-all">Tout cacher</button>
         <button type="button" data-action="fog-clear">Tout révéler</button>
       </span>
-    </nav><div class="viewport" role="group" aria-label="Battle map"><div class="board"><div class="grid"></div><svg class="zone-layer" aria-hidden="true"><defs><marker id="zone-arrowhead" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="4" markerHeight="4" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z"/></marker></defs><g class="zones"></g></svg><div class="fog-layer"></div><svg class="door-layer" preserveAspectRatio="none"></svg></div><div class="zone-hint" role="status" aria-live="polite"></div></div>
+    </nav><div class="viewport" role="group" aria-label="Battle map"><div class="board"><div class="grid"></div><svg class="zone-layer" aria-hidden="true"><defs><marker id="zone-arrowhead" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="4" markerHeight="4" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z"/></marker></defs><g class="zones"></g></svg><div class="fog-layer"></div><svg class="door-layer" preserveAspectRatio="none"></svg><svg class="path-layer" preserveAspectRatio="none" aria-hidden="true"></svg></div><div class="zone-hint" role="status" aria-live="polite"></div></div>
       <div class="status" role="status" aria-live="polite"></div>`;
     this.viewport = this.shadowRoot.querySelector('.viewport');
     this.board = this.shadowRoot.querySelector('.board');
@@ -193,6 +195,7 @@ export class BattleMap extends HTMLElement {
     this.zoneGroup = this.shadowRoot.querySelector('.zone-layer .zones');
     this.zoneHint = this.shadowRoot.querySelector('.zone-hint');
     this.doorLayer = this.shadowRoot.querySelector('.door-layer');
+    this.pathLayer = this.shadowRoot.querySelector('.path-layer');
     // Lot 5: a click on a door never starts a drag of the map; it asks the table to open or close it.
     this.doorLayer.addEventListener('pointerdown', e => { if (e.target.closest('g[data-door]')) e.stopPropagation(); });
     this.doorLayer.addEventListener('click', e => this.useDoor(e.target.closest('g[data-door]')));
@@ -572,7 +575,8 @@ export class BattleMap extends HTMLElement {
     const node = e.target.closest('.token');
     if (node && node.disabled) return;
     e.preventDefault(); this.viewport.setPointerCapture(e.pointerId);
-    this.drag = {id:node?.dataset.id, node, x:e.clientX, y:e.clientY, pan:{...this.pan}};
+    // Lot 6 (MV-25): the GM holds Shift to place a token freely, through walls (as `override_speed`).
+    this.drag = {id:node?.dataset.id, node, x:e.clientX, y:e.clientY, pan:{...this.pan}, free:e.shiftKey && this.role === 'gm'};
   }
   drawDraft(end) {
     const rect = this.draftRect(this.drag.start, end), cell = this.state.map.cell_size;
@@ -587,11 +591,47 @@ export class BattleMap extends HTMLElement {
       // Visual preview only: the token snaps back until the table confirms the move.
       this.drag.node.classList.add('dragging');
       this.drag.node.style.transform = `translate(${(e.clientX-this.drag.x)/this.zoom}px,${(e.clientY-this.drag.y)/this.zoom}px)`;
+      const token = this.state?.tokens.find(t => t.id === this.drag.id), cell = this.state?.map.cell_size * this.zoom;
+      if (token && !this.drag.free) this.previewPath(token, token.x + Math.round((e.clientX-this.drag.x)/cell), token.y + Math.round((e.clientY-this.drag.y)/cell));
       return;
     }
     this.pan = {x:this.drag.pan.x+e.clientX-this.drag.x, y:this.drag.pan.y+e.clientY-this.drag.y}; this.transform();
   }
+  /** Lot 6 (MV-26): on a map with walls, the path the table proposes around them while a token is dragged; the
+   * table computes it (a player's only crosses the cells their character knows, as the move itself) and says when no
+   * way goes through. */
+  previewPath(token, x, y) {
+    const key = `${token.id}:${x}:${y}`;
+    if (!this.state.vision || !/^[0-9a-f-]{36}$/.test(this.sessionId || '') || key === this.pathKey) return;
+    this.pathKey = key;
+    clearTimeout(this.pathTimer);
+    this.pathTimer = setTimeout(async () => {
+      let path = null, refused = false;
+      try {
+        const response = await fetch(`/api/v1/sessions/${this.sessionId}/tokens/${token.id.slice(6)}/path?x=${x}&y=${y}`, {credentials:'same-origin'});
+        if (response.ok) path = (await response.json()).path;
+        else refused = (await response.json().catch(() => ({})))?.error?.code === 'move_blocked';
+      } catch { /* no preview: the move itself is still checked by the table */ }
+      if (this.pathKey !== key) return;
+      this.drawPath(path, token.size || 1);
+      const gm = this.role === 'gm';
+      this.confirm(!refused ? '' : this.lang === 'en'
+        ? (gm ? 'No way through: a wall or a closed door blocks the path (Shift: free placement).' : 'No known way: a wall or a closed door blocks the path, or it goes where your character has not been yet (move step by step).')
+        : (gm ? 'Aucun passage : un mur ou une porte fermée bloque le chemin (Maj : placement libre).' : 'Aucun passage connu : un mur ou une porte fermée bloque le chemin, ou il passe par où votre personnage n’est pas encore allé (avancez pas à pas).'));
+    }, 120);
+  }
+  drawPath(path, size = 1) {
+    if (!this.pathLayer || !this.state) return;
+    const map = this.state.map;
+    this.pathLayer.setAttribute('viewBox', `0 0 ${map.width} ${map.height}`);
+    this.pathLayer.replaceChildren();
+    if (!path || path.length < 2) return;
+    const line = document.createElementNS(SVG, 'polyline');
+    line.setAttribute('points', path.map(([x, y]) => `${x + size / 2},${y + size / 2}`).join(' '));
+    this.pathLayer.append(line);
+  }
   cancelDrag() {
+    clearTimeout(this.pathTimer); this.pathKey = null; this.drawPath(null);
     const drag = this.drag; this.drag = null;
     drag?.draft?.remove();
     if (drag?.node) { drag.node.classList.remove('dragging'); drag.node.style.transform = ''; }
@@ -611,7 +651,7 @@ export class BattleMap extends HTMLElement {
     const token = this.state.tokens.find(t => t.id === drag.id);
     if (!token) return;
     const cell = this.state.map.cell_size * this.zoom;
-    this.intent(token, token.x + Math.round((e.clientX-drag.x)/cell), token.y + Math.round((e.clientY-drag.y)/cell));
+    this.intent(token, token.x + Math.round((e.clientX-drag.x)/cell), token.y + Math.round((e.clientY-drag.y)/cell), drag.free);
   }
   keyMove(e) {
     const delta = {ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[e.key];
@@ -628,14 +668,14 @@ export class BattleMap extends HTMLElement {
     if (!delta || !node || node.disabled) return;
     e.preventDefault();
     const token = this.state.tokens.find(t => t.id === node.dataset.id);
-    if (token) this.intent(token, token.x+delta[0], token.y+delta[1]);
+    if (token) this.intent(token, token.x+delta[0], token.y+delta[1], e.shiftKey && this.role === 'gm');
   }
-  intent(token, x, y) {
+  intent(token, x, y, free = false) {
     if (!this.editable(token) || x < 0 || y < 0 || x+token.size > this.state.map.width || y+token.size > this.state.map.height) return;
     if (x === token.x && y === token.y) return;
     this.shadowRoot.querySelector('.status').textContent = 'Waiting for table confirmation…';
     this.dispatchEvent(new CustomEvent('token-move', {bubbles:true, composed:true,
-      detail:{token_id:token.id.slice(6),x,y,expected_version:this.state.version,operation_id:crypto.randomUUID()}}));
+      detail:{token_id:token.id.slice(6),x,y,expected_version:this.state.version,operation_id:crypto.randomUUID(),...(free ? {override_speed:true} : {})}}));
   }
   fogIntent(fog) {
     if (fog.length > 100) { this.confirm('Trop de zones : révélez ou cachez une zone plus large.'); return; }
