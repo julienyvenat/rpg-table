@@ -74,7 +74,7 @@ export function PlayerView({table}:{table:Table}){
     if(context!.gm_type==='ai'&&context!.character_ref&&(context!.agents_ready||control.driver==='claude')&&control.controller!=='human')return ai.submit(text);
     return game.send('chat.send',{operation_id:op(),text});
   };
-  return <div className={'screen player mode-'+mode+(staging.fx.visual?' fx':'')+(snapshot.phase==='combat'?' in-combat':'')}>
+  return <div className={'screen player mode-'+mode+(staging.fx.visual?' fx':'')+(staging.reduced?' reduced-motion':'')+(snapshot.phase==='combat'?' in-combat':'')}>
     <Staging table={table} staging={staging}/>
     <header className="bar"><h1 className="table-name">{context!.name}</h1><ModePill mode={mode}/><GameClock table={table}/>
       {audio.enabled!==null&&<button className="quiet small audio-toggle" aria-pressed={audio.enabled} onClick={()=>audio.set(!audio.enabled)} title="Audio privé : oreillette ou jeu à distance">{audio.enabled?'🎧 Audio privé':'🔇 Texte seul'}</button>}

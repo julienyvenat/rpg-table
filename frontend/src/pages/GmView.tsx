@@ -23,7 +23,7 @@ import {StoryStage} from '../components/StoryStage';
 import {RecapPanel} from '../components/Recap';
 import {ActiveZones,GmZones,ZonePad,useActiveZones} from '../components/Zones';
 import type {Zone} from '../components/Zones';
-import {Staging,FxSettings,useStaging} from '../components/Staging';
+import {Staging,FxSettings,SessionEffects,useStaging} from '../components/Staging';
 import {useChoices} from '../hooks/useChoices';
 import {useHiddenRolls} from '../hooks/useHiddenRolls';
 import type {Choice} from '../hooks/useChoices';
@@ -64,7 +64,7 @@ export function GmView({table}:{table:Table}){
     {!host&&<div className="controls"><button className="secondary" onClick={()=>setPlacing(true)}>Placer une zone</button>
       <label className="check"><input type="checkbox" checked={snapshot.map.grid!==false} onChange={e=>send('map.update',{map:{...snapshot.map,grid:e.target.checked}})}/>Carte quadrillée (gabarits aimantés)</label></div>}</section>;
   const feed=<Feed table={table} recipients={players} readonly={host} names={choices.names}/>;
-  return <div className={'screen gm mode-'+mode+(host?' host':'')+(staging.fx.visual?' fx':'')+(combat?' in-combat':'')}>
+  return <div className={'screen gm mode-'+mode+(host?' host':'')+(staging.fx.visual?' fx':'')+(staging.reduced?' reduced-motion':'')+(combat?' in-combat':'')}>
     <Staging table={table} staging={staging}/>
     {placing&&<ZonePad table={table} caster={null} spells={[]} gm onClose={()=>setPlacing(false)}/>}
     {moving&&<ZonePad table={table} caster={moving.user} spells={moving.spell?[moving.spell]:[]} gm moving={moving} onClose={()=>setMoving(null)}/>}
@@ -74,7 +74,7 @@ export function GmView({table}:{table:Table}){
       <ModePill mode={mode}/><GameClock table={table} gm/>
       <a className="quiet link" href={`/sessions/${session}/tv`} target="_blank" rel="noopener">Ouvrir l’écran TV</a>
       <a className="quiet link" href={`/sessions/${session}/screen`} target="_blank" rel="noopener">Écran de présentation</a>
-      <FxSettings fx={staging.fx}/>
+      <FxSettings fx={staging.fx}><SessionEffects table={table}/></FxSettings>
       <span className={'connection '+(game.connected?'live':'')}>{game.connected?'En direct':'En attente'}</span>
       <HealthLight health={game.health} lang={table.lang}/>
     </header>

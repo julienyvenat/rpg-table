@@ -9,6 +9,7 @@ import {useFxSettings,useFreshEvents,playCue,effectLabels,tokenForTarget} from '
 import type {FxSettings as Settings} from '../fx';
 import type {Table} from '../hooks/useTable';
 import {useCombatFx} from '../effects/useCombatFx';
+import {op} from '../modes';
 
 export function useStaging(table:Table,names:Record<string,string>,mapHandle?:MutableRefObject<MapElement|null>){
   const {game,me,context}=table;
@@ -23,9 +24,11 @@ export function useStaging(table:Table,names:Record<string,string>,mapHandle?:Mu
   });
   // Combat visual effects (CDC Effets visuels, lot 2) on this screen's map, once the dice tray has shown its rolls (EV-6):
   // declared after the dice, so a roll and its effect arriving together reach the tray first.
+  // « Réduire les animations » (lot 5): this screen's choice, or the GM's for the whole table.
+  const reduced=fx.reduced||Boolean(game.snapshot?.effects?.reduced);
   const queue=useRef(dice.queue),noMap=useRef<MapElement|null>(null);queue.current=dice.queue;
-  useCombatFx(game.events,game.connected&&Boolean(game.snapshot),mapHandle||noMap,{enabled:fx.visual,feel:fx.feel,busy:()=>queue.current.some(item=>!item.revealed)});
-  return {fx,dice,sceneCard};
+  useCombatFx(game.events,game.connected&&Boolean(game.snapshot),mapHandle||noMap,{enabled:fx.visual,feel:fx.feel&&!reduced,reduced,busy:()=>queue.current.some(item=>!item.revealed)});
+  return {fx,dice,sceneCard,reduced};
 }
 export type StagingState=ReturnType<typeof useStaging>;
 
@@ -38,7 +41,19 @@ export function FxSettings({fx,children}:{fx:Settings;children?:ReactNode}){
   return <details className="fx-settings"><summary>Effets</summary><div className="fx-panel">
     <label className="check"><input type="checkbox" checked={fx.visual} onChange={event=>fx.setVisual(event.target.checked)}/>Animations de jeu</label>
     <label className="check"><input type="checkbox" checked={fx.feel} disabled={!fx.visual} onChange={event=>fx.setFeel(event.target.checked)}/>Tremblements et ralentis à l'impact</label>
+    <label className="check"><input type="checkbox" checked={fx.reduced} onChange={event=>fx.setReduced(event.target.checked)}/>Réduire les animations (flashs, tremblements)</label>
     <label className="check"><input type="checkbox" checked={fx.sound} onChange={event=>fx.setSound(event.target.checked)}/>Bruitages (dés, combat)</label>{children}
     {/* CC BY-NC-SA 4.0 credit wherever the animations play (docs/visual-effects-assets.md). */}
     <a className="credits" href="/static/fx/jb2a/LICENSE-JB2A.txt" target="_blank" rel="noreferrer">Animations : JB2A (CC BY-NC-SA 4.0)</a></div></details>;
+}
+
+/** The GM's settings for the session (CDC Effets visuels, lot 5, EV-7): the server stops sending the effects when they
+ * are cut, and replays the last one to every screen, filtered as the first time. */
+export function SessionEffects({table}:{table:Table}){
+  const {game}=table,effects=game.snapshot?.effects||{enabled:true,reduced:false};
+  const set=(change:{enabled?:boolean;reduced?:boolean})=>game.send('effects.set',{operation_id:op(),expected_version:game.snapshot!.version,...change});
+  return <fieldset className="session-effects"><legend>Pour toute la table (séance)</legend>
+    <label className="check"><input type="checkbox" checked={effects.enabled} onChange={event=>set({enabled:event.target.checked})}/>Effets visuels de combat</label>
+    <label className="check"><input type="checkbox" checked={effects.reduced} onChange={event=>set({reduced:event.target.checked})}/>Animations réduites pour tous, télé comprise</label>
+    <button type="button" className="secondary" disabled={!effects.enabled} onClick={()=>game.send('effects.replay',{})}>Rejouer le dernier effet</button></fieldset>;
 }
