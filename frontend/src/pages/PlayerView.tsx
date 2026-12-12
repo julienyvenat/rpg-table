@@ -9,6 +9,8 @@ import type {Catalog} from '../components/Conditions';
 import {Feed,HpBar,Initiative,ModePill,ConnectionLost,Notice,RulesAbsent} from '../components/Common';
 import {api} from '../api';
 import {AiIndicator,useAiControl} from '../components/HostConsole';
+import {HostStandIn} from '../components/HostStandIn';
+import {ReportProblem} from '../components/ReportProblem';
 import {AiProviderLine,useAiProvider} from '../components/AiProvider';
 import {InitiativeBar} from '../components/InitiativeBar';
 import {TurnEconomy,metres,shown} from '../components/TurnEconomy';
@@ -87,6 +89,7 @@ export function PlayerView({table}:{table:Table}){
     <main className="player-main">
       <Notice table={table}/>
       <ConnectionLost table={table}/>
+      <HostStandIn table={table}/>
       <RulesAbsent table={table}/>
       <HelpTip help={help} id="carte" current={tip}/>
       <div className="see-map-row"><button className="quiet small see-map" onClick={()=>setView('map')}>🗺 Voir la carte</button></div>
@@ -124,6 +127,7 @@ export function PlayerView({table}:{table:Table}){
       {(tab==='combat'||tab==='actions')&&own&&<PoseCondition table={table} catalog={catalog} gm={false} source={own.id}/>}
       {(tab==='actions'||tab==='combat')&&own&&<section className="panel"><h2>Zone d’effet</h2><p className="muted small">Placez le gabarit de votre sort au doigt : la télé le montre en direct.</p><button className="secondary" onClick={()=>setView('zone')}>Placer une zone</button></section>}
       {(tab==='actions'||tab==='combat')&&<ActiveZones table={table} zones={active.zones} onMove={setMoving}/>}
+      <footer className="screen-footer"><ReportProblem table={table} screen="player"/></footer>
     </main>
     <nav className="tabs" aria-label="Sections">{TABS[mode].map(([key,name])=><button key={key} className={tab===key?'current':''} aria-current={tab===key?'page':undefined} onClick={()=>setTab(key)}>{name}</button>)}</nav>
   </div>;

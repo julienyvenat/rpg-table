@@ -40,6 +40,7 @@ from rpg_table.table_modes import ModeSet, FogUpdate, NotesUpdate, ElementCreate
 from rpg_table.actions import AgentSetup, ActionCommand, Operation, RosterSync
 from rpg_table.guard import Correction
 from rpg_table.preparation import Preparation, PrepareCommand
+from rpg_table.health_light import ReportCommand, report
 from rpg_table.rules import RulesCommand, ReferralDecision, ClockCommand, ConditionCommand, ConditionChange, ConcentrationEnd
 from rpg_table.zones import Apply, Cancel, MoveZone, Placement, Reveal, Submit, TemplateQuery
 
@@ -279,7 +280,16 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
         query(request, set())
         principal = await actor(request)
         rooms.rate(principal['sub'])
-        return await preparation.prepare(principal, str(ident), body or PrepareCommand(), request.state.request_id)
+        return await preparation.prepare(principal, str(ident), body or PrepareCommand(), request.state.request_id,
+                                         stand_in=rooms.stand_in(str(ident)) == principal['sub'])
+
+    @app.post('/api/v1/sessions/{ident}/reports', status_code=202)
+    async def report_problem(ident: UUID, body: ReportCommand, request: Request):
+        """« Signaler un problème » (messages d'erreur guidés, lot 4) : transmis au hub, lu par l'admin seul."""
+        query(request, set())
+        principal = await actor(request)
+        rooms.rate(principal['sub'])
+        return await report(hub, principal, str(ident), body, request.state.request_id)
 
     @app.get('/api/v1/sessions/{ident}/prepare')
     async def preparation_status(ident: UUID, request: Request):

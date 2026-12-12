@@ -123,12 +123,22 @@ class Preparation:
             return row
 
     # ---- points d'entrée ----
-    async def prepare(self, actor, session, command, rid):
-        """OT-1/OT-2 : appelé par le hub au nom de l'hôte (ou par le MJ depuis la table)."""
+    async def prepare(self, actor, session, command, rid, *, stand_in=False):
+        """OT-1/OT-2 : appelé par le hub au nom de l'hôte (ou par le MJ depuis la table). `stand_in` : l'acteur tient
+        les boutons de l'hôte absent (ME-16) ; son « Réessayer » rejoue la préparation de l'hôte mémorisé."""
         if actor['token_use'] != 'user':
             raise TableError(403)
         async with self.agents.room(session).lock:
-            context = await self.hub.authorize(actor, session, rid, permission='write', gm=True, running=False)
+            try:
+                context = await self.hub.authorize(actor, session, rid, permission='write', gm=True, running=False)
+            except TableError as error:
+                row = self.get(session) if error.status == 403 and stand_in else None
+                if row is None:
+                    raise
+                await self.hub.authorize(actor, session, rid, permission='write', running=False)
+                result = await self.ensure(session, await self.host_context(session, row, rid), row, rid)
+                # Ni code TV ni liste des personnages : réservés au MJ.
+                return {key: result.get(key) for key in ('status', 'ai_gm', 'error_code')}
             row = self.reserve(session, context['campaign_ref'], actor['sub'], command.lang)
             self.store.create(session, context['campaign_ref'])
             if command.settings is not None and self.console is not None:

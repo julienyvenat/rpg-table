@@ -8,8 +8,13 @@ Hub injoignable ou réponse illisible : « état inconnu », jamais un faux vert
 import asyncio
 from contextlib import suppress
 from copy import deepcopy
+from typing import Literal
+from uuid import UUID
+
+from pydantic import Field
 
 from rpg_table.errors import TableError, request_id
+from rpg_table.schemas import Strict
 
 INTERVAL_S = 30
 LEVELS = ('green', 'orange', 'red', 'unknown')
@@ -68,3 +73,24 @@ class HealthLight:
             self.task.cancel()
             with suppress(asyncio.CancelledError):
                 await self.task
+
+
+# ---- « Signaler un problème » (CDC Messages d'erreur guidés, lot 4 : ME-8 à ME-10) ----
+class ReportCommand(Strict):
+    """Envoyé par l'écran : quel écran, une phrase facultative, l'identifiant de sa dernière requête en échec."""
+    screen: Literal['player', 'gm', 'host']
+    text: str = Field(default='', max_length=1000)
+    request_id: str | None = Field(default=None, pattern=r'^[A-Za-z0-9_.:/+@-]{1,100}$')
+    operation_id: UUID | None = None  # toute mutation de l'interface en porte un ; inutile ici
+
+
+async def report(hub, actor, session, command, rid):
+    """La table authentifie le joueur (membre de la partie) puis transmet au hub avec son jeton de service ; le hub
+    ajoute l'heure et le garde pour la seule page admin. Rien d'autre que ces champs ne part."""
+    if actor.get('token_use') != 'user':
+        raise TableError(403)
+    await hub.authorize(actor, session, rid, permission='read', running=False)
+    body = {'screen': command.screen, 'text': command.text, 'session_id': 'session/' + session,
+            'user_id': actor['sub']} | ({'request_id': command.request_id} if command.request_id else {})
+    await hub.request('POST', '/api/v1/reports', rid, json=body, keep=(404, 429))
+    return {'status': 'sent'}

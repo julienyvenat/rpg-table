@@ -300,3 +300,8 @@ article.undone p{text-decoration:line-through;opacity:.65}
 .guided-actions{display:flex;flex-wrap:wrap;gap:.5rem;margin-top:.6rem}
 .notice.guided .guided-actions{margin-top:0}
 .connection-lost{position:sticky;top:0;z-index:20}
+.screen-footer{display:flex;justify-content:center;padding:1rem 0 .5rem}
+.report-problem{display:grid;justify-items:center;gap:.6rem;width:min(26rem,100%)}
+.report-problem>button{min-height:44px}
+.report-form{display:grid;gap:.6rem;width:100%}
+.report-form textarea{width:100%}

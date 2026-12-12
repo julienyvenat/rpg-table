@@ -6,6 +6,7 @@ import {BattleMap} from '../components/BattleMap';
 import type {MapElement} from '../components/BattleMap';
 import {Feed,Initiative,ModePill,ConnectionLost,Notice,PartyBar,RulesAbsent} from '../components/Common';
 import {AiIndicator,HostConsole,useAiControl} from '../components/HostConsole';
+import {ReportProblem} from '../components/ReportProblem';
 import {CampaignMemory} from '../components/CampaignMemory';
 import {AmbianceConsole} from '../components/Ambiance';
 import {GameEvent} from '../components/GameEvent';
@@ -111,6 +112,7 @@ export function GmView({table}:{table:Table}){
           <section className="panel"><h2>Points de vie</h2><PartyBar table={table} compact/></section>
           {pose}{!host&&<Dice table={table}/>}{feed}</div>
       </div>}
+      <footer className="screen-footer"><ReportProblem table={table} screen={aiTable?'host':'gm'}/></footer>
     </main>
   </div>;
 }
