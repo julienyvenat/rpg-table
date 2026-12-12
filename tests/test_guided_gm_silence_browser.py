@@ -137,3 +137,28 @@ def test_host_gets_the_three_buttons_once_the_gm_stays_silent(server, browser):
     nothing_technical(page)
     assert not table.errors, table.errors
     page.close()
+
+
+def test_stand_in_gets_one_clear_message_with_its_buttons_once_the_gm_stays_silent(server, browser):
+    # Lots 1 et 3 : l'hôte est parti, son remplaçant lit le message clair une seule fois, avec ses boutons à lui.
+    import json
+    page = browser.new_page(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True)
+    page.clock.install()
+    table = scripted(Table(page, 'player', ALICE, state(), gm_type='ai', agents_ready=True))
+    page.goto(f'{server}/sessions/{SESSION}')
+    page.locator('.mode-pill', has_text='Narration').wait_for()
+    table.socket.send(json.dumps({'v': 1, 'type': 'presence.updated', 'payload': {'subjects': [ALICE], 'stand_in': ALICE}}))
+    page.locator('[data-case="host_away"]').wait_for()
+
+    table.push('action.running', {'action_id': 'action/a1'}, 4)
+    signal(table, 'agent.provider.waiting', 5)
+    page.locator('.guided[data-case="gm_waiting"]').wait_for()
+    page.clock.fast_forward(46_000)
+    clear = page.locator('.guided[data-case="gm_silent"]')
+    clear.get_by_text('Le MJ IA ne répond plus. Choisis comment la partie continue.').wait_for()
+    assert clear.count() == 1
+    assert clear.get_by_role('button', name='Réessayer').count() == 1
+    assert clear.get_by_role('button', name='Reprendre en MJ humain').count() == 0  # réservé à un MJ
+    nothing_technical(page)
+    assert not table.errors, table.errors
+    page.close()
