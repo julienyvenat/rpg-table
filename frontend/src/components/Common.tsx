@@ -3,7 +3,8 @@ import {MODES,label} from '../modes';
 import type {Character,Event,Mode,Snapshot,Token} from '../types';
 export {Feed} from './Feed';
 import type {Table} from '../hooks/useTable';
-import {messages} from '../hooks/useTable';
+import {GuidedMessage} from './GuidedMessage';
+import {caseFor} from '../guided/messages';
 
 /** Tracés des icônes de mode (DA-2b) : livre, boussole, épées croisées. */
 const MODE_ICONS:Record<Mode,string>={
@@ -22,7 +23,16 @@ export function ModePill({mode}:{mode:Mode}){
 export function Notice({table}:{table:Table}){
   const status=table.error||table.game.error;
   if(!status)return null;
-  return <div className="notice" role="alert">{messages[status]||'Action refusée. Vérifiez vos choix ou réessayez.'}<button className="quiet" onClick={()=>{table.setError('');table.game.setError('');}}>Fermer</button></div>;
+  const id=caseFor(status);
+  // La coupure a déjà son message clair (ConnectionLost) : pas de second message qui la contredit.
+  if(id==='link_flicker'&&!table.game.connected&&table.game.snapshot)return null;
+  return <GuidedMessage className="notice" id={id} lang={table.lang} tone={table.context?.guided_tone} onClose={()=>{table.setError('');table.game.setError('');}}/>;
+}
+
+/** ME-13 : la table était affichée et la liaison en direct tombe ; la reconnexion automatique tourne déjà. */
+export function ConnectionLost({table}:{table:Table}){
+  if(table.game.connected||!table.game.snapshot)return null;
+  return <GuidedMessage className="connection-lost" id="connection_lost" lang={table.lang}/>;
 }
 
 /** Univers en texte seul : aucune règle n'est appliquée, chaque action passe par le MJ (renvoi au MJ). */

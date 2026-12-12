@@ -4,7 +4,7 @@ import {useEffect,useRef,useState} from 'react';
 import {BattleMap} from '../components/BattleMap';
 import {useConditionCatalog} from '../components/Conditions';
 import {useActiveZones} from '../components/Zones';
-import {MiniMap,ModePill,PartyBar,lastNarration} from '../components/Common';
+import {ConnectionLost,MiniMap,ModePill,PartyBar,lastNarration} from '../components/Common';
 import {Breadcrumb} from '../components/Exploration';
 import {InitiativeBar} from '../components/InitiativeBar';
 import {TurnEconomy} from '../components/TurnEconomy';
@@ -54,6 +54,7 @@ function TvScreen({table}:{table:Table}){
     <header className="tv-bar"><ModePill mode={mode}/>{snapshot.scene?.title&&<h1>{snapshot.scene.title}</h1>}
       <button className="quiet" aria-pressed={sound} onClick={()=>setSound(!sound)}>{sound?'Couper le son':voice.available?'Activer le son et la voix':'Activer le son'}</button>
       {sound&&voice.available&&voice.source&&<small className="voice-source" role="status">{voice.source==='piper'?'Voix : Piper':'Voix du navigateur (secours)'}</small>}<HealthLight health={game.health} lang={table.lang}/></header>
+    <ConnectionLost table={table}/>
     {mode==='narration'&&<main className="tv-narration">
       <figure className="tv-scene">{sceneImage?<img src={sceneImage} alt="Illustration de la scène"/>:<div className="placeholder">Le MJ plante le décor…</div>}
         <aside className="tv-minimap"><MiniMap snapshot={snapshot}/><small>Position du groupe</small></aside></figure>

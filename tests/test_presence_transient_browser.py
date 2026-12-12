@@ -139,7 +139,7 @@ def test_heartbeat_503_keeps_presence_and_pending_action_without_reposting():
             authority.heartbeat_failures=1
             with page.expect_response(lambda r:r.url.endswith('/heartbeat') and r.status==503):
                 page.clock.fast_forward(31000)
-            expect(page.get_by_role('alert')).to_contain_text('Votre action est conservée')
+            expect(page.locator('.notice[data-case="link_flicker"]')).to_contain_text('ton action est gardée')  # registre dans l'univers (ME-1)
             expect(page.get_by_role('heading',name='Transient adventure',exact=True)).to_be_visible()
             assert authority.heartbeat_calls>=1
             assert_presence_kept(page)
