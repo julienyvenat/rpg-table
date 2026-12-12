@@ -1,6 +1,6 @@
 /** Draws the server's vision on a battlemap (CDC Murs, portes, vision et éclairage, lot 7): clouds, grey explored
  * areas, shadows. Presentation only: `vision.cells` and `vision.light` are already what this screen may see. */
-import {useEffect} from 'react';
+import {useEffect,useRef} from 'react';
 import type {MutableRefObject} from 'react';
 import type {MapElement} from '../components/BattleMap';
 import {loadEffects} from './useCombatFx';
@@ -23,18 +23,22 @@ async function fogFor(map:MapElement,options:FogOptions){
   return fog;
 }
 
-export function useFog(element:MutableRefObject<MapElement|null>,view:FogView|null,options:FogOptions){
+/** `size`: the grid (columns, rows, cell size); the layer is made again when it changes. */
+export function useFog(element:MutableRefObject<MapElement|null>,view:FogView|null,options:FogOptions,size:string){
   const {cells,light}=view||{cells:null,light:null};
+  // The board this hook draws on, kept here: at unmount React has already emptied `element`.
+  const board=useRef<HTMLElement|null>(null);
   useEffect(()=>{
     const map=element.current;
     if(!map)return;
-    const board=map.fxHost?.()?.board;
+    board.current=map.fxHost?.()?.board||board.current;
     // A map without walls: everything is visible, nothing to draw.
-    if(!cells){if(board)drop(board);return;}
+    if(!cells){if(board.current)drop(board.current);return;}
     let live=true;
     // Drawing in error never touches the game: the map stays as it is (the server already hid what must be).
     fogFor(map,options).then(fog=>{if(live&&fog)fog.update({cells,light},options);}).catch(()=>{});
     return()=>{live=false;};
-  },[element,cells,light,options.gm,options.clouds]);
-  useEffect(()=>()=>{const board=element.current?.fxHost?.()?.board;if(board)drop(board);},[element]);
+  },[element,cells,light,options.gm,options.clouds,size]);
+  // A closed map gives its WebGL context back at once, even if the layer is still being made (`drop` waits for it).
+  useEffect(()=>()=>{if(board.current)drop(board.current);},[]);
 }

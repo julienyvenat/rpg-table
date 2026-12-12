@@ -223,15 +223,16 @@ class Store(ActionStore, HiddenRollStore, VisionStore):
             db.commit()
             return {'id': 'table/' + room.id, 'version': room.version}
 
-    def snapshot(self, session_id, campaign, role='player', subject=None):
-        """`subject`: the player whose characters' vision applies on a map with walls; None for the TV (the party)."""
+    def snapshot(self, session_id, campaign, role='player', subject=None, drawing=False):
+        """`subject`: the player whose characters' vision applies on a map with walls; None for the TV (the party).
+        `drawing`: for a screen (WebSocket), the GM also gets what its clouds are drawn from (lot 7)."""
         with self.lock, Session(self.engine) as db:
             room = db.get(RoomRecord, session_id)
             if room is None or room.campaign_ref != campaign:
                 raise TableError(404)
             state = db.get(PersistentState, session_id)
             payload = state.data if state else State().model_dump(mode='json')
-            view = self.vision_view(payload, campaign, role, subject)
+            view = self.vision_view(payload, campaign, role, subject, drawing=drawing)
             return project_state(payload, role, view) | {'version': room.version, 'last_seq': room.seq}
 
     def messages(self, session_id, after=0, limit=50, offset=0, role='player', subject=None, seer=...):

@@ -45,7 +45,7 @@ def views(tmp_path_factory):
     table['tokens'][0] = piece(1, HERO, 'Lyra', 3, 0)
     store.update_state(SESSION, campaign, 'gm', Versioned(operation_id=uuid4(), expected_version=3), owners,
                        transform=lambda _: State.model_validate(table), action='test')
-    return {who: store.snapshot(SESSION, campaign, role=role, subject=subject)
+    return {who: store.snapshot(SESSION, campaign, role=role, subject=subject, drawing=True)
             for who, role, subject in (('alice', 'player', ALICE), ('tv', 'player', None), ('gm', 'gm', GM))}
 
 
@@ -113,6 +113,16 @@ def test_the_player_sees_clouds_grey_and_clear_cells(server, browser, views):
         kids.findIndex(k => k.classList.contains('token'))]; }""")
     assert 0 <= order[0] < order[1], order
     table.shot('nuages-joueur-390')
+    # Closing the map gives the layer back: no canvas, no frame drawn any more (a phone's battery, §7).
+    page.get_by_role('button', name='Fermer la carte').click()
+    page.wait_for_timeout(300)
+    frames = page.evaluate("""() => new Promise(done => { let count = 0; const original = window.requestAnimationFrame;
+        window.requestAnimationFrame = callback => { count++; return original(callback); };
+        setTimeout(() => { window.requestAnimationFrame = original; done(count); }, 1000); })""")
+    assert frames < 5, frames
+    # Opened again, it is drawn again.
+    page.get_by_role('button', name='Voir la carte').click()
+    board_of(page)
     assert not table.errors, table.errors
     page.close()
 

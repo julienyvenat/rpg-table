@@ -11,7 +11,7 @@ def screen(live):
     """The GM's state as their screen gets it (WebSocket snapshot); REST, read by the AI GM, leaves the drawing out."""
     rest = state(live, 'gm')
     assert 'cells' not in rest['vision'] and 'light' not in rest['vision']
-    return live.app.state.rooms.store.snapshot(live.session_id, rest['campaign_ref'], role='gm')
+    return live.app.state.rooms.store.snapshot(live.session_id, rest['campaign_ref'], role='gm', drawing=True)
 
 
 def test_the_gm_gets_the_party_cells_to_draw_the_clouds(live):

@@ -40,7 +40,7 @@ def views(tmp_path_factory):
     for version, finish in ((1, None), (2, lambda db, room, row, current: store.write_walls(db, campaign, current, walls))):
         store.update_state(SESSION, campaign, 'gm', Versioned(operation_id=uuid4(), expected_version=version), owners,
                            transform=lambda _: State.model_validate(table), finish=finish, action='test')
-    return {who: store.snapshot(SESSION, campaign, role=role, subject=subject)
+    return {who: store.snapshot(SESSION, campaign, role=role, subject=subject, drawing=True)
             for who, role, subject in (('alice', 'player', ALICE), ('tv', 'player', None), ('gm', 'gm', GM))}
 
 

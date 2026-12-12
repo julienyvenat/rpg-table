@@ -52,7 +52,7 @@ Rejeu idempotent comme les autres commandes de carte.
 |---|---|
 | Joueur | Union des jetons de PJ publics qu'il contrôle (`owner_sub`, MV-5, MV-6) |
 | Télé appairée (jeton TV) | Union de tous les PJ publics de la carte (MV-8) ; un MJ en vue télé la reçoit aussi |
-| MJ, MJ IA | Tout (MV-9) ; `vision: {walls, status, cells, light?}` dans son état (cases du groupe et vraie lumière, pour ses nuages, lot 7) |
+| MJ, MJ IA | Tout (MV-9) ; `vision: {walls, status}` dans son état, plus `cells` et `light` pour l'écran du MJ (WebSocket, ses nuages, lot 7) |
 
 Un joueur qui demande la vue télé (`view: tv`, « Voir la carte ») reçoit la projection publique, mais toujours avec la
 vision de **ses** personnages : la vue télé n'ajoute jamais ce qu'ils ne voient pas.
@@ -148,9 +148,13 @@ Code : `frontend/src/effects/fog.ts` (dans le bundle des effets `static/play/eff
   - **grisé** (même nuit à 55 %) sur les cases explorées hors de vue ;
   - **ombres** : sur les cases vues, la pénombre (30 %) et l'obscurité (60 %) perçues ; les zones éclairées par une
     lumière restent claires, ce qui dessine les flaques de lumière.
-- **Joueur et télé** : nuages opaques. **MJ** : son état reçoit les cases du groupe (`vision.cells`, celles de la
-  télé) et la vraie lumière de toute la carte (`vision.light`) ; nuages à 45 %, grisé à 22 %, ombres atténuées, et une
-  case « Nuages des joueurs » pour les masquer (gardée par écran).
+- **Joueur et télé** : nuages opaques. **MJ** : son écran (WebSocket seulement) reçoit les cases du groupe
+  (`vision.cells`, celles de la télé) et la vraie lumière de toute la carte (`vision.light`) ; nuages à 45 %, grisé à
+  22 %, ombres atténuées, et une case « Nuages des joueurs » qui retire tout le calque (carte nue, réglage gardé par
+  écran). Les autres lectures du MJ (REST `/state` lu par le MJ IA et Claude MJ, historique, règles) ne les calculent
+  pas : elles n'alourdissent ni la table ni le contexte d'un MJ IA. Un échec de ce calcul laisse la carte du MJ nue,
+  sans toucher au statut de la vision.
+- Une carte fermée (« Fermer la carte » du téléphone) rend son contexte WebGL tout de suite.
 - **Silhouettes** des créatures repérées : jetons `perception: "spotted"` dessinés en silhouette par la carte
   (lot 3, CB-DA-4).
 - L'apparence (couleurs, opacités, volutes) reste à juger au lot 4 de la Direction artistique : ce sont des constantes

@@ -522,13 +522,28 @@ class VisionStore:
             before = np.zeros((height, width), dtype=bool) if before is None else before
             self.remember(db, campaign, key, ref, before | area if command.action == 'reveal' else before & ~area)
 
+    def party_drawing(self, campaign, state, index, levels):
+        """Lot 7 (MV-9, MV-13): what the GM's semi-transparent clouds show: the party's cells (the TV's) over the
+        real light of the whole map."""
+        grid, key = state['map'], map_key(state)
+        seen = np.zeros((grid['height'], grid['width']), dtype=bool)
+        for token in party(state):
+            seen |= eyes(index, token, levels, grid)[0]
+        drawing = {'cells': cell_states(seen, self.remembered(campaign, key, grid['width'], grid['height'], None))}
+        if levels is not None:
+            drawing['light'] = (levels.astype(np.uint8) + ord('0')).tobytes().decode('ascii')
+        return drawing
+
     # Projection ------------------------------------------------------------------------------------------------
-    def vision_view(self, state, campaign, role, subject, remember=True):
+    def vision_view(self, state, campaign, role, subject, remember=True, drawing=False):
         """What `project_state` needs for this audience, or None on a map without walls (everything visible).
 
         A player sees through the characters they control (MV-5, MV-6); the TV (no subject) through the whole party
         (MV-8); the GM sees everything (MV-9) and only learns whether the computation works. If it fails, players
-        keep their last vision and the GM is told (`status: failed`); the turn goes on."""
+        keep their last vision and the GM is told (`status: failed`); the turn goes on.
+
+        `drawing`: a GM screen (lot 7), which also gets the party's cells and the light of every cell for its clouds;
+        every other GM reader (rules, REST, MCP, history) does without them."""
         key = map_key(state)
         try:
             index = self.walls_index(campaign, state)
@@ -541,14 +556,12 @@ class VisionStore:
                 view = {'walls': len(self.map_walls(campaign, key)[1]),
                         'status': 'failed' if (campaign, key) in self.vision_failed else 'ok'} | (
                     {'ambiance': ambiance, 'ambiance_setting': lit[2]} if lit else {})
-                # Lot 7 (MV-9, MV-13): the GM's semi-transparent clouds show what the party sees (the TV's cells)
-                # over the real light of the whole map.
-                seen = np.zeros((grid['height'], grid['width']), dtype=bool)
-                for token in party(state):
-                    seen |= eyes(index, token, levels, grid)[0]
-                view['cells'] = cell_states(seen, self.remembered(campaign, key, grid['width'], grid['height'], None))
-                if levels is not None:
-                    view['light'] = (levels.astype(np.uint8) + ord('0')).tobytes().decode('ascii')
+                if drawing:
+                    try:
+                        view |= self.party_drawing(campaign, state, index, levels)
+                    except Exception:
+                        # Clouds the GM cannot draw: none, the map stays bare; the vision itself still works.
+                        log.exception('vision_drawing_failed', extra={'campaign_ref': campaign})
                 return view
             viewers = [t for t in party(state) if subject is None or t.get('owner_sub') == subject]
             visible = np.zeros((grid['height'], grid['width']), dtype=bool)
@@ -584,12 +597,6 @@ class VisionStore:
             return {'visible': empty, 'explored': empty, 'characters': set()}
 
 
-def without_drawing(view: dict) -> dict:
-    """The GM's vision without what only the screen draws (lot 7: the party's cells, the light of every cell), for
-    the readers that are not a screen (REST state, history): an AI GM would only pay for them in its context."""
-    return {key: value for key, value in view.items() if key not in ('cells', 'light')}
-
-
 class _same:
     """Reuse the caller's open session as a context manager without closing it."""
     def __init__(self, db):
@@ -612,10 +619,9 @@ class Audience:
 
     def view(self, state):
         # A past state never becomes the "last vision" kept when the computation fails.
-        view = self.store.vision_view(state, self.campaign, self.role, self.subject, remember=not self.history)
-        if self.history and self.role == 'gm' and view:
-            view = without_drawing(view)
-        return view
+        # Only a live screen draws the GM's clouds; the history never does.
+        return self.store.vision_view(state, self.campaign, self.role, self.subject, remember=not self.history,
+                                      drawing=not self.history)
 
     def unseen(self, state=None):
         if self.role == 'gm':

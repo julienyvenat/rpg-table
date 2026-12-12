@@ -98,7 +98,8 @@ export class Fog{
     paint(this.canvases.mask,i=>[255,255,255,shown&&cells[i]==='0'?255:0]);
     // Shadows: what the light leaves dark. Players only learn the light of what they see; the GM, of the whole map.
     paint(this.canvases.shade,i=>{
-      if(!light||!options.gm&&cells[i]!=='2')return [0,0,0,0];
+      // The GM's switch takes the whole layer away: the bare map.
+      if(!light||!shown||!options.gm&&cells[i]!=='2')return [0,0,0,0];
       return [...NIGHT,Math.round(SHADE[who][+light[i]||0]*255)] as [number,number,number,number];
     });
     for(const sprite of [this.cover,this.mask,this.shade])sprite.texture.source.update();

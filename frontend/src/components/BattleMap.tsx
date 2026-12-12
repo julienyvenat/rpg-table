@@ -18,7 +18,8 @@ export function BattleMap({snapshot,session,subject,role,lang,move,view='default
   // Lot 7 (CDC Murs, portes, vision et éclairage): clouds, grey explored areas and shadows from the server's vision; the
   // GM's are semi-transparent and may be switched off (`clouds`).
   const vision=snapshot?.vision as {cells?:string;light?:string}|undefined;
-  useFog(element,vision?.cells?{cells:vision.cells,light:vision.light??null}:null,{gm:role==='gm'&&view!=='tv',clouds});
+  useFog(element,vision?.cells?{cells:vision.cells,light:vision.light??null}:null,{gm:role==='gm'&&view!=='tv',clouds},
+    `${snapshot?.map.width}x${snapshot?.map.height}x${snapshot?.map.cell_size}`);
   useEffect(()=>{const map=element.current;if(map)map.placement=placement||null;},[placement,snapshot?.version]);
   useEffect(()=>{const map=element.current;if(map)map.fx=fx;},[fx]);
   // Condition names, effects and round length from the rules system (CDC États, ET-13).
