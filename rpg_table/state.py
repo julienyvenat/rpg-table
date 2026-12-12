@@ -521,6 +521,9 @@ def conceal(event: dict, result: dict, vision):
     """MV-27: no event names a creature out of the audience's perception, not even by its opaque id. Entries naming it
     are removed and any other mention blanked, so the event (and its version) still reaches the audience."""
     import json
+    if event.get('type') == 'fx.played':
+        from rpg_table.visual_effects import screen
+        return screen(result, vision)  # EV-11: what this screen's characters perceive, a zone clipped to it
     if event.get('type') in ('state.updated', 'state.snapshot'):
         raw = event['payload']['state'] if event['type'] == 'state.updated' else event['payload']
         shown = result['payload']['state'] if event['type'] == 'state.updated' else result['payload']
