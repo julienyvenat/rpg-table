@@ -30,6 +30,7 @@ from rpg_table.actions import AgentControl, Operation, activity_view
 from rpg_table.action_store import digest
 from rpg_table.auth import bounded_json, scope
 from rpg_table.errors import TableError
+from rpg_table.logging_utils import log_event
 
 SLUG = r'[a-z0-9]+(?:[_-][a-z0-9]+)*'
 LOCAL = rf'{SLUG}/{SLUG}'
@@ -437,21 +438,29 @@ class Scenes:
         """PS-9 : la scène joue sa narration, son image et sa musique préparées. Aucun appel IA."""
         if not re.fullmatch('scene/' + SLUG, scene_id):
             raise TableError(422)
+        started = monotonic()
         context = await self.gm(actor, session, rid, write=True)
         old = self.replay(session, actor, 'scene.launch:' + scene_id, command)
         if old is not None:
             return old
         lang = command.lang
-        try:
-            items = await self.elements(context, scene_id, rid, fresh=True)
-        except TableError:
-            # Un codex injoignable ne bloque jamais la scène : ce qui est encore en mémoire, sinon la scène nue.
-            items = (self.decks.get((context['universe_ref'], context['campaign_ref'], scene_id, None)) or (0, []))[1]
-        with suppress(TableError):
-            await self.elements(context, 'universe/' + self.universe(context), rid, kind='waiting_text')
-        names = {}
-        with suppress(TableError):
-            names = await self.entities(context, rid, 'scene', lang)
+        authorized = monotonic()
+
+        async def scene_items():
+            try:
+                return await self.elements(context, scene_id, rid, fresh=True)
+            except TableError:
+                # Un codex injoignable ne bloque jamais la scène : ce qui est encore en mémoire, sinon la scène nue.
+                return (self.decks.get((context['universe_ref'], context['campaign_ref'], scene_id, None)) or (0, []))[1]
+
+        async def scene_names():
+            with suppress(TableError):
+                return await self.entities(context, rid, 'scene', lang)
+            return {}
+        # Affichage en moins d'une seconde (démo de recette, arrivee-scene-preparee) : les deux lectures dont l'écran a
+        # besoin partent ensemble ; les textes d'attente de l'univers attendent la diffusion.
+        items, names = await asyncio.gather(scene_items(), scene_names())
+        read = monotonic()
         title = pick((names.get(scene_id) or {}).get('name'), lang) or ''
         first = lambda kind: next((item for item in items if item.get('kind') == kind and (kind == 'narration' and
                                    pick(item.get('text'), lang) or kind != 'narration' and assets(item))), None)
@@ -475,6 +484,13 @@ class Scenes:
                 values.append(self.line(narration, lang, scene_id=scene_id))
             return values
         response = await self.publish(session, context, actor, 'scene.launch:' + scene_id, command, events, change)
+        if monotonic() - started > 1:
+            # Au-delà du délai du CDC : quelle étape a pesé (hub, codex, écriture), relevable par `journaux`.
+            log_event('scene.launch_slow', 'Prepared scene shown after more than one second', 'WARNING',
+                      authorize_ms=round((authorized - started) * 1000), codex_ms=round((read - authorized) * 1000),
+                      publish_ms=round((monotonic() - read) * 1000))
+        with suppress(TableError):
+            await self.elements(context, 'universe/' + self.universe(context), rid, kind='waiting_text')
         await self.prefetch(context, [(item['id'], 0) for item in (image, music, narration) if item and assets(item)], rid)
         await self.usage(context, [scene_id, *diffused], rid)
         return response

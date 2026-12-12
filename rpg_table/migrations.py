@@ -136,7 +136,7 @@ def upgrade(engine, initial_tables, state_tables, roll_table, activity_tables=()
         # Claude comme MJ IA (YVE-71) : boucle d'attente de Claude et actions qui lui sont remises ; même règle additive.
         for table in claude_tables:
             table.create(connection, checkfirst=True)
-        # Murs, portes, vision (lot 3) : murs des cartes et mémoire d'exploration ; même règle additive.
+        # Murs, portes, vision (lots 3 et 4) : murs et lumières des cartes, mémoire d'exploration ; même règle additive.
         for table in vision_tables:
             table.create(connection, checkfirst=True)
         if version < 15:

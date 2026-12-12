@@ -59,7 +59,7 @@ def wait(page, expression, timeout=5000):
 
 
 def updated(table, snapshot, seq):
-    table.push('state.updated', {'state': snapshot, 'version': snapshot['version'], 'change': {'type': 'ambiance.set'}}, seq)
+    table.push('state.updated', {'state': snapshot, 'version': snapshot['version'], 'change': {'type': 'ambiance.audio'}}, seq)
 
 
 def test_tv_plays_the_server_ambiance_with_fades_ducking_and_its_sliders(server, browser):
@@ -158,17 +158,17 @@ def test_gm_console_drives_the_ambiance_and_the_tv_sliders(server, browser):
     page.goto(f'{server}/sessions/{SESSION}')
     console = page.locator('.ambiance-console')
     console.get_by_role('button', name='♪ Taverne animée').click()
-    assert table.command('ambiance.set')['payload'] | {'operation_id': None} == {
+    assert table.command('ambiance.audio')['payload'] | {'operation_id': None} == {
         'operation_id': None, 'expected_version': 5, 'ambiance': 'taverne'}
     console.get_by_role('button', name='Verrouiller l’ambiance').click()
-    assert table.command('ambiance.set')['payload']['locked'] is True
+    assert table.command('ambiance.audio')['payload']['locked'] is True
     console.get_by_role('button', name='Couper la musique').click()
-    assert table.command('ambiance.set')['payload']['music'] == 'stopped'
+    assert table.command('ambiance.audio')['payload']['music'] == 'stopped'
     console.get_by_role('button', name='🔊 Épées').click()
     assert table.command('ambiance.sfx')['payload']['track'] == 'track/sword-against-sword'
     console.get_by_label('Musique (Télé)').fill('25')
     page.wait_for_timeout(400)
-    assert table.command('ambiance.set')['payload']['tv'] == {'music': 25, 'sfx': 80, 'voice': 100}
+    assert table.command('ambiance.audio')['payload']['tv'] == {'music': 25, 'sfx': 80, 'voice': 100}
     # L'état verrouillé revient du serveur : le pupitre le montre et propose de libérer.
     updated(table, state(gm=True, version=6) | {'ambiance': ambiance(ambiance='taverne', manual=True, locked=True)}, 4)
     console.get_by_text('🔒 verrouillée').wait_for()

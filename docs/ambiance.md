@@ -27,13 +27,15 @@ mode, sans piste ni choix manuel. Une ambiance verrouillée ne bouge plus jusqu'
 
 | REST | WebSocket | Qui | Effet |
 |---|---|---|---|
-| `POST /api/v1/sessions/{id}/ambiance` `{operation_id, expected_version, ambiance?, track?, music?, locked?, tv?}` | `ambiance.set` | MJ | `state.updated` avec `change: {type: ambiance.set, fields}` ; reçu idempotent comme les autres commandes versionnées |
+| `POST /api/v1/sessions/{id}/ambiance/audio` `{operation_id, expected_version, ambiance?, track?, music?, locked?, tv?}` | `ambiance.audio` | MJ | `state.updated` avec `change: {type: ambiance.audio, fields}` ; reçu idempotent comme les autres commandes versionnées |
 | `POST /api/v1/sessions/{id}/ambiance/sfx` `{operation_id, track}` | `ambiance.sfx` | MJ | bruitage de la bibliothèque (`kind: sfx`) : événement public éphémère `ambiance.sfx {track}`, sans `seq`, jamais rejoué ; la même `operation_id` rend le même reçu sans second bruitage |
 | `GET /api/v1/sessions/{id}/ambiance/library?view=` | — | membre, TV | catalogue relayé (pistes disponibles : id, type, ambiances, style, titre, auteur, durée, licence, crédit FR/EN), relu au plus toutes les 5 min |
 | `GET /api/v1/sessions/{id}/ambiance/tracks/{slug}?view=` | — | membre, TV | MP3 de la piste, relayé en flux avec l'identité de service de la table (`media:read`) ; l'en-tête `Range` est transmis (206), Safari et iOS lisent l'audio par plages |
 
 `track` doit être une musique de la bibliothèque (422 sinon ; acceptée sans contrôle si rpg-media est absent).
 `state.replace` (`PUT /state`) ne touche jamais l'ambiance : seules ces commandes la changent.
+À ne pas confondre avec l'ambiance **lumineuse** de la carte (`POST …/ambiance`, WS `ambiance.set`, `vision.ambiance`,
+voir [vision](vision.md)) : le pupitre sonore utilise `…/ambiance/audio` et `ambiance.audio`.
 
 **Droits (tests par rôle).** Un joueur reçoit 403 ; la TV, même ouverte avec le compte du MJ, ne pilote rien (403
 en WebSocket). Le **MJ IA** (jeton de service) ne choisit que `ambiance` ou `track`, jamais une ambiance verrouillée
@@ -74,7 +76,7 @@ Web Audio : bus musique → étage de ducking → sortie, bus bruitages → sort
 ## Pas encore fait
 
 - Lot 2 : le MJ IA choisit l'ambiance selon la scène et ne fait que suggérer quand un MJ humain est présent ; il
-  utilisera `POST …/ambiance` (aucun outil MCP de la table n'est ajouté ici).
+  utilisera `POST …/ambiance/audio` (aucun outil MCP de la table n'est ajouté ici).
 - Lot 4 : style selon la direction artistique de l'univers, sources optionnelles. Le choix « première musique de
   l'ambiance » sera alors filtré par style.
 - La musique de l'écran de présentation (`PresentationView`) garde son propre lecteur, hors mixeur.

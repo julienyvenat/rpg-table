@@ -135,7 +135,8 @@ def remove_combatant(state, token_id):
         combat.get('spent', {}).pop(combat['active_token_id'], None)
 
 
-def move_in_combat(state, token, command, role):
+def move_in_combat(state, token, command, role, cells=None):
+    """`cells`: length of the path around the walls (lot 6, MV-26); the straight distance without walls."""
     combat = state.get('combat')
     if not combat:
         raise TableError(409)
@@ -144,7 +145,8 @@ def move_in_combat(state, token, command, role):
     if token['id'] != combat['active_token_id']:
         raise TableError(409)
     entry = next(e for e in combat['order'] if e['token_id'] == token['id'])
-    cells = max(abs(command.x - token['x']), abs(command.y - token['y']))
+    if cells is None:
+        cells = max(abs(command.x - token['x']), abs(command.y - token['y']))
     cost = Decimal(cells) * Decimal(str(state['map']['distance_per_cell']))
     if state['map']['unit'] == 'm':
         cost /= Decimal('0.3048')

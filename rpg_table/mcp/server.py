@@ -190,13 +190,20 @@ def create_mcp(app_getter=None, *, transport='http') -> MCPServer:
     async def get_table_state(session_id: UUID, ctx: Context, lang: Literal['en', 'fr'] = 'en') -> CallToolResult:
         return await call(ctx, 'GET', f'/api/v1/sessions/{session_id}/state', params={'lang': lang})
 
-    @server.tool(description='Déplacer un jeton par intention serveur : case x/y, expected_version et operation_id stable. table:state et PJ révélé actuellement assigné, ou table:write et MJ. Le serveur valide empreinte et version ; le client ne donne jamais de propriétaire.')
+    @server.tool(description='Déplacer un jeton par intention serveur : case x/y, expected_version et operation_id stable. table:state et PJ révélé actuellement assigné, ou table:write et MJ. Le serveur valide empreinte et version ; le client ne donne jamais de propriétaire. Murs, fenêtres et portes fermées bloquent : 409 move_blocked (voir find_path) ; override_speed=true (placement libre du MJ) passe outre.')
     async def move_token(session_id: UUID, token_id: UUID, operation_id: UUID,
                          expected_version: Annotated[int, Field(ge=1, strict=True)],
                          x: Annotated[int, Field(ge=0, strict=True)], y: Annotated[int, Field(ge=0, strict=True)],
                          ctx: Context, override_speed: Annotated[bool, Field(strict=True)] = False) -> CallToolResult:
         return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/tokens/{token_id}/move', body={
             'operation_id': str(operation_id), 'expected_version': expected_version, 'x': x, 'y': y, 'override_speed': override_speed})
+
+    @server.tool(description=('Trajet proposé (lot 6) : le plus court chemin du jeton jusqu’à la case x/y en contournant murs, '
+        'fenêtres et portes fermées ; path = cases successives, cells = longueur (une diagonale compte une case). '
+        '409 move_blocked : aucun passage. Mêmes droits que move_token ; lecture seule.'))
+    async def find_path(session_id: UUID, token_id: UUID, x: Annotated[int, Field(ge=0, strict=True)],
+                        y: Annotated[int, Field(ge=0, strict=True)], ctx: Context) -> CallToolResult:
+        return await call(ctx, 'GET', f'/api/v1/sessions/{session_id}/tokens/{token_id}/path', params={'x': x, 'y': y})
 
     @server.tool(description='Démarrer le combat et tirer les initiatives autoritaires depuis les paramètres characters/codex/rules épinglés. MJ courant + table:write. Donnée absente refusée avant tout jet ; opération/version obligatoires pour éviter les relances.')
     async def start_combat(session_id: UUID, operation_id: UUID,
@@ -250,6 +257,58 @@ def create_mcp(app_getter=None, *, transport='http') -> MCPServer:
         'et les statistiques des PNJ, y compris cachés. table:read, membre courant ; sans écriture.'))
     async def get_party(session_id: UUID, ctx: Context) -> CallToolResult:
         return await call(ctx, 'GET', f'/api/v1/sessions/{session_id}/party')
+
+    @server.tool(description=('Vision par personnage (CDC Murs, portes, vision, MV-29) : pour chaque PJ de la carte, sa lumière '
+        '(bright, dim, darkness), les créatures qu’il voit (seen) ou ne perçoit qu’en silhouette (spotted : ne pas les nommer '
+        'ni les décrire), les portes qu’il connaît. Raconter aux joueurs seulement ce que leurs personnages perçoivent. '
+        'walls=false : carte sans murs, tout est visible. MJ courant ; lecture seule.'))
+    async def get_party_vision(session_id: UUID, ctx: Context) -> CallToolResult:
+        return await call(ctx, 'GET', f'/api/v1/sessions/{session_id}/vision/party')
+
+    @server.tool(description=('Murs, portes (état, secrète, difficulté dc, découverte), fenêtres, lumières et ambiance de la carte '
+        'courante : données du MJ seul, jamais à dire aux joueurs. MJ courant ; lecture seule.'))
+    async def get_map_walls(session_id: UUID, ctx: Context) -> CallToolResult:
+        return await call(ctx, 'GET', f'/api/v1/sessions/{session_id}/walls')
+
+    @server.tool(description=('Porte (lot 5) : door = open, closed ou locked ; discovered=true révèle une porte secrète trouvée '
+        '(jet réussi, décision du MJ), ensuite porte normale. wall_id vient de get_map_walls. MJ courant + table:write ; '
+        'operation_id stable, expected_version de get_table_state.'))
+    async def update_door(session_id: UUID, operation_id: UUID, expected_version: Annotated[int, Field(ge=1, strict=True)],
+                          wall_id: Annotated[str, Field(pattern=r'^[a-z0-9][a-z0-9-]{0,39}$')], ctx: Context,
+                          door: Literal['open', 'closed', 'locked'] | None = None,
+                          discovered: Annotated[bool, Field(strict=True)] | None = None) -> CallToolResult:
+        body = {'operation_id': str(operation_id), 'expected_version': expected_version, 'wall_id': wall_id}
+        body |= {key: value for key, value in (('door', door), ('discovered', discovered)) if value is not None}
+        return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/doors', body=body)
+
+    @server.tool(description=('Ouvrir ou fermer une porte au nom d’un personnage (joueur : son PJ, adjacent à la porte). Porte '
+        'verrouillée : method=pick (crocheter, Dextérité) ou force (forcer, Force) ; rpg-rules résout le jet, la table tire le '
+        'dé, la difficulté reste cachée ; réussite = porte ouverte. Erreurs : door_locked, door_not_adjacent. operation_id stable.'))
+    async def use_door(session_id: UUID, operation_id: UUID, expected_version: Annotated[int, Field(ge=1, strict=True)],
+                       wall_id: Annotated[str, Field(pattern=r'^[a-z0-9][a-z0-9-]{0,39}$')], token_id: UUID, ctx: Context,
+                       method: Literal['pick', 'force'] | None = None) -> CallToolResult:
+        body = {'operation_id': str(operation_id), 'expected_version': expected_version, 'wall_id': wall_id,
+                'token_id': 'token/' + str(token_id)} | ({'method': method} if method else {})
+        return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/doors/use', body=body)
+
+    @server.tool(description=('Allumer (on=true) ou éteindre une lumière : light_id d’une lumière de la carte (MJ) ou token_id du '
+        'jeton qui porte la lumière (MJ, ou joueur pour son PJ). operation_id stable, expected_version de get_table_state.'))
+    async def toggle_light(session_id: UUID, operation_id: UUID, expected_version: Annotated[int, Field(ge=1, strict=True)],
+                           on: Annotated[bool, Field(strict=True)], ctx: Context,
+                           light_id: Annotated[str, Field(pattern=r'^[a-z0-9][a-z0-9-]{0,39}$')] | None = None,
+                           token_id: UUID | None = None) -> CallToolResult:
+        body = {'operation_id': str(operation_id), 'expected_version': expected_version, 'on': on}
+        body |= {'light_id': light_id} if light_id else {}
+        body |= {'token_id': 'token/' + str(token_id)} if token_id else {}
+        return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/lights/toggle', body=body)
+
+    @server.tool(description=('Ambiance de la carte courante (MV-17) : day, dusk, night, underground forcés ; clock suit l’horloge '
+        'de jeu (jour 7-18 h, crépuscule 6-7 h et 18-20 h, nuit sinon) ; null éteint l’éclairage (tout est éclairé). '
+        'MJ courant + table:write ; operation_id stable.'))
+    async def set_ambiance(session_id: UUID, operation_id: UUID, expected_version: Annotated[int, Field(ge=1, strict=True)],
+                           ambiance: Literal['clock', 'day', 'dusk', 'night', 'underground'] | None, ctx: Context) -> CallToolResult:
+        return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/ambiance', body={
+            'operation_id': str(operation_id), 'expected_version': expected_version, 'ambiance': ambiance})
 
     @server.tool(description=('Révéler (visibility public) ou recacher (gm) un élément caché de la scène : indice, objet, piège, '
         'porte, lieu. MJ courant + table:write ; element_id (UUID) vient de get_table_state, operation_id stable.'))

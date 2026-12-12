@@ -8,6 +8,7 @@ bricks. Nothing about a game system is coded here: unknown bricks are reported, 
 interpreted, and any failure of rpg-rules becomes a referral to the GM, never a blocked
 turn (CDC §7). Limited-use counters and the clock in seconds are kept by the table.
 """
+import asyncio
 from contextlib import suppress
 from copy import deepcopy
 from datetime import datetime, timezone
@@ -211,6 +212,7 @@ class RulesGateway:
         self.units = {}
         self.catalogs = {}
         self.group_rules = {}
+        self.ranges = {}
 
     @property
     def sources(self):
@@ -303,6 +305,19 @@ class RulesGateway:
                 return None
             self.group_rules[key] = rule
         return deepcopy(self.group_rules[key])
+
+    async def darkvision(self, edition, rid):
+        """Darkvision range of each monster stat block (resolution catalog 1.5.0, `light.monster_darkvision_ft`)."""
+        if not re.fullmatch(r'[a-z0-9]+(?:[_.-][a-z0-9]+)*', edition or ''):
+            return {}
+        if edition not in self.ranges:
+            try:
+                body = await self.call('GET', f'/api/v1/editions/{edition}/resolution', rid)
+                ranges = ((body.get('data') or {}).get('light') or {}).get('monster_darkvision_ft')
+            except (TableError, httpx.HTTPError, OSError, ValueError, TypeError, AttributeError):
+                return {}  # asked again next time
+            self.ranges[edition] = {k: v for k, v in ranges.items() if type(v) is int} if isinstance(ranges, dict) else {}
+        return self.ranges[edition]
 
     async def seconds(self, edition, unit, rid):
         """Length of a rules time unit (round, short_rest…) as published by the system package."""
@@ -530,6 +545,21 @@ def secrets(*states):
     return Secret(pairs, tokens), hidden_ids - shown_ids
 
 
+def hidden_conditions(*states):
+    """(token, condition id) of each secret instance over the given states: what players must not see posed or ended.
+
+    Combat events name a condition by id, not by instance; the same id may be known elsewhere (ET-11)."""
+    from rpg_table.state import condition_key, hidden_instances
+    pairs = set()
+    for state in states:
+        for token in state['tokens']:
+            secret = hidden_instances(token)
+            for condition in (token.get('rules') or {}).get('conditions', []):
+                if token.get('visibility') != 'public' or condition_key(condition) in secret:
+                    pairs.add((token['id'], condition.get('id')))
+    return pairs
+
+
 def descendants(conditions, keys):
     """The given instance keys and every condition they include, at any depth (a rules definition may nest them)."""
     from rpg_table.state import condition_key
@@ -749,10 +779,48 @@ class Resolver:
 
     def __init__(self, rooms, gateway):
         self.rooms, self.gateway = rooms, gateway
+        self.effects = set()
 
     @property
     def store(self):
         return self.rooms.store
+
+    def play(self, room, context, data, public_data, shown, *, hidden, hidden_rolls, gm_only, resolution, rid):
+        """Combat visual effects of a resolved action (CDC Effets visuels, lot 2), after its resolution (EV-6).
+
+        In the background: the codex association never delays nor blocks the turn (§7)."""
+        if data.get('outcome') != 'effects' or not isinstance(data.get('events'), list) or not data['events']:
+            return None
+        task = asyncio.get_running_loop().create_task(self.effects_of(room, context, data, public_data, shown,
+            hidden=hidden, hidden_rolls=hidden_rolls, gm_only=gm_only, resolution=resolution, rid=rid))
+        self.effects.add(task)
+        task.add_done_callback(self.effects.discard)
+        return task
+
+    async def effects_of(self, room, context, data, public_data, shown, *, hidden, hidden_rolls, gm_only, resolution, rid):
+        from rpg_table.logging_utils import log_event
+        from rpg_table import visual_effects as fx
+        try:
+            items, associations = fx.elements(data['events']), {}
+            lookup = getattr(self.rooms.sources, 'visual_effects', None)
+            if items and lookup is not None:
+                try:
+                    found = await asyncio.wait_for(lookup(context, items, rid), timeout=2)
+                    associations = {fx.element_key(e): a for e, a in zip(items, found) if isinstance(a, dict)}
+                except Exception:  # noqa: BLE001 - codex down or slow: each event keeps its generic effect
+                    log_event('fx.codex_unavailable', 'Visual effects without codex association', 'WARNING', request_id=rid)
+            cues = fx.plan(data['events'], associations)
+            if not cues:
+                return
+            players = fx.public(fx.plan(public_data.get('events'), associations), shown, hidden=hidden,
+                               hidden_rolls=hidden_rolls)
+            # Ephemeral (never replayed); its own id lets each screen play it once.
+            await self.rooms.broadcast(room, {'v': 1, 'type': 'fx.played', 'event_id': str(uuid4()),
+                                              'visibility': 'gm' if gm_only else 'public',
+                                              'payload': {'resolution_id': resolution, 'cues': players},
+                                              'gm_payload': {'resolution_id': resolution, 'cues': cues}})
+        except Exception:  # noqa: BLE001 - an effect in error is skipped, never the turn (§7)
+            log_event('fx.failed', 'Visual effects skipped', 'WARNING', request_id=rid)
 
     async def context(self, state, context, rid, lang, *, visible=None):
         """Build the contract context from the table state; sheets and stat blocks are read live."""
@@ -773,7 +841,63 @@ class Resolver:
                 if slug:
                     monster = await self.gateway.monster(context['edition_id'], slug, rid)
             creatures.append(creature_of(token, state, lang, sheet, monster, overrides))
+        self.lit(state, context, tokens, creatures)
         return context_of(state, creatures, lang), sheets
+
+    def lit(self, state, context, tokens, creatures):
+        """MV-18: on a lit map, the light of each creature's cells (the best of its footprint) and its darkvision
+        (the GM's correction first) go to the rules engine, which applies their effects. Never blocks a resolution."""
+        from rpg_table.vision import LEVELS
+        try:
+            index = self.store.walls_index(context['campaign_ref'], state)
+            levels, _ = self.store.lighting_of(context['campaign_ref'], state, index) if index is not None else (None, None)
+        except Exception:
+            return
+        if levels is None:
+            return
+        for token, creature in zip(tokens, creatures):
+            size = token.get('size', 1)
+            creature['light'] = LEVELS[int(levels[token['y']:token['y'] + size, token['x']:token['x'] + size].max())]
+            darkvision = (token.get('senses') or {}).get('darkvision_ft')
+            if darkvision is not None:
+                creature['darkvision_ft'] = darkvision
+
+    async def senses(self, token, context, rid):
+        """MV-15, MV-23: darkvision and passive Perception of a creature, read from its sheet (rpg-characters) or the
+        darkvision of its stat block (rpg-rules); None when nothing is known. Never raises."""
+        values = {}
+        if token['source_ref'].startswith('characters:'):
+            creature = ((await self.gateway.sheet(token['source_ref'], rid)) or {}).get('creature') or {}
+            values = {key: creature[key] for key in ('darkvision_ft', 'passive_perception') if type(creature.get(key)) is int}
+        else:
+            try:
+                npc = await self.rooms.sources.npc(token['source_ref'], context, rid)
+            except (TableError, AttributeError):
+                npc = None
+            slug, _ = stat_block_ref(npc)
+            if slug:
+                darkvision = (await self.gateway.darkvision(context['edition_id'], rid)).get(slug)
+                if darkvision:
+                    values['darkvision_ft'] = darkvision
+        return values or None
+
+    async def door_check(self, state, context, token, door, command, actor, session_id, rid):
+        """MV-21: pick or force a locked door: an ability check resolved by rpg-rules with the door's difficulty, never
+        sent to players. The table rolls the die in the open (its total, never the difficulty). Returns (success or
+        None when the GM decides, the roll seen by the player, the roll events)."""
+        from types import SimpleNamespace
+        from rpg_table.doors import DEFAULT_DC, METHODS
+        ability, skill = METHODS[command.method]
+        rules_context, _ = await self.context(state, context, rid, 'en', visible={token['id']})
+        action = {'kind': 'ability_check', 'ability': ability, 'skill': skill, 'dc': door.get('dc') or DEFAULT_DC,
+                  'rollers': [token['id']], 'label': {'pick': 'Pick a lock', 'force': 'Force a door'}[command.method]}
+        run = SimpleNamespace(dice='server', lang='en', visibility='public', operation_id=command.operation_id)
+        data, _, events, rolls = await self.run(state, context, {'contract_version': '1', 'context': rules_context,
+                                                                 'action': action, 'rolls': []}, run, actor, session_id, rid)
+        test = next((e for e in data.get('effects') or [] if isinstance(e, dict) and e.get('brick') == 'outcome.d20_test'), {})
+        success = test.get('success') if isinstance(test.get('success'), bool) else None
+        roll = {'dice': rolls[0]['dice'], 'total': test.get('total')} if rolls else None
+        return success, roll, events
 
     async def run(self, state, context, request, command, actor, session_id, rid, *, step_prefix='', visibility_of=None, trace=None):
         """Round trips with rpg-rules (RM-5); the table rolls each required die itself in server mode.
@@ -1018,13 +1142,18 @@ class Resolver:
             payload = {'resolution_id': result['resolution_id'], 'outcome': data['outcome'], 'action': data.get('action'),
                        'applied': result['applied'], 'actor_sub': actor['sub'], 'notices': result['notices']}
             # Players and the TV never learn that a GM-only token was hit (not even its opaque id), nor a hidden cause (ET-4, ET-11).
-            keys, ids = secrets(current, self.store.snapshot(session_id, context['campaign_ref'], role='gm') if state_event else current)
+            after = self.store.snapshot(session_id, context['campaign_ref'], role='gm') if state_event else current
+            keys, ids = secrets(current, after)
             public = [n for n in notices(redact(trace, keys, ids), redact(data, keys, ids), names, command.lang, manual) if n.get('creature') in (None, *shown)]
             await rooms.broadcast(room, {'v': 1, 'type': 'rules.resolved', 'visibility': 'gm' if command.visibility == 'gm' else 'public',
                 'payload': payload | {'applied': [a for a in result['applied'] if a.get('creature') in (None, *shown)], 'notices': public},
                 'gm_payload': payload | {'notices': notices(trace, data, names, command.lang, manual)}})
             if referral:
                 await rooms.broadcast(room, {'v': 1, 'type': 'rules.referral', 'visibility': 'gm', 'payload': referral})
+            if command.apply:
+                self.play(room, context, data, redact(data, keys, ids), shown, gm_only=command.visibility == 'gm',
+                          hidden=hidden_conditions(current, after), hidden_rolls=any(e['payload'].get('visibility') == 'gm' for e in roll_events),
+                          resolution=result['resolution_id'], rid=rid)
             return result
 
     async def condition_catalog(self, actor, session_id, lang, rid):

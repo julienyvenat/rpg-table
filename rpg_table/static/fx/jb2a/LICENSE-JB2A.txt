@@ -1,0 +1,29 @@
+Animations : JB2A – Jules & Ben's Animated Assets (contenu gratuit, version 0.9.5),
+https://github.com/Jules-Bens-Aa/JB2A_DnD5e, sous licence CC BY-NC-SA 4.0
+(https://creativecommons.org/licenses/by-nc-sa/4.0/). Fichiers non modifiés.
+
+Auteurs : « Jules » et « Ben » (https://www.patreon.com/JB2A). JB2A ne soutient ni ne cautionne JDR 4.0.
+Usage non commercial uniquement (voir rpg-table/docs/visual-effects-assets.md, « Conditions à respecter »).
+Contenu Patreon exclu : tous les fichiers ci-dessous viennent du contenu gratuit.
+
+Copiés tels quels depuis le dépôt officiel, commit 391a98cd5a8edd51da806c75b6a59775154577fb, dossier Library/ :
+- Cantrip/Fire_Bolt/FireBolt_01_Regular_Orange_30ft_1600x400.webm
+- Generic/Template/Line/Generic/Piercing_Generic01_01_Regular_Orange_1000x400.webm
+- Generic/RangedSpell/Missile/001/MissileOnly/RangedMissileOnly001_01_Blue_30ft_1600x400.webm
+- Generic/Energy/EnergyBeam_01_Regular_Blue_30ft_1600x400.webm
+- 2nd_Level/Scorching_Ray/ScorchingRay_01_Regular_Orange_30ft_1600x400.webm
+- Generic/Lightning/ElectricArc01_01_Regular_Blue_1600x500.webm
+- Generic/Explosion/Explosion_01_Orange_400x400.webm
+- Generic/Explosion/Explosion_02_Blue_400x400.webm
+- Generic/Lightning/LightningStrike01_01_Regular_Blue_800x800.webm
+- Generic/Template/Circle/OutPulse/OutPulse_02_Regular_BlueWhite_Burst_600x600.webm
+- Generic/Impact/Impact_03_Regular_Blue_400x400.webm
+- Generic/Impact/Impact_05_Regular_Orange_400x400.webm
+- Generic/Impact/ImpactFire01_01_Regular_Orange_600x600.webm
+- Generic/Lightning/StaticElectricity_01_Regular_Blue_400x400.webm
+- Generic/Healing/HealingAbility_01_Green_400x400.webm
+- Generic/Marker/MarkerPoison_03_Dark_Green_400x400.webm
+- Generic/Conditions/Dizzy_Stars/DizzyStars_01_BlueOrange_200x200.webm
+- 1st_Level/Sleep/SleepSymbol01_01_Regular_Pink_400x400.webm
+- Generic/Particles/ParticleBurstStar01_01_Regular_BluePurple_600x600.webm
+- Generic/Marker/MarkerSkull_03_Regular_Purple_400x400.webm

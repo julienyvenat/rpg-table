@@ -34,7 +34,8 @@ from rpg_table.state import Update
 from rpg_table.dice import RollCommand
 from rpg_table.battlemap import MapPatch, FogPatch, TokenCreate, TokenPatch, Versioned, Move
 from rpg_table.combat import Start, Spend
-from rpg_table.vision_store import WallsUpdate, ExplorationEdit
+from rpg_table.vision_store import AmbianceSet, LightToggle, WallsUpdate, ExplorationEdit
+from rpg_table.doors import DoorUpdate, DoorUse
 from rpg_table.table_modes import ModeSet, FogUpdate, NotesUpdate, ElementCreate, ElementPatch
 from rpg_table.actions import AgentSetup, ActionCommand, Operation, RosterSync
 from rpg_table.guard import Correction
@@ -334,6 +335,14 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
     async def token_move(ident: UUID, token: UUID, body: Move, request: Request):
         return await map_command(ident, body, request, 'move', token)
 
+    @app.get('/api/v1/sessions/{ident}/tokens/{token}/path')
+    async def token_path(ident: UUID, token: UUID, x: int, y: int, request: Request):
+        """Lot 6 (MV-26) : trajet proposé pour un déplacement, qui contourne les murs (A*)."""
+        query(request, {'x', 'y'})
+        principal = await actor(request)
+        rooms.rate_preview(principal['sub'])  # asked while a token is dragged: the moves keep their own bucket
+        return await rooms.path(principal, str(ident), 'token/' + str(token), x, y, request.state.request_id)
+
     async def vision_command(ident, body, request, action):
         query(request, set())
         principal = await actor(request)
@@ -348,12 +357,45 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
     @app.get('/api/v1/sessions/{ident}/walls')
     async def walls_read(ident: UUID, request: Request):
         query(request, set())
-        context = await hub.authorize(await actor(request), str(ident), request.state.request_id, permission='write', gm=True, running=False)
+        # A GM read (role checked by gm=True): the AI GM reads it with its table:read token.
+        context = await hub.authorize(await actor(request), str(ident), request.state.request_id, permission='read', gm=True, running=False)
         return store.walls_view(str(ident), context['campaign_ref'])
+
+    @app.get('/api/v1/sessions/{ident}/vision/party')
+    async def vision_party(ident: UUID, request: Request):
+        """MV-29 : ce que perçoit chaque personnage (lumière, créatures vues ou en silhouette, portes connues), pour le
+        MJ IA qui voit tout mais ne raconte que cela. MJ courant."""
+        query(request, set())
+        context = await hub.authorize(await actor(request), str(ident), request.state.request_id, permission='read', gm=True, running=False)
+        return store.party_vision(str(ident), context['campaign_ref'])
 
     @app.post('/api/v1/sessions/{ident}/vision/explored')
     async def vision_explored(ident: UUID, body: ExplorationEdit, request: Request):
         return await vision_command(ident, body, request, 'vision.explore')
+
+    # Éclairage (lot 4) : ambiance de la carte courante (MJ), lumières allumées ou éteintes (MJ, joueur pour la sienne).
+    @app.post('/api/v1/sessions/{ident}/ambiance')
+    async def ambiance_set(ident: UUID, body: AmbianceSet, request: Request):
+        return await vision_command(ident, body, request, 'ambiance.set')
+
+    @app.post('/api/v1/sessions/{ident}/lights/toggle')
+    async def light_toggle(ident: UUID, body: LightToggle, request: Request):
+        query(request, set())
+        principal = await actor(request)
+        rooms.rate(principal['sub'])
+        return await rooms.light_command(principal, str(ident), body, request.state.request_id)
+
+    # Portes (lot 5) : le MJ ouvre, ferme, verrouille ou révèle ; un joueur ouvre d'un clic, crochète ou force.
+    @app.post('/api/v1/sessions/{ident}/doors')
+    async def door_update(ident: UUID, body: DoorUpdate, request: Request):
+        return await vision_command(ident, body, request, 'door.update')
+
+    @app.post('/api/v1/sessions/{ident}/doors/use')
+    async def door_use(ident: UUID, body: DoorUse, request: Request):
+        query(request, set())
+        principal = await actor(request)
+        rooms.rate(principal['sub'])
+        return await rooms.door_command(principal, str(ident), body, request.state.request_id)
 
     async def combat_command(ident, body, request, action):
         query(request, set())

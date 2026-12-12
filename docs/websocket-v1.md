@@ -64,7 +64,7 @@ aussi à l'auteur et dédupliqué. Un ack perdu ne justifie pas un nouvel effet.
 | consult.request | opération,kind,text ; consult.result privé MJ |
 | media.publish | opération,asset_ref/job_ref,kind,visibility ; scene.ready/audio.ready/map.updated |
 | zone.preview | placement_id,state,template?,arrows? ; zone.preview éphémère sans seq ni ack (voir [zones](zones.md)) |
-| ambiance.set | opération/version, ambiance?, track?, music?, locked?, tv? ; MJ (pupitre : MJ humain), jamais la TV ; state.updated (change.type ambiance.set), voir [ambiance](ambiance.md) |
+| ambiance.audio | opération/version, ambiance?, track?, music?, locked?, tv? ; MJ (pupitre : MJ humain), jamais la TV ; state.updated (change.type ambiance.audio), voir [ambiance](ambiance.md) |
 | ambiance.sfx | operation_id, track (bruitage de la bibliothèque) ; MJ ; ambiance.sfx public éphémère sans seq, une fois par operation_id |
 | x_card.play | objet vide ; tout participant humain (pas la TV) ; `x_card.played` public, `payload` vide, enregistré sous `service/table`. Aucune ligne `ws.command` : l'auteur n'apparaît dans aucun journal (garde-fous GF-8 à GF-11, voir [garde-fous](table-safety.md)) |
 
@@ -84,6 +84,11 @@ Les événements de tour IA sont encapsulés `agent.event` avec action_id,
 turn_id, upstream_seq, event et data validés ; la visibilité calculée serveur
 est filtrée à la livraison et au replay, y compris narration et médias différés.
 Une consultation MJ ne rejoint jamais l'historique joueur ni un broadcast brut.
+
+Effets visuels de combat (CDC Effets visuels, lot 2, [visual-effects.md](visual-effects.md)) : `fx.played` est
+éphémère, sans `seq`, avec son propre `event_id` ; il suit `rules.resolved` de chaque action résolue. `payload.cues`
+est le plan d'effets déjà filtré pour l'écran (joueurs, télé et vision) ; le MJ reçoit le plan complet. Une
+résolution secrète du MJ n'en produit qu'un pour le MJ.
 
 Console de l'hôte (v1.2, [host-console.md](host-console.md)) : `console.suspended`, `console.resumed` et
 `console.taken_over` sont publics, avec seulement `{suspended, controller}`. `console.relief*` et

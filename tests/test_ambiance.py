@@ -63,7 +63,7 @@ def table(live):
 
 def ambiance(live, body, who='gm', token=None):
     headers = {'Authorization': 'Bearer ' + token} if token else auth(live, who)
-    return live.client.post(path(live, 'ambiance'), headers=headers, json=operation(snapshot(live)['version']) | body)
+    return live.client.post(path(live, 'ambiance/audio'), headers=headers, json=operation(snapshot(live)['version']) | body)
 
 
 def sfx(live, track, who='gm', operation=None):
@@ -89,7 +89,7 @@ def test_ambiance_follows_the_mode_until_the_gm_locks_it(table):
         assert response.json()['ambiance'] | {'tv': None} == {'ambiance': 'taverne', 'track': None, 'manual': True,
             'music': 'playing', 'locked': True, 'tv': None}
         event = until(tv, 'state.updated')
-        assert event['payload']['change'] == {'type': 'ambiance.set', 'fields': ['ambiance', 'locked']}
+        assert event['payload']['change'] == {'type': 'ambiance.audio', 'fields': ['ambiance', 'locked']}
         assert set_mode(live, 'combat').status_code == 200
         assert until(tv, 'state.updated')['payload']['state']['ambiance']['ambiance'] == 'taverne'
         # Libérée : le prochain changement de mode reprend la main.
@@ -136,11 +136,11 @@ def test_console_is_reserved_to_the_gm(table):
     assert sfx(live, 'track/sword-against-sword', 'alice').status_code == 403
     with ws(live, 'alice') as alice:
         resume(alice)
-        alice.send_json(command('ambiance.set', operation(1) | {'music': 'stopped'}))
+        alice.send_json(command('ambiance.audio', operation(1) | {'music': 'stopped'}))
         assert until(alice, 'error')['payload']['error']['code'] == 'forbidden'
     with ws(live) as tv:
         tv_resume(tv)
-        tv.send_json(command('ambiance.set', operation(1) | {'tv': {'music': 0, 'sfx': 0, 'voice': 0}}))
+        tv.send_json(command('ambiance.audio', operation(1) | {'tv': {'music': 0, 'sfx': 0, 'voice': 0}}))
         assert until(tv, 'error')['payload']['error']['code'] == 'forbidden'
         tv.send_json(command('ambiance.sfx', {'operation_id': str(uuid4()), 'track': 'track/sword-against-sword'}))
         assert until(tv, 'error')['payload']['error']['code'] == 'forbidden'
@@ -162,14 +162,14 @@ def test_gm_sets_the_tv_sliders_and_stops_the_music_over_websocket(table):
     live = table
     with ws(live) as gm, ws(live, 'bob') as tv:
         resume(gm); tv_resume(tv)
-        cmd = command('ambiance.set', operation(1) | {'tv': {'music': 20, 'sfx': 80, 'voice': 100}})
+        cmd = command('ambiance.audio', operation(1) | {'tv': {'music': 20, 'sfx': 80, 'voice': 100}})
         gm.send_json(cmd)
         ack = until(gm, 'ack')
         assert ack['payload']['ambiance']['tv'] == {'music': 20, 'sfx': 80, 'voice': 100}
         assert until(tv, 'state.updated')['payload']['state']['ambiance']['tv'] == {'music': 20, 'sfx': 80, 'voice': 100}
         gm.send_json(dict(cmd, request_id=str(uuid4())))
         assert until(gm, 'ack')['payload']['version'] == ack['payload']['version']
-        gm.send_json(command('ambiance.set', operation(2) | {'music': 'stopped'}))
+        gm.send_json(command('ambiance.audio', operation(2) | {'music': 'stopped'}))
         assert until(tv, 'state.updated')['payload']['state']['ambiance']['music'] == 'stopped'
     assert ambiance(live, {'track': 'track/heroic-age'}).json()['ambiance'] | {'tv': None} == {'ambiance': 'narration',
         'track': 'track/heroic-age', 'manual': True, 'music': 'playing', 'locked': False, 'tv': None}

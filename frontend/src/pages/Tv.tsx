@@ -1,10 +1,10 @@
 /** Shared TV (dark): map, battlemap, scene images and ambience. Always the public projection (view=tv). */
 import {HealthLight} from '../components/HealthLight';
-import {useState} from 'react';
+import {useRef,useState} from 'react';
 import {BattleMap} from '../components/BattleMap';
 import {useConditionCatalog} from '../components/Conditions';
 import {useActiveZones} from '../components/Zones';
-import {MiniMap,ModePill,PartyBar,lastNarration} from '../components/Common';
+import {ConnectionLost,MiniMap,ModePill,PartyBar,lastNarration} from '../components/Common';
 import {Breadcrumb} from '../components/Exploration';
 import {InitiativeBar} from '../components/InitiativeBar';
 import {TurnEconomy} from '../components/TurnEconomy';
@@ -19,6 +19,8 @@ import {ambianceOf,useAmbiance} from '../hooks/useAmbiance';
 import {mixer} from '../audio/mixer';
 import {NpcPortrait,lastNpcLine} from '../components/NpcPortrait';
 import type {Table} from '../hooks/useTable';
+import type {MapElement} from '../components/BattleMap';
+import {useCombatFx} from '../effects/useCombatFx';
 
 export function Tv(){
   const table=useTable('tv');
@@ -44,11 +46,17 @@ function TvScreen({table}:{table:Table}){
   const ambiance=useAmbiance(table,'tv',sound,ambianceOf(snapshot).tv,prepared);
   const catalog=useConditionCatalog(table);
   useActiveZones(table,true);  // ZE-12: lingering zones stay on the TV map, public view even under a GM login
-  const map=<BattleMap snapshot={snapshot} session={session} subject="" role="player" view="tv" readonly lang={table.lang} move={()=>{}} zones={game.zones} conditions={catalog.byId} roundSeconds={catalog.roundSeconds}/>;
+  // Combat visual effects (CDC Effets visuels, lot 2): the TV is their main screen, 60 i/s; no dice tray to wait for here.
+  const mapHandle=useRef<MapElement|null>(null);
+  useCombatFx(game.events,game.connected,mapHandle,{enabled:true,feel:true});
+  const map=<BattleMap snapshot={snapshot} session={session} subject="" role="player" view="tv" readonly lang={table.lang} move={()=>{}} zones={game.zones} conditions={catalog.byId} roundSeconds={catalog.roundSeconds} handle={mapHandle} fx/>;
+  // CC BY-NC-SA 4.0 credit wherever the JB2A animations play (docs/visual-effects-assets.md).
+  const fxCredit=<small className="fx-credit">Animations : JB2A (CC BY-NC-SA 4.0)</small>;
   return <div className={'screen tv mode-'+mode}>
     <header className="tv-bar"><ModePill mode={mode}/>{snapshot.scene?.title&&<h1>{snapshot.scene.title}</h1>}
       <button className="quiet" aria-pressed={sound} onClick={()=>{if(!sound)mixer.enable(true);/* iOS : le son ne démarre que dans le geste */setSound(!sound);}}>{sound?'Couper le son':voice.available?'Activer le son et la voix':'Activer le son'}</button>
       {sound&&voice.available&&voice.source&&<small className="voice-source" role="status">{voice.source==='piper'?'Voix : Piper':'Voix du navigateur (secours)'}</small>}<HealthLight health={game.health} lang={table.lang}/></header>
+    <ConnectionLost table={table}/>
     {mode==='narration'&&<main className="tv-narration">
       <figure className="tv-scene">{sceneImage?<img src={sceneImage} alt="Illustration de la scène"/>:<div className="placeholder">Le MJ plante le décor…</div>}
         <aside className="tv-minimap"><MiniMap snapshot={snapshot}/><small>Position du groupe</small></aside></figure>
@@ -57,7 +65,7 @@ function TvScreen({table}:{table:Table}){
       {subtitle&&<p className="subtitle" aria-live="polite">{subtitle}</p>}
     </main>}
     {mode==='exploration'&&<main className="tv-exploration">
-      <section className="tv-map"><Breadcrumb map={snapshot.map}/>{map}</section>
+      <section className="tv-map"><Breadcrumb map={snapshot.map}/>{map}{fxCredit}</section>
       <aside className="tv-side">{scene&&<img className="tv-place" src={file(scene.media.asset_ref)} alt="Le lieu"/>}
         {snapshot.elements.filter(e=>e.visibility==='public').slice(-4).map(e=><p key={e.id} className="found">◆ {e.label.fr||e.label.en}</p>)}
         {ambience&&!sound&&<p className="muted">Ambiance sonore disponible : activez le son.</p>}</aside>
@@ -65,7 +73,7 @@ function TvScreen({table}:{table:Table}){
     {mode==='combat'&&<main className="tv-combat">
       {/* CB-DA-3: the turn order runs across the top of the battlemap; CB-DA-5: the active combatant's resources beside it. */}
       <div className="tv-initiative"><InitiativeBar snapshot={snapshot} subject="" lang={table.lang} session={session}/></div>
-      <section className="tv-map">{map}</section>
+      <section className="tv-map">{map}{fxCredit}</section>
       <aside className="tv-side">{snapshot.combat?<TurnEconomy snapshot={snapshot} token={snapshot.tokens.find(t=>t.id===snapshot.combat?.active_token_id)} lang={table.lang} titled/>
         :<p className="muted">L’initiative n’est pas encore lancée.</p>}</aside>
     </main>}

@@ -23,7 +23,7 @@ X_CARD_RECHECK = 60
 
 class Command(Strict):
     v: StrictInt = Field(ge=1, le=1)
-    type: Literal['resume', 'ping', 'chat.send', 'state.replace', 'roll.request', 'map.update', 'token.create', 'token.update', 'token.delete', 'token.move', 'combat.start', 'combat.next', 'combat.end', 'combat.end_turn', 'combat.spend', 'mode.set', 'fog.update', 'element.create', 'element.update', 'element.delete', 'notes.update', 'action.submit', 'action.cancel', 'narration.publish', 'consult.request', 'hidden_roll.create', 'hidden_roll.roll', 'hidden_roll.resolve', 'hidden_roll.reveal', 'hidden_roll.cancel', 'zone.preview', 'x_card.play', 'walls.update', 'vision.explore', 'ambiance.set', 'ambiance.sfx']
+    type: Literal['resume', 'ping', 'chat.send', 'state.replace', 'roll.request', 'map.update', 'token.create', 'token.update', 'token.delete', 'token.move', 'combat.start', 'combat.next', 'combat.end', 'combat.end_turn', 'combat.spend', 'mode.set', 'fog.update', 'element.create', 'element.update', 'element.delete', 'notes.update', 'action.submit', 'action.cancel', 'narration.publish', 'consult.request', 'hidden_roll.create', 'hidden_roll.roll', 'hidden_roll.resolve', 'hidden_roll.reveal', 'hidden_roll.cancel', 'zone.preview', 'x_card.play', 'walls.update', 'vision.explore', 'ambiance.set', 'light.toggle', 'door.update', 'door.use', 'ambiance.audio', 'ambiance.sfx']
     request_id: UUID
     payload: dict
 
@@ -269,7 +269,7 @@ class Rooms:
                 from rpg_table.state import State
                 merged = command.state.model_dump(mode='json') | kept
                 # Pupitre d'ambiance : un remplacement complet ne touche jamais l'ambiance (verrou, curseurs de la TV) ;
-                # seules les commandes `ambiance.set` la changent, avec leurs droits.
+                # seules les commandes `ambiance.audio` la changent, avec leurs droits.
                 merged['ambiance'] = current.get('ambiance') or State().ambiance.model_dump(mode='json')
                 # Rules data (conditions, hit points, counters) survive a replacement that does not restate them.
                 previous = {token['id']: token.get('rules') for token in current['tokens']}
@@ -324,7 +324,25 @@ class Rooms:
                         for entry in current['combat']['order']:
                             if entry['token_id'] == token_id:
                                 entry['walk_speed_ft'] = speed
-                    candidate = change_state(current, action, command, token_id, actor=actor, role=context['role'], owners=owners)
+                    cells = None
+                    if action == 'move' and not (context['role'] == 'gm' and command.override_speed):
+                        # Lot 6 (MV-24, MV-26): walls block the move; in combat it costs its path around them. The GM's
+                        # free placement (`override_speed`) and a token let through walls (MV-25) go straight.
+                        route = await self.route(session_id, context['campaign_ref'], token_id, command.x, command.y,
+                                                 None if context['role'] == 'gm' else actor['sub'])
+                        cells = len(route) - 1 if route else None
+                    candidate = change_state(current, action, command, token_id, actor=actor, role=context['role'], owners=owners,
+                                             cells=cells)
+                    target = candidate.tokens[-1] if action == 'create' else next(
+                        (t for t in candidate.tokens if t.id == token_id), None) if action == 'patch' and \
+                        'senses' in command.model_fields_set and command.senses is None else None
+                    if target is not None and target.senses is None and getattr(self, 'resolver', None) is not None:
+                        # MV-15, MV-23: what the vision reads of the creature, from its sheet or stat block (a new
+                        # token, or the GM asks to read it again with `senses: null`).
+                        from rpg_table.state import Senses
+                        found = await self.resolver.senses(target.model_dump(mode='json'), context, rid)
+                        if found:
+                            target.senses = Senses.model_validate(found)
                     if self.sources:
                         await self.sources.validate_state(candidate, context, rid, existing_tokens=current['tokens'])
                     # Assignment can change while source/media validation is in flight.
@@ -348,6 +366,51 @@ class Rooms:
             with suppress(Exception):
                 await zones.after_move(actor, session_id, current, token_id, str(command.operation_id), rid)
         return receipt
+
+    async def route(self, session_id, campaign, token_id, x, y, subject=None):
+        """Path of a token around the walls (`VisionStore.route`), off the event loop (a big map takes a while); a
+        failed computation never blocks the move."""
+        import asyncio
+        state = self.store.current_state(session_id)
+        token = next((t for t in state['tokens'] if t['id'] == token_id), None)
+        if token is None:
+            return None
+        try:
+            return await asyncio.to_thread(self.store.route, campaign, state, token, x, y, subject)
+        except TableError:
+            raise
+        except Exception:
+            import logging
+            logging.getLogger('rpg_table.vision').exception('route_failed', extra={'campaign_ref': campaign})
+            return None
+
+    async def path(self, actor, session_id, token_id, x, y, rid):
+        """MV-26: the path proposed for a move, before it is made: the GM for any token, a player for their character,
+        planned through the cells their characters know, with the same verdict as the move. `path`: cells from the
+        token to (x, y); without walls, or through walls, a straight line."""
+        from rpg_table.auth import scope
+        writer = bool(actor['campaigns']) and 'table:write' in actor['scope']
+        context = await self.hub.authorize(actor, session_id, rid, permission='write' if writer else 'state')
+        gm = context['role'] == 'gm'
+        scope(actor, 'write' if gm else 'state')
+        current = self.store.snapshot(session_id, context['campaign_ref'], role='gm')
+        token = next((t for t in current['tokens'] if t['id'] == token_id), None)
+        if token is None or not gm and token['visibility'] != 'public':
+            raise TableError(404)
+        if not gm:
+            owners = await self.hub.owners(context, session_id, rid)
+            if not token['source_ref'].startswith('characters:') or owners.get(token['source_ref']) != actor['sub']:
+                raise TableError(403)
+        grid = current['map']
+        size = token.get('size', 1)
+        if not (0 <= x <= grid['width'] - size and 0 <= y <= grid['height'] - size):
+            raise TableError(422)
+        route = await self.route(session_id, context['campaign_ref'], token_id, x, y, None if gm else actor['sub'])
+        if route is None:
+            # No walls in the way: a straight line, as long as the move it proposes.
+            straight = [[token['x'], token['y']]] + ([[x, y]] if (x, y) != (token['x'], token['y']) else [])
+            return {'token_id': token_id, 'path': straight, 'cells': max(abs(x - token['x']), abs(y - token['y']))}
+        return {'token_id': token_id, 'path': route, 'cells': len(route) - 1}
 
     async def combat(self, actor, session_id, command, rid, *, action):
         from copy import deepcopy
@@ -567,28 +630,161 @@ class Rooms:
             if old:
                 event, created = old, False
             else:
-                walls = None
+                walls = lights = None
+                senses = {}
                 if action == 'walls.update':
-                    from rpg_table.vision_store import codex_walls
-                    walls = (codex_walls(await self.sources.map_walls(command.source, context, rid)) if command.source
-                             else [wall.model_dump(mode='json') for wall in command.walls])
+                    from rpg_table.vision_store import codex_lights, codex_walls
+                    if command.source:
+                        layout = await self.sources.map_layout(command.source, context, rid)
+                        walls, lights = codex_walls(layout['walls']), codex_lights(layout['lights'])
+                    else:
+                        walls = [wall.model_dump(mode='json') for wall in command.walls]
+                        lights = None if command.lights is None else [light.model_dump(mode='json') for light in command.lights]
+                    # MV-15, MV-23: the vision now applies; the creatures without senses get them from their sources.
+                    resolver = getattr(self, 'resolver', None)
+                    if resolver is not None:
+                        for token in self.store.current_state(session_id)['tokens']:
+                            if token.get('senses') is None:
+                                senses[token['id']] = await resolver.senses(token, context, rid)
                     context = await self.hub.authorize(actor, session_id, rid, permission='write', gm=True)
                     scope(actor, 'write')
                 owners = await self.hub.owners(context, session_id, rid)
                 def finish(db, record, row, state):
                     if action == 'walls.update':
                         self.store.write_walls(db, campaign, state, walls)
-                    else:
+                        if lights is not None:
+                            self.store.write_lights(db, campaign, state, lights=lights)
+                    elif action == 'ambiance.set':
+                        self.store.write_lights(db, campaign, state, ambiance=command.ambiance)
+                    elif action == 'door.update':
+                        self.store.write_door(db, campaign, state, command.wall_id, **command.model_dump(
+                            include={'door', 'discovered'}, exclude_none=True))
+                    elif action == 'vision.explore':
                         self.store.edit_exploration(db, campaign, state, command)
-                change = {'type': action} | ({'walls': len(walls)} if action == 'walls.update' else {'action': command.action})
+                change = {'type': action} | ({'walls': len(walls)} if action == 'walls.update' else
+                                             {'action': command.action} if action == 'vision.explore' else
+                                             {'ambiance': command.ambiance} if action == 'ambiance.set' else {})
                 event, created = self.store.update_state(session_id, campaign, actor['sub'], command, owners, action=action,
                     transform=lambda state: State.model_validate({k: v for k, v in state.items() if k in State.model_fields}
-                        | {'tokens': [{k: v for k, v in t.items() if k != 'owner_sub'} for t in state['tokens']]}),
+                        | {'tokens': [{k: v for k, v in t.items() if k != 'owner_sub'}
+                                      | ({'senses': senses[t['id']]} if senses.get(t['id']) and not t.get('senses') else {})
+                                      for t in state['tokens']]}),
                     finish=finish, change=change)
             if created:
                 await self.broadcast(room, event)
         return {'operation_id': str(command.operation_id), 'event_id': event['event_id'],
             'version': event['payload']['version'], 'seq': event['seq']}
+
+    async def light_command(self, actor, session_id, command, rid):
+        """MV-16: switch a light on or off. A light of the map: GM only. A carried light: the GM, or the player of that
+        character (a public token of theirs). Versioned; every audience gets its new view."""
+        from rpg_table.auth import scope
+        from rpg_table.state import State
+        room = self.rooms.setdefault(session_id, Room())
+        writer = bool(actor['campaigns']) and 'table:write' in actor['scope']
+        async with room.lock:
+            context = await self.hub.authorize(actor, session_id, rid, permission='write' if writer else 'state')
+            gm = context['role'] == 'gm'
+            scope(actor, 'write' if gm else 'state')
+            campaign = context['campaign_ref']
+            old = self.store.state_operation(session_id, campaign, actor['sub'], command, action='light.toggle')
+            if old:
+                event, created = old, False
+            else:
+                owners = await self.hub.owners(context, session_id, rid)
+                if command.light_id and not gm:
+                    raise TableError(403)
+
+                def transform(state):
+                    state = {k: v for k, v in state.items() if k in State.model_fields}
+                    tokens = [{k: v for k, v in t.items() if k != 'owner_sub'} for t in state['tokens']]
+                    if command.token_id:
+                        token = next((t for t in tokens if t['id'] == command.token_id), None)
+                        if token is None or not gm and token['visibility'] != 'public':
+                            raise TableError(404)
+                        if not gm and (not token['source_ref'].startswith('characters:')
+                                       or owners.get(token['source_ref']) != actor['sub']):
+                            raise TableError(403)
+                        if not token.get('light'):
+                            raise TableError(422)
+                        token['light'] = dict(token['light'], on=command.on)
+                    return State.model_validate(state | {'tokens': tokens})
+
+                def finish(db, record, row, state):
+                    if command.light_id:
+                        self.store.switch_light(db, campaign, state, command.light_id, command.on)
+                event, created = self.store.update_state(session_id, campaign, actor['sub'], command, owners,
+                    action='light.toggle', transform=transform, finish=finish,
+                    # Never the token: a GM-only creature carrying the light must not be named to players.
+                    change={'type': 'light.toggle', 'on': command.on})
+            if created:
+                await self.broadcast(room, event)
+        return {'operation_id': str(command.operation_id), 'event_id': event['event_id'],
+            'version': event['payload']['version'], 'seq': event['seq']}
+
+    async def door_command(self, actor, session_id, command, rid):
+        """MV-20, MV-21: a player opens or closes, in one click, a door they know of next to their character; the GM
+        any door. A locked door needs a method: the rules engine resolves the check, the table rolls the die in the
+        open and keeps the difficulty to itself; success opens the door. A retry never rolls again."""
+        from rpg_table.auth import scope
+        from rpg_table.doors import adjacent, known
+        from rpg_table.state import State
+        room = self.rooms.setdefault(session_id, Room())
+        writer = bool(actor['campaigns']) and 'table:write' in actor['scope']
+        async with room.lock:
+            context = await self.hub.authorize(actor, session_id, rid, permission='write' if writer else 'state')
+            gm = context['role'] == 'gm'
+            scope(actor, 'write' if gm else 'state')
+            campaign = context['campaign_ref']
+            old = self.store.state_operation(session_id, campaign, actor['sub'], command, action='door.use')
+            if old:
+                return {'operation_id': str(command.operation_id), 'event_id': old['event_id'],
+                        'version': old['payload']['version'], 'seq': old['seq'], 'door': (old['payload'].get('change') or {}).get('door')}
+            current = self.store.snapshot(session_id, campaign, role='gm')
+            owners = await self.hub.owners(context, session_id, rid)
+            token = next((t for t in current['tokens'] if t['id'] == command.token_id), None)
+            if token is None or not gm and token['visibility'] != 'public':
+                raise TableError(404)
+            if not gm and (not token['source_ref'].startswith('characters:') or owners.get(token['source_ref']) != actor['sub']):
+                raise TableError(403)
+            door = self.store.door_of(campaign, current, command.wall_id)
+            if door is None or door.get('kind') != 'door' or not gm and not known(door):
+                raise TableError(404)  # a secret door does not exist for players until it is found
+            grid = current['map']
+            if not gm and not adjacent(token, door, grid['width'], grid['height']):
+                raise TableError(409, code='door_not_adjacent')
+            result = {}
+            if door['door'] == 'locked':
+                if command.method is None:
+                    raise TableError(409, code='door_locked')
+                if getattr(self, 'resolver', None) is None:
+                    raise TableError(503)
+                success, roll, events = await self.resolver.door_check(current, context, token, door, command, actor,
+                                                                       session_id, rid)
+                for event in events:
+                    await self.broadcast(room, event)
+                result = {'success': success, 'roll': roll}
+                if success is None:
+                    # The rules engine could not decide (referral, unavailable): the GM decides, told privately.
+                    await self.broadcast(room, {'v': 1, 'type': 'door.referral', 'visibility': 'gm', 'payload': {
+                        'wall_id': command.wall_id, 'token_id': token['id'], 'method': command.method, 'actor_sub': actor['sub']}})
+                if not success:
+                    # Still locked (or the GM decides when the engine cannot): no new version, the die stays rolled.
+                    return {'operation_id': str(command.operation_id), 'door': 'locked'} | result
+                new = 'open'
+            else:
+                new = 'closed' if door['door'] == 'open' else 'open'
+
+            def finish(db, record, row, state):
+                self.store.write_door(db, campaign, state, command.wall_id, door=new)
+            event, created = self.store.update_state(session_id, campaign, actor['sub'], command, owners, action='door.use',
+                transform=lambda state: State.model_validate({k: v for k, v in state.items() if k in State.model_fields}
+                    | {'tokens': [{k: v for k, v in t.items() if k != 'owner_sub'} for t in state['tokens']]}),
+                finish=finish, change={'type': 'door.use', 'door': new})
+            if created:
+                await self.broadcast(room, event)
+        return {'operation_id': str(command.operation_id), 'event_id': event['event_id'],
+            'version': event['payload']['version'], 'seq': event['seq'], 'door': new} | result
 
     async def roll(self, actor, session_id, command, rid, *, check_rate=True):
         if check_rate:
@@ -789,19 +985,29 @@ class Rooms:
                         result = await self.battlemap(actor, session_id, model.model_validate(payload), rid,
                             action=action, token_id=token_id)
                         await self.queue(peer, {'v': 1, 'type': 'ack', 'request_id': rid, 'payload': result})
-                    elif command.type in ('ambiance.set', 'ambiance.sfx'):
+                    elif command.type in ('ambiance.audio', 'ambiance.sfx'):
                         # Pupitre d'ambiance (lots 1 et 3) : la TV ne pilote rien, même ouverte avec un compte de MJ.
                         from rpg_table.ambiance import AmbianceSet, Sfx
-                        if command.type == 'ambiance.set':
+                        if command.type == 'ambiance.audio':
                             result = await self.ambiance.change(actor, session_id, AmbianceSet.model_validate(command.payload), rid, view=peer.view)
                         else:
                             result = await self.ambiance.sfx(actor, session_id, Sfx.model_validate(command.payload), rid, view=peer.view)
                         await self.queue(peer, {'v': 1, 'type': 'ack', 'request_id': rid, 'payload': result})
-                    elif command.type in ('walls.update', 'vision.explore'):
-                        from rpg_table.vision_store import WallsUpdate, ExplorationEdit
-                        model = WallsUpdate if command.type == 'walls.update' else ExplorationEdit
+                    elif command.type in ('walls.update', 'vision.explore', 'ambiance.set', 'door.update'):
+                        from rpg_table.doors import DoorUpdate
+                        from rpg_table.vision_store import AmbianceSet, WallsUpdate, ExplorationEdit
+                        model = {'walls.update': WallsUpdate, 'vision.explore': ExplorationEdit, 'ambiance.set': AmbianceSet,
+                                 'door.update': DoorUpdate}[command.type]
                         result = await self.vision_command(actor, session_id, model.model_validate(command.payload), rid,
                             action=command.type)
+                        await self.queue(peer, {'v': 1, 'type': 'ack', 'request_id': rid, 'payload': result})
+                    elif command.type == 'door.use':
+                        from rpg_table.doors import DoorUse
+                        result = await self.door_command(actor, session_id, DoorUse.model_validate(command.payload), rid)
+                        await self.queue(peer, {'v': 1, 'type': 'ack', 'request_id': rid, 'payload': result})
+                    elif command.type == 'light.toggle':
+                        from rpg_table.vision_store import LightToggle
+                        result = await self.light_command(actor, session_id, LightToggle.model_validate(command.payload), rid)
                         await self.queue(peer, {'v': 1, 'type': 'ack', 'request_id': rid, 'payload': result})
                     elif command.type == 'x_card.play':
                         # Carte X (garde-fous GF-8, GF-10) : anonyme, jamais de ligne de journal liée à son auteur.

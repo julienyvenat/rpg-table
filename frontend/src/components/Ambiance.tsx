@@ -29,7 +29,7 @@ export function AmbianceConsole({table}:{table:Table}){
   const {game}=table;
   const ambiance=ambianceOf(game.snapshot);
   const library=useLibrary(table,true);
-  const set=(payload:Record<string,unknown>)=>game.send('ambiance.set',{operation_id:op(),expected_version:game.snapshot!.version,...payload});
+  const set=(payload:Record<string,unknown>)=>game.send('ambiance.audio',{operation_id:op(),expected_version:game.snapshot!.version,...payload});
   const music=library?.items.filter(t=>t.kind==='music')||[],sfx=library?.items.filter(t=>t.kind==='sfx')||[];
   const current=AMBIANCE_LABELS[ambiance.ambiance]||ambiance.ambiance;
   return <section className="panel ambiance-console" aria-label="Pupitre d’ambiance">

@@ -5,7 +5,7 @@ reconnexion la retrouve dans son snapshot. Le serveur décide de l'ambiance ; le
 le ducking (`frontend/src/audio/mixer.ts`).
 
 - Automatique par défaut (PA-1) : un changement de mode change l'ambiance, sauf si le MJ l'a verrouillée (PA-9).
-- `ambiance.set` : le MJ IA ne choisit que l'ambiance ou la piste, et jamais une ambiance verrouillée (409
+- `ambiance.audio` : le MJ IA ne choisit que l'ambiance ou la piste, et jamais une ambiance verrouillée (409
   `ambiance_locked`). Le pupitre (PA-8) est réservé au MJ humain : choix manuel, musique coupée ou relancée, verrou,
   curseurs de la TV. Un joueur et la TV n'y ont pas accès.
 - `ambiance.sfx` : un bruitage joué une fois, événement éphémère sans `seq` (jamais rejoué à la reconnexion).
@@ -101,7 +101,7 @@ def apply(current: dict, command: AmbianceSet, actor) -> tuple[dict, dict]:
     state = {k: v for k, v in current.items() if k in State.model_fields}
     state['tokens'] = [{k: v for k, v in t.items() if k != 'owner_sub'} for t in state['tokens']]
     candidate = State.model_validate(dict(state, ambiance=ambiance))
-    change = {'type': 'ambiance.set', 'fields': sorted(fields)}
+    change = {'type': 'ambiance.audio', 'fields': sorted(fields)}
     return candidate, change
 
 
@@ -125,7 +125,7 @@ class AmbianceService:
         async with room.lock:
             context = await self.hub.authorize(actor, session, rid, permission='write', gm=True)
             scope(actor, 'write')
-            old = self.store.state_operation(session, context['campaign_ref'], actor['sub'], command, action='ambiance.set')
+            old = self.store.state_operation(session, context['campaign_ref'], actor['sub'], command, action='ambiance.audio')
             if old:
                 event, created = old, False
             else:
@@ -133,7 +133,7 @@ class AmbianceService:
                 candidate, change = apply(current, command, actor)
                 owners = await self.hub.owners(context, session, rid)
                 event, created = self.store.update_state(session, context['campaign_ref'], actor['sub'], command, owners,
-                    action='ambiance.set', transform=lambda state: candidate, change=change)
+                    action='ambiance.audio', transform=lambda state: candidate, change=change)
             if created:
                 await self.rooms.broadcast(room, event)
         return {'operation_id': str(command.operation_id), 'event_id': event['event_id'],
@@ -247,8 +247,8 @@ def attach_ambiance(app, rooms, actor, query):
     service = AmbianceService(rooms)
     rooms.ambiance = service
 
-    @app.post('/api/v1/sessions/{ident}/ambiance')
-    async def ambiance_set(ident: UUID, body: AmbianceSet, request: Request):
+    @app.post('/api/v1/sessions/{ident}/ambiance/audio')
+    async def ambiance_audio(ident: UUID, body: AmbianceSet, request: Request):
         query(request, set())
         principal = await actor(request)
         rooms.rate(principal['sub'])
