@@ -81,6 +81,41 @@ def test_a_creature_or_a_spot_out_of_sight_gets_no_effect():
     assert perceived(plan(fireball('token/alice', ['token/alice']), CODEX), projected(tokens, lambda x, y: False)) == []
 
 
+def points(cue):
+    """Every position a cue gives the browser, in cells: its zone's origin and far end."""
+    zone = cue['zone']
+    size = (zone['size_feet'] or 0) / zone['feet_per_cell']
+    d = zone['direction'] or {'x': 1, 'y': 0}
+    norm = (d['x'] ** 2 + d['y'] ** 2) ** .5
+    end = {'x': zone['origin']['x'] + d['x'] / norm * size, 'y': zone['origin']['y'] + d['y'] / norm * size}
+    return [zone['origin']] + ([end] if zone['shape'] == 'line' else [])
+
+
+def test_a_zone_seen_in_part_never_tells_where_its_unseen_part_lies():
+    """Revue du lot 3 : la géométrie envoyée (origine, portée) ne sort jamais des cases vues ; une zone ancrée sur un
+    lanceur non vu (ligne, cône, émanation) n'est pas montrée, comme la flèche d'un tireur caché."""
+    left = lambda x, y: x < 10  # noqa: E731
+    tokens = [at('token/alice', 2, 5)]
+    bolt = {'kind': 'spell', 'ref': 'spell/lightning-bolt', 'shape': 'line', 'range': 'self', 'damage_types': ['lightning']}
+    line = {'shape': 'line', 'size_feet': 100, 'width_feet': 5, 'direction': {'x': -1, 'y': 0}, 'feet_per_cell': 5}
+    # The hidden orc's bolt, its cone, the hidden dragon's aura: nothing (their origin is where the caster stands).
+    hidden = [{'type': 'zone_placed', 'source': 'token/orc', 'targets': [], 'element': bolt, **line, 'origin': {'x': 17.5, 'y': 5.5}},
+              {'type': 'zone_placed', 'source': 'token/orc', 'targets': [], 'element': FIREBALL, **dict(line, shape='cone', size_feet=30),
+               'origin': {'x': 12, 'y': 5}},
+              {'type': 'zone_placed', 'source': 'token/dragon', 'targets': [], 'element': FIREBALL,
+               **dict(line, shape='emanation', size_feet=10), 'origin': {'x': 4, 'y': 5}}]
+    assert perceived(plan(hidden, CODEX), projected(tokens, lambda x, y: True)) == []
+    # Alice's own bolt towards the wall, and her fireball centred behind it: drawn from the seen cells only.
+    mine = [{'type': 'zone_placed', 'source': 'token/alice', 'targets': [], 'element': bolt, **line,
+             'direction': {'x': 1, 'y': 0}, 'origin': {'x': 2.5, 'y': 5.5}},
+            {'type': 'zone_placed', 'source': 'token/alice', 'targets': [], 'element': FIREBALL, **dict(ZONE, origin={'x': 12, 'y': 5})}]
+    shown = perceived(plan(mine, CODEX), projected(tokens, left))
+    assert families(shown) == ['ray', 'zone_burst'], shown
+    for cue in shown:
+        assert all(p['x'] <= 10 for p in points(cue)), cue['zone']
+        assert max(x for x, _ in covered(cue['clip'])) == 9
+
+
 @pytest.fixture
 def board(live):
     live.app.state.rooms.sources = FxSources(FxRules())
@@ -99,16 +134,18 @@ def next_fx(socket):
     return until(socket, 'fx.played')
 
 
+SCREENS = (('alice', None), ('bob', None), ('gm', 'tv'), ('gm', None), ('bob', 'tv'))
+
+
 def screens(live):
-    """Alice, Bob, the TV (remote screen, GM account in TV view) and the GM."""
-    sockets = [live.client.websocket_connect(path(live), headers=auth(live, who), subprotocols=['rpg-table.v1'])
-               for who in ('alice', 'bob', 'gm', 'gm')]
-    return sockets
+    """Alice, Bob, the TV (remote screen, GM account in TV view), the GM, and Bob's « Voir la carte » (TV view)."""
+    return [live.client.websocket_connect(path(live), headers=auth(live, who), subprotocols=['rpg-table.v1'])
+            for who, _ in SCREENS]
 
 
 def connect(sockets):
     opened = [socket.__enter__() for socket in sockets]
-    for socket, view in zip(opened, (None, None, 'tv', None)):
+    for socket, (_, view) in zip(opened, SCREENS):
         payload = {'after_seq': 0} | ({'view': view} if view else {})
         socket.send_json({'v': 1, 'type': 'resume', 'request_id': str(uuid4()), 'payload': payload})
         until(socket, 'state.snapshot')
@@ -124,14 +161,14 @@ def test_each_screen_gets_only_what_its_characters_see(board):
     """§13 par rôle : joueur, écran à distance, MJ humain ; le filtrage est fait par le serveur."""
     live, ids = board
     raw = screens(live)
-    alice, bob, tv, gm = connect(raw)
+    alice, bob, tv, gm, bob_tv = connect(raw)
     try:
         blast = fireball(ids['orc'], [ids['goblin'], ids['lurker']], dropped=[ids['lurker']])
         for event in blast:
             if event['type'] == 'zone_placed':
                 event['origin'] = {'x': 10, 'y': 8}
         play(live, blast)
-        mine, his, wall, full = (next_fx(s) for s in (alice, bob, tv, gm))
+        mine, his, wall, full, map_view = (next_fx(s) for s in (alice, bob, tv, gm, bob_tv))
     finally:
         close(raw)
     # The GM sees everything, unclipped.
@@ -144,6 +181,8 @@ def test_each_screen_gets_only_what_its_characters_see(board):
     # Bob: the orc throws, the lurker burns and dies; the goblin on the other side is never named.
     assert families(his['payload']['cues']) == ['projectile', 'zone_burst', 'impact', 'death']
     assert ids['goblin'] not in json.dumps(his)
+    # Bob's public map view keeps his own character's eyes (MV-5): the TV view never adds what he does not see.
+    assert map_view['payload'] == his['payload']
     assert {x for x, _ in covered(his['payload']['cues'][1]['clip'])} == set(range(10, 15))
     # The TV sees through the whole party: the whole blast and both victims, never the GM's dragon.
     assert families(wall['payload']['cues']) == ['projectile', 'zone_burst', 'impact', 'impact', 'death']
@@ -154,7 +193,7 @@ def test_a_screen_left_with_nothing_never_receives_the_effect(board):
     """Le client ne reçoit jamais l'événement filtré : pas même un `fx.played` vide."""
     live, ids = board
     raw = screens(live)
-    alice, bob, tv, gm = connect(raw)
+    alice, bob, tv, gm, _ = connect(raw)
     try:
         hidden = play(live, arrow(ids['orc'], ids['lurker']))  # behind the wall for Alice
         seen = play(live, arrow(ids['goblin'], ids['alice']))
@@ -169,7 +208,7 @@ def test_hidden_rolls_never_tell_their_result_on_any_screen(board):
     """EV-12 par rôle : un jet secret, ou une résolution secrète du MJ, ne produit aucun effet hors du MJ."""
     live, ids = board
     raw = screens(live)
-    alice, bob, tv, gm = connect(raw)
+    alice, bob, tv, gm, _ = connect(raw)
     try:
         # A secret roll of the GM (hidden-rolls): no effect for anyone, it resolves nothing.
         roll = {'operation_id': str(uuid4()), 'kind': 'secret', 'expression': '1d20+3', 'difficulty': 14,

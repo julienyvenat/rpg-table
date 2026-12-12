@@ -42,7 +42,7 @@ Pas d'effet pour une simulation (`apply: false`), une demande de dés (`roll_req
 - `theme`, `color`, `size` : l'association du codex. Ils valent `null` sans association.
 - `start_ms` et `duration_ms` : le moment et la durée de l'effet. Un effet se termine au plus tard à 2 s (`MAX_MS`), et
   toute la séquence d'une résolution aussi.
-- `source`, `target` : des jetons. `at` : un point en cases. `zone` : la géométrie de zone donnée par rpg-rules.
+- `source`, `target` : des jetons ; une zone porte aussi la `source` qui l'a posée (le navigateur ne s'en sert pas). `at` : un point en cases. `zone` : la géométrie de zone donnée par rpg-rules.
 - `condition` (avec `removed`) pour un état.
 - `shake`, `quake`, `slow` : le ressenti d'EV-4 (voir plus bas).
 - `clip` (lot 3, joueurs et télé seulement) : les cases d'une zone que cet écran voit, en segments `[x, y, longueur]`
@@ -102,14 +102,20 @@ pas. Sans murs, ce sont les cases que laisse le brouillard du MJ.
   vue) n'a pas d'effet non plus.
 - Une silhouette vue dans la pénombre (MV-12) montre l'impact, jamais l'état posé ou retiré : ses états ne sont pas
   envoyés.
-- Un projectile ou un rayon dont le tireur n'est pas vu n'est pas montré ; pour une zone, la source est effacée.
+- Un projectile ou un rayon dont le tireur n'est pas vu n'est pas montré. Une zone posée par un lanceur non vu perd sa
+  source ; si elle part de lui (ligne, cône, émanation), elle n'est pas montrée du tout : son origine dirait où il se
+  tient.
 - Un projectile vers un point non vu (boule de feu lancée dans le noir) n'est pas montré.
 - Une **zone** (explosion, aura, ligne) est découpée : le serveur calcule les cases où le navigateur la dessine
   (comme `zoneGeometry` d'`engine.ts`, avec la marge du clip et des particules). Toutes vues : l'effet part tel quel.
   Une partie seulement : il porte `clip`, et le navigateur le masque hors de ces cases (masque PixiJS, aussi au niveau
-  `fixed`). Aucune : il n'est pas montré, ni le tremblement d'écran qui va avec. Un `clip` illisible cache l'effet.
+  `fixed`). Sa géométrie est alors **redessinée à partir des cases vues** : une ligne garde sa direction, réduite à sa
+  partie vue ; toute autre zone devient une explosion centrée sur les cases vues. Aucune origine, aucune portée ne
+  pointe vers la partie non vue. Aucune : il n'est pas montré, ni le tremblement d'écran qui va avec. Un `clip` illisible cache l'effet.
 - S'il ne reste rien, l'écran ne reçoit **pas** `fx.played`, pas même un plan vide.
 - Si le calcul de vision échoue, aucune case n'est vue : rien n'est montré.
+- Le filtre lit l'état au moment de l'envoi (au plus 2 s après la résolution, le temps de demander l'association au
+  codex). Une créature partie entre-temps n'a pas d'effet : l'erreur va toujours vers moins montrer.
 
 ### Jets cachés (EV-12)
 
@@ -119,7 +125,8 @@ Un jet caché ne produit aucun effet qui en trahirait le résultat :
   il ne produit aucun effet, pour personne ;
 - une résolution du MJ en secret tire ses dés en secret, et son plan (coup critique, échec, impact, état) ne part
   qu'au MJ ;
-- si un jet d'une résolution publique restait au MJ, le plan des joueurs perdrait `critical` et `miss`.
+- si un jet d'une résolution publique restait au MJ, le plan des joueurs perdrait `critical` et `miss`. Ce cas ne se
+  présente pas aujourd'hui : tous les dés d'une résolution ont la visibilité de la résolution.
 
 ## Rendu (EV-1, `frontend/src/effects/engine.ts`)
 
@@ -170,10 +177,12 @@ non modifiés. La télé affiche ce crédit sous sa carte.
 ## Tests (§13)
 
 - `tests/test_visual_effects_vision.py` (lot 3, vrai hub, carte coupée par un mur) :
-  - une explosion n'est dessinée que sur les cases vues (`clip`), ou pas du tout ;
+  - une explosion n'est dessinée que sur les cases vues (`clip`), ou pas du tout ; la géométrie envoyée ne sort pas
+    des cases vues ; une zone partie d'un lanceur non vu n'est pas montrée ;
   - créature ou point hors de vue, PJ derrière un mur, silhouette sans état, brouillard du MJ, vision en échec ;
   - par rôle, en WebSocket : Alice et Bob reçoivent chacun leur côté de l'explosion, la télé tout le groupe, le MJ
-    tout ; un écran à qui il ne reste rien ne reçoit pas `fx.played` ;
+    tout, et la vue « Voir la carte » de Bob garde les yeux de son personnage ; un écran à qui il ne reste rien ne
+    reçoit pas `fx.played` ;
   - jets cachés : un jet secret et une résolution secrète du MJ (coup critique, échec) ne donnent rien au joueur, à la
     télé ni à l'autre joueur ; le MJ reçoit tout.
 

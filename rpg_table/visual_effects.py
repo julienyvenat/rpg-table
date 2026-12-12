@@ -79,7 +79,7 @@ def plan(events, associations):
             # A spell thrown at a distance travels to the zone first (parcours §5, the fireball).
             if source and (event.get('element') or {}).get('range') == 'feet' and family in (None, 'zone_burst', 'projectile'):
                 cue('projectile', TRAVEL, look, source=source, at=deepcopy(zone['origin']))
-            cue('aura' if family == 'aura' else 'zone_burst', LAND, look, zone=zone, quake=True)
+            cue('aura' if family == 'aura' else 'zone_burst', LAND, look, source=source, zone=zone, quake=True)
         elif kind == 'attack_resolved' and target:
             if family in ('projectile', 'ray') and source and (source, target) not in travelled:
                 travelled.add((source, target))
@@ -128,8 +128,11 @@ def public(cues, shown, *, hidden=(), hidden_rolls=False):
     return kept
 
 
-# The renderer draws a zone a little past its radius (engine.ts: clip scaled 1.15) ; half a cell more for the particles.
-DRAWN, MARGIN = 1.15, .5
+# The renderer draws a zone a little past its radius (engine.ts: clip scaled 1.15); a line's clip runs a sixth of its
+# length past each end, one cell wide on each side. The margin covers a whole cell around its centre (> √2 / 2).
+DRAWN, OVERRUN, MARGIN = 1.15, 1 / 6, .75
+# Zones whose origin is where their caster stands: drawn, they would show an unseen caster (as an arrow would).
+ANCHORED = ('line', 'cone', 'emanation')
 
 
 def footprint(zone, width, height):
@@ -145,12 +148,40 @@ def footprint(zone, width, height):
     px, py = xs + .5 - origin['x'], ys + .5 - origin['y']
     if zone.get('shape') == 'line':
         # Distance of each cell centre to the segment from the origin along the direction.
-        along = np.clip(px * ux + py * uy, 0, size)
-        half = max((zone.get('width_feet') or feet) / feet, 1) / 2
+        along = np.clip(px * ux + py * uy, -size * OVERRUN, size * (1 + OVERRUN))
+        half = max((zone.get('width_feet') or feet) / feet / 2, 1)
         return np.hypot(px - along * ux, py - along * uy) <= half + MARGIN
     shift = size / 2 if zone.get('shape') in ('cone', 'cube') else 0
     radius = max(.5, size if zone.get('shape') in ('sphere', 'cylinder', 'emanation') else size / 2)
     return np.hypot(px - ux * shift, py - uy * shift) <= radius * DRAWN + MARGIN
+
+
+def redrawn(zone, shown):
+    """The zone as this screen may draw it, from the cells it sees only (`shown`): its origin and reach never point
+    into the unseen part. A line keeps its direction, cut to its seen stretch; any other zone becomes a burst over the
+    seen cells. None when nothing of a line is seen."""
+    import numpy as np
+    feet = zone.get('feet_per_cell') or 5
+    if zone.get('shape') == 'line':
+        size = (zone.get('size_feet') or 0) / feet
+        direction = zone.get('direction') if isinstance(zone.get('direction'), dict) else {}
+        dx, dy = direction.get('x') or 0, direction.get('y') or 0
+        norm = float(np.hypot(dx, dy))
+        ux, uy = (dx / norm, dy / norm) if norm else (1.0, 0.0)
+        steps = np.arange(0, size + .125, .25)
+        xs = np.floor(zone['origin']['x'] + ux * steps).astype(int)
+        ys = np.floor(zone['origin']['y'] + uy * steps).astype(int)
+        inside = (xs >= 0) & (ys >= 0) & (xs < shown.shape[1]) & (ys < shown.shape[0])
+        seen = steps[inside][shown[ys[inside], xs[inside]]]
+        if not seen.size:
+            return None
+        start, end = float(seen.min()), float(seen.max())
+        return dict(zone, origin={'x': zone['origin']['x'] + ux * start, 'y': zone['origin']['y'] + uy * start},
+                    size_feet=max(end - start, .5) * feet)
+    ys, xs = np.nonzero(shown)
+    x0, x1, y0, y1 = int(xs.min()), int(xs.max()) + 1, int(ys.min()), int(ys.max()) + 1
+    return {'shape': 'sphere', 'size_feet': float(np.hypot(x1 - x0, y1 - y0)) / 2 / DRAWN * feet, 'width_feet': None,
+            'origin': {'x': (x0 + x1) / 2, 'y': (y0 + y1) / 2}, 'direction': None, 'feet_per_cell': feet}
 
 
 def runs(mask):
@@ -168,7 +199,8 @@ def perceived(cues, projected):
 
     A cue on a creature out of its sight goes, even a player character it is sent everywhere; an arrow from an unseen
     shooter, or towards an unseen spot, goes; a silhouette shows no condition; a zone is drawn only on the cells it
-    sees (`clip`), and not at all when it sees none of them. The GM's fog applies too. The GM gets the whole plan."""
+    sees (`clip`), its geometry redrawn from them, and not at all when it sees none of them; a zone anchored on an
+    unseen caster goes. The GM's fog applies too. The GM gets the whole plan."""
     import math
     import numpy as np
     from rpg_table.state import normalize_fog
@@ -200,6 +232,8 @@ def perceived(cues, projected):
             if cue.get('source') is not None and not sees(cue['source']):
                 if cue['family'] in ('projectile', 'ray') and 'zone' not in cue:
                     continue
+                if (cue.get('zone') or {}).get('shape') in ANCHORED:
+                    continue
                 cue['source'] = None
             if cue.get('at') is not None and not spot(cue['at']):
                 continue
@@ -209,6 +243,9 @@ def perceived(cues, projected):
                 if not shown.any():
                     continue
                 if (area & ~seen).any():
+                    cue['zone'] = redrawn(cue['zone'], shown)
+                    if cue['zone'] is None:
+                        continue
                     cue['clip'] = runs(shown)
         except (KeyError, TypeError, ValueError):
             continue  # a malformed cue is never shown rather than shown whole
