@@ -181,10 +181,10 @@ def test_the_universe_style_changes_how_the_effects_look():
                 styled = {k: {**v, 'params': {**v['params'], 'style': style}} for k, v in CODEX.items()}
                 zone = [{**c, 'start_ms': 0} for c in plan(fireball(HERO, [FOES[0]]), styled) if c['family'] == 'zone_burst']
                 assert [c['style'] for c in zone] == [style]
+                page.wait_for_function('() => engine.layer.children.length === 0', timeout=5000)  # the previous style is gone
                 page.evaluate('cues => engine.play(cues)', zone)
-                page.wait_for_timeout(250)
+                page.wait_for_function('() => engine.layer.children.length > 0', timeout=2000)
                 looks[style] = page.evaluate("engine.layer.children.map(c => [c.label, c.blendMode])")
-                page.wait_for_timeout(1500)
             assert looks == {None: [['fx:zone_burst:default', 'add']], 'crystalline': [['fx:zone_burst:crystalline', 'add']],
                              'smoky': [['fx:zone_burst:smoky', 'normal']]}
             stats = page.evaluate('engine.stats')
