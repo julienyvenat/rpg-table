@@ -5,7 +5,7 @@ from uuid import UUID, uuid4
 from pydantic import Field, StrictInt, StrictBool, StringConstraints, model_validator
 
 from rpg_table.schemas import Strict
-from rpg_table.state import Map, Token, Name, State, FogRect, clip_fog, normalize_fog
+from rpg_table.state import Map, Token, Name, State, FogRect, CarriedLight, Senses, clip_fog, normalize_fog
 from rpg_table.errors import TableError
 
 
@@ -28,6 +28,8 @@ class TokenCreate(Versioned):
     asset_ref: str | None = Field(default=None, pattern=r'^media:asset/[a-z0-9]+(?:[_-][a-z0-9]+)*$', max_length=160)
     # Absent: a creature appears as a silhouette until the GM or a roll identifies it (CB-DA-4).
     identified: StrictBool | None = None
+    light: CarriedLight | None = None
+    senses: Senses | None = None
 
 
 class TokenPatch(Versioned):
@@ -39,6 +41,9 @@ class TokenPatch(Versioned):
     # MV-12: characters who perceive the creature without seeing it (noise, Perception, GM's call).
     spotted_by: list[Annotated[str, StringConstraints(pattern=r'^characters:character/[a-z0-9]+(?:[_-][a-z0-9]+)*$',
         max_length=160)]] | None = Field(default=None, max_length=20)
+    # MV-14, MV-15: a carried light (null removes it) and the senses read by the vision (null: read again).
+    light: CarriedLight | None = None
+    senses: Senses | None = None
 
     @model_validator(mode='after')
     def valid_patch(self):

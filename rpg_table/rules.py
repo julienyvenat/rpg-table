@@ -211,6 +211,7 @@ class RulesGateway:
         self.units = {}
         self.catalogs = {}
         self.group_rules = {}
+        self.ranges = {}
 
     @property
     def sources(self):
@@ -303,6 +304,19 @@ class RulesGateway:
                 return None
             self.group_rules[key] = rule
         return deepcopy(self.group_rules[key])
+
+    async def darkvision(self, edition, rid):
+        """Darkvision range of each monster stat block (resolution catalog 1.5.0, `light.monster_darkvision_ft`)."""
+        if not re.fullmatch(r'[a-z0-9]+(?:[_.-][a-z0-9]+)*', edition or ''):
+            return {}
+        if edition not in self.ranges:
+            try:
+                body = await self.call('GET', f'/api/v1/editions/{edition}/resolution', rid)
+                ranges = ((body.get('data') or {}).get('light') or {}).get('monster_darkvision_ft')
+            except (TableError, httpx.HTTPError, OSError, ValueError, TypeError, AttributeError):
+                return {}  # asked again next time
+            self.ranges[edition] = {k: v for k, v in ranges.items() if type(v) is int} if isinstance(ranges, dict) else {}
+        return self.ranges[edition]
 
     async def seconds(self, edition, unit, rid):
         """Length of a rules time unit (round, short_rest…) as published by the system package."""
@@ -773,7 +787,63 @@ class Resolver:
                 if slug:
                     monster = await self.gateway.monster(context['edition_id'], slug, rid)
             creatures.append(creature_of(token, state, lang, sheet, monster, overrides))
+        self.lit(state, context, tokens, creatures)
         return context_of(state, creatures, lang), sheets
+
+    def lit(self, state, context, tokens, creatures):
+        """MV-18: on a lit map, the light of each creature's cells (the best of its footprint) and its darkvision
+        (the GM's correction first) go to the rules engine, which applies their effects. Never blocks a resolution."""
+        from rpg_table.vision import LEVELS
+        try:
+            index = self.store.walls_index(context['campaign_ref'], state)
+            levels, _ = self.store.lighting_of(context['campaign_ref'], state, index) if index is not None else (None, None)
+        except Exception:
+            return
+        if levels is None:
+            return
+        for token, creature in zip(tokens, creatures):
+            size = token.get('size', 1)
+            creature['light'] = LEVELS[int(levels[token['y']:token['y'] + size, token['x']:token['x'] + size].max())]
+            darkvision = (token.get('senses') or {}).get('darkvision_ft')
+            if darkvision is not None:
+                creature['darkvision_ft'] = darkvision
+
+    async def senses(self, token, context, rid):
+        """MV-15, MV-23: darkvision and passive Perception of a creature, read from its sheet (rpg-characters) or the
+        darkvision of its stat block (rpg-rules); None when nothing is known. Never raises."""
+        values = {}
+        if token['source_ref'].startswith('characters:'):
+            creature = ((await self.gateway.sheet(token['source_ref'], rid)) or {}).get('creature') or {}
+            values = {key: creature[key] for key in ('darkvision_ft', 'passive_perception') if type(creature.get(key)) is int}
+        else:
+            try:
+                npc = await self.rooms.sources.npc(token['source_ref'], context, rid)
+            except (TableError, AttributeError):
+                npc = None
+            slug, _ = stat_block_ref(npc)
+            if slug:
+                darkvision = (await self.gateway.darkvision(context['edition_id'], rid)).get(slug)
+                if darkvision:
+                    values['darkvision_ft'] = darkvision
+        return values or None
+
+    async def door_check(self, state, context, token, door, command, actor, session_id, rid):
+        """MV-21: pick or force a locked door: an ability check resolved by rpg-rules with the door's difficulty, never
+        sent to players. The table rolls the die in the open (its total, never the difficulty). Returns (success or
+        None when the GM decides, the roll seen by the player, the roll events)."""
+        from types import SimpleNamespace
+        from rpg_table.doors import DEFAULT_DC, METHODS
+        ability, skill = METHODS[command.method]
+        rules_context, _ = await self.context(state, context, rid, 'en', visible={token['id']})
+        action = {'kind': 'ability_check', 'ability': ability, 'skill': skill, 'dc': door.get('dc') or DEFAULT_DC,
+                  'rollers': [token['id']], 'label': {'pick': 'Pick a lock', 'force': 'Force a door'}[command.method]}
+        run = SimpleNamespace(dice='server', lang='en', visibility='public', operation_id=command.operation_id)
+        data, _, events, rolls = await self.run(state, context, {'contract_version': '1', 'context': rules_context,
+                                                                 'action': action, 'rolls': []}, run, actor, session_id, rid)
+        test = next((e for e in data.get('effects') or [] if isinstance(e, dict) and e.get('brick') == 'outcome.d20_test'), {})
+        success = test.get('success') if isinstance(test.get('success'), bool) else None
+        roll = {'dice': rolls[0]['dice'], 'total': test.get('total')} if rolls else None
+        return success, roll, events
 
     async def run(self, state, context, request, command, actor, session_id, rid, *, step_prefix='', visibility_of=None, trace=None):
         """Round trips with rpg-rules (RM-5); the table rolls each required die itself in server mode.

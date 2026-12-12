@@ -5,8 +5,8 @@ import type {Snapshot} from '../types';
 import type {ZoneFeed} from '../hooks/useGameWebSocket';
 export type MapElement=HTMLElement&{snapshot:Snapshot;role:string;subject:string;sessionId:string;lang:string;view:string;fx:boolean;placement:any;conditions:Record<string,unknown>;roundSeconds:number|null;confirm:(message:string)=>void;flash:(tokenId:string,text:string,tone?:string)=>boolean;
   zonePreview:(payload:any)=>void;zoneStatus:(status:any)=>void;clearZones:()=>void;clearArrows:()=>void;finishPlacement:()=>void};
-export function BattleMap({snapshot,session,subject,role,lang,move,view='default',readonly=false,fog,fx=false,handle,zones,placement,onDraft,onStop,conditions,roundSeconds=null,reveal,remove}:{snapshot:Snapshot;session:string;subject:string;role:string;lang:'en'|'fr';move:(value:any)=>void;view?:'default'|'tv';readonly?:boolean;fog?:(value:any)=>void;fx?:boolean;handle?:MutableRefObject<MapElement|null>;
-  zones?:ZoneFeed;placement?:any;onDraft?:(value:any)=>void;onStop?:(value:any)=>void;conditions?:Record<string,unknown>;roundSeconds?:number|null;reveal?:(value:any)=>void;remove?:(value:any)=>void}){
+export function BattleMap({snapshot,session,subject,role,lang,move,view='default',readonly=false,fog,fx=false,handle,zones,placement,onDraft,onStop,conditions,roundSeconds=null,reveal,remove,door}:{snapshot:Snapshot;session:string;subject:string;role:string;lang:'en'|'fr';move:(value:any)=>void;view?:'default'|'tv';readonly?:boolean;fog?:(value:any)=>void;fx?:boolean;handle?:MutableRefObject<MapElement|null>;
+  zones?:ZoneFeed;placement?:any;onDraft?:(value:any)=>void;onStop?:(value:any)=>void;conditions?:Record<string,unknown>;roundSeconds?:number|null;reveal?:(value:any)=>void;remove?:(value:any)=>void;door?:(wall:string)=>void}){
   const element=useRef<MapElement|null>(null);
   // Zones d'effet: live frames of the room (ZE-4), and this device's own template while placing (ZE-2).
   useEffect(()=>{const map=element.current;if(!map||!zones)return;return zones.subscribe(frame=>{if(frame.state==='reset')map.clearZones();else map.zonePreview(frame);});},[zones]);
@@ -19,6 +19,8 @@ export function BattleMap({snapshot,session,subject,role,lang,move,view='default
   useEffect(()=>{const map=element.current;if(!map)return;map.roundSeconds=roundSeconds;map.conditions=conditions||{};},[conditions,roundSeconds]);
   useEffect(()=>{const map=element.current;if(!map||!reveal)return;const listener=(event:any)=>reveal(event.detail);map.addEventListener('condition-reveal',listener);return()=>map.removeEventListener('condition-reveal',listener);},[reveal]);
   useEffect(()=>{const map=element.current;if(!map||!remove)return;const listener=(event:any)=>remove(event.detail);map.addEventListener('condition-remove',listener);return()=>map.removeEventListener('condition-remove',listener);},[remove]);
+  // Lot 5 (MV-20): a click on a door the player's character knows of.
+  useEffect(()=>{const map=element.current as any;if(!map)return;map.doors=Boolean(door);if(!door)return;const listener=(event:any)=>door(event.detail.wall_id);map.addEventListener('door-use',listener);return()=>map.removeEventListener('door-use',listener);},[door]);
   useEffect(()=>{if(handle)handle.current=element.current;return()=>{if(handle)handle.current=null;};},[handle]);
   useEffect(()=>{const map=element.current;if(!map)return;const listener=(event:any)=>move(event.detail);map.addEventListener('token-move',listener);return()=>map.removeEventListener('token-move',listener);},[move]);
   // NAS fog painter: the GM draws hidden areas on the map itself (fog.update {fog:[…]}).

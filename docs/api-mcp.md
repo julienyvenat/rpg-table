@@ -95,6 +95,12 @@ source, langues et informations légales sont conservées dans les sorties autor
 | `say_npc_line` | `session_id`, `operation_id`, `npc_id` (`npc/<slug>` ou `monster/<slug>`), `key?` (réplique fétiche) ou `text?`, `to?`, `lang?` | write MJ ; portrait et voix du PNJ, rend `event_id`, `voice` (line, cry, live, narrator…), `wait_ms`, voir [npc-speech.md](npc-speech.md) |
 | `attach_npc_voice` | `session_id`, `event_id`, `operation_id`, `asset_ref` (voix rpg-media de la campagne) | write MJ ; voix clonée d'une réplique improvisée (`voice: live`) |
 | `set_off_script` | `session_id`, `operation_id`, `off_script` | write MJ ; même effet que le bouton « Hors scénario » |
+| `get_party_vision` | `session_id` | MJ ; par PJ : lumière, créatures vues ou en silhouette, portes connues (MV-29), voir [vision.md](vision.md) |
+| `get_map_walls` | `session_id` | MJ ; murs, portes (secrètes, `dc`), fenêtres, lumières, ambiance |
+| `update_door` | `session_id`, `operation_id`, `expected_version`, `wall_id`, `door?` open/closed/locked, `discovered?` | write MJ |
+| `use_door` | `session_id`, `operation_id`, `expected_version`, `wall_id`, `token_id` UUID, `method?` pick/force | MJ, ou joueur pour son PJ adjacent ; jet de rpg-rules à DD caché |
+| `toggle_light` | `session_id`, `operation_id`, `expected_version`, `on`, `light_id?` ou `token_id?` | MJ ; joueur pour la lumière portée par son PJ |
+| `set_ambiance` | `session_id`, `operation_id`, `expected_version`, `ambiance` clock/day/dusk/night/underground/null | write MJ |
 | `report_provider_relief` | `session_id`, `operation_id`, `reason` cap/withdrawn/key_refused/provider_error, `at`, `from_provider?`, `to_provider?` (`{member, user_id, provider, model, model_name}`) | service gm-agents seul ; relève du fournisseur de la partie, voir [host-console.md](host-console.md) |
 
 Un MJ IA suspendu par l'hôte (console, H-5) reçoit `isError:true` avec le code `ai_gm_suspended` pour toute

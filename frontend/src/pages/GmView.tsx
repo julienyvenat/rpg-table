@@ -18,6 +18,7 @@ import {Prepared} from '../components/PreparedScenes';
 import {GameClock,RulesPanel,TimePanel} from '../components/RulesPanel';
 import {DueConditions,PoseCondition,useConditionActions,useConditionCatalog} from '../components/Conditions';
 import {RulesRoll} from '../components/RulesRolls';
+import {VisionControls} from '../components/Vision';
 import {StoryStage} from '../components/StoryStage';
 import {RecapPanel} from '../components/Recap';
 import {ActiveZones,GmZones,ZonePad,useActiveZones} from '../components/Zones';
@@ -96,11 +97,11 @@ export function GmView({table}:{table:Table}){
         <div className="column"><section className="panel"><h2>État des joueurs</h2><PartyBar table={table}/></section>{!host&&<TimePanel table={table}/>}{pose}{feed}</div>
       </div>}
       {mode==='exploration'&&<div className="columns">
-        <div className="column"><Breadcrumb map={snapshot.map}/>{map}<GmZones table={table} readonly={host}/><ActiveZones table={table} zones={active.zones} gm readonly={host} onMove={setMoving}/>{!host&&<><MapLevel snapshot={snapshot} send={send}/><Fog snapshot={snapshot} send={send}/></>}</div>
+        <div className="column"><Breadcrumb map={snapshot.map}/>{map}<GmZones table={table} readonly={host}/><ActiveZones table={table} zones={active.zones} gm readonly={host} onMove={setMoving}/><VisionControls table={table} readonly={host}/>{!host&&<><MapLevel snapshot={snapshot} send={send}/><Fog snapshot={snapshot} send={send}/></>}</div>
         <div className="column"><Elements snapshot={snapshot} send={send} readonly={host}/><Places snapshot={snapshot} send={send} readonly={host}/>{!host&&<><Tokens table={table} choices={choices}/><Publish table={table}/></>}{pose}{feed}</div>
       </div>}
       {mode==='combat'&&<div className="columns">
-        <div className="column">{map}<GmZones table={table} readonly={host}/><ActiveZones table={table} zones={active.zones} gm readonly={host} onMove={setMoving}/></div>
+        <div className="column">{map}<GmZones table={table} readonly={host}/><ActiveZones table={table} zones={active.zones} gm readonly={host} onMove={setMoving}/><VisionControls table={table} readonly={host}/></div>
         <div className="column"><section className="panel"><div className="section-title"><h2>Initiative</h2><span>{snapshot.combat?`Round ${snapshot.combat.round}`:'Hors combat'}</span></div>
           <Initiative snapshot={snapshot} party={table.party} gm/>
           {!host&&<div className="controls">{snapshot.phase!=='combat'?<button disabled={!snapshot.tokens.length} onClick={()=>send('combat.start',{token_ids:snapshot.tokens.map(t=>t.id)})}>Lancer l’initiative</button>:<><button onClick={()=>send('combat.next',{})}>Tour suivant</button><button className="quiet" onClick={()=>send('combat.end',{})}>Terminer le combat</button></>}</div>}</section>

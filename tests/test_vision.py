@@ -181,8 +181,9 @@ def test_events_never_name_a_creature_the_player_does_not_perceive():
 
 
 def test_a_move_on_the_reference_map_is_recomputed_for_every_audience_in_less_than_100_ms(tmp_path):
-    """CDC §7: 500 walls, 20 tokens (the 30 lights come with lot 4). Server-side cost of the vision after a move: the
-    moved character's sight, the memory and the view of four players and the TV, over the same move without walls."""
+    """CDC §7: 500 walls, 20 tokens, 30 lights (26 on the map, a torch for each hero, lot 4) at night. Server-side cost
+    of the vision after a move: the light, the moved character's sight, the memory and the view of four players and the
+    TV, over the same move without walls."""
     from statistics import median
     from uuid import uuid4
     from rpg_table.battlemap import Versioned
@@ -193,7 +194,8 @@ def test_a_move_on_the_reference_map_is_recomputed_for_every_audience_in_less_th
         (rng.randrange(59), rng.randrange(59), *rng.choice([(1, 0), (0, 1), (2, 0), (0, 2)])) for _ in range(500))]
     players = [f'player-{n}' for n in range(4)]
     heroes = [{'id': 'token/' + str(uuid4()), 'source_ref': f'characters:character/hero-{n}', 'name': {'en': f'Hero {n}'},
-               'x': 10 + n, 'y': 10, 'visibility': 'public'} for n in range(4)]
+               'x': 10 + n, 'y': 10, 'visibility': 'public', 'light': {'bright': 20, 'dim': 40}} for n in range(4)]
+    lights = [{'id': f'l{i}', 'x': rng.random(), 'y': rng.random(), 'bright': 10, 'dim': 20} for i in range(26)]
     goblins = [{'id': 'token/' + str(uuid4()), 'source_ref': 'codex:npc/goblin', 'name': {'en': 'Goblin'},
                 'x': rng.randrange(60), 'y': rng.randrange(60), 'visibility': 'public'} for _ in range(16)]
     owners = {t['source_ref']: players[n] for n, t in enumerate(heroes)}
@@ -211,18 +213,21 @@ def test_a_move_on_the_reference_map_is_recomputed_for_every_audience_in_less_th
                                transform=lambda _: State.model_validate(state))
         write(1)
         write(2, lambda db, room, row, current: store.write_walls(db, campaign, current, walls if with_walls else []))
+        if with_walls:
+            write(3, lambda db, room, row, current: store.write_lights(db, campaign, current, lights=lights, ambiance='night'))
         timings = []
+        version = 4 if with_walls else 3
         for step in range(7):
             tokens[0]['x'] = 20 + step
             start = perf_counter()
-            write(3 + step)
+            write(version + step)
             current = store.current_state(session)
             for subject in players + [None]:
                 project_state(current, 'player', store.vision_view(current, campaign, 'player', subject))
             timings.append(perf_counter() - start)
         return median(timings)
     plain, vision = moves('plain', False), moves('walls', True)
-    print(f'move and five audiences: {plain * 1000:.1f} ms without walls, {vision * 1000:.1f} ms with 500 walls')
+    print(f'move and five audiences: {plain * 1000:.1f} ms without walls, {vision * 1000:.1f} ms with 500 walls and 30 lights')
     assert vision - plain < .1, (plain, vision)
 
 
