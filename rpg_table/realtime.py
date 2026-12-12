@@ -322,6 +322,12 @@ class Rooms:
                             if entry['token_id'] == token_id:
                                 entry['walk_speed_ft'] = speed
                     candidate = change_state(current, action, command, token_id, actor=actor, role=context['role'], owners=owners)
+                    if action == 'create' and getattr(self, 'resolver', None) is not None and candidate.tokens[-1].senses is None:
+                        # MV-15, MV-23: what the vision reads of the creature, from its sheet or stat block.
+                        from rpg_table.state import Senses
+                        found = await self.resolver.senses(candidate.tokens[-1].model_dump(mode='json'), context, rid)
+                        if found:
+                            candidate.tokens[-1].senses = Senses.model_validate(found)
                     if self.sources:
                         await self.sources.validate_state(candidate, context, rid, existing_tokens=current['tokens'])
                     # Assignment can change while source/media validation is in flight.
@@ -565,6 +571,7 @@ class Rooms:
                 event, created = old, False
             else:
                 walls = lights = None
+                senses = {}
                 if action == 'walls.update':
                     from rpg_table.vision_store import codex_lights, codex_walls
                     if command.source:
@@ -573,6 +580,12 @@ class Rooms:
                     else:
                         walls = [wall.model_dump(mode='json') for wall in command.walls]
                         lights = None if command.lights is None else [light.model_dump(mode='json') for light in command.lights]
+                    # MV-15, MV-23: the vision now applies; the creatures without senses get them from their sources.
+                    resolver = getattr(self, 'resolver', None)
+                    if resolver is not None:
+                        for token in self.store.current_state(session_id)['tokens']:
+                            if token.get('senses') is None:
+                                senses[token['id']] = await resolver.senses(token, context, rid)
                     context = await self.hub.authorize(actor, session_id, rid, permission='write', gm=True)
                     scope(actor, 'write')
                 owners = await self.hub.owners(context, session_id, rid)
@@ -590,7 +603,9 @@ class Rooms:
                                              {'ambiance': command.ambiance})
                 event, created = self.store.update_state(session_id, campaign, actor['sub'], command, owners, action=action,
                     transform=lambda state: State.model_validate({k: v for k, v in state.items() if k in State.model_fields}
-                        | {'tokens': [{k: v for k, v in t.items() if k != 'owner_sub'} for t in state['tokens']]}),
+                        | {'tokens': [{k: v for k, v in t.items() if k != 'owner_sub'}
+                                      | ({'senses': senses[t['id']]} if senses.get(t['id']) and not t.get('senses') else {})
+                                      for t in state['tokens']]}),
                     finish=finish, change=change)
             if created:
                 await self.broadcast(room, event)

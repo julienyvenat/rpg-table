@@ -148,3 +148,23 @@ def test_the_tv_sees_the_party_lights(live):
     # Alice, in the dark, also sees the orc lit from afar by Bob's torch, never the goblin next to her.
     alice = state(live, 'alice')
     assert perception(alice, 'FAR_ORC') == 'seen' and 'NEAR_GOBLIN' not in str(alice)
+
+
+def test_senses_come_from_the_sheet_or_stat_block_when_a_token_is_placed_or_the_walls_loaded(live):
+    """MV-15, MV-23: the table fills `senses` from rpg-characters (sheet) or rpg-rules (stat block); GM data only."""
+    asked = []
+
+    async def senses(token, context, rid):
+        asked.append(token['source_ref'])
+        return {'darkvision_ft': 60, 'passive_perception': 14} if token['source_ref'].startswith('characters:') else None
+    live.app.state.rooms.resolver.senses = senses
+    ids = scene(live)  # placed by a full state: no senses yet
+    walls(live)
+    gm = {t['id']: t for t in state(live, 'gm')['tokens']}
+    assert gm[ids['alice']]['senses'] == {'darkvision_ft': 60, 'passive_perception': 14}
+    assert 'senses' not in gm[ids['goblin']]
+    create = operation(version(live)) | {'source_ref': 'codex:npc/rat', 'name': {'en': 'RAT'}, 'x': 2, 'y': 2}
+    response = live.client.post(path(live, 'tokens'), headers=auth(live), json=create)
+    assert response.status_code == 200, response.text
+    assert asked[-1] == 'codex:npc/rat'
+    assert 'passive_perception' not in str(state(live, 'alice'))
