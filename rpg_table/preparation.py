@@ -136,7 +136,9 @@ class Preparation:
                 if row is None:
                     raise
                 await self.hub.authorize(actor, session, rid, permission='write', running=False)
-                return await self.ensure(session, await self.host_context(session, row, rid), row, rid)
+                result = await self.ensure(session, await self.host_context(session, row, rid), row, rid)
+                # Ni code TV ni liste des personnages : réservés au MJ.
+                return {key: result.get(key) for key in ('status', 'ai_gm', 'error_code')}
             row = self.reserve(session, context['campaign_ref'], actor['sub'], command.lang)
             self.store.create(session, context['campaign_ref'])
             if command.settings is not None and self.console is not None:

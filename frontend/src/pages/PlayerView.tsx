@@ -81,7 +81,7 @@ export function PlayerView({table}:{table:Table}){
     <header className="bar"><h1 className="table-name">{context!.name}</h1><ModePill mode={mode}/><GameClock table={table}/>
       {audio.enabled!==null&&<button className="quiet small audio-toggle" aria-pressed={audio.enabled} onClick={()=>audio.set(!audio.enabled)} title="Audio privé : oreillette ou jeu à distance">{audio.enabled?'🎧 Audio privé':'🔇 Texte seul'}</button>}
       <FxSettings fx={staging.fx}><HelpSettings help={help}/></FxSettings>
-      <span className={'connection '+(game.connected?'live':'')}>{game.connected?'En direct':'En attente'}</span><HealthLight health={game.health} lang={table.lang}/><ReportProblem table={table} screen="player"/></header>
+      <span className={'connection '+(game.connected?'live':'')}>{game.connected?'En direct':'En attente'}</span><HealthLight health={game.health} lang={table.lang}/></header>
     {view==='map'&&<MapScreen table={table} token={own} handle={mapHandle} fx={staging.fx.visual} onClose={()=>setView(null)}/>}
     {view==='zone'&&own&&<ZonePad table={table} caster={own.id} spells={spells} onClose={()=>setView(null)}/>}
     {moving&&own&&<ZonePad table={table} caster={own.id} spells={moving.spell?[moving.spell]:[]} moving={moving} onClose={()=>setMoving(null)}/>}
@@ -125,6 +125,7 @@ export function PlayerView({table}:{table:Table}){
       {(tab==='combat'||tab==='actions')&&own&&<PoseCondition table={table} catalog={catalog} gm={false} source={own.id}/>}
       {(tab==='actions'||tab==='combat')&&own&&<section className="panel"><h2>Zone d’effet</h2><p className="muted small">Placez le gabarit de votre sort au doigt : la télé le montre en direct.</p><button className="secondary" onClick={()=>setView('zone')}>Placer une zone</button></section>}
       {(tab==='actions'||tab==='combat')&&<ActiveZones table={table} zones={active.zones} onMove={setMoving}/>}
+      <footer className="screen-footer"><ReportProblem table={table} screen="player"/></footer>
     </main>
     <nav className="tabs" aria-label="Sections">{TABS[mode].map(([key,name])=><button key={key} className={tab===key?'current':''} aria-current={tab===key?'page':undefined} onClick={()=>setTab(key)}>{name}</button>)}</nav>
   </div>;

@@ -432,7 +432,8 @@ def test_the_host_stand_in_retries_for_the_remembered_host(world):
         prepare(world, world.alice)
     assert error.value.status == 403
     retried = asyncio.run(world.preparation.prepare(world.alice, world.table, PrepareCommand(), RID, stand_in=True))
-    assert retried['status'] == 'ready' and retried['ai_gm'] == 'connected' and len(creations(world)) == 1
+    assert retried == {'status': 'ready', 'ai_gm': 'connected', 'error_code': None}  # ni code TV ni personnages
+    assert len(creations(world)) == 1
     assert world.store.agent_link(world.table).actor_sub == world.host['sub']
     assert world.preparation.get(world.table).host_sub == world.host['sub']
 

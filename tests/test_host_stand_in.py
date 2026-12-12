@@ -22,6 +22,7 @@ def room(*peers, arrivals=(), substitute=None):
     value.peers = list(peers)
     value.arrivals = {sub: index for index, sub in enumerate(arrivals)}
     value.host = {'user_id': 'user/host', 'substitute_id': substitute}
+    value.host_seen = True
     return value
 
 
@@ -37,6 +38,10 @@ def test_the_buttons_go_to_the_designated_stand_in_else_to_the_first_player_arri
     assert stand_in(room(alice, bob, arrivals=['user/bob', 'user/alice'], substitute='user/alice')) == 'user/alice'
     assert stand_in(room(bob, arrivals=['user/bob'], substitute='user/alice')) == 'user/bob'
     assert stand_in(room(tv)) is None
+    # Hôte jamais venu (début de séance) : il n'est pas « déconnecté », personne ne tient ses boutons.
+    early = room(alice, bob, arrivals=['user/bob', 'user/alice'])
+    early.host_seen = False
+    assert stand_in(early) is None
 
 
 def presence(socket, people=None):
@@ -65,7 +70,7 @@ def test_disconnected_host_hands_the_buttons_to_a_stand_in_who_gives_them_back(c
     call(live, 'PUT', '/relief', order=order)
     with ws(live, 'alice') as alice:
         resume(alice)
-        assert presence(alice)['stand_in'] == live.alice.id  # l'hôte n'est pas encore là
+        assert presence(alice)['stand_in'] is None  # l'hôte n'est pas encore venu : pas « déconnecté »
         with ws(live, 'bob') as bob:
             resume(bob)
             with ws(live) as gm:
@@ -74,10 +79,19 @@ def test_disconnected_host_hands_the_buttons_to_a_stand_in_who_gives_them_back(c
                 # Hôte présent : un joueur n'a pas ses boutons.
                 call(live, 'POST', '/relief/announce', 'alice', 403)
             # L'hôte se déconnecte : la partie continue, le premier joueur arrivé prend le relais.
-            assert presence(bob, 2) == {'subjects': sorted([live.alice.id, live.bob.id]), 'stand_in': live.alice.id}
+            # (La diffusion faite à la fermeture du socket de l'hôte tourne dans le portail du TestClient qu'on ferme :
+            # on lit donc la présence par une nouvelle connexion, qui la reçoit à son arrivée.)
             call(live, 'POST', '/relief/announce', 'bob', 403)
+            with ws(live, 'alice') as again:
+                resume(again)
+                assert presence(again) == {'subjects': sorted([live.alice.id, live.bob.id]), 'stand_in': live.alice.id}
+            # Le remplaçant suit l'ordre de l'hôte : il ne choisit pas le MJ suivant, ni lui-même.
+            call(live, 'POST', '/relief/announce', 'alice', 403, to={'kind': 'human', 'subject': live.alice.id})
             announced = call(live, 'POST', '/relief/announce', 'alice')
-            assert announced['relief']['pending']['announced_by'] == live.alice.id
+            # Et il ne reçoit pas l'état de la console (ordre, réglages), seulement l'annonce faite.
+            assert announced == {'relief': {'pending': {'to': {'kind': 'ai', 'subject': None},
+                                                        'announced_at': announced['relief']['pending']['announced_at']}}}
+            assert call(live, 'GET', '')['relief']['pending']['announced_by'] == live.alice.id
             assert until(bob, 'ai.handover')['payload']
             # Seulement les boutons : ni la console omnisciente ni ses autres commandes.
             call(live, 'GET', '', 'alice', 403)

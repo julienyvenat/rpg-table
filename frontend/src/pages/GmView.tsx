@@ -77,7 +77,7 @@ export function GmView({table}:{table:Table}){
       <a className="quiet link" href={`/sessions/${session}/screen`} target="_blank" rel="noopener">Écran de présentation</a>
       <FxSettings fx={staging.fx}/>
       <span className={'connection '+(game.connected?'live':'')}>{game.connected?'En direct':'En attente'}</span>
-      <HealthLight health={game.health} lang={table.lang}/><ReportProblem table={table} screen={aiTable?'host':'gm'}/>
+      <HealthLight health={game.health} lang={table.lang}/>
     </header>
     <main className="gm-main">
       <Notice table={table}/>
@@ -110,6 +110,7 @@ export function GmView({table}:{table:Table}){
           <section className="panel"><h2>Points de vie</h2><PartyBar table={table} compact/></section>
           {pose}{!host&&<Dice table={table}/>}{feed}</div>
       </div>}
+      <footer className="screen-footer"><ReportProblem table={table} screen={aiTable?'host':'gm'}/></footer>
     </main>
   </div>;
 }

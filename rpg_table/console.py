@@ -454,13 +454,13 @@ class Console:
         """Boutons de l'hôte (ME-5) : l'hôte, ou son remplaçant pendant son absence (ME-15, ME-16). Le remplaçant
         n'obtient ni la vue omnisciente ni les autres commandes de la console."""
         try:
-            return await self.host(actor, session, rid, write=True)
+            return await self.host(actor, session, rid, write=True), False
         except TableError as error:
             if error.status != 403 or actor.get('token_use') != 'user' or self.rooms.stand_in(session) != actor['sub']:
                 raise
         context = await self.hub.authorize(actor, session, rid, permission='write', running=False)
         self.store.snapshot(session, context['campaign_ref'])
-        return context
+        return context, True
 
     def link_ready(self, session):
         link = self.store.agent_link(session)
@@ -806,12 +806,16 @@ class Console:
 
     async def relief_announce(self, actor, session, command, rid):
         """Point d'appui de la relève automatique (YVE-72) : le MJ suivant est annoncé ; l'hôte peut annuler ou choisir."""
+        standing = False
         if ai_actor(actor):
             # Écriture du MJ IA : la garde s'applique (un MJ IA suspendu n'annonce rien).
             context = await self.hub.authorize(actor, session, rid, permission='write', gm=True, running=False)
             self.store.snapshot(session, context['campaign_ref'], role='gm')
         else:
-            context = await self.host_or_stand_in(actor, session, rid)
+            context, standing = await self.host_or_stand_in(actor, session, rid)
+            if standing and command.to is not None:
+                # Le remplaçant suit l'ordre fixé par l'hôte : il ne choisit pas le MJ suivant (ni lui-même).
+                raise TableError(403)
         if command.to is not None:
             await self.check_entries(context, session, [command.to], rid)
         stamp = now()
@@ -830,6 +834,10 @@ class Console:
             lambda data: [('console.relief_announced', {'pending': data['relief']['pending']}, 'gm'),
                           handover_public('announced', data['relief']['pending']['to'])])
         await self.broadcast(session, activity)
+        if standing:
+            # Pas l'état de la console (ordre, réglages, opérateurs) pour un remplaçant : seulement ce qu'il a fait.
+            pending = response['relief']['pending']
+            return {'relief': {'pending': {'to': pending['to'], 'announced_at': pending['announced_at']}}}
         return response
 
     async def relief_decision(self, actor, session, command, rid):

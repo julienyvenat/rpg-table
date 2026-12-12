@@ -86,13 +86,15 @@ class Room:
         # hôte/remplaçant désigné, relus du contexte du hub à chaque contrôle de présence.
         self.arrivals = {}
         self.host = None
+        # Un MJ humain est venu dans la salle : avant, l'hôte n'est pas « déconnecté », il n'est pas encore arrivé.
+        self.host_seen = False
 
 
 def stand_in(room):
     """Qui tient les boutons de l'hôte : personne tant qu'un MJ humain est connecté ; sinon le remplaçant désigné au
     hub s'il est là, à défaut le premier joueur arrivé parmi ceux qui sont là. Rendu à l'hôte dès sa reconnexion."""
     people = [peer for peer in tuple(room.peers) if peer.actor.get('token_use') == 'user']
-    if any(peer.role == 'gm' for peer in people):
+    if not room.host_seen or any(peer.role == 'gm' for peer in people):
         return None
     players = {peer.actor['sub'] for peer in people if peer.role == 'player'}
     chosen = (room.host or {}).get('substitute_id')
@@ -864,6 +866,8 @@ class Rooms:
                     after = events[-1]['seq']
                 room.peers.add(peer)
                 room.arrivals.setdefault(actor['sub'], next(ARRIVALS))
+                if peer.role == 'gm' and actor.get('token_use') == 'user':
+                    room.host_seen = True
                 await self.presence(room)
             while True:
                 remaining = actor['exp'] - time()
