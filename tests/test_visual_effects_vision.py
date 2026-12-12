@@ -189,6 +189,28 @@ def test_each_screen_gets_only_what_its_characters_see(board):
     assert 'clip' not in json.dumps(wall) and ids['dragon'] not in json.dumps(wall)
 
 
+def test_a_gm_only_caster_never_shows_where_it_stands(board):
+    """Revue du lot 3 : le dragon réservé au MJ lance une ligne et une émanation sur des cases vues de tous ; aucun
+    écran sauf le MJ ne reçoit d'effet qui partirait de sa case."""
+    live, ids = board
+    raw = screens(live)
+    alice, bob, tv, gm, bob_tv = connect(raw)
+    try:
+        bolt = {'kind': 'spell', 'ref': 'spell/lightning-bolt', 'shape': 'line', 'range': 'self', 'damage_types': ['lightning']}
+        zone = {'size_feet': 20, 'width_feet': 5, 'direction': {'x': 1, 'y': 0}, 'feet_per_cell': 5, 'origin': {'x': 6.5, 'y': 6.5}}
+        hidden = play(live, [{'type': 'zone_placed', 'source': ids['dragon'], 'targets': [], 'element': bolt, 'shape': 'line', **zone},
+                             {'type': 'zone_placed', 'source': ids['dragon'], 'targets': [], 'element': FIREBALL,
+                              'shape': 'emanation', **dict(zone, size_feet=10)}])
+        seen = play(live, [{'type': 'healing', 'source': hero, 'target': hero, 'total': 4, 'element': BOW}
+                           for hero in (ids['alice'], ids['bob'])])
+        for screen in (alice, bob, tv, bob_tv):
+            assert next_fx(screen)['payload']['resolution_id'] == seen
+        full = next_fx(gm)
+        assert full['payload']['resolution_id'] == hidden and {'ray', 'zone_burst'} <= set(families(full['payload']['cues']))
+    finally:
+        close(raw)
+
+
 def test_a_screen_left_with_nothing_never_receives_the_effect(board):
     """Le client ne reçoit jamais l'événement filtré : pas même un `fx.played` vide."""
     live, ids = board

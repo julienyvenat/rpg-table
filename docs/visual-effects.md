@@ -83,6 +83,7 @@ Le plan est calculé par le serveur deux fois :
   filtré :
   - pas d'effet sur une créature du MJ ;
   - un tireur invisible ne trahit pas sa position : son projectile est retiré, mais l'impact sur la cible visible reste ;
+  - une ligne, un cône ou une émanation d'une créature du MJ est retiré aussi : ils partent de sa case (lot 3) ;
   - si un jet de la résolution est resté au MJ (EV-12), pas de `critical` ni de `miss` ;
   - pas d'état secret, posé ou retiré, même si le même état est connu sur une autre créature (les événements nomment
     un état par son identifiant, pas par son instance).
@@ -178,7 +179,7 @@ non modifiés. La télé affiche ce crédit sous sa carte.
 
 - `tests/test_visual_effects_vision.py` (lot 3, vrai hub, carte coupée par un mur) :
   - une explosion n'est dessinée que sur les cases vues (`clip`), ou pas du tout ; la géométrie envoyée ne sort pas
-    des cases vues ; une zone partie d'un lanceur non vu n'est pas montrée ;
+    des cases vues ; une zone partie d'un lanceur non vu n'est pas montrée, ni celle d'une créature du MJ (WebSocket) ;
   - créature ou point hors de vue, PJ derrière un mur, silhouette sans état, brouillard du MJ, vision en échec ;
   - par rôle, en WebSocket : Alice et Bob reçoivent chacun leur côté de l'explosion, la télé tout le groupe, le MJ
     tout, et la vue « Voir la carte » de Bob garde les yeux de son personnage ; un écran à qui il ne reste rien ne

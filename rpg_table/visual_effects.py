@@ -119,6 +119,8 @@ def public(cues, shown, *, hidden=(), hidden_rolls=False):
         if cue.get('source') is not None and cue['source'] not in shown:
             if cue['family'] in ('projectile', 'ray') and 'zone' not in cue:
                 continue  # an arrow out of nowhere would show where the unseen archer stands
+            if (cue.get('zone') or {}).get('shape') in ANCHORED:
+                continue  # nor a line, cone or emanation that starts from where it stands
             cue['source'] = None
         if hidden_rolls and cue['family'] in ('critical', 'miss'):
             continue
