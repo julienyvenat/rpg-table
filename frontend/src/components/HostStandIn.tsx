@@ -5,14 +5,15 @@
 import type {Table} from '../hooks/useTable';
 import {GuidedMessage} from './GuidedMessage';
 import {useAiControl} from './HostConsole';
+import {useGmSilence} from '../guided/gmSilence';
 
 export function HostStandIn({table}:{table:Table}){
   const control=useAiControl(table);
+  const silence=useGmSilence(table.game.events);
   const standIn=table.game.standIn;
   if(!standIn||!table.context)return null;
   const mine=standIn===table.context.subject;
-  const last=[...table.game.events].reverse().find(e=>e.type.startsWith('agent.')||e.type.startsWith('action.'));
-  const silent=mine&&table.context.gm_type==='ai'&&last?.type==='agent.error'&&control.controller!=='human';
+  const silent=mine&&table.context.gm_type==='ai'&&silence==='gm_silent'&&control.controller!=='human';
   const retry=async()=>{if(await table.mutate('/prepare',{lang:table.lang}))await table.refresh().catch(()=>{});};
   const relief=()=>void table.mutate('/console/relief/announce',{});
   return <div className="host-stand-in">

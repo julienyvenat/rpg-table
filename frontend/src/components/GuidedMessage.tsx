@@ -1,6 +1,8 @@
 /** Message guidé dans la charte : dans l'univers (police de narration, ME-1) ou clair (ME-2) ; boutons pour l'hôte seul (ME-4, ME-5). */
 import {actionLabel,guidedCase,guidedText} from '../guided/messages';
 import type {CaseId,HostAction,Lang,Tone} from '../guided/messages';
+import {useGmSilence} from '../guided/gmSilence';
+import type {Event} from '../types';
 
 export type Handlers=Partial<Record<HostAction,()=>void>>;
 
@@ -16,4 +18,12 @@ export function GuidedMessage({id,lang,host=false,tone,actions={},busy=false,onC
       {onClose&&<button type="button" className="quiet small" onClick={onClose}>{lang==='en'?'Close':'Fermer'}</button>}
     </div>}
   </div>;
+}
+
+/** MJ IA qui tarde (lot 1, ME-11) : attente, nouvel essai, relève, puis message clair passé le délai ; message seul (ME-4).
+ *  `clear=false` : l'écran montre déjà `gm_silent` ailleurs (console de l'hôte, avec ses boutons). */
+export function GmSilence({events,lang,tone,clear=true,className}:{events:Event[];lang:Lang;tone?:Tone|null;clear?:boolean;className?:string}){
+  const id=useGmSilence(events);
+  if(!id||!clear&&id==='gm_silent')return null;
+  return <GuidedMessage id={id} lang={lang} tone={tone} className={className}/>;
 }

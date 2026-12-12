@@ -11,6 +11,7 @@ import {api} from '../api';
 import {AiIndicator,useAiControl} from '../components/HostConsole';
 import {HostStandIn} from '../components/HostStandIn';
 import {ReportProblem} from '../components/ReportProblem';
+import {GmSilence} from '../components/GuidedMessage';
 import {AiProviderLine,useAiProvider} from '../components/AiProvider';
 import {InitiativeBar} from '../components/InitiativeBar';
 import {TurnEconomy,metres,shown} from '../components/TurnEconomy';
@@ -99,6 +100,7 @@ export function PlayerView({table}:{table:Table}){
       {context!.gm_type==='ai'&&control.driver==='claude'&&<p className="muted small claude-info">Le MJ de cette partie est le Claude d’un MJ de la table : vos actions et votre fiche passent par son compte Claude.</p>}
       {context!.gm_type==='ai'&&<AiProviderLine provider={provider} lang={table.lang}/>}
       <AiIndicator control={control}/>
+      {context!.gm_type==='ai'&&<GmSilence events={game.events} lang={table.lang} tone={context?.guided_tone} clear={game.standIn!==context!.subject||control.controller==='human'}/>}
       <div className="table-guard" aria-label="Garde-fous"><XCard table={table}/><Correct table={table}/></div>
       <TableRolls table={table} rolls={rolls} nameOf={nameOf}/>
       <LootPanel table={table} loot={loot} nameOf={ref=>party?.characters.find(c=>c.ref===ref)?.name||choices.names[ref]||'un joueur'}/>

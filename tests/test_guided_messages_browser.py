@@ -95,15 +95,12 @@ def test_host_sees_message_and_action_buttons_never_technical_details(server, br
     guided = root.locator('.guided[data-case="gm_silent"]')
     guided.get_by_text('Le MJ IA ne répond plus. Choisis comment la partie continue.').wait_for()
     assert guided.get_attribute('role') == 'alert'
-    # ME-5 : un bouton par action que la console sait exécuter (la relève se branche au lot 1).
-    assert [b.text_content() for b in guided.get_by_role('button').all()] == ['Réessayer', 'Reprendre en MJ humain']
+    # ME-5 : un bouton par action que la console sait exécuter ; « Réessayer » relance le tour (lot 1), pas le lancement.
+    assert [b.text_content() for b in guided.get_by_role('button').all()] == ['Réessayer', 'Passer à la relève', 'Reprendre en MJ humain']
     nothing_technical(page)
     guided.get_by_role('button', name='Réessayer').click()
-    for _ in range(40):
-        if prepared:
-            break
-        page.wait_for_timeout(50)
-    assert prepared and prepared[0].endswith('/prepare')
+    console.last(page, '/ai/retry')
+    assert not prepared
     guided.get_by_role('button', name='Reprendre en MJ humain').click()
     console.last(page, '/ai/take-over')
     # Le MJ IA reparle : le message disparaît.

@@ -4,6 +4,7 @@ import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import {api} from '../api';
 import {GameEvent} from './GameEvent';
 import {GuidedMessage} from './GuidedMessage';
+import {useGmSilence} from '../guided/gmSilence';
 import {messageFor} from '../guided/messages';
 import type {Table} from '../hooks/useTable';
 import {HostGuard} from './TableGuard';
@@ -90,11 +91,21 @@ export function HostConsole({table,players,members}:{table:Table;players:{subjec
   // H-3 : derniers échecs du MJ IA et dernière activité, lus dans le flux en direct.
   const problems=table.game.events.filter(e=>['agent.error','action.failed'].includes(e.type)).slice(-3);
   const lastActivity=[...table.game.events].reverse().find(e=>e.type.startsWith('agent.')||e.type.startsWith('action.'));
+  // Messages d'erreur guidés, lot 1 (ME-5, ME-11) : le MJ IA tarde, puis se tait (tour échoué, ou délai dépassé) ;
+  // l'hôte relance le tour, passe à la relève du fournisseur ou reprend en MJ humain, en un clic.
+  const silence=useGmSilence(table.game.events);
+  // Tour coupé par le délai de la table : annulé sans que personne ne l'ait demandé.
+  const cut=lastActivity?.type==='action.cancelled'&&!lastActivity.payload?.cancel_requested;
+  const silent=control.controller!=='human'&&!claude&&(lastActivity?.type==='agent.error'||cut||silence==='gm_silent');
+  const retryTurn=()=>hc.send('/ai/retry');
+  // Relève faite, mais tour déjà commencé sur la table : il n'est pas rejoué, l'hôte lit pourquoi.
+  const relieve=async()=>{const value=await hc.send('/ai/relieve');if(value?.refusal)hc.setError(value.refusal);};
   return <section className="panel host-console" aria-label="Console de l’hôte">
     <div className="section-title"><h2>Console de l’hôte</h2><span className={'ai-status '+(control.controller==='human'?'human':control.suspended?'paused':claude?(control.unresponsive?'ko':'ok'):ready?'ok':'ko')}>{status}</span></div>
     {problem&&<p className="alert" role="alert">{problem}</p>}
-    {lastActivity?.type==='agent.error'&&control.controller!=='human'&&<GuidedMessage id="gm_silent" lang={table.lang} host busy={hc.busy||table.busy}
-      actions={{retry,human_gm:takeOver}}/>}
+    {silence&&silence!=='gm_silent'&&!silent&&<GuidedMessage id={silence} lang={table.lang} host tone={context?.guided_tone}/>}
+    {silent&&<GuidedMessage id="gm_silent" lang={table.lang} host busy={hc.busy||table.busy}
+      actions={{retry:retryTurn,relief:relieve,human_gm:takeOver}}/>}
     {claude&&control.unresponsive&&!control.suspended&&<p className="alert" role="alert">Claude ne répond plus (limite d’usage, conversation fermée ou réseau) : reprenez la main, ou confiez la partie à un autre MJ IA. Rien n’est perdu : l’action en cours lui reste en attente.</p>}
     <div className="host-grid">
       <div className="host-block" aria-label="Commandes">

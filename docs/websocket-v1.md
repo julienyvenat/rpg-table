@@ -99,6 +99,11 @@ Relève du fournisseur de la partie (CDC Fournisseurs d'IA en production, lot 4)
 avec `{outcome: key|claude|human}` et, sauf `human`, `{member, mode, model, recipient}` ; ni montant ni raison.
 `console.provider_relief` (raison, fournisseurs précédent et suivant, horodatage) est réservé au MJ.
 
+MJ IA qui tarde (CDC Messages d'erreur guidés, lot 1) : `agent.provider.waiting` (un appel du fournisseur tarde) et
+`agent.provider.retrying` (nouvel essai après un fournisseur muet) sont publics, avec `data` toujours vide. Les écrans en
+tirent « Le narrateur reprend son souffle… » puis, passé le délai, le message clair et les boutons de l'hôte
+([guided-messages.md](guided-messages.md)).
+
 ## Erreurs et fin de connexion
 
 ```json

@@ -31,8 +31,9 @@ tutoiement quand ils seront retouchés.
 - `Notice` (joueur et MJ) : erreur courante, via `caseFor(code)`.
 - `ConnectionLost` (joueur, MJ, TV) : « Ta connexion est coupée… » dès que la liaison en direct tombe alors que la
   table était affichée (moins d’une seconde) ; il disparaît à la reconnexion automatique.
-- Console de l’hôte : quand le dernier événement du MJ IA est un `agent.error`, cas `gm_silent` avec « Réessayer »
-  (relance la préparation) et « Reprendre en MJ humain ». « Passer à la relève » se branche au lot 1.
+- Console de l’hôte : quand le dernier événement du MJ IA est un `agent.error`, ou que le MJ IA tarde au-delà du délai
+  (voir « MJ IA muet » ci-dessous), cas `gm_silent` avec « Réessayer », « Passer à la relève » et « Reprendre en MJ
+  humain ».
 - Fil de la partie : `agent.error`, `action.failed` et `agent.media.failed` affichent le texte du catalogue, jamais
   celui de l’événement.
 
@@ -41,6 +42,49 @@ tutoiement quand ils seront retouchés.
 `browser-context` peut porter `guided_tone` : `{"<cas>": {"fr": "…", "en": "…"}}`. Seuls les cas du registre
 `universe` le suivent (200 caractères au plus) ; les messages clairs gardent toujours le texte du catalogue. Le serveur
 ne remplit pas encore ce champ : il viendra de la fiche de direction artistique de l’univers (partie voix).
+
+## MJ IA muet : attente, essai, relève, MJ humain (lot 1, ME-5, ME-11)
+
+gm-agents surveille chaque appel de modèle pendant un tour (rpg-gm-agents `docs/member-providers.md`) : après 10 s il
+émet `provider.waiting`, après 25 s sans réponse il abandonne l’appel et fait **un nouvel essai** (`provider.retrying`),
+puis passe à la **relève** du fournisseur (annoncée par `ai.provider_relief`), puis au **MJ humain** quand plus personne
+ne peut prendre la relève (FIP-19). La table reçoit ces trames comme `agent.provider.waiting` et
+`agent.provider.retrying`, publiques et **vides** (le serveur retire toute donnée pour les joueurs).
+
+| Étape (flux en direct, depuis `action.running`) | Cas | Écrans |
+|---|---|---|
+| `agent.provider.waiting` | `gm_waiting` « Le narrateur reprend son souffle… » | joueur, TV, console de l’hôte |
+| `agent.provider.retrying` | `gm_retrying` « Le narrateur cherche ses mots… » | idem |
+| `ai.provider_relief` vers une clé | `gm_relief` « Une autre voix reprend le fil du récit. » | idem |
+| un tour qui tarde depuis plus de 45 s (`CLEAR_AFTER_MS`, comptées depuis le premier signal du tour), tour fini en `agent.error`, ou coupé par le délai d’un tour (`action.cancelled` sans demande) | `gm_silent`, message clair | joueur et TV : message seul ; hôte : message et boutons |
+
+Tout s’efface à la narration ou à la fin du tour (`guided/gmSilence.ts`, composant `GmSilence`). Le registre dans
+l’univers garde la musique de la scène, qui continue de jouer pendant l’attente (textes d’attente préparés, PS-10) : la
+musique d’attente est celle que la préparation du scénario a prévue.
+
+Boutons de l’hôte (`GuidedMessage` dans la console ; tout MJ humain de la campagne, donc aussi le MJ humain qui mène la
+narration) :
+
+- **Réessayer** : `POST console/ai/retry {operation_id}`. Le dernier tour de joueur, échoué ou encore en cours, est
+  rejoué tel quel (même joueur, même personnage, même texte), sous une nouvelle opération ; un tour en cours est d’abord
+  annulé, et un tour coupé par le délai de la table se relance aussi. La copie garde la place de l’original dans la file.
+  Refus clairs (409) : `nothing_to_retry` sans tour à relancer, `ai_gm_suspended` si le MJ IA est suspendu,
+  `retry_after_effects` si le tour a déjà appliqué un effet (le rejouer l’appliquerait deux fois : l’hôte le termine en
+  MJ humain), `retry_too_late` si le jeton du joueur expire dans moins d’une minute (le joueur refait son action).
+  Quand la copie part, ces refus sont revérifiés contre l’original terminé, avec en plus `retry_already_answered` s’il
+  s’est terminé normalement après le clic (le joueur a déjà sa narration). Le joueur lit alors la version joueur du
+  message (`text`), l’hôte la sienne (`host_text`).
+- **Passer à la relève** : `POST console/ai/relieve {operation_id}`. gm-agents relève tout de suite le fournisseur de la
+  partie (`POST /sessions/{id}/provider-relief`, raison `host` au journal), puis le tour est rejoué avec le suivant
+  (sauf dans les deux derniers cas ci-dessus). Plus de relève : gm-agents a passé la main à l’hôte (`outcome: human`),
+  le tour en cours est arrêté et rien n’est rejoué. 409 `relief_unavailable`
+  pour une partie sans chaîne de fournisseurs (fournisseur du serveur).
+- **Reprendre en MJ humain** : `POST console/ai/take-over`, inchangé (H-5).
+
+Ces commandes sont idempotentes (reçu par opération), refusées aux joueurs, à la TV et au MJ IA (403), et entrent au
+journal de la console (`console.retried`, `console.relieved`). Le tour relancé garde l’identifiant de la requête de
+l’hôte pour la page santé (ME-6). Quand le Claude d’un membre mène, sa propre vigie de relève s’applique (CM-21) : ces
+boutons ne s’affichent pas.
 
 ## Remplaçant de l'hôte (lot 3, ME-15, ME-16)
 
@@ -74,8 +118,7 @@ joueur et la partie ; le hub ajoute l'heure. Réponse 202, et l'écran affiche �
 sans promettre de réponse. Le signalement n'apparaît que dans la page santé du hub, reliée aux journaux du moment
 (rpg-hub `docs/health.md`) ; aucun événement de la table ne le diffuse.
 
-## Hors lots 0, 3 et 4
+## Hors lots 0, 1, 3 et 4
 
-Musique d’attente et enchaînement attente → essai → relève → MJ humain (lot 1), image de remplacement et pause du tour
-(lot 2). L’interface reste en français : la
+Image de remplacement et pause du tour (lot 2). L’interface reste en français : la
 langue suit `table.lang`, et les textes anglais sont prêts pour le jour où la table changera de langue.
