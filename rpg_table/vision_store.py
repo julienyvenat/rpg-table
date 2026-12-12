@@ -461,8 +461,9 @@ class VisionStore:
 
     def party_vision(self, session_id, campaign):
         """MV-29, for the AI GM (who sees everything): what each character of the party perceives, as its player
-        receives it: its light, the creatures it sees or only spots (silhouette) and the doors it knows of. `walls:
-        false`: a map without walls, everything is visible as before."""
+        receives it: its light, the creatures it sees or only spots (silhouette) and the doors it knows of; then every
+        other creature with the best perception of the party (`perceived`: seen, spotted or None). `walls: false`: a
+        map without walls, everything is visible as before."""
         from rpg_table.state import project_state
         from rpg_table.vision import LEVELS
         state = self.current_state(session_id)
@@ -488,7 +489,16 @@ class VisionStore:
                                'perception': t['perception'], 'x': t['x'], 'y': t['y']}
                               for t in shown['tokens'] if t.get('perception') and t['id'] != token['id']],
                 'doors': shown['vision'].get('doors', [])})
-        return {'walls': True, 'ambiance': ambiance, 'characters': characters}
+        # Every other creature of the map with the best perception the party has of it (None: unseen), for the
+        # narration review of the AI GM (rpg-gm-agents: never narrate what no character perceives).
+        best = {}
+        for character in characters:
+            for creature in character['creatures']:
+                if best.get(creature['token_id']) != 'seen':
+                    best[creature['token_id']] = creature['perception']
+        creatures = [{'token_id': t['id'], 'source_ref': t['source_ref'], 'name': t['name'], 'perceived': best.get(t['id'])}
+                     for t in state['tokens'] if not t['source_ref'].startswith('characters:')]
+        return {'walls': True, 'ambiance': ambiance, 'characters': characters, 'creatures': creatures}
 
     def edit_exploration(self, db, campaign, state, command):
         grid, key = state['map'], map_key(state)

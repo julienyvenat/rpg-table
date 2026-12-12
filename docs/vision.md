@@ -132,7 +132,9 @@ pour oublier) ; c'est une donnée du MJ.
 ## MJ IA (lot 8, MV-29)
 
 `GET /vision/party` (MCP `get_party_vision`) donne au MJ, pour chaque PJ de la carte, ce que reçoit son joueur : sa
-lumière, les créatures vues (`seen`) ou en silhouette (`spotted`), les portes connues, l'ambiance. Le MJ IA voit toute
+lumière, les créatures vues (`seen`) ou en silhouette (`spotted`), les portes connues, l'ambiance ; puis `creatures`,
+chaque autre créature de la carte avec la meilleure perception du groupe (`perceived` : `seen`, `spotted` ou `null`),
+que la relecture du MJ IA (rpg-gm-agents) utilise. Le MJ IA voit toute
 la carte (`get_map_walls`) mais ne raconte que cela. Outils : `update_door`, `use_door`, `toggle_light`, `set_ambiance`.
 
 ## Mémoire d'exploration (MV-7, MV-10)
