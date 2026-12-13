@@ -12,6 +12,7 @@ import {Gate} from '../components/Gate';
 import {Credit,SceneMusic,WaitingLine,useSceneStage} from '../components/PreparedScenes';
 import {TableRolls} from '../components/HiddenRolls';
 import {AiIndicator,useAiControl} from '../components/HostConsole';
+import {GmSilence} from '../components/GuidedMessage';
 import {useHiddenRolls} from '../hooks/useHiddenRolls';
 import {useTable} from '../hooks/useTable';
 import {useVoice} from '../hooks/useVoice';
@@ -76,7 +77,7 @@ function TvScreen({table}:{table:Table}){
       <aside className="tv-side">{snapshot.combat?<TurnEconomy snapshot={snapshot} token={snapshot.tokens.find(t=>t.id===snapshot.combat?.active_token_id)} lang={table.lang} titled/>
         :<p className="muted">L’initiative n’est pas encore lancée.</p>}</aside>
     </main>}
-    <div className="tv-ai"><AiIndicator control={control}/></div>
+    <div className="tv-ai"><AiIndicator control={control}/>{table.context?.gm_type==='ai'&&<GmSilence events={game.events} lang={table.lang} tone={table.context?.guided_tone}/>}</div>
     {stage?.music&&<><SceneMusic src={prepared.file(stage.music)} enabled={sound&&!(mode==='exploration'&&ambience)}/><Credit music={stage.music}/></>}
     {mode!=='narration'&&<WaitingLine events={game.events} className="subtitle waiting"/>}
     <TableRolls table={table} rolls={rolls} nameOf={nameOf} tv/>

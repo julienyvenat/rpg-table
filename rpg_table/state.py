@@ -609,6 +609,8 @@ def audience_event(event: dict, role: str, subject: str | None = None, vision=No
     elif role != 'gm' and event.get('type') == 'agent.rule.cited':
         data = result['payload']['data']
         result['payload']['data'] = {key: value for key, value in data.items() if key in ('ref', 'edition_id', 'license', 'attribution', 'modifications', 'content_lang')}
+    elif role != 'gm' and event.get('type') in ('agent.provider.waiting', 'agent.provider.retrying'):
+        result['payload']['data'] = {}  # Messages d'erreur guidés (ME-11) : le signal seul, jamais de détail
     elif role != 'gm' and event.get('type') == 'agent.error':
         result['payload']['data'] = {'code': 'service_unavailable', 'message': 'Agent turn failed'}
     elif event.get('type') == 'state.snapshot':

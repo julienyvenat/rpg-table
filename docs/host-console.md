@@ -47,6 +47,8 @@ consultations privées d'un MJ humain n'y figurent pas.
 | `POST console/corrections/{action}/force` `{operation_id}` | Une correction refusée par le MJ IA s'applique quand même (GF-13) : tour `correction_forced` au nom de l'hôte, pour le personnage du joueur. |
 | `POST /mode` | Forcer un mode : inchangé (lot 5), permis à l'hôte même pendant une suspension. |
 | `POST /prepare` | « Réessayer » le lancement (OT-4) : le point idempotent « prépare-toi ». |
+| `POST console/ai/retry` `{operation_id}` | « Réessayer » le dernier tour du MJ IA, échoué ou muet (Messages d'erreur guidés, lot 1) : voir [guided-messages.md](guided-messages.md), section « MJ IA muet ». |
+| `POST console/ai/relieve` `{operation_id}` | « Passer à la relève » du fournisseur de la partie, puis rejouer le tour (même page). |
 
 Seule la table fait foi : la garde est dans `Hub.authorize` (`hub.gate`) et la file dans
 `ActionStore.claim_action`. gm-agents est aussi prévenu (`POST /sessions/{id}/suspend` et

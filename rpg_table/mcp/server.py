@@ -626,7 +626,7 @@ def create_mcp(app_getter=None, *, transport='http') -> MCPServer:
         'par le MJ IA interne (jeton de service gm-agents) : la table l’annonce à tous sans montant, l’écrit au journal de '
         'l’hôte et, sans fournisseur suivant (to_provider absent), donne la main à l’hôte. operation_id stable par relève.'))
     async def report_provider_relief(session_id: UUID, operation_id: UUID,
-                                     reason: Literal['cap', 'withdrawn', 'key_refused', 'provider_error'],
+                                     reason: Literal['cap', 'withdrawn', 'key_refused', 'provider_error', 'host'],
                                      at: Annotated[str, Field(min_length=1, max_length=40, strict=True)], ctx: Context,
                                      from_provider: dict | None = None, to_provider: dict | None = None) -> CallToolResult:
         return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/console/ai/provider-relief', body={

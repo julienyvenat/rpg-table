@@ -339,6 +339,12 @@ class Agents:
             if time() - max(action.created_at, self.store.ai_resumed_at(action.session_id)) > self.queue_timeout:
                 raise TableError(409, code='queue_timeout')
             context, name = await self.action_context(action.actor, action.session_id, action.payload, rid)
+            # Copie d'un tour relancé par l'hôte (ME-5) : l'original, terminé avant elle, a pu appliquer un effet
+            # après le clic ; rejouée, la copie l'appliquerait une seconde fois.
+            if action.payload.get('retry_of'):
+                refusal = self.store.replay_refusal(self.store.get_action(action.session_id, action.payload['retry_of']))
+                if refusal:
+                    raise TableError(409, code=refusal)
         except TableError as error:
             await self.emit(action, status='failed', error_code=error.code)
             return

@@ -16,9 +16,11 @@ EVENTS = {'turn.started', 'intent', 'roll', 'rule.cited', 'effect.proposed', 'ef
     'turn.completed', 'turn.cancelled', 'error', 'media.requested', 'media.failed',
     'x_card.applied', 'correction.applied', 'correction.refused',
     # Événements MJ d'un tour de joueur, que gm-agents envoie à la table liée (garde-fous GF-24) : pour le MJ seul.
-    'narration.corrected', 'hidden_roll.narrated'}
+    'narration.corrected', 'hidden_roll.narrated',
+    # Messages d'erreur guidés, lot 1 (ME-11) : le fournisseur tarde, puis un nouvel essai part ; publics et sans détail.
+    'provider.waiting', 'provider.retrying'}
 PUBLIC = {'turn.started', 'turn.completed', 'turn.cancelled', 'narration', 'effect.applied', 'rule.cited', 'error', 'roll',
-    'correction.applied', 'correction.refused'}
+    'correction.applied', 'correction.refused', 'provider.waiting', 'provider.retrying'}
 
 
 class TurnRefused(TableError):

@@ -161,7 +161,7 @@ class ProviderSide(Strict):
 class ProviderRelief(Operation):
     """Relève du fournisseur de la partie annoncée par gm-agents (CDC Fournisseurs d'IA en production, lot 4) : raison,
     fournisseur précédent et suivant (aucun : plus de relève, l'hôte reprend la main)."""
-    reason: Literal['cap', 'withdrawn', 'key_refused', 'provider_error']
+    reason: Literal['cap', 'withdrawn', 'key_refused', 'provider_error', 'host']
     at: str = InputField(min_length=1, max_length=40, strict=True)
     from_provider: ProviderSide | None = None
     to_provider: ProviderSide | None = None
@@ -245,7 +245,7 @@ def handover_public(phase, entry=None):
 
 
 RELIEF_REASONS = {'cap': 'plafond atteint', 'withdrawn': 'accord retiré', 'key_refused': 'clé refusée ou crédit épuisé',
-                  'provider_error': 'erreur du fournisseur'}
+                  'provider_error': 'erreur du fournisseur', 'host': 'demandée par l’hôte'}
 
 
 def provider_view(side):
@@ -299,7 +299,8 @@ TURN_LABELS = {'agent.turn.started': 'Tour du MJ IA commencé', 'agent.intent': 
     'agent.narration': 'Narration', 'agent.error': 'Erreur du MJ IA', 'agent.turn.completed': 'Tour du MJ IA terminé',
     'agent.turn.cancelled': 'Tour du MJ IA annulé', 'action.queued': 'Action de joueur en file',
     'action.running': 'Le MJ IA traite l’action', 'action.completed': 'Action traitée', 'action.failed': 'Action en échec',
-    'action.cancelled': 'Action annulée', 'action.cancel_requested': 'Annulation demandée', 'action.uncertain': 'Résultat à vérifier'}
+    'action.cancelled': 'Action annulée', 'action.cancel_requested': 'Annulation demandée', 'action.uncertain': 'Résultat à vérifier',
+    'agent.provider.waiting': 'Le fournisseur du MJ IA tarde', 'agent.provider.retrying': 'Nouvel essai auprès du fournisseur du MJ IA'}
 COMMAND_LABELS = {'console.suspended': 'MJ IA suspendu', 'console.resumed': 'MJ IA repris', 'console.taken_over': 'L’hôte reprend la main',
     'console.driver': 'MJ IA choisi', 'ai.alert': 'Le MJ IA ne répond plus', 'ai.summary': 'Résumé de session écrit',
     'console.relief': 'Ordre de relève modifié', 'console.relief_announced': 'Changement de MJ annoncé',
@@ -307,7 +308,8 @@ COMMAND_LABELS = {'console.suspended': 'MJ IA suspendu', 'console.resumed': 'MJ 
     'console.relief_applied': 'Changement de MJ appliqué', 'console.relief_withdrawn': 'Changement de MJ retiré : le MJ actif est revenu',
     'console.relief_failed': 'Relève impossible : personne dans l’ordre ne peut prendre la main',
     'console.assistants': 'MJ assistants choisis', 'console.settings': 'Réglages de la partie modifiés',
-    'console.provider_relief': 'Relève du fournisseur du MJ IA'}
+    'console.provider_relief': 'Relève du fournisseur du MJ IA', 'console.retried': 'Tour du MJ IA relancé',
+    'console.relieved': 'Relève du fournisseur demandée'}
 # Garde-fous de table (lot 6, GF-24) : motifs de refus de la relecture d'un tour (codes de gm-agents, jamais un nom).
 REVIEW_REASONS = {'npc_dead': 'PNJ mort', 'npc_absent': 'PNJ absent de la scène', 'secret_unrevealed': 'secret pas encore révélé',
     'theme_line': 'thème en ligne', 'theme_veil_described': 'thème voilé décrit'}
@@ -659,6 +661,90 @@ class Console:
         if claude is not None:
             claude.signal(session).set()  # un assistant retiré l'apprend à son appel d'attente en cours
         return response
+
+    # ---- MJ IA muet (Messages d'erreur guidés, lot 1, ME-5 et ME-11) ----
+    async def ai_retry(self, actor, session, command, rid):
+        """« Réessayer » : le dernier tour de joueur, échoué, coupé par le délai ou encore en cours (MJ IA muet), est
+        rejoué tel quel ; un tour en cours est d'abord annulé. Les joueurs n'ont pas ce bouton (H-1)."""
+        context = await self.host(actor, session, rid, write=True)
+        if context['gm_type'] != 'ai':
+            raise TableError(409, code='human_gm_session')
+        old = self.replay(session, actor['sub'], 'ai.retry', command)
+        if old is not None:
+            return old
+        target = self.retry_target(session)
+        if target is None:
+            raise TableError(409, code='nothing_to_retry')
+        refusal = self.store.replay_refusal(target)
+        if refusal:
+            raise TableError(409, code=refusal)
+        return await self.replay_turn(actor, session, context, command, rid, 'ai.retry', target, True, {})
+
+    async def ai_relieve(self, actor, session, command, rid):
+        """« Passer à la relève » : gm-agents relève tout de suite le fournisseur de la partie (annoncé à tous comme
+        toute relève), puis le tour est rejoué avec le suivant, s'il peut l'être sans rien appliquer deux fois. Plus de
+        relève : gm-agents a passé la main à l'hôte (FIP-19), le tour en cours est arrêté et rien n'est rejoué. 409
+        `relief_unavailable` sans chaîne de fournisseurs (fournisseur du serveur)."""
+        context = await self.host(actor, session, rid, write=True)
+        if context['gm_type'] != 'ai':
+            raise TableError(409, code='human_gm_session')
+        old = self.replay(session, actor['sub'], 'ai.relieve', command)
+        if old is not None:
+            return old
+        link = self.store.agent_link(session)
+        if not link or link.status != 'ready':
+            raise TableError(409, code='relief_unavailable')
+        target = self.retry_target(session)
+        # Une relève par tour visé, quel que soit le MJ ou le clic : un second clic sauterait un fournisseur de la chaîne.
+        operation = (str(uuid5(NAMESPACE_URL, f'rpg-table:ai-relieve-turn:{session}:{target.id}')) if target is not None
+                     else self.rooms.agents.control_operation('ai-relieve', session, actor['sub'], command.operation_id))
+        try:
+            reply = await self.rooms.agents.client.request('POST', f'/sessions/{link.gm_session_id}/provider-relief', rid,
+                body={'subject_sub': actor['sub'], 'operation_id': operation})
+        except TableError as error:
+            # gm-agents ne refuse cette demande (409) que pour une partie sans chaîne de fournisseurs.
+            raise TableError(409, code='relief_unavailable') if error.status == 409 else error
+        outcome = 'key' if reply.get('outcome') == 'key' else 'human'
+        refusal = self.store.replay_refusal(target) if outcome == 'key' and target is not None else None
+        if refusal:
+            # Le tour a déjà changé la table : ni coupé ni rejoué. En cours, il finit avec le fournisseur suivant ;
+            # échoué, l'hôte le termine en MJ humain (message guidé `refusal`).
+            return await self.replay_turn(actor, session, context, command, rid, 'ai.relieve', None, False,
+                                          {'outcome': outcome, 'refusal': refusal})
+        return await self.replay_turn(actor, session, context, command, rid, 'ai.relieve', target, outcome == 'key',
+                                      {'outcome': outcome})
+
+    def retry_target(self, session):
+        if self.suspended_now(session):
+            raise TableError(409, code='ai_gm_suspended')
+        return self.store.retry_target(session)
+
+    def suspended_now(self, session):
+        with self.store.lock, Session(self.store.engine) as db:
+            return self.suspended(db, session)
+
+    async def replay_turn(self, actor, session, context, command, rid, kind, target, again, extra):
+        """Arrête le tour `target` s'il tourne encore, le remet en file si `again`, puis écrit le reçu et le journal de
+        l'hôte. Les effets de bord passent avant le reçu : rejouée après un échec, la commande les refait (la copie du
+        tour a une opération dérivée, donc unique)."""
+        from contextlib import suppress
+        from rpg_table.actions import Operation as ActionOperation
+        retried = None
+        if target is not None and target.status == 'running':
+            operation = uuid5(NAMESPACE_URL, f'rpg-table:console-retry-stop:{session}:{command.operation_id}')
+            with suppress(TableError):
+                await self.rooms.agents.cancel(actor, session, target.id, ActionOperation(operation_id=operation), rid)
+        if target is not None and again:
+            row, event = self.store.requeue_action(session, target.id)
+            await self.broadcast(session, event)
+            retried = 'action/' + row.id
+            self.rooms.agents.origins[row.id] = rid  # page santé (ME-6) : le tour relancé garde l'identifiant de la requête
+        type_ = 'console.retried' if kind == 'ai.retry' else 'console.relieved'
+        payload = extra | {'action_id': 'action/' + target.id if target else None, 'retried': retried}
+        response, activity = self.apply(session, context['campaign_ref'], actor['sub'], kind, command, lambda data: data,
+                                        lambda data: (type_, payload, 'gm'))
+        await self.broadcast(session, activity)
+        return self.amend(session, actor['sub'], command, extra | {'retried': retried})
 
     async def stop_turns(self, actor, session, command, rid, link):
         """Suspendre arrête le tour en cours (annulation demandée) ; les actions en file attendent la reprise."""
@@ -1343,6 +1429,22 @@ def attach_console(app, rooms, actor, query, console):
         principal = await actor(request)
         rooms.rate(principal['sub'])
         return await console.ai_command(principal, str(ident), body, request.state.request_id, action='take_over')
+
+    @app.post(path('/ai/retry'))
+    async def console_retry(ident: UUID, body: Operation, request: Request):
+        """Messages d'erreur guidés, lot 1 (ME-5) : « Réessayer » le dernier tour du MJ IA, échoué ou muet."""
+        query(request, set())
+        principal = await actor(request)
+        rooms.rate(principal['sub'])
+        return await console.ai_retry(principal, str(ident), body, request.state.request_id)
+
+    @app.post(path('/ai/relieve'))
+    async def console_relieve(ident: UUID, body: Operation, request: Request):
+        """Messages d'erreur guidés, lot 1 (ME-5) : « Passer à la relève » du fournisseur, puis rejouer le tour."""
+        query(request, set())
+        principal = await actor(request)
+        rooms.rate(principal['sub'])
+        return await console.ai_relieve(principal, str(ident), body, request.state.request_id)
 
     @app.post(path('/ai/provider-relief'))
     async def console_provider_relief(ident: UUID, body: ProviderRelief, request: Request):

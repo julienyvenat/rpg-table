@@ -131,6 +131,63 @@ class ActionStore:
             db.add(row); db.commit(); db.refresh(row)
             return row, activity_view(event)
 
+    def retry_target(self, session_id):
+        """« Réessayer » (Messages d'erreur guidés, ME-5) : le dernier tour de joueur parti au MJ IA (les actions encore
+        en file attendent leur tour), s'il a échoué, s'il tourne encore (MJ IA muet) ou s'il a été coupé par le délai
+        d'un tour (annulé sans demande) ; sinon None."""
+        with self.lock, Session(self.engine) as db:
+            row = db.exec(select(AgentAction).where(AgentAction.session_id == session_id, AgentAction.kind == 'action',
+                AgentAction.status != 'queued').order_by(AgentAction.seq.desc(), AgentAction.created_at.desc()).limit(1)).first()
+            stopped = row is not None and row.status == 'cancelled' and not row.cancel_requested
+            return row if row is not None and (row.status in ('failed', 'running') or stopped) else None
+
+    def replay_refusal(self, action):
+        """Pourquoi le tour `action` ne peut pas être rejoué tel quel, ou None. Un tour qui a déjà appliqué un effet
+        (dégâts, soins, états) le rejouerait une seconde fois : l'hôte le termine en MJ humain. Un tour dont le jeton du
+        joueur expire bientôt serait refusé aussitôt : le joueur refait son action. Un tour que le fournisseur a fini par
+        terminer après le clic a déjà sa narration et ses jets : la copie en donnerait d'autres."""
+        if action.status == 'completed':
+            return 'retry_already_answered'
+        with self.lock, Session(self.engine) as db:
+            # Une copie rejoue tout son tour d'origine : les effets de toute la chaîne des relances comptent.
+            chain, row = [action.id], action
+            while row is not None and row.payload.get('retry_of'):
+                chain.append(row.payload['retry_of'])
+                row = db.get(AgentAction, row.payload['retry_of'])
+            applied = db.exec(select(Activity.id).where(Activity.session_id == action.session_id,
+                Activity.action_id.in_(chain), Activity.type == 'agent.effect.applied').limit(1)).first()
+        if applied is not None:
+            return 'retry_after_effects'
+        if float(action.actor.get('exp') or 0) - time() < 60:
+            return 'retry_too_late'
+        return None
+
+    def requeue_action(self, session_id, ident):
+        """Remet en file une copie du tour `ident` (même joueur, même personnage, même texte), sous une opération
+        dérivée du tour : deux clics, ou deux MJ, rendent la même copie. Le tour d'origine garde son issue. La copie
+        garde la place de l'original dans la file (`seq`) : elle passe avant les actions arrivées entre-temps. Elle ne
+        part qu'une fois l'original terminé, et seulement s'il n'a rien appliqué entre-temps (`retry_of`)."""
+        from rpg_table.store import RoomRecord
+        with self.lock, Session(self.engine) as db:
+            self.transaction(db)
+            source = db.get(AgentAction, ident)
+            if source is None or source.session_id != session_id:
+                raise TableError(404)
+            copy_op = str(uuid5(NAMESPACE_URL, f'rpg-table:console-retry:{session_id}:{source.id}'))
+            old = db.exec(select(AgentAction).where(AgentAction.session_id == session_id,
+                AgentAction.actor_sub == source.actor_sub, AgentAction.operation_id == copy_op)).first()
+            if old:
+                return old, None
+            self.require_running(db, session_id)
+            room = db.get(RoomRecord, session_id)
+            body = dict(source.payload) | {'operation_id': copy_op, 'retry_of': source.id}
+            row = AgentAction(id=str(uuid4()), session_id=session_id, actor_sub=source.actor_sub, operation_id=copy_op,
+                command_hash=digest({'kind': source.kind, 'body': body}), actor=source.actor, payload=body,
+                kind=source.kind, visibility=source.visibility, seq=source.seq, created_at=time())
+            event = self._activity(db, room, source.actor_sub, 'action.queued', action_view(row), source.visibility)
+            db.add(row); db.commit(); db.refresh(row)
+            return row, activity_view(event)
+
     def get_action(self, session_id, ident, role='gm'):
         with self.lock, Session(self.engine) as db:
             row = db.get(AgentAction, ident)
