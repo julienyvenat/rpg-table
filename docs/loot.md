@@ -18,8 +18,8 @@ partage un butin au nom du MJ »).
    aequo en tête relancent entre eux (BU-6). Chaque dé est au journal de la partie (public), avec le nom des
    personnages.
 5. Ce que personne n'a réclamé va au sac commun ; les pièces vont à la caisse. Parts égales : chaque personnage de la
-   session reçoit la même part entière par monnaie, retirée de la caisse à son nom ; le reste indivisible y reste.
-   rpg-characters n'a pas encore de bourse par personnage (lot 4) : la part est tracée au journal des mouvements.
+   session reçoit la même part entière par monnaie, retirée de la caisse et versée dans sa bourse (rpg-characters,
+   lot 4) ; le reste indivisible y reste.
 6. Le MJ attribue un objet à un personnage ou le remet au sac commun à la main, pendant le partage ou après (BU-7).
 
 ## Secret et robustesse

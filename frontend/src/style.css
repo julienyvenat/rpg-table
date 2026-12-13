@@ -308,3 +308,10 @@ article.undone p{text-decoration:line-through;opacity:.65}
 .loot-item .da-chip{align-self:flex-start}.loot-coins input{width:22px;min-height:22px;margin:0}
 .loot-assign{display:flex;gap:.4rem;align-items:end}.loot-assign label{margin:0}.loot-result .danger{color:var(--da-danger)}
 .loot-open summary{min-height:44px;display:flex;align-items:center;cursor:pointer}
+/* Étal du marchand (CDC Butin, lot 4) : une marchandise par ligne, achat en un clic, marchandage, vente, réponses du MJ. */
+.market-stall{display:grid;gap:.4rem;padding:.6rem 0;border-top:1px solid #3a3944}.market-stall:first-of-type{border-top:0}
+.market-item{display:flex;flex-direction:column;gap:.15rem;flex:1;min-width:12rem}.market-item small{color:var(--muted)}
+.market-item small.good{color:var(--gold)}.market-item small.danger{color:var(--da-danger)}
+.market-actions{display:flex;gap:.4rem;flex-wrap:wrap;align-items:center}.market-actions button,.market-haggle summary,.market-open summary{min-height:44px}
+.market-haggle summary,.market-open summary,.market-log summary{display:flex;align-items:center;cursor:pointer}.market-haggle[open]{display:flex;gap:.3rem;flex-wrap:wrap}
+.market-answer{display:flex;gap:.4rem;align-items:end;flex-wrap:wrap}.market-answer label{margin:0}.market-answer input{width:7rem}

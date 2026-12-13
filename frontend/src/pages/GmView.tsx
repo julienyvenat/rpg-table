@@ -12,6 +12,7 @@ import {GameEvent} from '../components/GameEvent';
 import {Breadcrumb,MapLevel} from '../components/Exploration';
 import {GmHiddenRolls} from '../components/HiddenRolls';
 import {LootPanel} from '../components/Loot';
+import {MarketPanel} from '../components/Market';
 import {InitiativeBar} from '../components/InitiativeBar';
 import {TurnEconomy} from '../components/TurnEconomy';
 import {PresentationView} from '../components/PresentationView';
@@ -29,6 +30,7 @@ import {Staging,FxSettings,useStaging} from '../components/Staging';
 import {useChoices} from '../hooks/useChoices';
 import {useHiddenRolls} from '../hooks/useHiddenRolls';
 import {useLoot} from '../hooks/useLoot';
+import {useMarket} from '../hooks/useMarket';
 import type {Choice} from '../hooks/useChoices';
 import {MODES,ORDER,label,op} from '../modes';
 import type {Table} from '../hooks/useTable';
@@ -57,6 +59,7 @@ export function GmView({table}:{table:Table}){
   const members=[...context!.participants.filter(p=>p.role==='gm').map((p,i)=>({subject:p.subject,role:'gm',label:p.subject===me!.subject?'vous (hôte)':`MJ ${i+1}`})),...players.map(p=>({...p,role:'player'}))];
   const rolls=useHiddenRolls(table);
   const loot=useLoot(table);
+  const market=useMarket(table);
   const catalog=useConditionCatalog(table),conditionActions=useConditionActions(table);
   const pose=host?null:<><PoseCondition table={table} catalog={catalog} gm/><RulesRoll table={table} catalog={catalog} rollers={snapshot.tokens} targets={snapshot.tokens}/></>;
   const combat=snapshot.phase==='combat';
@@ -92,6 +95,7 @@ export function GmView({table}:{table:Table}){
       {!host&&<QuickBar table={table} players={players} send={send} audio={audio}/>}
       <GmHiddenRolls table={table} rolls={rolls} players={players} host={host}/>
       <LootPanel table={table} loot={loot} gm nameOf={ref=>table.party?.characters.find(c=>c.ref===ref)?.name||choices.names[ref]||ref.slice(-8)}/>
+      <MarketPanel table={table} market={market} gm nameOf={ref=>table.party?.characters.find(c=>c.ref===ref)?.name||choices.names[ref]||ref.slice(-8)}/>
       <RulesPanel table={table} readonly={host} steps={mode!=='narration'}/>
       <DueConditions table={table} catalog={catalog} remove={host?undefined:conditionActions.remove}/>
       <RecapPanel table={table} events={game.events} canRead={context!.gm_type==='human'}/>

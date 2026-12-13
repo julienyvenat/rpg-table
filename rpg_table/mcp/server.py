@@ -265,6 +265,42 @@ def create_mcp(app_getter=None, *, transport='http') -> MCPServer:
     async def get_party_vision(session_id: UUID, ctx: Context) -> CallToolResult:
         return await call(ctx, 'GET', f'/api/v1/sessions/{session_id}/vision/party')
 
+    @server.tool(description=('Étals de marchand de la session (CDC Butin, lot 4). Le MJ voit tout : stock caché, difficulté du '
+        'marchandage (haggle_dc), offres de rachat, réponses ; à ne jamais dire aux joueurs. Lecture seule.'))
+    async def list_market_stalls(session_id: UUID, ctx: Context) -> CallToolResult:
+        return await call(ctx, 'GET', f'/api/v1/sessions/{session_id}/market-stalls')
+
+    @server.tool(description=('MJ : ouvrir l’étal d’un marchand sur les écrans des joueurs, en narration. element_id = marchand '
+        'préparé du codex (prepared/<slug>, type merchant), ou merchant improvisé {name, kind (blacksmith, general_store, '
+        'stable, alchemist, magic_shop), settlement (village, town, city), stock [{ref: rules:equipment/<slug> ou name, '
+        'price {gp: n}, quantity, hidden}], haggle_dc, buys}. Sans stock, le moteur de règles le génère (seed). Prix du '
+        'moteur de règles ; operation_id stable.'))
+    async def open_market_stall(session_id: UUID, operation_id: UUID, ctx: Context,
+                                element_id: Annotated[str, Field(pattern=r'^prepared/[a-z0-9]+(?:-[a-z0-9]+)*$')] | None = None,
+                                merchant: dict | None = None, seed: Annotated[int, Field(ge=0, strict=True)] | None = None,
+                                lang: Literal['en', 'fr'] = 'fr') -> CallToolResult:
+        body = {'operation_id': str(operation_id), 'lang': lang}
+        body |= {key: value for key, value in (('element_id', element_id), ('merchant', merchant), ('seed', seed))
+                 if value is not None}
+        return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/market-stalls', body=body)
+
+    @server.tool(description=('MJ : le marchand répond (BU-19). line_id (marchandise de l’étal) : autre prix price_cp, refus '
+        '(refused), stock caché montré ou repris (hidden). item_id (objet que le groupe veut vendre) : prix de rachat '
+        'price_cp ou refus. Prix en pièces de cuivre (pc).'))
+    async def answer_market(session_id: UUID, stall_id: UUID, ctx: Context,
+                            line_id: Annotated[str, Field(pattern=r'^line-[0-9]{1,3}$')] | None = None,
+                            item_id: Annotated[str, Field(pattern=r'^party-item/[0-9a-f-]{36}$')] | None = None,
+                            price_cp: Annotated[int, Field(ge=0, strict=True)] | None = None,
+                            refused: Annotated[bool, Field(strict=True)] | None = None,
+                            hidden: Annotated[bool, Field(strict=True)] | None = None) -> CallToolResult:
+        body = {key: value for key, value in (('line_id', line_id), ('item_id', item_id), ('price_cp', price_cp),
+                                              ('refused', refused), ('hidden', hidden)) if value is not None}
+        return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/market-stalls/{stall_id}/answers', body=body)
+
+    @server.tool(description='MJ : fermer l’étal (fin de la scène de commerce).')
+    async def close_market_stall(session_id: UUID, stall_id: UUID, ctx: Context) -> CallToolResult:
+        return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/market-stalls/{stall_id}/close')
+
     @server.tool(description=('Murs, portes (état, secrète, difficulté dc, découverte), fenêtres, lumières et ambiance de la carte '
         'courante : données du MJ seul, jamais à dire aux joueurs. MJ courant ; lecture seule.'))
     async def get_map_walls(session_id: UUID, ctx: Context) -> CallToolResult:

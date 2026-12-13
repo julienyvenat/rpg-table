@@ -213,6 +213,10 @@ class Inventory:
     async def purse(self, context, body, rid):
         return await self.write(context, '/purse', body, rid)
 
+    async def trade(self, context, body, rid):
+        # Achat ou vente chez un marchand (lot 4) : bourse, objet et journal changent ensemble dans rpg-characters.
+        return await self.write(context, '/inventory/trades', body, rid)
+
 
 class Loot:
     """Contrôleur commun aux commandes WebSocket et à la REST."""
