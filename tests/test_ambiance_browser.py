@@ -199,9 +199,12 @@ STAGE = {'version': 1, 'scene': {'id': 'scene/dock', 'title': 'Le quai'}, 'image
                    'license': {'source': 'freesound', 'license': 'CC0', 'attribution': 'Port dans la brume, X'}}}
 
 
-def stage(page):
+def stage(page, held=None):
+    """`held` : liste où garder la réponse de la scène diffusée, rendue plus tard par le test (scène lente à venir)."""
     def route(route):
         if route.request.url.split('?')[0].endswith('/scenes/stage'):
+            if held is not None:
+                return held.append(route)
             return route.fulfill(status=200, content_type='application/json', body=json.dumps(STAGE))
         route.fulfill(status=200, content_type='audio/mpeg', body=wav())
     page.route('**/scenes/**', route)
@@ -212,13 +215,24 @@ def test_tv_plays_the_prepared_scene_then_the_combat_music_then_leaves_the_scene
     combat, l'ambiance d'exploration ne revient jamais à la musique de la scène."""
     page = browser.new_page(viewport={'width': 1920, 'height': 1080})
     page.add_init_script(STUBS)
-    first = state() | {'ambiance': ambiance(ambiance='mystere', scene_id='scene/dock')}
+    first = state() | {'ambiance': ambiance(ambiance='calme', scene_id='scene/dock')}
     table = Table(page, 'gm', GM, first)
     library(page)
-    stage(page)
+    held = []
+    stage(page, held)
     page.goto(f'{server}/sessions/{SESSION}/tv')
     page.get_by_role('button', name='Activer le son').click()
+    # La scène diffusée arrive après l'état : l'écran l'attend, sans jouer un instant la musique « calme » de la bibliothèque.
+    for _ in range(50):
+        if held:
+            break
+        page.wait_for_timeout(50)
+    page.wait_for_timeout(500)
+    assert probe(page)['music'] is None
+    for route in held:
+        route.fulfill(status=200, content_type='application/json', body=json.dumps(STAGE))
     wait(page, "(window.rpgAmbiance.probe().music || '').includes('/scenes/files/dock-music/0')")
+    assert not [p for p in page.evaluate('window.__played') if 'teller-of-the-tales' in p['src']]
     page.locator('.credit', has_text='Port dans la brume').wait_for()
     wait(page, 'window.rpgAmbiance.probe().gains.track > 0.95', timeout=6000)
     combat = dict(first, version=6, mode='combat', phase='combat', ambiance=ambiance(ambiance='combat'))

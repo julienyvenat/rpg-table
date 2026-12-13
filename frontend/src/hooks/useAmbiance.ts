@@ -70,7 +70,10 @@ export function useAmbiance(table:Table,view:'default'|'tv',enabled:boolean,leve
   },[ambiance.music,ambiance.track,ambiance.manual,ambiance.ambiance,ambiance.scene_id,library,prepared.stage,mode,published?.event_id,table.base,table.lang,suffix]);
   useEffect(()=>{mixer.setLevels(levels);},[levels.music,levels.sfx,levels.voice]);
   useEffect(()=>{if(enabled)mixer.enable();else mixer.disable();},[enabled]);
-  useEffect(()=>{if(enabled)mixer.setMusic(choice?.src||null);},[enabled,choice?.src]);
+  // Une scène vient d'être lancée : l'état arrive souvent avant la scène diffusée ; l'écran attend celle-ci plutôt que de
+  // jouer un instant la musique de la bibliothèque (un seul fondu, vers la musique préparée).
+  const waiting=Boolean(!ambiance.manual&&!ambiance.track&&ambiance.scene_id&&prepared.stage?.scene?.id!==ambiance.scene_id);
+  useEffect(()=>{if(enabled&&!waiting)mixer.setMusic(choice?.src||null);},[enabled,waiting,choice?.src]);
   useEffect(()=>()=>mixer.disable(),[]);
   // PA-8 : un bruitage du MJ arrive une fois, en direct ; ceux reçus avant le son ou l'ouverture ne sont jamais joués.
   const seen=useRef(new WeakSet<Event>()),primed=useRef(false);

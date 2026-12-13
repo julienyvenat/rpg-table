@@ -20,6 +20,7 @@ from tests.test_console import ai_campaign
 from tests.test_dice import MCP_HEADERS
 from tests.test_rooms import auth, live, path  # noqa: F401 (fixture)
 from tests.test_scenes import post, table as scenes  # noqa: F401 (fixture)
+from tests.test_table_modes import set_mode
 from tests.test_voice_private import gm_agents_token
 
 
@@ -67,12 +68,17 @@ def test_launching_a_scene_plays_its_prepared_ambiance_unless_it_is_locked(scene
     # Le MJ humain choisit au pupitre : la musique de la scène cède la place à son choix.
     assert ambiance(live, {'ambiance': 'taverne'}).status_code == 200
     assert snapshot(live)['ambiance']['scene_id'] is None
-    # Un changement de mode reprend l'ambiance du mode.
+    # Relancée, la scène remet son ambiance ; un changement de mode reprend ensuite l'ambiance du mode.
+    assert post(live, '/dock/launch').status_code == 200 and snapshot(live)['ambiance']['scene_id'] == 'scene/dock'
+    assert set_mode(live, 'exploration').status_code == 200
+    moved = snapshot(live)['ambiance']
+    assert (moved['ambiance'], moved['scene_id']) == ('exploration', None)
+    # Verrouillée, une scène lancée ne la change pas.
     assert ambiance(live, {'locked': True}).status_code == 200
     music['data'] = {'mood': 'brume', 'ambiance': 'repos'}
     assert post(live, '/dock/launch').status_code == 200
     kept = snapshot(live)['ambiance']
-    assert (kept['ambiance'], kept['scene_id'], kept['locked']) == ('taverne', None, True)
+    assert (kept['ambiance'], kept['scene_id'], kept['locked']) == ('exploration', None, True)
 
 
 def test_a_scene_without_prepared_tone_keeps_the_ambiance_but_plays_its_music(scenes):
@@ -130,3 +136,18 @@ def test_the_ai_gm_sets_the_ambiance_through_the_table_mcp_tool(live):
     assert not played['isError'], played
     assert played['structuredContent']['ambiance']['ambiance'] == 'victoire'
     assert snapshot(live)['ambiance']['ambiance'] == 'victoire'
+
+
+def test_a_sound_failure_never_blocks_the_scene(scenes, monkeypatch):
+    """Robustesse : l'ambiance qui échoue (base, données inattendues) laisse la scène se lancer ; la partie continue."""
+    live, codex = scenes.live, scenes.codex
+    music = next(e for e in codex.elements if e['kind'] == 'music')
+    music['data'] = ['pas', 'un', 'objet']
+    assert post(live, '/dock/launch').status_code == 200
+    music['data'] = {'ambiance': 'mystere'}
+
+    async def broken(*args, **kwargs):
+        raise RuntimeError('database is locked')
+    monkeypatch.setattr(live.app.state.rooms.ambiance, 'follow_scene', broken)
+    assert post(live, '/dock/launch').status_code == 200
+    assert snapshot(live)['ambiance']['ambiance'] == 'narration'  # le ton n'a pas suivi, la scène est lancée

@@ -32,8 +32,11 @@ les écrans à distance).
   Écriture séparée de la scène (`change: {type: ambiance.scene}`), d'opération dérivée du lancement : un lancement
   rejoué ne change rien deux fois, et un échec ne bloque jamais la scène.
 
-Tout autre changement (mode, combat, pupitre, MJ IA) remet `scene_id` à `null`. Une ambiance verrouillée ne bouge plus
-jusqu'à sa libération (PA-9), ni par le mode, ni par le combat, ni par une scène.
+Un autre changement d'ambiance ou de piste (mode, combat, pupitre, MJ IA) remet `scene_id` à `null` ; le verrou, la
+musique coupée ou relancée et les curseurs de la TV le gardent. Une ambiance verrouillée ne bouge plus jusqu'à sa
+libération (PA-9), ni par le mode, ni par le combat, ni par une scène : une scène lancée pendant le verrou ne joue donc
+pas sa musique préparée. Si le suivi de la scène échoue (base occupée, données inattendues), l'événement
+`ambiance.scene_failed` est journalisé et la scène reste lancée.
 
 ## Commandes
 
@@ -63,7 +66,8 @@ quand l'hôte reprend la main d'une partie du MJ IA, celui-ci est suspendu (409 
 Musique, par priorité : la piste choisie au pupitre ; sinon, hors choix manuel du MJ, l'ambiance publiée en
 exploration ou, tant que `scene_id` est la scène affichée, la musique préparée de la scène (PA-2) ; sinon la **première
 musique de la bibliothèque** pour l'ambiance (même choix sur tous les écrans). Un combat remplace donc la musique de la
-scène par celle du combat, en fondu. `music: stopped` coupe en fondu. Le crédit de la piste (CC BY) s'affiche.
+scène par celle du combat, en fondu. Juste après un lancement, l'état arrive souvent avant la scène diffusée : l'écran
+attend celle-ci (même `scene_id`) pour n'enchaîner qu'un fondu, vers la musique préparée. `music: stopped` coupe en fondu. Le crédit de la piste (CC BY) s'affiche.
 
 - **TV** : joue après « Activer le son » ; ses curseurs sont ceux de `state.ambiance.tv`.
 - **Joueur à distance** : case « Ambiance sur cet appareil » et trois curseurs gardés dans le navigateur

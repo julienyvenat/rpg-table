@@ -161,7 +161,8 @@ class AmbianceService:
         """PA-2 : la scène lancée (ou sa musique jouée) met son ambiance préparée : son ton (`data.ambiance` de la
         musique) et sa musique sur les écrans (`scene_id`). Ni ton ni fichier : rien ne change ; verrouillée : non plus."""
         from rpg_table.scenes import assets
-        tone = ((music or {}).get('data') or {}).get('ambiance')
+        data = (music or {}).get('data')
+        tone = data.get('ambiance') if isinstance(data, dict) else None
         tone = tone if tone in AMBIANCES else None
         if music is None or tone is None and not assets(music):
             return
