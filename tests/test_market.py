@@ -486,3 +486,10 @@ def test_review_fixes_stale_holder_haggle_on_new_price_party_sale_and_replay_aft
     assert blade['line_id'] not in json.dumps(seen) and blade['line_id'] not in json.dumps(players(w))
     [owned] = [q for q in seen['quotes'].values() if q['name'] == 'Lame elfique']  # désormais au groupe, sans prix
     assert owned['price_cp'] is None and 'Ssarath' not in json.dumps(players(w))
+
+
+def test_an_unknown_ware_needs_a_shown_name():
+    from rpg_table.market import Ware
+    with pytest.raises(ValueError):
+        Ware(ref='rules:equipment/longsword', identified=False)
+    assert Ware(ref='rules:equipment/longsword').ref

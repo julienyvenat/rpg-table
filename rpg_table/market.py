@@ -81,6 +81,13 @@ class Ware(Strict):
     properties: dict = Field(default_factory=dict, max_length=50)
     hidden: bool = False
 
+    @model_validator(mode='after')
+    def named(self):
+        if not self.name and (self.ref is None or not self.identified):
+            # Comme rpg-codex : une marchandise inconnue porte le nom montré aux joueurs, jamais celui du catalogue.
+            raise ValueError('A ware needs a name or a rules reference; an unknown ware needs a shown name')
+        return self
+
 
 class Merchant(Strict):
     """Forme de l'élément `merchant` du codex (rpg-codex, MerchantData)."""
