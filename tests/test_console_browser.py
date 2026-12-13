@@ -143,7 +143,7 @@ def test_host_console_journal_commands_relief_and_settings(server, browser):
     # H-7: return-to-scenario delay and player assistance, for everyone or per player.
     settings = root.get_by_label('Réglages de la partie')
     settings.get_by_label('Délai de retour au scénario (minutes de jeu)').fill('25')
-    settings.get_by_role('button', name='Enregistrer').click()
+    settings.get_by_role('button', name='Enregistrer', exact=True).click()
     assert console.last(page, '/settings')[2]['return_delay_minutes'] == 25
     sent = len(console.sent)
     settings.get_by_label('Aide du joueur pour Bram').select_option('off')

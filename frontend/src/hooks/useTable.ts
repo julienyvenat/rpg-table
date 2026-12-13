@@ -2,14 +2,14 @@
 import {useCallback,useEffect,useRef,useState} from 'react';
 import {api,presenceRefused} from '../api';
 import {useGameWebSocket} from './useGameWebSocket';
-import type {Context,Event,Me,Party,Publication} from '../types';
+import type {Context,Event,Me,Party,PendingImage,Publication} from '../types';
 import {op} from '../modes';
 
 export function useTable(view:'default'|'tv'='default'){
   const session=location.pathname.split('/')[2],base=`/api/v1/sessions/${session}`;
   const [lang,setLang]=useState<'en'|'fr'>('fr');
   const [me,setMe]=useState<Me|null>(null),[context,setContext]=useState<Context|null>(null),[error,setError]=useState(''),[expired,setExpired]=useState(false),[loading,setLoading]=useState(true),[busy,setBusy]=useState(false);
-  const [party,setParty]=useState<Party|null>(null),[publications,setPublications]=useState<Publication[]>([]);
+  const [party,setParty]=useState<Party|null>(null),[publications,setPublications]=useState<Publication[]>([]),[pending,setPending]=useState<PendingImage[]>([]);
   const expire=useCallback(()=>{setExpired(true);setError('unauthorized');},[]);
   useEffect(()=>{window.addEventListener('table-session-expired',expire);return()=>window.removeEventListener('table-session-expired',expire);},[expire]);
   // A policy close (1008) re-reads identity and context: only a refused grant drops the presence (NAS).
@@ -26,11 +26,11 @@ export function useTable(view:'default'|'tv'='default'){
   const ready=Boolean(context?.table_ready&&context.presence_ready);
   const suffix=view==='tv'?'?view=tv':'';
   const loadParty=useCallback(()=>api(base+'/party'+suffix).then(setParty).catch(()=>setParty(null)),[base,suffix]);
-  const loadMedia=useCallback(()=>api(base+'/media'+suffix).then(value=>setPublications(value.items)).catch(err=>setError(err.message)),[base,suffix]);
+  const loadMedia=useCallback(()=>api(base+'/media'+suffix).then(value=>{setPublications(value.items);setPending(Array.isArray(value.pending)?value.pending:[]);}).catch(err=>setError(err.message)),[base,suffix]);
   // Hit points live in characters: refresh on table changes and periodically, never on every chat line.
   useEffect(()=>{if(!ready)return;loadParty();loadMedia();const timer=setInterval(()=>{if(document.visibilityState==='visible')loadParty();},20000);return()=>clearInterval(timer);},[ready,loadParty,loadMedia]);
   const last=game.events.at(-1);
-  useEffect(()=>{if(!last)return;if(last.type==='media.published')loadMedia();if(['state.updated','agent.effect.applied','action.completed'].includes(last.type))loadParty();},[last,loadMedia,loadParty]);
+  useEffect(()=>{if(!last)return;if(['media.published','media.pending','media.dropped'].includes(last.type))loadMedia();if(['state.updated','agent.effect.applied','action.completed'].includes(last.type))loadParty();},[last,loadMedia,loadParty]);
   // GM: media generated after a completed AI turn may land late; ask the table to fetch those events again (NAS).
   const lateMediaPolls=useRef(new Map<string,number>()),lateEvents=useRef<Event[]>([]);
   lateEvents.current=game.events;
@@ -44,6 +44,6 @@ export function useTable(view:'default'|'tv'='default'){
     const timer=setInterval(poll,5000);return()=>clearInterval(timer);
   },[me,context?.role,context?.presence_ready,expired,base,view]);
   const mutate=useCallback(async(path:string,body:Record<string,unknown>,method='POST')=>{if(!me)return null;setBusy(true);setError('');try{return await api(base+path,{method,body:JSON.stringify({operation_id:op(),...body})},me.csrf_token);}catch(err){setError((err as Error).message);return null;}finally{setBusy(false);}},[me,base]);
-  return {session,base,lang,setLang,me,context,error,setError,expired,loading,busy,setBusy,game,refresh,party,loadParty,publications,mutate,ready};
+  return {session,base,lang,setLang,me,context,error,setError,expired,loading,busy,setBusy,game,refresh,party,loadParty,publications,pending,loadMedia,mutate,ready};
 }
 export type Table=ReturnType<typeof useTable>;

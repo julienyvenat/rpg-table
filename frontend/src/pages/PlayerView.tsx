@@ -19,6 +19,7 @@ import {TableRolls} from '../components/HiddenRolls';
 import {LootPanel} from '../components/Loot';
 import {PresentationView} from '../components/PresentationView';
 import {StoryStage} from '../components/StoryStage';
+import {TurnPause} from '../components/TurnPause';
 import {RecapPanel} from '../components/Recap';
 import {WaitingLine} from '../components/PreparedScenes';
 import {ActiveZones,MapScreen,ZonePad,useActiveZones} from '../components/Zones';
@@ -93,6 +94,7 @@ export function PlayerView({table}:{table:Table}){
       <Notice table={table}/>
       <ConnectionLost table={table}/>
       <HostStandIn table={table}/>
+      <TurnPause events={game.events} snapshot={game.snapshot} lang={table.lang}/>
       <RulesAbsent table={table}/>
       <HelpTip help={help} id="carte" current={tip}/>
       <div className="see-map-row"><button className="quiet small see-map" onClick={()=>setView('map')}>🗺 Voir la carte</button></div>
@@ -115,7 +117,7 @@ export function PlayerView({table}:{table:Table}){
       {snapshot.scene?.title&&<p className="eyebrow">{snapshot.scene.title}</p>}
       <WaitingLine events={game.events}/>
       {tab==='recit'&&<><RecapPanel table={table} events={game.events}/>
-        <StoryStage events={game.events} scenes={table.publications.filter(item=>item.media?.kind==='scene').map(item=>({...item,payload:item.media}))} base={table.base} visual={staging.fx.visual} card={staging.sceneCard}/>
+        <StoryStage events={game.events} scenes={table.publications.filter(item=>item.media?.kind==='scene').map(item=>({...item,payload:item.media}))} base={table.base} visual={staging.fx.visual} card={staging.sceneCard} pending={table.pending}/>
         <PresentationView session={table.session}/>
         <HelpTip help={help} id="recit" current={tip}/>
         <Feed table={table} title={mode==='narration'?'Échanger avec le MJ':'Récit'} names={choices.names} action={ai}/></>}

@@ -209,6 +209,12 @@ class Rooms:
         signal = getattr(room, 'claude_signal', None)
         if signal is not None:
             signal.set()  # réveille l'outil d'attente de Claude MJ (claude_gm.py)
+        pauses = getattr(self, 'turn_pauses', None)
+        if pauses is not None and event.get('type') in ('state.updated', 'presence.updated'):
+            # Tour d'un joueur absent (messages guidés, lot 2) : réévalué à chaque changement d'état ou de présence.
+            session_id = next((key for key, value in self.rooms.items() if value is room), None)
+            if session_id is not None:
+                pauses.poke(session_id)
         for peer in tuple(room.peers):
             if event.get('type') == 'roll.result' and event['payload']['visibility'] == 'gm' and (peer.role != 'gm' or peer.view == 'tv'):
                 # JC-3 / IA-4: the table only learns that the GM is rolling, never the roll itself.
@@ -1096,6 +1102,8 @@ class Rooms:
                     room.peers.discard(peer)
                     if not any(other.actor['sub'] == peer.actor['sub'] for other in tuple(room.peers)):
                         room.arrivals.pop(peer.actor['sub'], None)  # revenu plus tard, il arrive après les autres
+                    if getattr(self, 'turn_pauses', None) is not None:
+                        self.turn_pauses.poke(session_id)  # avant toute attente : la tâche peut être annulée
                     await self.presence(room)
                 if peer.task:
                     peer.task.cancel()
@@ -1104,6 +1112,8 @@ class Rooms:
             CONTEXT.reset(handshake)
 
     async def close(self):
+        if getattr(self, 'turn_pauses', None) is not None:
+            await self.turn_pauses.close()
         for room in tuple(self.rooms.values()):
             for peer in tuple(room.peers):
                 with suppress(RuntimeError):

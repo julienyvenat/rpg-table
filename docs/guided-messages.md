@@ -105,8 +105,8 @@ moment peut seulement :
   l'a déjà demandée ;
 - `POST console/relief/announce` : annonce le MJ suivant de l'ordre de relève fixé par l'hôte.
 
-Il n'a ni la console (vue omnisciente, journal), ni les autres commandes : « Reprendre en MJ humain » reste réservé à
-un MJ de la campagne, et « Continuer sans l'image » viendra avec le lot 2.
+Il n'a ni la console (vue omnisciente, journal), ni les autres commandes : « Reprendre en MJ humain » et les boutons
+de l'image en attente (« Réessayer », « Continuer sans l'image », lot 2) restent réservés à un MJ de la campagne.
 
 ## « Signaler un problème » (lot 4, ME-8 à ME-10)
 
@@ -118,7 +118,31 @@ joueur et la partie ; le hub ajoute l'heure. Réponse 202, et l'écran affiche �
 sans promettre de réponse. Le signalement n'apparaît que dans la page santé du hub, reliée aux journaux du moment
 (rpg-hub `docs/health.md`) ; aucun événement de la table ne le diffuse.
 
-## Hors lots 0, 1, 3 et 4
+## Lot 2 : images et voix, reconnexion, pause du tour (ME-12 à ME-14)
 
-Image de remplacement et pause du tour (lot 2). L’interface reste en français : la
+**Image en échec.** Le MJ peut diffuser une image de scène par son job rpg-media, fini ou non (`POST /media` avec
+`job_ref` sans `asset_ref`, voir [media](media.md#image-de-scène-en-attente-messages-guidés-lot-2)). Les écrans
+affichent tout de suite le visuel de remplacement de la charte (`SceneImage` : hexagone or, cas `image_pending` dans
+l'univers) ; la table suit le job, le fait regénérer par rpg-media s'il échoue, et la vraie image remplace le visuel dès
+qu'elle est prête. L'hôte a « Réessayer » et « Continuer sans l'image ». Un fichier d'image momentanément indisponible
+(rpg-media injoignable) affiche le même visuel, et l'écran le relit seul (2, 4, 8, 15 puis 30 s) jusqu'à ce qu'il
+revienne. Une voix en échec laisse le texte : voix du narrateur, puis voix du navigateur, puis texte seul, sans message.
+
+**Reconnexion.** Le message `connection_lost` s'affiche en moins d'une seconde ; chaque nouvel essai part en moins de
+3 secondes (délai plafonné à 2,5 s), et tout de suite quand le navigateur retrouve le réseau (`online`). La reprise
+(`resume` avec `after_seq`) rend l'état et les événements manqués : le joueur retrouve tout là où il en était.
+
+**Pause du tour.** En combat, si le personnage actif est celui d'un joueur qui n'a plus aucune connexion (plus de
+3 secondes), la table annonce `turn.paused` `{token_id, seconds, remaining}` à tous les écrans (`TurnPause` : cas
+`turn_paused`, texte d'hôte pour le MJ, temps restant). S'il revient, `turn.resumed` (`reason: back`) ; si le MJ change
+le tour, `reason: changed`. Au bout du délai, la table passe le tour elle-même (changement d'état
+`combat.turn_passed`, au nom de `service/table`, puis fin et début de tour des règles et des zones au nom d'un hôte
+connecté) et annonce `turn.resumed` `reason: passed`. Le délai vaut 60 s ; seul l'hôte le règle
+(`PATCH console/settings` `turn_pause_seconds`, 10 à 600, voir [console](host-console.md)). Les créatures du MJ, les
+jetons cachés et les personnages sans joueur ne sont jamais mis en pause. La pause vit en mémoire : après un
+redémarrage, la première présence ou le premier changement d'état la relance avec un délai complet.
+
+## Langue
+
+L’interface reste en français : la
 langue suit `table.lang`, et les textes anglais sont prêts pour le jour où la table changera de langue.

@@ -33,4 +33,5 @@ export type Character={ref:string;name?:string|null;owner_sub?:string|null;hp?:H
   detail?:{spell_slots:{level:number;remaining:number|null;max:number|null}[];class_resources:Record<string,number>;hit_dice:Record<string,number>;inventory:{ref:string;quantity:number;equipped:boolean}[];spells:string[];initiative_bonus:number|null;spell_attack:number|null;spell_save_dc:number|null}};
 export type Npc={token_id:string;ref:string;visibility?:'public'|'gm';name?:Name;stats?:Record<string,any>;unavailable?:boolean};
 export type Party={characters:Character[];npcs:Npc[]};
+export type PendingImage={pending_id:string;kind:string;visibility:string;status:string;event_id:string|null;seq:number};
 export type Publication={event_id:string;seq:number;visibility:string;media:{asset_ref:string;kind:string;mime:string;sources:any}};

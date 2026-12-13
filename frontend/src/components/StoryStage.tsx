@@ -3,6 +3,7 @@ import {useEffect,useMemo,useRef,useState} from 'react';
 import type {Event} from '../types';
 import {prefersReducedMotion} from '../fx';
 import {NpcPortrait} from './NpcPortrait';
+import {SceneImage} from './SceneImage';
 
 type Line={key:string;text:string;speaker:string;secret:boolean;event?:Event};
 
@@ -15,7 +16,7 @@ const narrationOf=(event:Event):Line|null=>{
   return null;
 };
 
-export function StoryStage({events,scenes,base,visual,card,gm=false}:{events:Event[];scenes:any[];base:string;visual:boolean;card:{key:string;title:string}|null;gm?:boolean}){
+export function StoryStage({events,scenes,base,visual,card,gm=false,pending=[]}:{events:Event[];scenes:any[];base:string;visual:boolean;card:{key:string;title:string}|null;gm?:boolean;pending?:{seq:number;kind:string}[]}){
   const lines=useMemo(()=>events.map(narrationOf).filter((line):line is Line=>Boolean(line)),[events]);
   const [index,setIndex]=useState<number|null>(null); // null follows the latest line
   const [typed,setTyped]=useState(0),[showCard,setShowCard]=useState<{key:string;title:string}|null>(null);
@@ -32,12 +33,15 @@ export function StoryStage({events,scenes,base,visual,card,gm=false}:{events:Eve
     return()=>clearInterval(timer.current);
   },[line?.key,instant]);
   useEffect(()=>{if(!card)return;setShowCard(card);const hide=setTimeout(()=>setShowCard(null),2800);return()=>clearTimeout(hide);},[card?.key]);
-  const scene=scenes.at(-1);
+  // La plus récente des images publiées (la liste du serveur commence par la plus récente).
+  const scene=scenes.reduce((latest,item)=>!latest||(item.seq||0)>(latest.seq||0)?item:latest,null as any);
+  // Messages guidés, lot 2 : une image de scène demandée plus tard est encore attendue : visuel de remplacement.
+  const waiting=pending.some(item=>item.kind==='scene'&&item.seq>(scene?.seq||0));
   const image=scene?`${base}/media/${scene.payload.asset_ref.split('/')[1]}/file`:null;
   const done=!line||typed>=line.text.length;
   const advance=()=>{if(!line)return;if(!done){clearInterval(timer.current);setTyped(line.text.length);return;}if(shownIndex<lines.length-1)setIndex(shownIndex+1===lines.length-1?null:shownIndex+1);};
   return <section className="story-stage" aria-label="Le récit">
-    <div className="stage-backdrop">{image?<img src={image} alt="Décor de la scène en cours"/>:<div className="stage-placeholder" aria-hidden="true">◆</div>}</div>
+    <div className="stage-backdrop">{image||waiting?<SceneImage src={image} waiting={waiting} alt="Décor de la scène en cours"/>:<div className="stage-placeholder" aria-hidden="true">◆</div>}</div>
     {showCard&&<div key={showCard.key} className="scene-card" role="status"><small>Nouvelle scène</small><strong>{showCard.title}</strong></div>}
     <div className={'dialogue'+(line?.secret?' secret':'')} onClick={advance} onKeyDown={event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();advance();}}} tabIndex={line?0:-1} role="group" aria-roledescription="boîte de dialogue">
       {line?<>
