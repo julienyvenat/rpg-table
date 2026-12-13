@@ -553,7 +553,7 @@ class Market:
             if entry is None:
                 entry = self.reserve(session_id, ident, row, context, command, ref, operation, target)
             try:
-                await self.inventory.trade(context, entry['body'], rid)
+                await self.inventory.trade(context, entry['body'], rid, lang=row.lang)
             except TableError as error:
                 if error.status >= 500:
                     raise  # coupure : la réservation reste, un renvoi termine

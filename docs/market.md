@@ -10,7 +10,8 @@ Qui tient quoi :
   (`merchant_stock`, graine), marchandage (`haggle`), pièces données et rendues (`trade_payment`). Aucun prix ni barème
   n'est écrit dans la table.
 - **rpg-characters** : bourses des personnages, caisse commune, objets et journal ; `POST …/inventory/trades` change
-  bourse, objet et journal ensemble, idempotent par `operation_id` (`rpg-characters/docs/party-inventory.md`).
+  bourse, objet et journal ensemble, idempotent par `operation_id` (`rpg-characters/docs/party-inventory.md`). La table
+  y passe la langue de l'étal (`?lang=`) : un objet du SRD acheté est nommé dans la langue de la partie.
 
 ## Parcours
 

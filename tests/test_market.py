@@ -10,6 +10,7 @@ import json
 from types import SimpleNamespace
 from uuid import uuid4
 
+import httpx
 import pytest
 
 from rpg_table.errors import TableError
@@ -32,12 +33,13 @@ class Trades(Characters):
 
     def __init__(self, campaign):
         super().__init__(campaign)
-        self.purses = {}
+        self.purses, self.langs = {}, []
 
     def wallet(self, payer):
         return self.purse if payer == 'party' else self.purses.setdefault(payer, {})
 
-    async def trade(self, context, body, rid):
+    async def trade(self, context, body, rid, lang='en'):
+        self.langs.append(lang)
         if (old := self.replay('trade', body)) is not None:
             return old
         wallet = self.wallet(body['payer'])
@@ -311,6 +313,33 @@ def test_successful_haggle_lowers_the_price_and_the_dc_stays_hidden(world):
     run(w.market.haggle(w.alice, w.session, MarketHaggle(stall_id=open_dc['stall_id'], side='buy',
                                                          line_id=open_dc['stock'][0]['line_id'], skill='persuasion'), 'rid'))
     assert [call['dc'] for call in w.pricing.calls if call['kind'] == 'haggle' and 'dc' in call][-1] == 15
+
+
+def test_a_purchase_asks_rpg_characters_for_the_stall_language(world):
+    """FR + EN (§7) : rpg-characters nomme un objet du SRD acheté dans la langue qu'on lui donne ; sans elle, une
+    partie en français recevait « Shield » pour le « Bouclier » de l'étal (recette du lot 5, YVE-210)."""
+    w = world
+    w.characters.purses[w.alice_ref.removeprefix('characters:')] = {'gp': 40}
+    for lang in ('fr', 'en'):
+        view = stall(w, lang=lang)
+        trade(w, w.alice, view, line_id=view['stock'][0]['line_id'])
+    assert w.characters.langs == ['fr', 'en']
+
+
+def test_the_trade_request_to_rpg_characters_carries_the_language():
+    from rpg_table.loot import Inventory as Characters_
+    seen = []
+
+    def handler(request):
+        seen.append(request)
+        return httpx.Response(200, json={'applied': True})
+
+    async def token(*args, **kw):
+        return 'token'
+    sources = SimpleNamespace(origins={'characters': 'http://characters.test'}, transport=None, _token=token,
+                              transports={'characters': httpx.MockTransport(handler)})
+    run(Characters_(sources).trade({'campaign_ref': 'campaign/c1'}, {'side': 'buy'}, 'rid', lang='fr'))
+    assert seen[0].url.path == '/api/v1/campaigns/c1/inventory/trades' and seen[0].url.params['lang'] == 'fr'
 
 
 def test_sale_at_half_price_and_the_merchant_refuses_or_counters(world):
