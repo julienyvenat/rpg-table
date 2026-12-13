@@ -15,6 +15,7 @@ from rpg_kit.secrets import PrivateFileError, read_token_file
 from rpg_table.auth import bounded_json
 from rpg_table.config import trusted_url
 from rpg_table.errors import TableError, envelope, request_id
+from rpg_table.state import AMBIANCES
 
 
 def zone_ref(value):
@@ -344,6 +345,15 @@ def create_mcp(app_getter=None, *, transport='http') -> MCPServer:
     async def set_ambiance(session_id: UUID, operation_id: UUID, expected_version: Annotated[int, Field(ge=1, strict=True)],
                            ambiance: Literal['clock', 'day', 'dusk', 'night', 'underground'] | None, ctx: Context) -> CallToolResult:
         return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/ambiance', body={
+            'operation_id': str(operation_id), 'expected_version': expected_version, 'ambiance': ambiance})
+
+    @server.tool(description=('Ambiance sonore de la partie (pupitre d’ambiance, PA-1, PA-2) : mode (narration, exploration, combat), '
+        'ton (calme, tension, mystere, victoire, repos) ou taverne ; chaque écran joue la musique de la bibliothèque libre en '
+        'fondu. Refus : ambiance verrouillée par le MJ (ambiance_locked) ; campagne à MJ humain, le MJ IA ne fait que '
+        'suggérer (human_gm_present). MJ courant + table:write ; operation_id stable.'))
+    async def set_music_ambiance(session_id: UUID, operation_id: UUID, expected_version: Annotated[int, Field(ge=1, strict=True)],
+                                 ambiance: Literal[AMBIANCES], ctx: Context) -> CallToolResult:
+        return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/ambiance/audio', body={
             'operation_id': str(operation_id), 'expected_version': expected_version, 'ambiance': ambiance})
 
     @server.tool(description=('Révéler (visibility public) ou recacher (gm) un élément caché de la scène : indice, objet, piège, '

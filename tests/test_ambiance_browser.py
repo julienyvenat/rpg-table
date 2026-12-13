@@ -192,3 +192,105 @@ def test_sound_outage_never_blocks_the_screen(server, browser):
     assert probe(page)['music'] is None
     assert not table.errors, table.errors
     page.close()
+
+
+STAGE = {'version': 1, 'scene': {'id': 'scene/dock', 'title': 'Le quai'}, 'image': None,
+         'music': {'element_id': 'prepared/dock-music', 'url': 'scenes/files/dock-music/0',
+                   'license': {'source': 'freesound', 'license': 'CC0', 'attribution': 'Port dans la brume, X'}}}
+
+
+def stage(page, held=None):
+    """`held` : liste où garder la réponse de la scène diffusée, rendue plus tard par le test (scène lente à venir)."""
+    def route(route):
+        if route.request.url.split('?')[0].endswith('/scenes/stage'):
+            if held is not None:
+                return held.append(route)
+            return route.fulfill(status=200, content_type='application/json', body=json.dumps(STAGE))
+        route.fulfill(status=200, content_type='audio/mpeg', body=wav())
+    page.route('**/scenes/**', route)
+
+
+def test_tv_plays_the_prepared_scene_then_the_combat_music_then_leaves_the_scene_music(server, browser):
+    """Lot 2 (PA-1, PA-2) : la scène lancée joue sa musique préparée ; le combat prend le relais en fondu ; après le
+    combat, l'ambiance d'exploration ne revient jamais à la musique de la scène."""
+    page = browser.new_page(viewport={'width': 1920, 'height': 1080})
+    page.add_init_script(STUBS)
+    first = state() | {'ambiance': ambiance(ambiance='calme', scene_id='scene/dock')}
+    table = Table(page, 'gm', GM, first)
+    library(page)
+    held = []
+    stage(page, held)
+    page.goto(f'{server}/sessions/{SESSION}/tv')
+    page.get_by_role('button', name='Activer le son').click()
+    # La scène diffusée arrive après l'état : l'écran l'attend, sans jouer un instant la musique « calme » de la bibliothèque.
+    for _ in range(50):
+        if held:
+            break
+        page.wait_for_timeout(50)
+    page.wait_for_timeout(500)
+    assert probe(page)['music'] is None
+    for route in held:
+        route.fulfill(status=200, content_type='application/json', body=json.dumps(STAGE))
+    wait(page, "(window.rpgAmbiance.probe().music || '').includes('/scenes/files/dock-music/0')")
+    assert not [p for p in page.evaluate('window.__played') if 'teller-of-the-tales' in p['src']]
+    page.locator('.credit', has_text='Port dans la brume').wait_for()
+    wait(page, 'window.rpgAmbiance.probe().gains.track > 0.95', timeout=6000)
+    combat = dict(first, version=6, mode='combat', phase='combat', ambiance=ambiance(ambiance='combat'))
+    updated(table, combat, 4)
+    wait(page, "window.rpgAmbiance.probe().music.includes('heroic-age')")
+    assert probe(page)['gains']['track'] < 0.5  # fondu, jamais une coupure sèche (PA-3)
+    updated(table, dict(combat, version=7, phase='narrative', ambiance=ambiance(ambiance='exploration')), 5)
+    wait(page, "!(window.rpgAmbiance.probe().music || '').includes('heroic-age')")
+    assert 'scenes/files' not in (probe(page)['music'] or '')
+    assert not table.errors, table.errors
+    page.close()
+
+
+def test_the_human_gm_applies_the_ambiance_suggested_by_the_ai_gm(server, browser):
+    """Tests par rôle : devant un MJ humain, le MJ IA suggère (consultation « scène ») ; rien n'est appliqué sans le MJ."""
+    page = browser.new_page(viewport={'width': 1280, 'height': 900})
+    page.add_init_script(STUBS)
+    table = Table(page, 'gm', GM, state(gm=True) | {'ambiance': ambiance()}, agents_ready=True)
+    library(page)
+
+    def consult(route):
+        url = route.request.url.split('?')[0]
+        if url.endswith('/consult/scene'):
+            return route.fulfill(status=202, content_type='application/json', body=json.dumps({'action_id': 'action/a1'}))
+        route.fulfill(status=200, content_type='application/json', body=json.dumps({'status': 'completed', 'result': {
+            'kind': 'scene', 'applied': False, 'visibility': 'gm',
+            'suggestion': {'ambiance': 'Brume épaisse, cordages qui grincent.', 'gm_tip': 'Laissez planer le doute.',
+                           'image_worthy': False, 'image_prompt': None, 'music': 'tension'}}}))
+    page.route('**/consult/scene', consult)
+    page.route('**/actions/a1', consult)
+    page.goto(f'{server}/sessions/{SESSION}')
+    page.get_by_label('Conseil privé').select_option('scene')
+    page.get_by_label('Votre question').fill('Comment rendre le quai inquiétant ?')
+    page.get_by_role('button', name='Demander', exact=True).click()
+    page.get_by_text('Ambiance suggérée : ♪ Tension').wait_for()
+    assert not [c for c in table.sent if c['type'] == 'ambiance.audio']  # suggestion seulement
+    page.get_by_role('button', name='Appliquer l’ambiance suggérée').click()
+    assert table.command('ambiance.audio')['payload'] | {'operation_id': None} == {
+        'operation_id': None, 'expected_version': 5, 'ambiance': 'tension'}
+    page.get_by_role('button', name='Appliquer l’ambiance suggérée').wait_for(state='detached')
+    assert not table.errors, table.errors
+    page.close()
+
+
+def test_stopping_the_music_is_never_held_by_a_missing_scene(server, browser):
+    """PA-8 : la scène diffusée ne vient pas (panne) ; la musique coupée au pupitre se coupe quand même."""
+    page = browser.new_page(viewport={'width': 1920, 'height': 1080})
+    page.add_init_script(STUBS)
+    first = state() | {'ambiance': ambiance(ambiance='calme')}
+    table = Table(page, 'gm', GM, first)
+    library(page)
+    stage(page, held=[])  # jamais rendue
+    page.goto(f'{server}/sessions/{SESSION}/tv')
+    page.get_by_role('button', name='Activer le son').click()
+    wait(page, "(window.rpgAmbiance.probe().music || '').includes('teller-of-the-tales')")
+    updated(table, dict(first, version=6, ambiance=ambiance(ambiance='calme', scene_id='scene/dock')), 4)
+    page.wait_for_timeout(300)
+    updated(table, dict(first, version=7, ambiance=ambiance(ambiance='calme', scene_id='scene/dock', music='stopped')), 5)
+    wait(page, 'window.rpgAmbiance.probe().music === null')
+    assert not table.errors, table.errors
+    page.close()

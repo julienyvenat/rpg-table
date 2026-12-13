@@ -104,6 +104,7 @@ source, langues et informations légales sont conservées dans les sorties autor
 | `find_path` | `session_id`, `token_id` UUID, `x`, `y` | mêmes droits que `move_token` ; trajet qui contourne les murs (lot 6, MV-26), `409 move_blocked` sans passage |
 | `toggle_light` | `session_id`, `operation_id`, `expected_version`, `on`, `light_id?` ou `token_id?` | MJ ; joueur pour la lumière portée par son PJ |
 | `set_ambiance` | `session_id`, `operation_id`, `expected_version`, `ambiance` clock/day/dusk/night/underground/null | write MJ |
+| `set_music_ambiance` | `session_id`, `operation_id`, `expected_version`, `ambiance` (mode, ton ou taverne, [pupitre d'ambiance](ambiance.md)) | write MJ ; 409 `ambiance_locked`, 409 `human_gm_present` (campagne à MJ humain : le MJ IA suggère seulement) |
 | `report_provider_relief` | `session_id`, `operation_id`, `reason` cap/withdrawn/key_refused/provider_error, `at`, `from_provider?`, `to_provider?` (`{member, user_id, provider, model, model_name}`) | service gm-agents seul ; relève du fournisseur de la partie, voir [host-console.md](host-console.md) |
 
 Un MJ IA suspendu par l'hôte (console, H-5) reçoit `isError:true` avec le code `ai_gm_suspended` pour toute

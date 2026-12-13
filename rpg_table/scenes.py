@@ -513,6 +513,9 @@ class Scenes:
             log_event('scene.launch_slow', 'Prepared scene shown after more than one second', 'WARNING',
                       authorize_ms=round((authorized - started) * 1000), codex_ms=round((read - authorized) * 1000),
                       publish_ms=round((monotonic() - read) * 1000))
+        # Le ton vient de la musique que jouent les écrans ; sans fichier, de la musique préparée de la scène.
+        await self.follow_ambiance(actor, session, context, scene_id,
+                                   music or next((i for i in items if i.get('kind') == 'music'), None), command, rid)
         with suppress(TableError):
             await self.elements(context, 'universe/' + self.universe(context), rid, kind='waiting_text')
         await self.prefetch(context, [(item['id'], 0) for item in (image, music, narration) if item and assets(item)], rid)
@@ -561,12 +564,28 @@ class Scenes:
                 return [('scene.stage', public_stage(data['stage']))]
             return [self.line(item, command.lang, speaker=speaker, scene_id=data['scene_id'], npc=npc)]
         response = await self.publish(session, context, actor, 'scene.play', command, events, change)
+        if item['kind'] == 'music' and data['scene_id']:
+            await self.follow_ambiance(actor, session, context, data['scene_id'], item, command, rid)
         if npc is not None and response.get('event_ids'):
             self.rooms.npc_voices.record(session, response['event_ids'][0], npc['id'], 'scenario', npc['portrait'])
         if assets(item):
             await self.prefetch(context, [(item['id'], 0)], rid)
         await self.usage(context, [item['id'], *([item['npc_id']] if item.get('npc_id') else [])], rid)
         return response
+
+    async def follow_ambiance(self, actor, session, context, scene_id, music, command, rid):
+        """Pupitre d'ambiance, lot 2 (PA-2) : l'ambiance préparée suit la scène ; un échec ne bloque jamais la scène, déjà
+        diffusée (son en panne : la partie continue sans son)."""
+        ambiance = getattr(self.rooms, 'ambiance', None)
+        if ambiance is None:
+            return
+        try:
+            await ambiance.follow_scene(actor, session, context, scene_id, music, command.operation_id, rid)
+        except TableError:
+            pass  # conflit de version, codex ou hub indisponible : l'ambiance reste celle d'avant
+        except Exception as error:  # noqa: BLE001 - le son ne fait jamais échouer une scène diffusée
+            log_event('ambiance.scene_failed', 'Prepared ambiance not applied', 'WARNING', scene_id=scene_id,
+                      error=type(error).__name__)
 
     def author(self, actor):
         return 'ai_gm' if actor.get('token_use') == 'service' else 'human_gm'

@@ -1,12 +1,15 @@
-"""Pupitre d'ambiance, lots 1 et 3 (CDC « Pupitre d'ambiance » v1.0, PA-1, PA-3, PA-5 à PA-9, PA-13).
+"""Pupitre d'ambiance, lots 1 à 3 (CDC « Pupitre d'ambiance » v1.0, PA-1 à PA-3, PA-5 à PA-9, PA-13).
 
 L'ambiance vit dans l'état versionné de la table (`state.ambiance`) : chaque écran la reçoit par `state.updated`, et une
 reconnexion la retrouve dans son snapshot. Le serveur décide de l'ambiance ; les écrans font les fondus, les curseurs et
 le ducking (`frontend/src/audio/mixer.ts`).
 
-- Automatique par défaut (PA-1) : un changement de mode change l'ambiance, sauf si le MJ l'a verrouillée (PA-9).
+- Automatique par défaut (PA-1) : un changement de mode ou de phase de combat change l'ambiance (la fin d'un combat
+  ramène l'exploration), et une scène lancée met son ambiance préparée (PA-2, lot 2) ; jamais une ambiance verrouillée
+  par le MJ (PA-9).
 - `ambiance.audio` : le MJ IA ne choisit que l'ambiance ou la piste, et jamais une ambiance verrouillée (409
-  `ambiance_locked`). Le pupitre (PA-8) est réservé au MJ humain : choix manuel, musique coupée ou relancée, verrou,
+  `ambiance_locked`) ; dans une campagne à MJ humain, il ne fait que suggérer (409 `human_gm_present`) ; l'hôte qui
+  reprend la main suspend le MJ IA (409 `ai_gm_suspended`). Le pupitre (PA-8) est réservé au MJ humain : choix manuel, musique coupée ou relancée, verrou,
   curseurs de la TV. Un joueur et la TV n'y ont pas accès.
 - `ambiance.sfx` : un bruitage joué une fois, événement éphémère sans `seq` (jamais rejoué à la reconnexion).
 - La bibliothèque libre de rpg-media (lot 0) est relayée par la table ; si rpg-media manque, la partie continue sans son.
@@ -16,7 +19,7 @@ import re
 import time
 from datetime import datetime, timezone
 from typing import Literal
-from uuid import UUID, uuid4
+from uuid import UUID, uuid4, uuid5
 
 import httpx
 from fastapi import Request
@@ -65,22 +68,39 @@ def human(actor) -> bool:
 
 
 def follow_mode(previous, state: dict) -> dict:
-    """PA-1 : nouveau mode, nouvelle ambiance (en fondu côté écrans) ; une ambiance verrouillée ne bouge pas (PA-9)."""
-    before = (previous or {}).get('mode', 'narration')
+    """PA-1 : nouveau mode, nouvelle ambiance (en fondu côté écrans) ; un combat qui commence joue l'ambiance de combat,
+    sa fin ramène l'exploration (lot 2). Une ambiance verrouillée ne bouge pas (PA-9)."""
+    before = previous or {}
     ambiance = state.get('ambiance')
-    if ambiance is None or state.get('mode') == before or ambiance.get('locked'):
+    if ambiance is None or ambiance.get('locked'):
         return state
-    return dict(state, ambiance=dict(ambiance, ambiance=state['mode'], track=None, manual=False))
+    fighting, fought = state.get('phase') == 'combat', before.get('phase') == 'combat'
+    if state.get('mode') != before.get('mode', 'narration'):
+        target = state['mode']
+    elif fighting != fought:
+        target = 'combat' if fighting else 'exploration'
+    else:
+        return state
+    return dict(state, ambiance=dict(ambiance, ambiance=target, track=None, manual=False, scene_id=None))
 
 
-def apply(current: dict, command: AmbianceSet, actor) -> tuple[dict, dict]:
-    """The new ambiance and the public `change`; the AI GM never overrides the human GM's lock or console."""
+def candidate_of(current: dict, ambiance: dict):
     from rpg_table.state import State
+    state = {k: v for k, v in current.items() if k in State.model_fields}
+    state['tokens'] = [{k: v for k, v in t.items() if k != 'owner_sub'} for t in state['tokens']]
+    return State.model_validate(dict(state, ambiance=ambiance))
+
+
+def apply(current: dict, command: AmbianceSet, actor, *, human_present=False) -> tuple[dict, dict]:
+    """The new ambiance and the public `change`; the AI GM never overrides the human GM's lock or console, and only
+    suggests when a human GM is present (lot 2)."""
     fields = command.model_fields_set - {'operation_id', 'expected_version'}
     ambiance = Ambiance.model_validate(current.get('ambiance') or {}).model_dump(mode='json')
     if not human(actor):
         if fields - {'ambiance', 'track'}:
             raise TableError(403, code='human_gm_required')
+        if human_present:
+            raise TableError(409, code='human_gm_present')
         if ambiance['locked']:
             raise TableError(409, code='ambiance_locked')
     if 'ambiance' in fields:
@@ -89,6 +109,7 @@ def apply(current: dict, command: AmbianceSet, actor) -> tuple[dict, dict]:
         ambiance['track'] = command.track
     if fields & {'ambiance', 'track'}:
         ambiance['manual'] = human(actor)
+        ambiance['scene_id'] = None
         if human(actor):
             # Le MJ humain qui choisit une ambiance veut l'entendre ; le MJ IA ne relance jamais une musique coupée.
             ambiance['music'] = 'playing'
@@ -98,11 +119,7 @@ def apply(current: dict, command: AmbianceSet, actor) -> tuple[dict, dict]:
         ambiance['locked'] = command.locked
     if command.tv is not None:
         ambiance['tv'] = command.tv.model_dump(mode='json')
-    state = {k: v for k, v in current.items() if k in State.model_fields}
-    state['tokens'] = [{k: v for k, v in t.items() if k != 'owner_sub'} for t in state['tokens']]
-    candidate = State.model_validate(dict(state, ambiance=ambiance))
-    change = {'type': 'ambiance.audio', 'fields': sorted(fields)}
-    return candidate, change
+    return candidate_of(current, ambiance), {'type': 'ambiance.audio', 'fields': sorted(fields)}
 
 
 class AmbianceService:
@@ -130,7 +147,8 @@ class AmbianceService:
                 event, created = old, False
             else:
                 current = self.store.snapshot(session, context['campaign_ref'], role='gm')
-                candidate, change = apply(current, command, actor)
+                # L'hôte qui reprend la main suspend le MJ IA : la table le refuse déjà (`ai_gm_suspended`).
+                candidate, change = apply(current, command, actor, human_present=context['gm_type'] != 'ai')
                 owners = await self.hub.owners(context, session, rid)
                 event, created = self.store.update_state(session, context['campaign_ref'], actor['sub'], command, owners,
                     action='ambiance.audio', transform=lambda state: candidate, change=change)
@@ -138,6 +156,32 @@ class AmbianceService:
                 await self.rooms.broadcast(room, event)
         return {'operation_id': str(command.operation_id), 'event_id': event['event_id'],
             'version': event['payload']['version'], 'seq': event['seq'], 'ambiance': event['payload']['state']['ambiance']}
+
+    async def follow_scene(self, actor, session, context, scene_id, music, operation_id, rid):
+        """PA-2 : la scène lancée (ou sa musique jouée) met son ambiance préparée : son ton (`data.ambiance` de la
+        musique) et sa musique sur les écrans (`scene_id`). Ni ton ni fichier : l'ambiance reste, mais ne suit plus la
+        scène précédente (`scene_id` à null). Verrouillée : rien ne change."""
+        from rpg_table.scenes import assets
+        data = (music or {}).get('data')
+        tone = data.get('ambiance') if isinstance(data, dict) else None
+        tone = tone if tone in AMBIANCES else None
+        prepared = music is not None and (tone is not None or bool(assets(music)))
+        room = self.room(session)
+        async with room.lock:
+            current = self.store.snapshot(session, context['campaign_ref'], role='gm')
+            ambiance = Ambiance.model_validate(current.get('ambiance') or {}).model_dump(mode='json')
+            wanted = (dict(ambiance, scene_id=scene_id, track=None, manual=False, ambiance=tone or ambiance['ambiance'])
+                      if prepared else dict(ambiance, scene_id=None))
+            if ambiance['locked'] or wanted == ambiance:
+                return
+            # Opération dérivée du lancement : un lancement rejoué ne change rien une seconde fois.
+            command = Versioned(operation_id=uuid5(operation_id, 'ambiance'), expected_version=current['version'])
+            candidate = candidate_of(current, wanted)
+            owners = await self.hub.owners(context, session, rid)
+            event, created = self.store.update_state(session, context['campaign_ref'], actor['sub'], command, owners,
+                action='ambiance.scene', transform=lambda state: candidate, change={'type': 'ambiance.scene', 'scene_id': scene_id})
+            if created:
+                await self.rooms.broadcast(room, event)
 
     async def check_track(self, track, kind, rid):
         """Une piste doit exister dans la bibliothèque, du bon type ; rpg-media absent : acceptée (le son suivra)."""

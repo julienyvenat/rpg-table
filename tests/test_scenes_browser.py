@@ -99,7 +99,8 @@ def test_gm_launches_the_prepared_scene_and_improvises_off_script(server, browse
 
 def test_tv_plays_the_prepared_scene_and_waiting_texts_until_the_answer(server, browser):
     page = browser.new_page(viewport={'width': 1920, 'height': 1080})
-    table = Table(page, 'gm', GM, state())
+    # Pupitre d'ambiance (lot 2) : la scène lancée a mis son ambiance (`scene_id`), sa musique préparée joue.
+    table = Table(page, 'gm', GM, state() | {'ambiance': {'ambiance': 'narration', 'scene_id': 'scene/dock'}})
     Scenes(page, json.loads(json.dumps(CATALOG)))
     # Une vraie image : un fichier illisible afficherait le visuel de remplacement (messages guidés, lot 2).
     from tests.test_guided_lot2_browser import PNG

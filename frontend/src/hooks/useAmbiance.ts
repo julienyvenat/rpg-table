@@ -10,11 +10,11 @@ import {useSceneStage} from '../components/PreparedScenes';
 import type {Event} from '../types';
 import type {Table} from './useTable';
 
-export type AmbianceState={ambiance:string;track:string|null;manual:boolean;music:'playing'|'stopped';locked:boolean;tv:Levels};
+export type AmbianceState={ambiance:string;track:string|null;manual:boolean;music:'playing'|'stopped';locked:boolean;tv:Levels;scene_id:string|null};
 export type LibraryTrack={id:string;kind:'music'|'sfx';ambiances:string[];style:string;title:string;author?:string;duration_seconds?:number;license?:string;attribution?:{fr?:string;en?:string}};
 export type Library={ambiances:{id:string;label:{fr?:string;en?:string}}[];styles:{id:string;label:{fr?:string;en?:string}}[];items:LibraryTrack[]};
 
-export const DEFAULT_AMBIANCE:AmbianceState={ambiance:'narration',track:null,manual:false,music:'playing',locked:false,tv:{music:70,sfx:80,voice:100}};
+export const DEFAULT_AMBIANCE:AmbianceState={ambiance:'narration',track:null,manual:false,music:'playing',locked:false,tv:{music:70,sfx:80,voice:100},scene_id:null};
 export const AMBIANCE_LABELS:Record<string,string>={narration:'Narration',exploration:'Exploration',combat:'Combat',calme:'Calme',tension:'Tension',mystere:'Mystère',victoire:'Victoire',repos:'Repos',taverne:'Taverne animée'};
 
 export function ambianceOf(snapshot:{[key:string]:any}|null|undefined):AmbianceState{
@@ -59,16 +59,21 @@ export function useAmbiance(table:Table,view:'default'|'tv',enabled:boolean,leve
     }
     if(!ambiance.manual&&mode==='exploration'&&published)
       return {src:`${table.base}/media/${published.media.asset_ref.split('/')[1]}/file${suffix}`,credit:''};
-    if(!ambiance.manual&&prepared.stage?.music){
+    // Lot 2 (PA-2) : la musique préparée joue tant que l'ambiance est celle de la scène lancée ; un mode, un combat ou le
+    // pupitre la remplacent par la musique de leur ambiance.
+    if(!ambiance.manual&&ambiance.scene_id&&prepared.stage?.music&&prepared.stage.scene?.id===ambiance.scene_id){
       const license=prepared.stage.music.license;
       return {src:prepared.file(prepared.stage.music),credit:license?[license.attribution,license.license,license.source].filter(Boolean).join(' · '):''};
     }
     const item=pickMusic(library,ambiance.ambiance);
     return item?{src:trackUrl(table.base,item.id,suffix),credit:item.attribution?.[table.lang]||item.attribution?.fr||''}:null;
-  },[ambiance.music,ambiance.track,ambiance.manual,ambiance.ambiance,library,prepared.stage,mode,published?.event_id,table.base,table.lang,suffix]);
+  },[ambiance.music,ambiance.track,ambiance.manual,ambiance.ambiance,ambiance.scene_id,library,prepared.stage,mode,published?.event_id,table.base,table.lang,suffix]);
   useEffect(()=>{mixer.setLevels(levels);},[levels.music,levels.sfx,levels.voice]);
   useEffect(()=>{if(enabled)mixer.enable();else mixer.disable();},[enabled]);
-  useEffect(()=>{if(enabled)mixer.setMusic(choice?.src||null);},[enabled,choice?.src]);
+  // Une scène vient d'être lancée : l'état arrive souvent avant la scène diffusée ; l'écran attend celle-ci plutôt que de
+  // jouer un instant la musique de la bibliothèque (un seul fondu, vers la musique préparée).
+  const waiting=Boolean(ambiance.music!=='stopped'&&!ambiance.manual&&!ambiance.track&&ambiance.scene_id&&prepared.stage?.scene?.id!==ambiance.scene_id);
+  useEffect(()=>{if(enabled&&!waiting)mixer.setMusic(choice?.src||null);},[enabled,waiting,choice?.src]);
   useEffect(()=>()=>mixer.disable(),[]);
   // PA-8 : un bruitage du MJ arrive une fois, en direct ; ceux reçus avant le son ou l'ouverture ne sont jamais joués.
   const seen=useRef(new WeakSet<Event>()),primed=useRef(false);
