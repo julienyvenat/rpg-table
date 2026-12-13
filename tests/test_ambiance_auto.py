@@ -151,3 +151,12 @@ def test_a_sound_failure_never_blocks_the_scene(scenes, monkeypatch):
     monkeypatch.setattr(live.app.state.rooms.ambiance, 'follow_scene', broken)
     assert post(live, '/dock/launch').status_code == 200
     assert snapshot(live)['ambiance']['ambiance'] == 'narration'  # le ton n'a pas suivi, la scène est lancée
+
+
+def test_a_scene_without_prepared_ambiance_stops_following_the_previous_one(scenes):
+    """Scène A avec musique, puis scène B sans : la musique de A ne suit plus (sinon les écrans attendraient A)."""
+    live, codex = scenes.live, scenes.codex
+    assert post(live, '/dock/launch').status_code == 200 and snapshot(live)['ambiance']['scene_id'] == 'scene/dock'
+    codex.elements = [e for e in codex.elements if e['kind'] != 'music']
+    assert post(live, '/dock/launch').status_code == 200
+    assert snapshot(live)['ambiance']['scene_id'] is None

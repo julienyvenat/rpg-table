@@ -159,18 +159,19 @@ class AmbianceService:
 
     async def follow_scene(self, actor, session, context, scene_id, music, operation_id, rid):
         """PA-2 : la scène lancée (ou sa musique jouée) met son ambiance préparée : son ton (`data.ambiance` de la
-        musique) et sa musique sur les écrans (`scene_id`). Ni ton ni fichier : rien ne change ; verrouillée : non plus."""
+        musique) et sa musique sur les écrans (`scene_id`). Ni ton ni fichier : l'ambiance reste, mais ne suit plus la
+        scène précédente (`scene_id` à null). Verrouillée : rien ne change."""
         from rpg_table.scenes import assets
         data = (music or {}).get('data')
         tone = data.get('ambiance') if isinstance(data, dict) else None
         tone = tone if tone in AMBIANCES else None
-        if music is None or tone is None and not assets(music):
-            return
+        prepared = music is not None and (tone is not None or bool(assets(music)))
         room = self.room(session)
         async with room.lock:
             current = self.store.snapshot(session, context['campaign_ref'], role='gm')
             ambiance = Ambiance.model_validate(current.get('ambiance') or {}).model_dump(mode='json')
-            wanted = dict(ambiance, scene_id=scene_id, track=None, manual=False, ambiance=tone or ambiance['ambiance'])
+            wanted = (dict(ambiance, scene_id=scene_id, track=None, manual=False, ambiance=tone or ambiance['ambiance'])
+                      if prepared else dict(ambiance, scene_id=None))
             if ambiance['locked'] or wanted == ambiance:
                 return
             # Opération dérivée du lancement : un lancement rejoué ne change rien une seconde fois.

@@ -28,7 +28,8 @@ les écrans à distance).
   n'a pas encore changé de mode ;
 - une scène lancée (`scenes/{id}/launch`) ou sa musique jouée (`scenes/play`) met son **ambiance préparée** (PA-2) :
   le ton de sa musique préparée (`data.ambiance` de rpg-codex : calme, tension, mystere, victoire, repos ou taverne) et
-  `scene_id`. Sans ton, l'ambiance reste et seule la musique préparée joue ; sans musique préparée, rien ne change.
+  `scene_id`. Sans ton, l'ambiance reste et seule la musique préparée joue ; sans musique préparée, l'ambiance reste et ne suit plus
+  la scène précédente (`scene_id` à `null`).
   Écriture séparée de la scène (`change: {type: ambiance.scene}`), d'opération dérivée du lancement : un lancement
   rejoué ne change rien deux fois, et un échec ne bloque jamais la scène.
 

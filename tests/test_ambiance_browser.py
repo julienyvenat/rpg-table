@@ -275,3 +275,22 @@ def test_the_human_gm_applies_the_ambiance_suggested_by_the_ai_gm(server, browse
     page.get_by_role('button', name='Appliquer l’ambiance suggérée').wait_for(state='detached')
     assert not table.errors, table.errors
     page.close()
+
+
+def test_stopping_the_music_is_never_held_by_a_missing_scene(server, browser):
+    """PA-8 : la scène diffusée ne vient pas (panne) ; la musique coupée au pupitre se coupe quand même."""
+    page = browser.new_page(viewport={'width': 1920, 'height': 1080})
+    page.add_init_script(STUBS)
+    first = state() | {'ambiance': ambiance(ambiance='calme')}
+    table = Table(page, 'gm', GM, first)
+    library(page)
+    stage(page, held=[])  # jamais rendue
+    page.goto(f'{server}/sessions/{SESSION}/tv')
+    page.get_by_role('button', name='Activer le son').click()
+    wait(page, "(window.rpgAmbiance.probe().music || '').includes('teller-of-the-tales')")
+    updated(table, dict(first, version=6, ambiance=ambiance(ambiance='calme', scene_id='scene/dock')), 4)
+    page.wait_for_timeout(300)
+    updated(table, dict(first, version=7, ambiance=ambiance(ambiance='calme', scene_id='scene/dock', music='stopped')), 5)
+    wait(page, 'window.rpgAmbiance.probe().music === null')
+    assert not table.errors, table.errors
+    page.close()
