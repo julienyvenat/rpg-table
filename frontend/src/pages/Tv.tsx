@@ -17,6 +17,8 @@ import {useHiddenRolls} from '../hooks/useHiddenRolls';
 import {useTable} from '../hooks/useTable';
 import {useVoice} from '../hooks/useVoice';
 import {NpcPortrait,lastNpcLine} from '../components/NpcPortrait';
+import {SceneImage} from '../components/SceneImage';
+import {TurnPause} from '../components/TurnPause';
 import type {Table} from '../hooks/useTable';
 import type {MapElement} from '../components/BattleMap';
 import {useCombatFx} from '../effects/useCombatFx';
@@ -27,7 +29,7 @@ export function Tv(){
 }
 
 function TvScreen({table}:{table:Table}){
-  const {game,session,me,publications}=table;
+  const {game,session,me,publications,pending}=table;
   const snapshot=game.snapshot!,mode=snapshot.mode||'narration';
   const [sound,setSound]=useState(false);
   const scene=publications.find(p=>p.media.kind==='scene'),ambience=publications.find(p=>p.media.kind==='ambience');
@@ -35,6 +37,8 @@ function TvScreen({table}:{table:Table}){
   // PS-9 : image et musique de la scène préparée lancée par le MJ ; elles passent devant les médias publiés avant.
   const prepared=useSceneStage(table,'tv'),stage=prepared.stage;
   const sceneImage=stage?.image?prepared.file(stage.image):scene?file(scene.media.asset_ref):'';
+  // Messages guidés, lot 2 : image de scène encore attendue, plus récente que la dernière publiée.
+  const waiting=!stage?.image&&pending.some(item=>item.kind==='scene'&&item.seq>(scene?.seq||0));
   const subtitle=lastNarration(game.events);
   // Public GM lines only (server-routed): Piper through rpg-media, browser voice as fallback.
   const voice=useVoice(table,'tv',sound);
@@ -56,8 +60,9 @@ function TvScreen({table}:{table:Table}){
       <button className="quiet" aria-pressed={sound} onClick={()=>setSound(!sound)}>{sound?'Couper le son':voice.available?'Activer le son et la voix':'Activer le son'}</button>
       {sound&&voice.available&&voice.source&&<small className="voice-source" role="status">{voice.source==='piper'?'Voix : Piper':'Voix du navigateur (secours)'}</small>}<HealthLight health={game.health} lang={table.lang}/></header>
     <ConnectionLost table={table}/>
+    <TurnPause events={game.events} snapshot={snapshot} lang={table.lang}/>
     {mode==='narration'&&<main className="tv-narration">
-      <figure className="tv-scene">{sceneImage?<img src={sceneImage} alt="Illustration de la scène"/>:<div className="placeholder">Le MJ plante le décor…</div>}
+      <figure className="tv-scene">{sceneImage||waiting?<SceneImage src={sceneImage||null} waiting={waiting} alt="Illustration de la scène" lang={table.lang}/>:<div className="placeholder">Le MJ plante le décor…</div>}
         <aside className="tv-minimap"><MiniMap snapshot={snapshot}/><small>Position du groupe</small></aside></figure>
       <WaitingLine events={game.events} className="subtitle waiting"/>
       <NpcPortrait base={table.base} event={lastNpcLine(game.events)} view="tv"/>

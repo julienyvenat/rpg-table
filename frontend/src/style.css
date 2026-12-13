@@ -294,6 +294,13 @@ article.undone p{text-decoration:line-through;opacity:.65}
 .guided-universe p{font-style:italic}
 .guided-actions{display:flex;flex-wrap:wrap;gap:.5rem;margin-top:.6rem}
 .notice.guided .guided-actions{margin-top:0}
+/* Messages guidés, lot 2 : visuel de remplacement d'une image de scène (charte), pause du tour d'un joueur absent. */
+.scene-replacement{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:.8rem;width:100%;height:100%;min-height:180px;box-sizing:border-box;padding:1rem;text-align:center;background:radial-gradient(circle at 50% 40%,var(--da-surface-2),var(--da-bg));border:1px solid var(--da-line)}
+.scene-replacement .da-hex-frame{--da-size:56px;color:var(--da-gold);font-size:1.4rem}
+.scene-replacement .guided{margin:0;max-width:32rem}
+.turn-pause{margin:0 0 1rem}
+.turn-pause .guided{margin-bottom:.4rem}
+.turn-pause .da-label{margin:0;color:var(--da-gold)}
 .connection-lost{position:sticky;top:0;z-index:20}
 .screen-footer{display:flex;justify-content:center;padding:1rem 0 .5rem}
 .report-problem{display:grid;justify-items:center;gap:.6rem;width:min(26rem,100%)}

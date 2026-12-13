@@ -101,6 +101,9 @@ def test_tv_plays_the_prepared_scene_and_waiting_texts_until_the_answer(server, 
     page = browser.new_page(viewport={'width': 1920, 'height': 1080})
     table = Table(page, 'gm', GM, state())
     Scenes(page, json.loads(json.dumps(CATALOG)))
+    # Une vraie image : un fichier illisible afficherait le visuel de remplacement (messages guidés, lot 2).
+    from tests.test_guided_lot2_browser import PNG
+    page.route('**/scenes/files/dock-image/**', lambda route: route.fulfill(status=200, content_type='image/png', body=PNG))
     page.goto(f'{server}/sessions/{SESSION}/tv')
     page.locator('.tv-scene img[src*="scenes/files/dock-image/0?view=tv"]').wait_for()
     assert page.locator('audio.scene-music').get_attribute('src').endswith('scenes/files/dock-music/0?view=tv')

@@ -28,6 +28,9 @@ from rpg_table.schemas import Strict
 
 RETURN_DELAY_DEFAULT = 15  # PS-16 : « de l'ordre de 15 à 20 minutes de jeu »
 RETURN_DELAY_RANGE = (5, 120)
+# Messages d'erreur guidés, lot 2 (ME-14) : tour d'un joueur déconnecté mis en pause, puis passé au bout de ce délai.
+TURN_PAUSE_DEFAULT = 60
+TURN_PAUSE_RANGE = (10, 600)
 RELIEF_MAX = 6
 ASSISTANTS_MAX = 4
 
@@ -172,6 +175,7 @@ class SettingsUpdate(Operation):
     assistance_all: StrictBool | None = None
     # Exception par joueur (sujet du compte) : true / false, ou null pour revenir au réglage de tous.
     assistance_players: dict[str, StrictBool | None] | None = InputField(default=None, max_length=24)
+    turn_pause_seconds: StrictInt | None = InputField(default=None, ge=TURN_PAUSE_RANGE[0], le=TURN_PAUSE_RANGE[1])
 
 
 class SeedSettings(Strict):
@@ -194,7 +198,8 @@ def entry_label(entry):
 def settings_view(data):
     settings = data['settings']
     return {'return_delay_minutes': settings['return_delay_minutes'],
-        'assistance': {'all': settings['assistance']['all'], 'players': dict(settings['assistance']['players'])}}
+        'assistance': {'all': settings['assistance']['all'], 'players': dict(settings['assistance']['players'])},
+        'turn_pause_seconds': settings.get('turn_pause_seconds', TURN_PAUSE_DEFAULT)}
 
 
 def ai_driver(ai):
@@ -339,6 +344,9 @@ class Console:
     def data(self, session):
         with self.store.lock, Session(self.store.engine) as db:
             return self.read(db, session)[0]
+
+    def turn_pause_seconds(self, session):
+        return self.data(session)['settings'].get('turn_pause_seconds', TURN_PAUSE_DEFAULT)
 
     def suspended(self, db, session):
         row = db.get(ConsoleState, session)
@@ -1097,7 +1105,8 @@ class Console:
             members = await self.members(context, session, rid)
             if any(members.get(sub) != 'player' for sub in players):
                 raise TableError(422)
-        if command.return_delay_minutes is None and command.assistance_all is None and not players:
+        if (command.return_delay_minutes is None and command.assistance_all is None and not players
+                and command.turn_pause_seconds is None):
             raise TableError(422)
 
         def change(data):
@@ -1106,6 +1115,8 @@ class Console:
                 settings['return_delay_minutes'] = command.return_delay_minutes
             if command.assistance_all is not None:
                 settings['assistance']['all'] = command.assistance_all
+            if command.turn_pause_seconds is not None:
+                settings['turn_pause_seconds'] = command.turn_pause_seconds
             for sub, value in players.items():
                 if value is None:
                     settings['assistance']['players'].pop(sub, None)

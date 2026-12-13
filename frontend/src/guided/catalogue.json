@@ -21,7 +21,8 @@
     "media_missing": {"register": "universe", "codes": [],
       "text": {"fr": "Une image ou une voix s’est perdue en chemin : le récit continue.", "en": "An image or a voice got lost on the way: the tale goes on."}},
     "turn_paused": {"register": "universe", "codes": [],
-      "text": {"fr": "Le temps se suspend, le temps qu’un héros revienne parmi nous.", "en": "Time stands still while a hero finds their way back to us."}},
+      "text": {"fr": "Le temps se suspend, le temps qu’un héros revienne parmi nous.", "en": "Time stands still while a hero finds their way back to us."},
+      "host_text": {"fr": "Un joueur s’est déconnecté pendant son tour : le tour attend son retour, puis passe tout seul.", "en": "A player got disconnected during their turn: the turn waits for them, then moves on by itself."}},
 
     "gm_silent": {"register": "clear", "codes": [], "actions": ["retry", "relief", "human_gm"],
       "text": {"fr": "Le MJ IA ne répond plus. L’hôte s’en occupe : ton message et la table sont gardés.", "en": "The AI GM is not answering. The host is on it: your message and the table are kept."},

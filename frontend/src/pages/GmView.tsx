@@ -22,6 +22,8 @@ import {DueConditions,PoseCondition,useConditionActions,useConditionCatalog} fro
 import {RulesRoll} from '../components/RulesRolls';
 import {VisionControls} from '../components/Vision';
 import {StoryStage} from '../components/StoryStage';
+import {TurnPause} from '../components/TurnPause';
+import {GuidedMessage} from '../components/GuidedMessage';
 import {RecapPanel} from '../components/Recap';
 import {ActiveZones,GmZones,ZonePad,useActiveZones} from '../components/Zones';
 import type {Zone} from '../components/Zones';
@@ -85,6 +87,7 @@ export function GmView({table}:{table:Table}){
     <main className="gm-main">
       <Notice table={table}/>
       <ConnectionLost table={table}/>
+      <TurnPause events={game.events} snapshot={game.snapshot} lang={table.lang} host/>
       <RulesAbsent table={table} gm/>
       {aiTable&&<AiIndicator control={control}/>}
       {aiTable&&<HostConsole table={table} players={players} members={members}/>}
@@ -97,7 +100,8 @@ export function GmView({table}:{table:Table}){
       <RecapPanel table={table} events={game.events} canRead={context!.gm_type==='human'}/>
       {mode==='narration'&&<div className="columns">
         <div className="column"><Notes snapshot={snapshot} send={send} readonly={host}/><Prepared table={table} readonly={host} offScript={Boolean(snapshot.notes?.off_script)}/>
-          <StoryStage events={game.events} scenes={table.publications.filter(item=>item.media?.kind==='scene').map(item=>({...item,payload:item.media}))} base={table.base} visual={staging.fx.visual} card={staging.sceneCard} gm/>
+          <StoryStage events={game.events} scenes={table.publications.filter(item=>item.media?.kind==='scene').map(item=>({...item,payload:item.media}))} base={table.base} visual={staging.fx.visual} card={staging.sceneCard} gm pending={table.pending}/>
+          <PendingImages table={table}/>
           {!host&&<Storyteller table={table} takenOver={aiTable}/>}
           <PresentationView session={session}/>{!host&&<PresentationConsole session={session} csrf={me!.csrf_token} npcs={choices.choices}/>}</div>
         <div className="column"><section className="panel"><h2>État des joueurs</h2><PartyBar table={table}/></section>{!host&&<TimePanel table={table}/>}{pose}{feed}</div>
@@ -250,10 +254,20 @@ function Tokens({table,choices}:{table:Table;choices:ReturnType<typeof useChoice
   </section>;
 }
 
+/** Messages guidés, lot 2 (ME-5) : image de scène encore attendue ; l'hôte relance ou continue sans elle. */
+function PendingImages({table}:{table:Table}){
+  const waiting=table.pending.filter(item=>item.kind==='scene');
+  const act=async(id:string,action:'retry'|'drop')=>{if(await table.mutate(`/media/pending/${id.split('/')[1]}/${action}`,{}))table.loadMedia();};
+  return <>{waiting.map(item=><GuidedMessage key={item.pending_id} id="image_pending" lang={table.lang} host busy={table.busy}
+    actions={{retry:()=>act(item.pending_id,'retry'),without_image:()=>act(item.pending_id,'drop')}}/>)}</>;
+}
+
 function Publish({table}:{table:Table}){
   const [asset,setAsset]=useState(''),[kind,setKind]=useState('scene');
-  return <section className="panel"><h2>Image et ambiance du lieu</h2><p className="muted small">Asset déjà révélé dans media : image de scène (PNG/JPEG) ou ambiance MP3, diffusés sur la TV.</p>
-    <form onSubmit={async e=>{e.preventDefault();if(await table.mutate('/media',{asset_ref:'media:asset/'+asset.replace(/^media:asset\//,''),kind,visibility:'public'}))setAsset('');}}>
+  // Une image de scène peut être diffusée par son job rpg-media (media:job/…) : remplacement d'abord, vraie image ensuite.
+  const job=kind==='scene'&&asset.startsWith('media:job/');
+  return <section className="panel"><h2>Image et ambiance du lieu</h2><p className="muted small">Asset déjà révélé dans media : image de scène (PNG/JPEG) ou ambiance MP3, diffusés sur la TV. Une image de scène encore en préparation se diffuse par son job (media:job/…).</p>
+    <form onSubmit={async e=>{e.preventDefault();if(await table.mutate('/media',job?{job_ref:asset,kind,visibility:'public'}:{asset_ref:'media:asset/'+asset.replace(/^media:asset\//,''),kind,visibility:'public'}))setAsset('');}}>
       <div className="fields"><label>Type<select value={kind} onChange={e=>setKind(e.target.value)}><option value="scene">Image de scène</option><option value="ambience">Ambiance sonore</option></select></label><label>Asset<input required value={asset} onChange={e=>setAsset(e.target.value)} placeholder="UUID de l’asset"/></label></div>
       <button className="secondary" disabled={table.busy}>Diffuser</button></form></section>;
 }

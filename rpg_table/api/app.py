@@ -84,6 +84,8 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
     rooms.scenes = scenes
     from rpg_table.claude_gm import ClaudeGm
     claude = rooms.claude = ClaudeGm(rooms, console)
+    from rpg_table.turn_pause import TurnPauses
+    rooms.turn_pauses = TurnPauses(rooms)  # pause du tour d'un joueur déconnecté (messages guidés, lot 2)
     from rpg_table.health_light import HealthLight
     light = rooms.light = HealthLight(rooms)
     mcp = create_mcp(lambda: app)
@@ -102,6 +104,7 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
         agents.start()
         claude.start()
         light.start()
+        recovery.start()
         try:
             async with mcp_app.router.lifespan_context(mcp_app):
                 yield
@@ -112,6 +115,7 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
             await agents.close()
             await claude.close()
             await light.close()
+            await recovery.close()
             await rooms.close()
             store.engine.dispose()
 
@@ -189,7 +193,8 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
     attach_browser(app, browser)
 
     from rpg_table.media_events import attach_media
-    attach_media(app, rooms, actor, query)
+    from rpg_table.media_recovery import attach_pending
+    recovery = attach_pending(app, rooms, actor, query, attach_media(app, rooms, actor, query))
     from rpg_table.presentation import attach_presentation
     attach_presentation(app,rooms,actor,query)
 

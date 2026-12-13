@@ -16,7 +16,7 @@ export type AiControl={suspended:boolean;controller:'ai'|'human';driver?:'intern
 type ReliefEntry={kind:'ai'|'claude'|'human';subject:string|null};
 type Pending={to:ReliefEntry;announced_by:string;announced_at:string;chosen:boolean;auto?:boolean;apply_at?:number}|null;
 type ConsoleState={revision:number;ai:AiControl&{updated_by:string|null;updated_at:string|null;reason:string|null;claude:{operator_sub:string;since:string}|null;assistants?:{operator_sub:string}[]};
-  relief:{order:ReliefEntry[];pending:Pending};settings:{return_delay_minutes:number;assistance:{all:boolean;players:Record<string,boolean>}};agents_ready:boolean;undo_turn?:boolean};
+  relief:{order:ReliefEntry[];pending:Pending};settings:{return_delay_minutes:number;assistance:{all:boolean;players:Record<string,boolean>};turn_pause_seconds?:number};agents_ready:boolean;undo_turn?:boolean};
 type Entry={id:string;at:string;actor:'ai'|'host'|'player'|'anonymous';actor_sub?:string|null;kind:string;type:string;summary:string;hidden:boolean;undone:boolean;undoable:boolean;undo_target:string|null};
 
 const CONTROL_EVENTS=['console.suspended','console.resumed','console.taken_over','console.driver'];
@@ -222,6 +222,8 @@ function Settings({state,busy,players,send}:{state:ConsoleState|null;busy:boolea
   const settings=state?.settings;
   const [delay,setDelay]=useState(settings?.return_delay_minutes??15);
   useEffect(()=>{if(settings)setDelay(settings.return_delay_minutes);},[settings?.return_delay_minutes]);
+  const [pause,setPause]=useState(settings?.turn_pause_seconds??60);
+  useEffect(()=>{if(settings)setPause(settings.turn_pause_seconds??60);},[settings?.turn_pause_seconds]);
   if(!settings)return <div className="host-block"><h3>Réglages de la partie</h3><p className="muted small">Chargement…</p></div>;
   const value=(sub:string)=>sub in settings.assistance.players?(settings.assistance.players[sub]?'on':'off'):'default';
   return <div className="host-block settings" aria-label="Réglages de la partie">
@@ -230,6 +232,10 @@ function Settings({state,busy,players,send}:{state:ConsoleState|null;busy:boolea
       <label>Délai de retour au scénario (minutes de jeu)<input type="number" min={5} max={120} value={delay} onChange={e=>setDelay(Number(e.target.value))}/></label>
       <button className="secondary small" disabled={busy||delay===settings.return_delay_minutes||delay<5||delay>120}>Enregistrer</button></form>
     <p className="muted small">Hors scénario, le MJ IA ramène les joueurs vers le scénario principal après ce délai.</p>
+    <form className="delay" onSubmit={e=>{e.preventDefault();send('/settings',{turn_pause_seconds:pause},'PATCH');}}>
+      <label>Tour d’un joueur déconnecté : passé après (secondes)<input type="number" min={10} max={600} value={pause} onChange={e=>setPause(Number(e.target.value))}/></label>
+      <button className="secondary small" aria-label="Enregistrer le délai du tour" disabled={busy||pause===(settings.turn_pause_seconds??60)||pause<10||pause>600||!Number.isInteger(pause)}>Enregistrer</button></form>
+    <p className="muted small">En combat, le tour d’un joueur qui perd la connexion attend son retour, puis passe tout seul.</p>
     <label className="check"><input type="checkbox" checked={settings.assistance.all} disabled={busy} onChange={e=>send('/settings',{assistance_all:e.target.checked},'PATCH')}/>Aide du joueur (Claude) activée pour tous</label>
     {players.length>0&&<ul className="list assistance">{players.map(p=><li key={p.subject}><span>{p.label}</span>
       <select aria-label={'Aide du joueur pour '+p.label} value={value(p.subject)} disabled={busy} onChange={e=>send('/settings',{assistance_players:{[p.subject]:e.target.value==='default'?null:e.target.value==='on'}},'PATCH')}>

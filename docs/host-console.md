@@ -50,6 +50,9 @@ consultations privées d'un MJ humain n'y figurent pas.
 | `POST console/ai/retry` `{operation_id}` | « Réessayer » le dernier tour du MJ IA, échoué ou muet (Messages d'erreur guidés, lot 1) : voir [guided-messages.md](guided-messages.md), section « MJ IA muet ». |
 | `POST console/ai/relieve` `{operation_id}` | « Passer à la relève » du fournisseur de la partie, puis rejouer le tour (même page). |
 
+Réglages (`PATCH console/settings`) : `turn_pause_seconds` (10 à 600, 60 par défaut) est le délai avant que la table
+passe le tour d'un joueur déconnecté en combat (messages guidés, lot 2, voir [guided-messages](guided-messages.md)).
+
 Seule la table fait foi : la garde est dans `Hub.authorize` (`hub.gate`) et la file dans
 `ActionStore.claim_action`. gm-agents est aussi prévenu (`POST /sessions/{id}/suspend` et
 `/resume`, identité de l'hôte déléguée) et refuse tout tour suspendu (`session_suspended`).

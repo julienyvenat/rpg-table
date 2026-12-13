@@ -83,6 +83,8 @@ def test_console_is_reserved_to_the_host(console):
         call(live, 'POST', '/ai/take-over', who, status)
         call(live, 'PUT', '/relief', who, status, order=[{'kind': 'ai'}])
         call(live, 'PATCH', '/settings', who, status, return_delay_minutes=20)
+        # Délai avant de passer le tour d'un joueur déconnecté (messages guidés, lot 2) : l'hôte seul le règle.
+        call(live, 'PATCH', '/settings', who, status, turn_pause_seconds=30)
     call(live, 'GET', '/settings', 'alice', 403)
     assert call(live, 'GET', '')['revision'] == 0
 
@@ -319,16 +321,22 @@ def test_settings_from_the_hub_seed_once_then_the_host_and_the_ai_gm_read_them(c
     assert settings['return_delay_minutes'] == 30 and settings['assistance'] == {'all': False, 'players': {}}
     assert settings['effective'] == {live.alice.id: False, live.bob.id: False}
     updated = call(live, 'PATCH', '/settings', assistance_all=True, assistance_players={live.bob.id: False})
-    assert updated['settings'] == {'return_delay_minutes': 30, 'assistance': {'all': True, 'players': {live.bob.id: False}}}
+    assert updated['settings'] == {'return_delay_minutes': 30, 'assistance': {'all': True, 'players': {live.bob.id: False}},
+                                   'turn_pause_seconds': 60}
     ai = tool(live, 'ai', 'get_game_settings', {'session_id': live.session_id})
     assert not ai.get('isError'), ai
     assert ai['structuredContent']['effective'] == {live.alice.id: True, live.bob.id: False}
     assert tool(live, 'alice', 'get_game_settings', {'session_id': live.session_id})['isError']
     call(live, 'PATCH', '/settings', status=422, assistance_players={live.gm.id: False})
     call(live, 'PATCH', '/settings', status=422, return_delay_minutes=2)
+    for seconds in (9, 601, 30.5, True):
+        call(live, 'PATCH', '/settings', status=422, turn_pause_seconds=seconds)
+    assert call(live, 'PATCH', '/settings', turn_pause_seconds=90)['settings']['turn_pause_seconds'] == 90
+    assert console_service.turn_pause_seconds(live.session_id) == 90
     call(live, 'PATCH', '/settings', status=422)
     cleared = call(live, 'PATCH', '/settings', assistance_players={live.bob.id: None}, return_delay_minutes=20)
-    assert cleared['settings'] == {'return_delay_minutes': 20, 'assistance': {'all': True, 'players': {}}}
+    assert cleared['settings'] == {'return_delay_minutes': 20, 'assistance': {'all': True, 'players': {}},
+                                   'turn_pause_seconds': 90}
     # A settings change is the host's alone, and stays out of the players' feed.
     with ws(live, 'alice') as alice:
         resume(alice, state(live)['last_seq'])
