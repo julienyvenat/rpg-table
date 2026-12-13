@@ -299,6 +299,24 @@ def test_tv_shows_public_view_subtitles_map_and_initiative(server, browser):
     page.close()
 
 
+def test_a_replayed_older_state_does_not_take_the_screen_back(server, browser):
+    """On a first connection the table sends the current snapshot, then replays the history from the start: its older
+    states must not take the screen back (recette des murs, YVE-199 : la télé repassait en narration)."""
+    page = browser.new_page(viewport={'width': 1920, 'height': 1080})
+    table = Table(page, 'gm', GM, state('exploration', version=6))
+    page.goto(f'{server}/sessions/{SESSION}/tv')
+    page.locator('.tv-map rpg-battlemap').wait_for()
+    table.push('state.updated', {'state': state('narration', version=3), 'version': 3}, 1)
+    table.push('narration.published', {'text': 'Un récit déjà ancien.'}, 2)
+    page.wait_for_timeout(300)
+    assert page.locator('.tv-bar .mode-pill', has_text='Exploration').count() == 1
+    assert page.locator('.tv-map rpg-battlemap').count() == 1
+    table.push('state.updated', {'state': state('combat', combat=COMBAT, version=7), 'version': 7}, 3)
+    page.locator('.tv-initiative').wait_for()
+    assert not table.errors, table.errors
+    page.close()
+
+
 def test_text_only_universe_banner_on_gm_and_player_screens(server, browser):
     """Lot 8 (univers par chat) : règles absentes signalées, renvoi au MJ annoncé, sur la tablette MJ et le téléphone."""
     rules = {'rules': {'absent': True, 'system': 'Starfinder'}}
