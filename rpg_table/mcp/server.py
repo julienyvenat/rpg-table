@@ -288,7 +288,7 @@ def create_mcp(app_getter=None, *, transport='http') -> MCPServer:
         '(refused), stock caché montré ou repris (hidden). item_id (objet que le groupe veut vendre) : prix de rachat '
         'price_cp ou refus. Prix en pièces de cuivre (pc).'))
     async def answer_market(session_id: UUID, stall_id: UUID, ctx: Context,
-                            line_id: Annotated[str, Field(pattern=r'^line-[0-9]{1,3}$')] | None = None,
+                            line_id: Annotated[str, Field(pattern=r'^line-[0-9a-f]{8}$')] | None = None,
                             item_id: Annotated[str, Field(pattern=r'^party-item/[0-9a-f-]{36}$')] | None = None,
                             price_cp: Annotated[int, Field(ge=0, strict=True)] | None = None,
                             refused: Annotated[bool, Field(strict=True)] | None = None,

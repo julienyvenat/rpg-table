@@ -32,9 +32,19 @@ Qui tient quoi :
   ni dans la réponse au marchandage), la référence du catalogue d'une marchandise, les réponses du marchand en attente.
   Le MJ reçoit la vue complète ; `market.updated` est envoyé à chacun dans sa vue.
 - Un objet inconnu du groupe n'a pas de prix de rachat tant que le MJ n'en donne pas : sa valeur dirait ce qu'il est.
-- Un achat ou une vente porte un identifiant d'opération dérivé de l'étal, du compte et de l'opération de l'écran : un
-  renvoi après une coupure rend le même reçu, sans payer, créer, retirer ni décompter le stock deux fois. Bourse
-  insuffisante : 409 de rpg-characters, rien ne bouge. Les commandes sont sérialisées par salle.
+- Rachat : moitié du prix (BU-18) ; une gemme ou un objet d'art (prix entier dans le SRD) se règle par la réponse du
+  marchand (`market.set` avec `item_id` et `price_cp`).
+- Un achat ou une vente porte un identifiant d'opération dérivé de l'étal, du compte et de l'opération de l'écran. Il
+  est d'abord réservé dans l'étal (stock décompté, échange `pending` avec la requête exacte), puis écrit dans
+  rpg-characters, puis marqué `done`. Coupure (5xx) : la réservation reste et un renvoi rejoue la même requête, même
+  si le prix a changé entre-temps ; rien n'est payé, créé, retiré ni décompté deux fois. Refus (bourse insuffisante,
+  objet qui a changé de mains : la vente porte `from_holder`) : la réservation est rendue. Les commandes sont
+  sérialisées par salle ; l'écran bloque le bouton d'un échange envoyé jusqu'à la mise à jour suivante.
+- Un objet du sac commun vendu par un joueur l'est toujours au profit de la caisse. Un marchandage réussi garde son
+  écart si le MJ change ensuite le prix. Les marchandises ont des identifiants opaques (`line-<8 hex>`) : un trou de
+  numérotation ne trahit pas un stock caché, et un échange sur une marchandise cachée n'apparaît pas aux joueurs.
+- Une marchandise inconnue du codex (`identified: false`, `properties`) arrive inconnue dans l'inventaire du groupe ;
+  ses propriétés ne quittent jamais le serveur vers un joueur.
 - Moteur de règles injoignable : pas de prix inventé (marchandise « prix à demander », que le MJ fixe) ; le
   marchandage répond `market_rules_unavailable` (503). La partie continue.
 

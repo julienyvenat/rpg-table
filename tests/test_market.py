@@ -24,7 +24,7 @@ COINS = {'gp': 100, 'sp': 10, 'cp': 1}
 CATALOG = {'rules:equipment/longsword': ('Épée longue', 1500), 'rules:equipment/rope': ('Corde', 100),
            'rules:equipment/lantern-hooded': ('Lanterne à capuchon', 500)}
 # Ce qui ne doit jamais atteindre un écran de joueur.
-SECRET_WORDS = ('Lame elfique', 'haggle_dc', '"dc"', 'rules:', 'merchant_ref', 'deals', '"hidden"')
+SECRET_WORDS = ('Lame elfique', 'Ssarath', 'true_name', 'properties', 'haggle_dc', '"dc"', 'rules:', 'merchant_ref', 'deals', '"hidden"')
 
 
 class Trades(Characters):
@@ -58,6 +58,8 @@ class Trades(Characters):
             item = self.items.get(body['item_id'])
             if item is None:
                 raise TableError(404)
+            if body.get('from_holder') not in (None, item['holder']):
+                raise TableError(409, code='item_taken')
             item['quantity'] -= body.get('quantity', item['quantity'])
             if item['quantity'] <= 0:
                 del self.items[body['item_id']]
@@ -128,8 +130,12 @@ class Codex:
 
 def brann(**extra):
     return {'name': {'fr': 'Brann le forgeron', 'en': 'Brann the smith'}, 'kind': 'blacksmith', 'settlement': 'town',
-            'stock': [{'ref': 'rules:equipment/longsword', 'quantity': 2},
-                      {'name': {'fr': 'Lame elfique', 'en': 'Elven blade'}, 'price': {'gp': 250}, 'hidden': True}],
+            'npc_id': 'npc/brann',
+            # Forme rangée par rpg-codex (MerchantData, exclude_none) : identified et properties toujours présents.
+            'stock': [{'ref': 'rules:equipment/longsword', 'quantity': 2, 'price': {}, 'identified': True,
+                       'properties': {}, 'hidden': False},
+                      {'name': {'fr': 'Lame elfique', 'en': 'Elven blade'}, 'quantity': 1, 'price': {'gp': 250},
+                       'identified': False, 'properties': {'true_name': 'Croc de Ssarath'}, 'hidden': True}],
             'haggle_dc': 15, 'buys': True, **extra}
 
 
@@ -252,7 +258,8 @@ def test_one_click_purchase_pays_from_the_character_purse_and_a_replay_buys_noth
     assert again['trade'] == first['trade']
     [call] = [entry[1] for entry in w.characters.calls if entry[0] == 'trade']
     assert call['payer'] == call['to'] == call['character_id'] == w.alice_ref.removeprefix('characters:')
-    assert call['item'] == {'quantity': 1, 'description': '', 'ref': 'rules:equipment/longsword'}
+    assert call['item'] == {'quantity': 1, 'description': '', 'ref': 'rules:equipment/longsword', 'identified': True,
+                            'properties': {}}
     assert call['merchant_ref'] == 'codex:prepared/brann' and call['price_cp'] == 1500
     assert w.characters.purses[w.alice_ref.removeprefix('characters:')] == {'gp': 5, 'sp': 0, 'cp': 0}
     assert again['stall']['stock'][0]['quantity'] == 1
@@ -302,7 +309,7 @@ def test_successful_haggle_lowers_the_price_and_the_dc_stays_hidden(world):
     open_dc = stall(w, element_id=None, merchant={'name': 'Colporteur', 'stock': [{'name': 'Pomme', 'price': {'cp': 5}}]})
     w.dice(12)
     run(w.market.haggle(w.alice, w.session, MarketHaggle(stall_id=open_dc['stall_id'], side='buy',
-                                                         line_id='line-0', skill='persuasion'), 'rid'))
+                                                         line_id=open_dc['stock'][0]['line_id'], skill='persuasion'), 'rid'))
     assert [call['dc'] for call in w.pricing.calls if call['kind'] == 'haggle' and 'dc' in call][-1] == 15
 
 
@@ -319,7 +326,7 @@ def test_sale_at_half_price_and_the_merchant_refuses_or_counters(world):
     mine = w.characters.add(w.bob_ref.removeprefix('characters:'), name='Dague')
     view = stall(w)
     assert view['quotes'][rope]['price_cp'] == 50 and view['quotes'][gem]['price_cp'] == 2500
-    assert view['quotes'][ring]['price_cp'] is None and 'Ssarath' not in json.dumps(view)
+    assert view['quotes'][ring]['price_cp'] is None and 'Ssarath' not in json.dumps(view['quotes'])
     sold = trade(w, w.alice, view, side='sell', line_id=None, item_id=rope)
     assert sold['trade']['price_cp'] == 50 and rope not in w.characters.items
     assert w.characters.purses[alice] == {'cp': 50}
@@ -336,9 +343,9 @@ def test_sale_at_half_price_and_the_merchant_refuses_or_counters(world):
     assert trade(w, w.alice, view, side='sell', line_id=None, item_id=gem, payer='party')['trade']['price_cp'] == 3000
     assert w.characters.purse == {'cp': 3000}
     # Un objet refusé à l'achat aussi.
-    run(w.market.set(w.gm, w.session, MarketSet(stall_id=view['stall_id'], line_id='line-0', refused=True), 'rid'))
+    run(w.market.set(w.gm, w.session, MarketSet(stall_id=view['stall_id'], line_id=view['stock'][0]['line_id'], refused=True), 'rid'))
     with pytest.raises(TableError) as error:
-        trade(w, w.alice, view, line_id='line-0')
+        trade(w, w.alice, view, line_id=view['stock'][0]['line_id'])
     assert error.value.code == 'market_refused'
     # Marchand qui ne rachète rien, étal fermé.
     closed = stall(w, element_id=None, merchant={'name': 'Avare', 'stock': [{'name': 'Pomme', 'price': {'cp': 5}}],
@@ -347,7 +354,7 @@ def test_sale_at_half_price_and_the_merchant_refuses_or_counters(world):
         trade(w, w.alice, closed, side='sell', line_id=None, item_id=mine)
     run(w.market.close(w.gm, w.session, MarketClose(stall_id=closed['stall_id']), 'rid'))
     with pytest.raises(TableError) as error:
-        trade(w, w.alice, closed, line_id='line-0')
+        trade(w, w.alice, closed, line_id=closed['stock'][0]['line_id'])
     assert error.value.code == 'market_closed'
     no_leak(players(w))
 
@@ -356,12 +363,12 @@ def test_players_cannot_play_the_merchant(world):
     w = world
     view = stall(w)
     with pytest.raises(TableError) as error:
-        run(w.market.set(w.alice, w.session, MarketSet(stall_id=view['stall_id'], line_id='line-0', price_cp=1), 'rid'))
+        run(w.market.set(w.alice, w.session, MarketSet(stall_id=view['stall_id'], line_id=view['stock'][0]['line_id'], price_cp=1), 'rid'))
     assert error.value.status == 403
     with pytest.raises(TableError):
         run(w.market.open(w.alice, w.session, MarketOpen(operation_id=uuid4(), element_id='prepared/brann'), 'rid'))
     with pytest.raises(TableError) as error:  # un joueur ne marchande pas pour un autre personnage
-        run(w.market.haggle(w.alice, w.session, MarketHaggle(stall_id=view['stall_id'], side='buy', line_id='line-0',
+        run(w.market.haggle(w.alice, w.session, MarketHaggle(stall_id=view['stall_id'], side='buy', line_id=view['stock'][0]['line_id'],
                                                              skill='persuasion', character_ref=w.bob_ref), 'rid'))
     assert error.value.status == 403
 
@@ -405,12 +412,12 @@ def test_websocket_market_commands_and_the_tv_only_watches(world):
             await socket.until(lambda m: m.get('type') == 'state.snapshot')
             sockets[name] = (socket, task)
         alice, tv = sockets['alice'][0], sockets['tv'][0]
-        sent = alice.push('market.haggle', {'stall_id': view['stall_id'], 'side': 'buy', 'line_id': 'line-0',
+        sent = alice.push('market.haggle', {'stall_id': view['stall_id'], 'side': 'buy', 'line_id': view['stock'][0]['line_id'],
                                             'skill': 'persuasion'})
         ack = await alice.until(lambda m: m.get('type') == 'ack' and m.get('request_id') == sent)
         update = await tv.until(lambda m: m.get('type') == 'market.updated')
         refused = tv.push('market.trade', {'operation_id': str(uuid4()), 'stall_id': view['stall_id'], 'side': 'buy',
-                                           'line_id': 'line-0'})
+                                           'line_id': view['stock'][0]['line_id']})
         error = await tv.until(lambda m: m.get('type') == 'error' and m.get('request_id') == refused)
         for socket, task in sockets.values():
             socket.inbox.put_nowait({'type': 'websocket.disconnect'})
@@ -424,3 +431,58 @@ def test_websocket_market_commands_and_the_tv_only_watches(world):
     assert error['payload']['error']['code'] == 'forbidden'
     assert everything
     no_leak(everything)
+
+
+def test_review_fixes_stale_holder_haggle_on_new_price_party_sale_and_replay_after_a_cut(world):
+    """Revue : vente d'un objet qui a changé de mains, marchandage appliqué au prix courant, objet du sac commun vendu
+    pour la caisse, achat interrompu puis renvoyé à l'identique, stock caché absent du journal des joueurs."""
+    w = world
+    peers(w)
+    alice = w.alice_ref.removeprefix('characters:')
+    w.characters.purses[alice] = {'gp': 50}
+    bag = w.characters.add('party', name='Gemme', price={'gp': 50})
+    view = stall(w)
+    sword, blade = view['stock']
+    # L'objet a quitté le sac commun pour le personnage de Bob depuis l'étal : rien n'est vendu.
+    w.characters.items[bag]['holder'] = w.bob_ref.removeprefix('characters:')
+    with pytest.raises(TableError) as error:
+        trade(w, w.alice, view, side='sell', line_id=None, item_id=bag)
+    assert error.value.status == 409 and bag in w.characters.items
+    assert not run(w.market.listing(w.gm, w.session, 'rid'))['items'][0]['trades']  # réservation rendue
+    # Un objet du sac commun se vend pour la caisse, même si l'écran demande la bourse.
+    gem = w.characters.add('party', name='Perle', price={'gp': 10})
+    view = run(w.market.set(w.gm, w.session, MarketSet(stall_id=view['stall_id'], item_id=gem, price_cp=1000), 'rid'))
+    sold = trade(w, w.alice, view, side='sell', line_id=None, item_id=gem, payer='character')
+    assert sold['trade']['payer'] == 'party' and w.characters.purse == {'cp': 1000}
+    # Marchandage réussi (-10 %) puis le MJ baisse le prix : l'écart suit le prix courant.
+    w.dice(19)
+    run(w.market.haggle(w.alice, w.session, MarketHaggle(stall_id=view['stall_id'], side='buy',
+                                                         line_id=sword['line_id'], skill='persuasion'), 'rid'))
+    run(w.market.set(w.gm, w.session, MarketSet(stall_id=view['stall_id'], line_id=sword['line_id'], price_cp=1000), 'rid'))
+    # Coupure vers rpg-characters : la réservation reste ; le renvoi rejoue le même échange, même après un autre prix.
+    w.characters.fail = lambda kind, body: kind == 'trade'
+    body = {'operation_id': uuid4(), 'stall_id': view['stall_id'], 'side': 'buy', 'line_id': sword['line_id']}
+    with pytest.raises(TableError) as error:
+        run(w.market.trade(w.alice, w.session, MarketTrade(**body), 'rid'))
+    assert error.value.status == 503
+    gm_view = run(w.market.listing(w.gm, w.session, 'rid'))['items'][0]
+    assert gm_view['stock'][0]['quantity'] == 1 and gm_view['trades'][-1]['status'] == 'pending'
+    w.characters.fail = None
+    run(w.market.set(w.gm, w.session, MarketSet(stall_id=view['stall_id'], line_id=sword['line_id'], price_cp=5000), 'rid'))
+    done = run(w.market.trade(w.alice, w.session, MarketTrade(**body), 'rid'))
+    assert done['trade']['price_cp'] == 900 and done['trade']['status'] == 'done'
+    assert [entry[1]['price_cp'] for entry in w.characters.calls if entry[0] == 'trade'][-2:] == [900, 900]
+    assert done['stall']['stock'][0]['quantity'] == 1 and 'body' not in json.dumps(done)
+    no_leak(players(w))
+    # Le MJ achète la marchandise cachée : pas de trace dans l'étal des joueurs ; inconnue, elle le reste chez le groupe.
+    w.sent.clear()
+    w.characters.purse.update({'gp': 300})
+    run(w.market.trade(w.gm, w.session, MarketTrade(operation_id=uuid4(), stall_id=view['stall_id'], side='buy',
+                                                    line_id=blade['line_id'], payer='party'), 'rid'))
+    bought = [entry[1] for entry in w.characters.calls if entry[0] == 'trade'][-1]
+    assert bought['item']['identified'] is False and bought['item']['name'] == 'Lame elfique'
+    assert bought['item']['properties'] == {'true_name': 'Croc de Ssarath'}
+    seen = run(w.market.listing(w.alice, w.session, 'rid'))['items'][0]
+    assert blade['line_id'] not in json.dumps(seen) and blade['line_id'] not in json.dumps(players(w))
+    [owned] = [q for q in seen['quotes'].values() if q['name'] == 'Lame elfique']  # désormais au groupe, sans prix
+    assert owned['price_cp'] is None and 'Ssarath' not in json.dumps(players(w))

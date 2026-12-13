@@ -44,7 +44,12 @@ export function MarketPanel({table,market,nameOf,gm=false}:Props){
 
 function Stall({table,stall,nameOf,gm}:{table:Table;stall:MarketStall;nameOf:(ref:string)=>string;gm:boolean}){
   const t=TEXT[table.lang],mine=table.context?.character_ref||'';
-  const send=(type:string,payload:Record<string,unknown>)=>table.game.send(type,{stall_id:stall.stall_id,...payload});
+  // Un échange envoyé bloque son bouton jusqu'à la prochaine mise à jour de l'étal : pas de double achat.
+  const [sent,setSent]=useState<{at:string;keys:string[]}>({at:'',keys:[]});
+  const waiting=(key:string)=>sent.at===stall.updated_at&&sent.keys.includes(key);
+  const send=(type:string,payload:Record<string,unknown>)=>{
+    if(type==='market.trade'){const key=String(payload.line_id||payload.item_id);setSent(old=>({at:stall.updated_at,keys:old.at===stall.updated_at?[...old.keys,key]:[key]}));}
+    table.game.send(type,{stall_id:stall.stall_id,...payload});};
   const haggled=(side:string,target:string)=>stall.haggles.find(h=>h.side===side&&h.target===target&&h.character_ref===mine);
   const price=(side:'buy'|'sell',target:string,base:number|null)=>{const h=haggled(side,target);return h?.success?h.new_price_cp:base;};
   const sellable=Object.entries(stall.quotes).filter(([,q])=>gm||q.holder==='party'||q.holder===mine);
@@ -55,7 +60,7 @@ function Stall({table,stall,nameOf,gm}:{table:Table;stall:MarketStall;nameOf:(re
         {line.description&&<small>{line.description}</small>}
         <small>{line.refused?t.refused:line.price_cp===null?t.noPrice:coins(price('buy',line.line_id,line.price_cp),table.lang)}</small>
         <HaggleNote table={table} h={haggled('buy',line.line_id)}/></div>
-      {!gm&&mine&&<Buy table={table} line={line} send={send} haggled={Boolean(haggled('buy',line.line_id))}/>}
+      {!gm&&mine&&<Buy table={table} line={line} send={send} haggled={Boolean(haggled('buy',line.line_id))} waiting={waiting(line.line_id)}/>}
       {gm&&<Answer table={table} send={send} target={{line_id:line.line_id}} line={line}/>}
     </li>)}</ul>
     <h4>{t.yours}</h4>
@@ -64,9 +69,11 @@ function Stall({table,stall,nameOf,gm}:{table:Table;stall:MarketStall;nameOf:(re
         <small>{q.holder==='party'?t.bag:q.holder===mine?t.you:nameOf(q.holder)} · {q.refused?t.refused:q.price_cp===null?t.noPrice:coins(price('sell',item,q.price_cp),table.lang)}</small>
         <HaggleNote table={table} h={haggled('sell',item)}/></div>
       {!gm&&mine&&<div className="market-actions">
-        <button disabled={q.refused||q.price_cp===null} onClick={()=>send('market.trade',{operation_id:op(),side:'sell',item_id:item,quantity:1,payer:q.holder==='party'?'party':'character'})}>{t.sell}</button>
+        <button disabled={q.refused||q.price_cp===null||waiting(item)} onClick={()=>send('market.trade',{operation_id:op(),side:'sell',item_id:item,quantity:1,payer:q.holder==='party'?'party':'character'})}>{t.sell}</button>
         {!haggled('sell',item)&&q.price_cp!==null&&!q.refused&&<Haggle table={table} onPick={skill=>send('market.haggle',{side:'sell',item_id:item,skill})}/>}</div>}
-      {gm&&<Answer table={table} send={send} target={{item_id:item}}/>}
+      {gm&&<div className="market-actions"><Answer table={table} send={send} target={{item_id:item}}/>
+        <button className="secondary small" disabled={q.refused||q.price_cp===null||waiting(item)} onClick={()=>send('market.trade',{operation_id:op(),side:'sell',item_id:item,quantity:1,
+          ...(q.holder==='party'?{payer:'party'}:{payer:'character',character_ref:q.holder})})}>{t.sell}</button></div>}
     </li>)}</ul>:<p className="muted">{t.nothing}</p>}
     {stall.trades.length>0&&<details className="market-log"><summary>{t.log}</summary><ul className="list">{stall.trades.slice(-5).reverse().map(row=><li key={row.operation_id}>
       <small>{row.character_ref?(row.character_ref===mine?t.you:nameOf(row.character_ref)):t.bag} {row.side==='buy'?t.bought:t.soldBy} {row.name}{row.quantity>1?` ×${row.quantity}`:''} · {coins(row.price_cp,table.lang)}</small></li>)}</ul></details>}
@@ -79,8 +86,8 @@ function HaggleNote({table,h}:{table:Table;h?:{success:boolean;total:number|null
   return h?<small className={h.success?'good':'danger'}>🎲 {h.total??''} · {h.success?t.won:t.lost}</small>:null;
 }
 
-function Buy({table,line,send,haggled}:{table:Table;line:MarketLine;send:(type:string,payload:Record<string,unknown>)=>void;haggled:boolean}){
-  const t=TEXT[table.lang],blocked=line.refused||line.price_cp===null||line.quantity<1;
+function Buy({table,line,send,haggled,waiting}:{table:Table;line:MarketLine;send:(type:string,payload:Record<string,unknown>)=>void;haggled:boolean;waiting:boolean}){
+  const t=TEXT[table.lang],blocked=line.refused||line.price_cp===null||line.quantity<1||waiting;
   return <div className="market-actions">
     <button disabled={blocked} onClick={()=>send('market.trade',{operation_id:op(),side:'buy',line_id:line.line_id,quantity:1,payer:'character'})}>{line.quantity<1?t.sold:t.buy}</button>
     <button className="secondary small" disabled={blocked} onClick={()=>send('market.trade',{operation_id:op(),side:'buy',line_id:line.line_id,quantity:1,payer:'party'})}>{t.party}</button>

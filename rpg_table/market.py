@@ -34,6 +34,7 @@ SETTLEMENTS = ('village', 'town', 'city')
 RECENT = 3
 MAX_QUOTES = 100
 # Ce qu'un joueur voit d'une marchandise : jamais sa référence du catalogue ni si elle était cachée.
+LINE = r'^line-[0-9a-f]{8}$'
 SHOWN = ('line_id', 'name', 'description', 'quantity', 'weight_lb', 'price_cp', 'refused')
 
 
@@ -75,11 +76,16 @@ class Ware(Strict):
     quantity: int = Field(default=1, ge=1, le=10_000)
     weight_lb: float | None = Field(default=None, ge=0, le=100_000)
     price: dict[str, int] = Field(default_factory=dict, max_length=10)
+    # Marchandise inconnue (BU-12) : nom montré aux joueurs ; ses propriétés restent côté serveur.
+    identified: bool = True
+    properties: dict = Field(default_factory=dict, max_length=50)
     hidden: bool = False
 
 
 class Merchant(Strict):
+    """Forme de l'élément `merchant` du codex (rpg-codex, MerchantData)."""
     name: str | dict
+    npc_id: str | None = Field(default=None, pattern=r'^npc/[a-z0-9]+(?:-[a-z0-9]+)*$', max_length=200)
     kind: Literal[KINDS] | None = None
     settlement: Literal[SETTLEMENTS] | None = None
     stock: list[Ware] = Field(default_factory=list, max_length=100)
@@ -105,7 +111,7 @@ class MarketOpen(Strict):
 class MarketSet(Strict):
     """Le MJ joue le marchand (BU-19) : autre prix, refus, stock caché montré ou repris."""
     stall_id: str = Field(min_length=1, max_length=64)
-    line_id: str | None = Field(default=None, pattern=r'^line-[0-9]{1,3}$')
+    line_id: str | None = Field(default=None, pattern=LINE)
     item_id: str | None = Field(default=None, pattern=ITEM)
     price_cp: int | None = Field(default=None, ge=0, le=1_000_000_000)
     refused: bool | None = None
@@ -125,7 +131,7 @@ class MarketClose(Strict):
 class MarketHaggle(Strict):
     stall_id: str = Field(min_length=1, max_length=64)
     side: Literal['buy', 'sell']
-    line_id: str | None = Field(default=None, pattern=r'^line-[0-9]{1,3}$')
+    line_id: str | None = Field(default=None, pattern=LINE)
     item_id: str | None = Field(default=None, pattern=ITEM)
     skill: Literal[SKILLS]
     # MJ : marchandage au nom d'un personnage (sinon celui du joueur).
@@ -142,7 +148,7 @@ class MarketTrade(Strict):
     operation_id: UUID
     stall_id: str = Field(min_length=1, max_length=64)
     side: Literal['buy', 'sell']
-    line_id: str | None = Field(default=None, pattern=r'^line-[0-9]{1,3}$')
+    line_id: str | None = Field(default=None, pattern=LINE)
     item_id: str | None = Field(default=None, pattern=ITEM)
     quantity: int = Field(default=1, ge=1, le=10_000)
     # Qui paie ou encaisse : la bourse du personnage ou la caisse commune.
@@ -178,9 +184,12 @@ def view(row, gm):
     """Vue de l'étal. Joueur (et télé) : ni stock caché, ni difficulté, ni référence du catalogue (BU-15, BU-17)."""
     stock = [dict(line) if gm else {key: line.get(key) for key in SHOWN}
              for line in row.stock if gm or not line.get('hidden')]
+    hidden = {line['line_id'] for line in row.stock if line.get('hidden')}
+    trades = [{key: value for key, value in trade.items() if key != 'body'} for trade in row.trades
+              if gm or trade['target'] not in hidden]
     value = {'stall_id': 'market-stall/' + row.id, 'merchant': row.merchant, 'status': row.status, 'buys': row.buys,
              'stock': stock, 'quotes': row.quotes if row.buys or gm else {}, 'haggles': list(row.haggles.values()),
-             'trades': row.trades[-20:], 'lang': row.lang, 'created_at': row.created_at, 'updated_at': row.updated_at}
+             'trades': trades[-20:], 'lang': row.lang, 'created_at': row.created_at, 'updated_at': row.updated_at}
     if gm:
         value |= {'haggle_dc': row.haggle_dc, 'merchant_ref': row.merchant_ref, 'deals': row.deals}
     return value
@@ -194,8 +203,9 @@ def unit_price(row, side, target, character_ref):
     else:
         base = (row.quotes.get(target) or {}).get('price_cp')
     haggle = row.haggles.get(f'{side}:{character_ref}:{target}') if character_ref else None
-    if haggle and haggle.get('success') and base is not None:
-        return haggle['new_price_cp']
+    if haggle and haggle.get('success') and base is not None and haggle['price_cp'] > 0:
+        # Même écart que le marchandage, appliqué au prix courant (le MJ a pu le changer depuis).
+        return (base * haggle['new_price_cp'] + haggle['price_cp'] // 2) // haggle['price_cp']
     return base
 
 
@@ -366,16 +376,18 @@ class Market:
             wares = [{'ref': 'rules:' + item['item'], 'quantity': int(item.get('quantity') or 1), 'unit_cp': item.get('unit_cp')}
                      for item in await self.pricing.stock(edition, data['kind'], data['settlement'], seed, rid)]
         lines = []
-        for index, ware in enumerate(wares[:100]):
+        for ware in wares[:100]:
             ref, price = ware.get('ref'), ware.get('price') or {}
             unit = (await self.pricing.offer(edition, 'buy', rid, price=price) if price
                     else ware.get('unit_cp') if type(ware.get('unit_cp')) is int
                     else await self.pricing.offer(edition, 'buy', rid, ref=ref))
             name = text(ware.get('name'), lang) or (await self.pricing.name(edition, ref, lang, rid) if ref else '') \
                 or (ref or '').rsplit('/', 1)[-1].replace('-', ' ')
-            lines.append({'line_id': f'line-{index}', 'name': name[:200], 'description': text(ware.get('description'), lang)[:2000],
+            # Identifiant opaque : la numérotation ne trahit pas un stock caché.
+            lines.append({'line_id': 'line-' + uuid4().hex[:8], 'name': name[:200], 'description': text(ware.get('description'), lang)[:2000],
                           'quantity': int(ware.get('quantity') or 1), 'weight_lb': ware.get('weight_lb'), 'ref': ref,
-                          'price_cp': unit, 'hidden': bool(ware.get('hidden')), 'refused': False})
+                          'price_cp': unit, 'hidden': bool(ware.get('hidden')), 'refused': False,
+                          'identified': ware.get('identified', True) is not False, 'properties': ware.get('properties') or {}})
         return lines
 
     async def open(self, actor, session_id, command, rid):
@@ -517,52 +529,90 @@ class Market:
 
     # ---- achat et vente en un clic (BU-16) ----
     async def trade(self, actor, session_id, command, rid):
+        """Réservé dans l'étal (stock décompté, échange noté « en cours ») avant d'écrire dans rpg-characters : un
+        renvoi après une coupure renvoie le même échange, à l'identique, même si le prix ou le stock ont changé
+        depuis. Refusé par rpg-characters (bourse vide, objet pris) : la réservation est rendue."""
         context = await self.authorize(actor, session_id, rid)
         ident = stall_ref(command.stall_id)
         target = command.line_id or command.item_id
+        gm = context['role'] == 'gm'
         async with self.room(session_id).lock:
             ref = await self.character_of(actor, context, session_id, rid, command.character_ref)
-            if ref is None and command.payer == 'character':
-                raise TableError(422)
             row = self.read(session_id, ident)
             operation = str(uuid5(UUID(ident), f"{actor['sub']}:{command.operation_id}"))
-            done = next((trade for trade in row.trades if trade['operation_id'] == operation), None)
-            if done is not None:
-                return {'trade': done, 'stall': view(row, context['role'] == 'gm')}  # renvoi : rien deux fois
-            if row.status != 'open':
-                raise TableError(409, code='market_closed')
-            ware = self.check(row, context, command.side, target, ref)
-            if command.quantity > int(ware.get('quantity', 1)):
-                raise TableError(409, code='market_sold_out')
-            price = unit_price(row, command.side, target, ref) * command.quantity
-            body = {'operation_id': operation, 'side': command.side, 'price_cp': price, 'merchant': row.merchant,
-                    'payer': holder(ref) if command.payer == 'character' else 'party'}
-            if row.merchant_ref:
-                body['merchant_ref'] = 'codex:' + row.merchant_ref
-            if ref:
-                body['character_id'] = holder(ref)
-            if command.side == 'buy':
-                item = {'quantity': command.quantity, 'description': ware.get('description') or ''}
-                item |= {'ref': ware['ref']} if ware.get('ref') else {'name': ware['name'] or 'Marchandise',
-                                                                       'weight_lb': ware.get('weight_lb')}
-                body |= {'item': item, 'to': body['payer']}
-            else:
-                body |= {'item_id': target, 'quantity': command.quantity}
-            await self.inventory.trade(context, {key: value for key, value in body.items() if value is not None}, rid)
-            entry = {'operation_id': operation, 'side': command.side, 'target': target, 'name': ware['name'],
-                     'character_ref': ref, 'payer': command.payer, 'quantity': command.quantity, 'price_cp': price,
-                     'created_at': now()}
+            entry = next((trade for trade in row.trades if trade['operation_id'] == operation), None)
+            if entry is not None and entry['status'] == 'done':
+                return {'trade': {k: v for k, v in entry.items() if k != 'body'}, 'stall': view(row, gm)}
+            if entry is None:
+                entry = self.reserve(session_id, ident, row, context, command, ref, operation, target)
+            try:
+                await self.inventory.trade(context, entry['body'], rid)
+            except TableError as error:
+                if error.status >= 500:
+                    raise  # coupure : la réservation reste, un renvoi termine
+                self.release(session_id, ident, entry)
+                raise
 
-            def apply(row):
-                if command.side == 'buy':
-                    row.stock = [dict(line, quantity=line['quantity'] - command.quantity) if line['line_id'] == target
-                                 else line for line in row.stock]
-                row.trades = [*row.trades, entry]
-            row = self.change(session_id, ident, apply)
+            def done(row):
+                row.trades = [dict(trade, status='done') if trade['operation_id'] == operation else trade
+                              for trade in row.trades]
+            row = self.change(session_id, ident, done)
             fresh = await self.quotes(context, row, rid)
             row = self.change(session_id, ident, lambda row: setattr(row, 'quotes', fresh))
             await self.publish(session_id, row)
-        return {'trade': entry, 'stall': view(row, context['role'] == 'gm')}
+        entry = next(trade for trade in row.trades if trade['operation_id'] == operation)
+        return {'trade': {k: v for k, v in entry.items() if k != 'body'}, 'stall': view(row, gm)}
+
+    def reserve(self, session_id, ident, row, context, command, ref, operation, target):
+        if row.status != 'open':
+            raise TableError(409, code='market_closed')
+        ware = self.check(row, context, command.side, target, ref)
+        payer = command.payer
+        if command.side == 'sell' and ware['holder'] == 'party' and context['role'] != 'gm':
+            payer = 'party'  # un objet du sac commun se vend au profit de la caisse
+        if ref is None and payer == 'character':
+            raise TableError(422)
+        if command.quantity > int(ware.get('quantity', 1)):
+            raise TableError(409, code='market_sold_out')
+        price = unit_price(row, command.side, target, ref) * command.quantity
+        body = {'operation_id': operation, 'side': command.side, 'price_cp': price, 'merchant': row.merchant,
+                'payer': holder(ref) if payer == 'character' else 'party'}
+        if row.merchant_ref:
+            body['merchant_ref'] = 'codex:' + row.merchant_ref
+        if ref:
+            body['character_id'] = holder(ref)
+        if command.side == 'buy':
+            item = {'quantity': command.quantity, 'description': ware.get('description') or '',
+                    'identified': ware.get('identified', True), 'properties': ware.get('properties') or {}}
+            if ware.get('ref'):
+                item['ref'] = ware['ref']
+            if not ware.get('ref') or not item['identified']:
+                item['name'] = ware['name'] or 'Marchandise'
+            if not ware.get('ref') and ware.get('weight_lb') is not None:
+                item['weight_lb'] = ware['weight_lb']
+            body |= {'item': item, 'to': body['payer']}
+        else:
+            # Qui tient l'objet d'après l'étal : s'il a bougé depuis, rpg-characters refuse (409 item_taken).
+            body |= {'item_id': target, 'quantity': command.quantity, 'from_holder': holder(ware['holder'])}
+        entry = {'operation_id': operation, 'side': command.side, 'target': target, 'name': ware['name'],
+                 'character_ref': ref, 'payer': payer, 'quantity': command.quantity, 'price_cp': price,
+                 'status': 'pending', 'created_at': now(), 'body': body}
+
+        def apply(row):
+            if command.side == 'buy':
+                row.stock = [dict(line, quantity=line['quantity'] - command.quantity) if line['line_id'] == target
+                             else line for line in row.stock]
+            row.trades = [*row.trades, entry]
+        self.change(session_id, ident, apply)
+        return entry
+
+    def release(self, session_id, ident, entry):
+        def apply(row):
+            if entry['side'] == 'buy':
+                row.stock = [dict(line, quantity=line['quantity'] + entry['quantity'])
+                             if line['line_id'] == entry['target'] else line for line in row.stock]
+            row.trades = [trade for trade in row.trades if trade['operation_id'] != entry['operation_id']]
+        self.change(session_id, ident, apply)
 
     async def candidates(self, actor, session_id, rid):
         """MJ : marchands préparés du scénario (codex, type merchant, prêts), à ouvrir en un geste."""

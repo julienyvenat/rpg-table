@@ -459,7 +459,7 @@ class Loot:
                     try:
                         await self.inventory.purse(context, {'operation_id': str(uuid5(base, f'split:{currency}:{ref}')),
                             'currency': currency, 'amount': -part['each'], 'reason': 'loot_share',
-                            'character_id': holder(ref)}, rid)
+                            'character_id': holder(ref), 'transfer': True}, rid)  # dans sa bourse (lot 4)
                         self.paid(session_id, ident, currency, ref, 'paid')
                     except TableError as error:
                         if error.status not in (409, 422):
