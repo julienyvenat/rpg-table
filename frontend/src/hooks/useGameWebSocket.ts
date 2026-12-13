@@ -64,7 +64,8 @@ export function useGameWebSocket(session:string,enabled:boolean,onExpire:()=>boo
           if(event.type==='health.status'){setHealth(event.payload);return;}
           if(event.event_id){if(seen.current.has(event.event_id))return;seen.current.add(event.event_id);if(seen.current.size>2000)seen.current.delete(seen.current.values().next().value!);}
           sequence.current=Math.max(sequence.current,event.seq||0);
-          if(event.type==='state.updated')setSnapshot(withDisplayDefaults({...event.payload.state,version:event.payload.version,last_seq:event.seq||0}));
+          // The history replayed after the snapshot holds older states: they never take the screen back.
+          if(event.type==='state.updated'){const next=withDisplayDefaults({...event.payload.state,version:event.payload.version,last_seq:event.seq||0});setSnapshot(old=>old&&old.version>next.version?old:next);}
           // CM-13 : une narration retirée par l'hôte disparaît des écrans (et n'est plus lue) ; l'événement reste au journal.
           // GF-15 : l'hôte a annulé le dernier tour ; le jeu qui a suivi l'instantané (récit, jets, effets) est barré, le journal
           // le garde. Le chat des joueurs n'est pas du jeu annulé.

@@ -2,10 +2,12 @@
 
 Map 20 x 12 cut in two by a wall at x = 10 with a closed door: Alice stands on the left, Bob on the right. Nothing a
 character does not see may reach its player, over REST, WebSocket or history; the TV gets the party; the GM all."""
+import json
 from uuid import uuid4
 
 from sqlmodel import Session
 
+from rpg_table.logging_utils import JOURNAL
 from tests.test_rooms import live, auth, path, until
 from tests.test_battlemap import operation
 
@@ -215,7 +217,12 @@ def test_failed_vision_warns_the_gm_keeps_the_last_vision_and_never_blocks_the_t
     def broken(*args, **kwargs):
         raise RuntimeError('boom')
     monkeypatch.setattr(module, 'eyes', broken)
+    after = JOURNAL.seq
     move(live, ids['goblin'], 5, 8)  # the turn goes on
+    # Named in the service journal, with the error type only (recette of lot 9: it was an anonymous library event).
+    failed = [json.loads(text) for seq, text in JOURNAL.lines if seq > after and '"vision_failed"' in text]
+    assert failed and failed[0]['level'] == 'ERROR' and failed[0]['error_type'] == 'RuntimeError', failed
+    assert 'boom' not in str(failed)
     gm = state(live, 'gm')
     assert gm['vision']['status'] == 'failed'
     alice = state(live, 'alice')

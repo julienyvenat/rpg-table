@@ -481,10 +481,10 @@ def project_state(state: dict, role: str, view: dict | None = None):
         if view is not None:
             try:
                 project_vision(result, view)
-            except Exception:
+            except Exception as exc:
                 # Fail closed, never block: the party's characters only, nothing seen nor explored; the GM is told.
-                import logging
-                logging.getLogger('rpg_table.vision').exception('vision_failed')
+                from rpg_table.logging_utils import log_event
+                log_event('vision_failed', 'Vision projection failed', 'ERROR', error_type=type(exc).__name__)
                 if view.get('failed') is not None:
                     view['failed']()
                 result['tokens'] = [{k: v for k, v in t.items() if k != 'rules'} for t in result['tokens']

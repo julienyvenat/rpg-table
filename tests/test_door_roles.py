@@ -9,6 +9,7 @@ from uuid import uuid4
 import httpx
 import pytest
 
+from rpg_table.logging_utils import JOURNAL
 from tests.test_battlemap import operation
 from tests.test_rooms import auth, live, path, until  # noqa: F401
 from tests.test_rules_engine import Sources
@@ -178,9 +179,13 @@ def test_passive_perception_finds_a_secret_door_nearby_like_a_hidden_roll(live):
     ids = scene(live, 2, 9)  # far from the secret door (DC 14)
     senses(live, ids['alice'], 15)
     assert not gm_door(live, 'hidden-passage').get('discovered')
+    after = JOURNAL.seq
     move(live, ids['alice'], 8, 9)  # 10 ft away, in sight: 15 >= 14
     assert gm_door(live, 'hidden-passage')['discovered'] is True
     assert 'hidden-passage' in str(state(live, 'alice')['vision']['doors'])
+    # Nothing is announced to the table; the service journal tells the GM (recette of lot 9: it was not written).
+    noticed = [json.loads(text) for seq, text in JOURNAL.lines if seq > after and '"secret_door_noticed"' in text]
+    assert noticed and noticed[0]['count'] == 1 and noticed[0]['campaign_ref'], noticed
 
 
 def test_passive_perception_below_the_difficulty_or_in_the_dark_finds_nothing(live):
