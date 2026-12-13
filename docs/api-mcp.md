@@ -42,6 +42,7 @@ partie ; `POST /table` par le MJ effectue cette initialisation explicite.
 | MJ humain | `POST /narrations`, `POST /consult/{narrator,arbiter,scene}` | [MJ humain](human-gm.md) |
 | Médias et voix | `POST/GET /media`, `GET /media/{uuid}/file` | [Médias](media.md) |
 | Moteur de règles | `POST /resolve`, `GET /referrals`, `POST /referrals/{uuid}/decision`, `POST /clock` | [Moteur de règles](rules-engine.md) |
+| Effets visuels | `PATCH /effects`, `POST /effects/replay` (MJ humain) | [Effets visuels](visual-effects.md) |
 
 `GET /api/openapi.json` et `/api/docs` décrivent les modèles et les bornes.
 `/healthz` et le MCP `service_info` sont publics. Les autres lectures restent

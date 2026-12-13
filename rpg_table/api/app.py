@@ -36,7 +36,7 @@ from rpg_table.battlemap import MapPatch, FogPatch, TokenCreate, TokenPatch, Ver
 from rpg_table.combat import Start, Spend
 from rpg_table.vision_store import AmbianceSet, LightToggle, WallsUpdate, ExplorationEdit
 from rpg_table.doors import DoorUpdate, DoorUse
-from rpg_table.table_modes import ModeSet, FogUpdate, NotesUpdate, ElementCreate, ElementPatch
+from rpg_table.table_modes import ModeSet, FogUpdate, NotesUpdate, ElementCreate, ElementPatch, EffectsSet
 from rpg_table.actions import AgentSetup, ActionCommand, Operation, RosterSync
 from rpg_table.guard import Correction
 from rpg_table.preparation import Preparation, PrepareCommand
@@ -201,6 +201,9 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
     from rpg_table.voice import attach_voice
     attach_voice(app, rooms, actor, query)
 
+    from rpg_table.ambiance import attach_ambiance
+    attach_ambiance(app, rooms, actor, query)
+
     from rpg_table.api.human import attach_human
     attach_human(app, rooms, actor, query, human)
 
@@ -217,6 +220,8 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
     attach_hidden_rolls(app, rooms, actor, query)
     from rpg_table.loot import attach_loot
     attach_loot(app, rooms, actor, query)  # écran du butin (CDC Butin, lot 1)
+    from rpg_table.market import attach_market
+    attach_market(app, rooms, actor, query)  # étal du marchand (CDC Butin, lot 4)
 
     from rpg_table.recap import attach_recap
     attach_recap(app, rooms, actor, query)
@@ -305,7 +310,9 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
         query(request, {'lang'})
         principal = await actor(request)
         context = await hub.authorize(principal, str(ident), request.state.request_id, permission='read', running=False)
-        return store.snapshot(str(ident), context['campaign_ref'], role=context['role'], subject=viewer(principal)) | {
+        # Read by the AI GM (MCP `get_table_state`): no drawing of the GM's clouds, the screens get it over the WebSocket.
+        snapshot = store.snapshot(str(ident), context['campaign_ref'], role=context['role'], subject=viewer(principal))
+        return snapshot | {
             'lang': lang, 'session_id': str(ident), 'campaign_ref': context['campaign_ref'],
             'universe_ref': context['universe_ref'], 'edition_id': context['edition_id'],
             'session_state': context['session']['state'], 'gm_type': context['gm_type']}
@@ -455,6 +462,18 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
     @app.patch('/api/v1/sessions/{ident}/notes')
     async def notes_update(ident: UUID, body: NotesUpdate, request: Request):
         return await display_command(ident, body, request, 'notes.update')
+
+    # Effets visuels de combat (lot 5, EV-7) : effets de la séance activés ou coupés, animations réduites, rejeu.
+    @app.patch('/api/v1/sessions/{ident}/effects')
+    async def effects_set(ident: UUID, body: EffectsSet, request: Request):
+        return await display_command(ident, body, request, 'effects.set')
+
+    @app.post('/api/v1/sessions/{ident}/effects/replay')
+    async def effects_replay(ident: UUID, request: Request):
+        query(request, set())
+        principal = await actor(request)
+        rooms.rate(principal['sub'])
+        return await resolver.replay(principal, str(ident), request.state.request_id)
 
     @app.post('/api/v1/sessions/{ident}/elements')
     async def element_create(ident: UUID, body: ElementCreate, request: Request):

@@ -1,8 +1,8 @@
-# Effets visuels de combat : moteur d'effets, familles, style et filtrage par vision (lots 2 à 4)
+# Effets visuels de combat : moteur d'effets, familles, style, filtrage par vision et réglages du MJ (lots 2 à 5)
 
 Source : CDC « Effets visuels de combat » v1.0, validé le 02/12/2026, lot 2 : EV-1, EV-3 à EV-6, EV-13, §7 et §13 ;
 lot 3 : EV-11 à EV-13, §13 (tests par rôle) et critère 2 du §14 (aucun secret trahi) ; lot 4 : EV-9 et EV-10
-(association modifiée dans le Studio, style de l'univers).
+(association modifiée dans le Studio, style de l'univers) ; lot 5 : EV-7, §7 (accessibilité), §9 (préférence du MJ).
 Licence des ressources et choix des bibliothèques : [visual-effects-assets.md](visual-effects-assets.md) (lot 0).
 
 ## Principe
@@ -174,8 +174,8 @@ aussi un ralenti de 380 ms.
 Le joueur et le MJ peuvent couper ce ressenti dans le menu « Effets » : « Tremblements et ralentis à l'impact »,
 actif par défaut et mémorisé dans `localStorage`. « Animations de jeu » coupe tous les effets.
 
-La télé n'a pas de menu. Elle joue le ressenti, sauf avec `prefers-reduced-motion` (niveau `fixed`). Le couper pour la
-télé est un réglage du MJ pour la séance (EV-7, réglages du MJ) et relève du lot 5.
+La télé n'a pas de menu. Elle joue le ressenti, sauf avec `prefers-reduced-motion` (niveau `fixed`) ou quand le MJ
+réduit les animations de la table (lot 5, ci-dessous).
 
 ### Appareils et images par seconde (§7)
 
@@ -188,6 +188,48 @@ télé est un réglage du MJ pour la séance (EV-7, réglages du MJ) et relève 
 Le moteur mesure les images par seconde tant qu'un effet joue. Après **deux** secondes de suite sous 80 % de la
 cible, il passe au niveau suivant (`full` → `lite` → `fixed`). Une seule seconde lente, par exemple au démarrage d'un
 décodeur vidéo, ne suffit pas.
+
+## Réglages du MJ et animations réduites (lot 5)
+
+### Pour la séance (EV-7)
+
+Le MJ humain règle les effets de toute la table dans son menu « Effets », section « Pour toute la table (séance) ».
+Le réglage vit dans l'état de la séance, `state.effects = {"enabled": true, "reduced": false}` par défaut :
+
+- **Effets visuels de combat** (`enabled`) : coupés, le serveur ne calcule plus aucun plan et n'envoie plus
+  `fx.played`, à aucun écran (EV-13). Le codex n'est même pas appelé. La résolution répond comme avant.
+- **Animations réduites pour tous, télé comprise** (`reduced`) : chaque écran joue les effets au niveau `fixed`.
+- **Rejouer le dernier effet** : le serveur renvoie le dernier effet de la séance en `fx.played`, avec un nouvel
+  `event_id` et `replay: true`. Le plan des joueurs est refiltré sur ce qu'ils voient au moment du rejeu : une
+  créature cachée depuis n'y est plus nommée. La vision de chaque écran s'applique de nouveau à la livraison. Une
+  résolution secrète du MJ n'est rejouée qu'au MJ. Le dernier effet est gardé en mémoire du service : après un
+  redémarrage, il n'y a plus rien à rejouer (404). Effets coupés, séance en pause ou terminée : 409. Le rejeu n'a pas
+  d'`operation_id` : une commande renvoyée après un accusé perdu rejoue une seconde fois, ce qui est sans
+  conséquence sur la partie.
+- Un effet dont le plan était en cours de calcul au moment de la coupure n'est pas envoyé.
+
+Commandes : `PATCH /api/v1/sessions/{id}/effects` (`operation_id`, `expected_version`, `enabled` et/ou `reduced`)
+ou `effects.set` en WebSocket ; `POST /api/v1/sessions/{id}/effects/replay` ou `effects.replay`. Elles sont
+réservées au MJ humain (et à l'hôte d'une table au MJ IA) : un joueur reçoit 403, et un jeton de service aussi.
+Le MJ IA ne commande donc aucun effet (EV-5), et n'a pas d'outil MCP pour le faire. Un `PUT /state` qui ne redit
+pas `effects` les garde, comme le mode et le brouillard ; celui d'un jeton de service les garde toujours.
+
+Hypothèse : « la préférence du MJ » (§9) est celle de la séance, comme le dit EV-7. Elle n'est pas reportée
+d'une séance à l'autre.
+
+### Réduire les animations (§7, accessibilité)
+
+Chaque joueur et le MJ ont aussi, pour leur seul écran, « Réduire les animations (flashs, tremblements) », mémorisé
+dans `localStorage` (`rpg-table.fx.reduced`). L'option du MJ pour la table et celle de l'écran s'additionnent.
+Animations réduites :
+
+- le moteur joue chaque effet au niveau `fixed` (anneau fixe qui s'efface) : ni clip JB2A, ni particules, ni
+  tremblement du jeton ou de l'écran, ni ralenti ;
+- les animations de la carte s'arrêtent aussi : tremblement du jeton touché, glissement des jetons ;
+- le niveau de l'appareil ne change pas : sans l'option, les clips reviennent ;
+- les animations CSS de l'écran (`.fx`) s'arrêtent, comme avec `prefers-reduced-motion`.
+
+Les appareils lents restent gérés par le lot 2 (niveaux `lite` et `fixed`, allègement automatique).
 
 ## Crédits
 
@@ -246,10 +288,19 @@ lot 6 du CDC (recette : combat complet, appareil lent).
 Correctif lié : une `VideoSource` de PixiJS 8.23 détruite pendant la lecture restait sur le ticker partagé, et chaque
 clip ralentissait toutes les images suivantes. Le moteur coupe donc `autoUpdate` avant de détruire la source.
 
+Lot 5 :
+
+- `tests/test_visual_effects_settings.py` (vrai hub et WebSocket) : réglages par défaut et diffusés à chaque écran ;
+  joueur et MJ IA refusés ; effets coupés sans `fx.played` ni appel au codex, tour résolu ; rejeu filtré, nouvel
+  `event_id`, 404 sans effet, 409 effets coupés ; rejeu d'une résolution secrète au MJ seul ; `PUT /state` garde
+  les réglages.
+- `tests/test_visual_effects_settings_browser.py` (Chromium) : moteur en animations réduites sur une télé `full`
+  (aucun clip, tremblement ni ralenti, puis retour des clips) ; panneau du MJ (coupure, animations réduites, rejeu) ;
+  la télé ne demande aucun clip quand le MJ réduit les animations ; option du joueur sur téléphone.
+
 ## Limites et suite
 
 - Lot 3 : la découpe suit les cases où le navigateur dessine la zone, pas la géométrie exacte de rpg-rules, que les
   événements ne donnent pas case par case. Une zone vue en partie dévoile donc son étendue sur les cases vues, jamais
   au-delà.
-- Lot 5 : couper ou rejouer les effets pour la séance (EV-7), réglages du MJ.
 - Lot 6 : passage de la démo de recette et liste de contrôle (PRS-14), mesure sur la vraie télé.

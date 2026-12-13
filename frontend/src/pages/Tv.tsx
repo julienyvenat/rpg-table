@@ -1,6 +1,6 @@
 /** Shared TV (dark): map, battlemap, scene images and ambience. Always the public projection (view=tv). */
 import {HealthLight} from '../components/HealthLight';
-import {useEffect,useRef,useState} from 'react';
+import {useRef,useState} from 'react';
 import {BattleMap} from '../components/BattleMap';
 import {useConditionCatalog} from '../components/Conditions';
 import {useActiveZones} from '../components/Zones';
@@ -9,13 +9,15 @@ import {Breadcrumb} from '../components/Exploration';
 import {InitiativeBar} from '../components/InitiativeBar';
 import {TurnEconomy} from '../components/TurnEconomy';
 import {Gate} from '../components/Gate';
-import {Credit,SceneMusic,WaitingLine,useSceneStage} from '../components/PreparedScenes';
+import {WaitingLine,useSceneStage} from '../components/PreparedScenes';
 import {TableRolls} from '../components/HiddenRolls';
 import {AiIndicator,useAiControl} from '../components/HostConsole';
 import {GmSilence} from '../components/GuidedMessage';
 import {useHiddenRolls} from '../hooks/useHiddenRolls';
 import {useTable} from '../hooks/useTable';
 import {useVoice} from '../hooks/useVoice';
+import {ambianceOf,useAmbiance} from '../hooks/useAmbiance';
+import {mixer} from '../audio/mixer';
 import {NpcPortrait,lastNpcLine} from '../components/NpcPortrait';
 import {SceneImage} from '../components/SceneImage';
 import {TurnPause} from '../components/TurnPause';
@@ -45,19 +47,20 @@ function TvScreen({table}:{table:Table}){
   const rolls=useHiddenRolls(table,true);
   const control=useAiControl(table);
   const nameOf=(subject:string)=>table.party?.characters.find(c=>c.owner_sub===subject)?.name||'un joueur';
-  const audio=useRef<HTMLAudioElement|null>(null);
-  useEffect(()=>{const node=audio.current;if(!node)return;if(sound&&mode==='exploration')node.play().catch(()=>{});else node.pause();},[sound,mode,ambience?.event_id]);
+  // Pupitre d'ambiance (lot 1) : musique et bruitages pilotés par le serveur, curseurs de la TV réglés par le MJ.
+  const ambiance=useAmbiance(table,'tv',sound,ambianceOf(snapshot).tv,prepared);
   const catalog=useConditionCatalog(table);
   useActiveZones(table,true);  // ZE-12: lingering zones stay on the TV map, public view even under a GM login
   // Combat visual effects (CDC Effets visuels, lot 2): the TV is their main screen, 60 i/s; no dice tray to wait for here.
-  const mapHandle=useRef<MapElement|null>(null);
-  useCombatFx(game.events,game.connected,mapHandle,{enabled:true,feel:true});
-  const map=<BattleMap snapshot={snapshot} session={session} subject="" role="player" view="tv" readonly lang={table.lang} move={()=>{}} zones={game.zones} conditions={catalog.byId} roundSeconds={catalog.roundSeconds} handle={mapHandle} fx/>;
+  // No menu on the TV: the GM reduces the animations for the whole table (lot 5); cut effects are never sent.
+  const mapHandle=useRef<MapElement|null>(null),reduced=Boolean(snapshot.effects?.reduced);
+  useCombatFx(game.events,game.connected,mapHandle,{enabled:true,feel:!reduced,reduced});
+  const map=<BattleMap snapshot={snapshot} session={session} subject="" role="player" view="tv" readonly lang={table.lang} move={()=>{}} zones={game.zones} conditions={catalog.byId} roundSeconds={catalog.roundSeconds} handle={mapHandle} fx={!reduced}/>;
   // CC BY-NC-SA 4.0 credit wherever the JB2A animations play (docs/visual-effects-assets.md).
   const fxCredit=<small className="fx-credit">Animations : JB2A (CC BY-NC-SA 4.0)</small>;
   return <div className={'screen tv mode-'+mode}>
     <header className="tv-bar"><ModePill mode={mode}/>{snapshot.scene?.title&&<h1>{snapshot.scene.title}</h1>}
-      <button className="quiet" aria-pressed={sound} onClick={()=>setSound(!sound)}>{sound?'Couper le son':voice.available?'Activer le son et la voix':'Activer le son'}</button>
+      <button className="quiet" aria-pressed={sound} onClick={()=>{if(!sound)mixer.enable(true);/* iOS : le son ne démarre que dans le geste */setSound(!sound);}}>{sound?'Couper le son':voice.available?'Activer le son et la voix':'Activer le son'}</button>
       {sound&&voice.available&&voice.source&&<small className="voice-source" role="status">{voice.source==='piper'?'Voix : Piper':'Voix du navigateur (secours)'}</small>}<HealthLight health={game.health} lang={table.lang}/></header>
     <ConnectionLost table={table}/>
     <TurnPause events={game.events} snapshot={snapshot} lang={table.lang}/>
@@ -71,7 +74,6 @@ function TvScreen({table}:{table:Table}){
     {mode==='exploration'&&<main className="tv-exploration">
       <section className="tv-map"><Breadcrumb map={snapshot.map}/>{map}{fxCredit}</section>
       <aside className="tv-side">{scene&&<img className="tv-place" src={file(scene.media.asset_ref)} alt="Le lieu"/>}
-        {ambience&&<audio ref={audio} src={file(ambience.media.asset_ref)} loop preload="none"/>}
         {snapshot.elements.filter(e=>e.visibility==='public').slice(-4).map(e=><p key={e.id} className="found">◆ {e.label.fr||e.label.en}</p>)}
         {ambience&&!sound&&<p className="muted">Ambiance sonore disponible : activez le son.</p>}</aside>
     </main>}
@@ -83,7 +85,7 @@ function TvScreen({table}:{table:Table}){
         :<p className="muted">L’initiative n’est pas encore lancée.</p>}</aside>
     </main>}
     <div className="tv-ai"><AiIndicator control={control}/>{table.context?.gm_type==='ai'&&<GmSilence events={game.events} lang={table.lang} tone={table.context?.guided_tone}/>}</div>
-    {stage?.music&&<><SceneMusic src={prepared.file(stage.music)} enabled={sound&&!(mode==='exploration'&&ambience)}/><Credit music={stage.music}/></>}
+    {ambiance.credit&&<small className="credit">♪ {ambiance.credit}</small>}
     {mode!=='narration'&&<WaitingLine events={game.events} className="subtitle waiting"/>}
     <TableRolls table={table} rolls={rolls} nameOf={nameOf} tv/>
     <footer className="tv-party"><PartyBar table={table} compact/></footer>

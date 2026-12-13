@@ -101,8 +101,8 @@ def test_each_player_gets_only_what_their_character_sees(live):
         assert secret not in str(alice).replace("'", '"'), secret
     assert 'RIGHT_SHRINE' in str(bob)
     # The GM sees everything and is told the vision works (MV-9).
+    # Lot 7: the GM's screen also gets the party's cells to draw its clouds (WebSocket); REST, read by the AI GM, not.
     assert gm['vision'] == {'walls': 3, 'status': 'ok'}
-    assert 'cells' not in str(gm['vision'])
     walls = live.client.get(path(live, 'walls'), headers=auth(live)).json()
     assert walls['walls'][1] == WALLS[1] | {'discovered': False} and walls['revision'] == 1
     assert live.client.get(path(live, 'walls'), headers=auth(live, 'alice')).status_code == 403

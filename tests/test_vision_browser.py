@@ -40,7 +40,7 @@ def views(tmp_path_factory):
     for version, finish in ((1, None), (2, lambda db, room, row, current: store.write_walls(db, campaign, current, walls))):
         store.update_state(SESSION, campaign, 'gm', Versioned(operation_id=uuid4(), expected_version=version), owners,
                            transform=lambda _: State.model_validate(table), finish=finish, action='test')
-    return {who: store.snapshot(SESSION, campaign, role=role, subject=subject)
+    return {who: store.snapshot(SESSION, campaign, role=role, subject=subject, drawing=True)
             for who, role, subject in (('alice', 'player', ALICE), ('tv', 'player', None), ('gm', 'gm', GM))}
 
 
@@ -84,7 +84,8 @@ def test_tv_shows_what_the_whole_party_sees(server, browser, views):
 
 
 def test_gm_sees_everything(server, browser, views):
-    assert views['gm']['vision'] == {'walls': 2, 'status': 'ok'}
+    assert {key: views['gm']['vision'][key] for key in ('walls', 'status')} == {'walls': 2, 'status': 'ok'}
+    assert views['gm']['vision']['cells'] == views['tv']['vision']['cells']  # lot 7: the party's clouds
     page = browser.new_page(viewport={'width': 1280, 'height': 900})
     table = Table(page, 'gm', GM, views['gm'])
     page.goto(f'{server}/sessions/{SESSION}')

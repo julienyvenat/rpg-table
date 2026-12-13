@@ -48,10 +48,12 @@ Contrats REST et MCP HTTP/stdio : [docs/api-mcp.md](docs/api-mcp.md).
 
 Modes narration/exploration/combat, écrans joueur/TV/MJ, brouillard et visibilité : [docs/modes.md](docs/modes.md).
 
+Pupitre d'ambiance (musique, bruitages, fondus, trois curseurs, ducking, pupitre du MJ) : [docs/ambiance.md](docs/ambiance.md).
+
 Pause, reprise et fin de session, sauvegarde/restauration : [docs/session-lifecycle.md](docs/session-lifecycle.md).
 
 Zones d'effet (« Voir la carte », pavé tactile, créatures touchées, correction du MJ) : [docs/zones.md](docs/zones.md).
 
 Effets visuels de combat, licence des ressources (JB2A gratuit en CC BY-NC-SA 4.0, PixiJS v8 en MIT) et choix des bibliothèques : [docs/visual-effects-assets.md](docs/visual-effects-assets.md).
-Moteur d'effets PixiJS et familles d'effets déclenchées par le moteur de règles (lot 2, événement `fx.played`) : [docs/visual-effects.md](docs/visual-effects.md).
+Moteur d'effets PixiJS et familles d'effets déclenchées par le moteur de règles (lot 2, événement `fx.played`), réglages du MJ et animations réduites (lot 5) : [docs/visual-effects.md](docs/visual-effects.md).
 Messages d’erreur guidés (catalogue FR/EN, deux registres, boutons de l’hôte) : [docs/guided-messages.md](docs/guided-messages.md).

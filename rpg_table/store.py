@@ -24,6 +24,7 @@ from rpg_table.scenes import SceneRecord
 from rpg_table.claude_gm import ClaudeLink, ClaudeClaim, ClaudeAssistantLink
 from rpg_table.vision_store import Audience, VisionStore, MapWalls, MapLights, Exploration
 from rpg_table.loot import LootShare
+from rpg_table.market import MarketStall
 
 
 class RoomRecord(SQLModel, table=True):
@@ -203,7 +204,7 @@ class Store(ActionStore, HiddenRollStore, VisionStore):
             [HiddenRoll.__table__, HiddenRollOperation.__table__],
             [ConsoleState.__table__, ConsoleReceipt.__table__], [ZonePlacement.__table__], [SceneRecord.__table__, NpcSpeech.__table__, PendingImage.__table__],
             [ClaudeLink.__table__, ClaudeClaim.__table__, ClaudeAssistantLink.__table__],
-            [MapWalls.__table__, Exploration.__table__, MapLights.__table__], [LootShare.__table__])
+            [MapWalls.__table__, Exploration.__table__, MapLights.__table__], [LootShare.__table__, MarketStall.__table__])
         self.init_vision()
 
     def transaction(self, db):
@@ -225,15 +226,16 @@ class Store(ActionStore, HiddenRollStore, VisionStore):
             db.commit()
             return {'id': 'table/' + room.id, 'version': room.version}
 
-    def snapshot(self, session_id, campaign, role='player', subject=None):
-        """`subject`: the player whose characters' vision applies on a map with walls; None for the TV (the party)."""
+    def snapshot(self, session_id, campaign, role='player', subject=None, drawing=False):
+        """`subject`: the player whose characters' vision applies on a map with walls; None for the TV (the party).
+        `drawing`: for a screen (WebSocket), the GM also gets what its clouds are drawn from (lot 7)."""
         with self.lock, Session(self.engine) as db:
             room = db.get(RoomRecord, session_id)
             if room is None or room.campaign_ref != campaign:
                 raise TableError(404)
             state = db.get(PersistentState, session_id)
             payload = state.data if state else State().model_dump(mode='json')
-            view = self.vision_view(payload, campaign, role, subject)
+            view = self.vision_view(payload, campaign, role, subject, drawing=drawing)
             return project_state(payload, role, view) | {'version': room.version, 'last_seq': room.seq}
 
     def messages(self, session_id, after=0, limit=50, offset=0, role='player', subject=None, seer=...):
@@ -333,6 +335,8 @@ class Store(ActionStore, HiddenRollStore, VisionStore):
             if prepare:
                 source = prepare(db, room, source)
             state = (transform(source) if transform else command.state).model_dump(mode='json')
+            from rpg_table.ambiance import follow_mode
+            state = follow_mode(current.data if current else None, state)  # PA-1 : l'ambiance suit le mode
             previous_tokens = {t['id']: t for t in (current.data['tokens'] if current else [])}
             for token in state['tokens']:
                 identity = db.get(TokenIdentity, token['id'])

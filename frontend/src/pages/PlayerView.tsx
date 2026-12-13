@@ -17,6 +17,7 @@ import {InitiativeBar} from '../components/InitiativeBar';
 import {TurnEconomy,metres,shown} from '../components/TurnEconomy';
 import {TableRolls} from '../components/HiddenRolls';
 import {LootPanel} from '../components/Loot';
+import {MarketPanel} from '../components/Market';
 import {PresentationView} from '../components/PresentationView';
 import {StoryStage} from '../components/StoryStage';
 import {TurnPause} from '../components/TurnPause';
@@ -31,7 +32,9 @@ import {useAiAction} from '../hooks/useAiAction';
 import {useChoices} from '../hooks/useChoices';
 import {useHiddenRolls} from '../hooks/useHiddenRolls';
 import {useLoot} from '../hooks/useLoot';
+import {useMarket} from '../hooks/useMarket';
 import {useVoice} from '../hooks/useVoice';
+import {RemoteSound} from '../components/Ambiance';
 import {Correct,XCard} from '../components/TableGuard';
 import {label,op,pretty} from '../modes';
 import type {Table} from '../hooks/useTable';
@@ -69,6 +72,7 @@ export function PlayerView({table}:{table:Table}){
   const provider=useAiProvider(table);
   const rolls=useHiddenRolls(table);
   const loot=useLoot(table);
+  const market=useMarket(table);
   const catalog=useConditionCatalog(table);
   const help=useHelpTips(me!.subject,table.lang,me!.hub_origin);
   const myTurn=Boolean(snapshot.combat&&own&&snapshot.combat.active_token_id===own.id);
@@ -81,13 +85,13 @@ export function PlayerView({table}:{table:Table}){
     if(context!.gm_type==='ai'&&context!.character_ref&&(context!.agents_ready||control.driver==='claude')&&control.controller!=='human')return ai.submit(text);
     return game.send('chat.send',{operation_id:op(),text});
   };
-  return <div className={'screen player mode-'+mode+(staging.fx.visual?' fx':'')+(snapshot.phase==='combat'?' in-combat':'')}>
+  return <div className={'screen player mode-'+mode+(staging.fx.visual?' fx':'')+(staging.reduced?' reduced-motion':'')+(snapshot.phase==='combat'?' in-combat':'')}>
     <Staging table={table} staging={staging}/>
     <header className="bar"><h1 className="table-name">{context!.name}</h1><ModePill mode={mode}/><GameClock table={table}/>
       {audio.enabled!==null&&<button className="quiet small audio-toggle" aria-pressed={audio.enabled} onClick={()=>audio.set(!audio.enabled)} title="Audio privé : oreillette ou jeu à distance">{audio.enabled?'🎧 Audio privé':'🔇 Texte seul'}</button>}
       <FxSettings fx={staging.fx}><HelpSettings help={help}/></FxSettings>
       <span className={'connection '+(game.connected?'live':'')}>{game.connected?'En direct':'En attente'}</span><HealthLight health={game.health} lang={table.lang}/></header>
-    {view==='map'&&<MapScreen table={table} token={own} handle={mapHandle} fx={staging.fx.visual} onClose={()=>setView(null)}/>}
+    {view==='map'&&<MapScreen table={table} token={own} handle={mapHandle} fx={staging.fx.visual&&!staging.reduced} onClose={()=>setView(null)}/>}
     {view==='zone'&&own&&<ZonePad table={table} caster={own.id} spells={spells} onClose={()=>setView(null)}/>}
     {moving&&own&&<ZonePad table={table} caster={own.id} spells={moving.spell?[moving.spell]:[]} moving={moving} onClose={()=>setMoving(null)}/>}
     <main className="player-main">
@@ -106,6 +110,8 @@ export function PlayerView({table}:{table:Table}){
       <div className="table-guard" aria-label="Garde-fous"><XCard table={table}/><Correct table={table}/></div>
       <TableRolls table={table} rolls={rolls} nameOf={nameOf}/>
       <LootPanel table={table} loot={loot} nameOf={ref=>party?.characters.find(c=>c.ref===ref)?.name||choices.names[ref]||'un joueur'}/>
+      <MarketPanel table={table} market={market} nameOf={ref=>party?.characters.find(c=>c.ref===ref)?.name||choices.names[ref]||'un joueur'}/>
+      <RemoteSound table={table}/>
       {audio.enabled===null&&<section className="panel private audio-ask" aria-label="Audio privé">
         <h2>🎧 Avez-vous un audio privé ?</h2>
         <p>Oreillette, casque ou jeu à distance : les messages privés du MJ vous seront lus à l’oreille. Sinon, ils restent en texte, visibles par vous seul.</p>

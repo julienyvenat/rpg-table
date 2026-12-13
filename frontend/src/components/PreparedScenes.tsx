@@ -17,11 +17,11 @@ const KIND_LABEL:Record<string,string>={narration:'Narration',image:'Image',musi
 const STATE_LABEL:Record<string,string>={todo:'à faire',in_progress:'en cours',ready:'prête',review:'à revoir'};
 
 /** Scène diffusée (image et musique préparées), relue quand la table annonce un changement. */
-export function useSceneStage(table:Table,view:'default'|'tv'='default'){
+export function useSceneStage(table:Table,view:'default'|'tv'='default',active=true){
   const [stage,setStage]=useState<Stage|null>(null);
   const suffix=view==='tv'?'?view=tv':'';
   const load=useCallback(()=>api(`${table.base}/scenes/stage${suffix}`).then(setStage).catch(()=>{}),[table.base,suffix]);
-  const ready=table.ready;
+  const ready=table.ready&&active;
   useEffect(()=>{if(ready)load();},[ready,load]);
   const last=table.game.events.at(-1);
   useEffect(()=>{if(last&&STAGE_EVENTS.has(last.type))load();},[last,load]);

@@ -75,6 +75,7 @@ def test_the_gm_is_told_of_a_due_duration_and_breaks_a_concentration(server, bro
     page.goto(f'{server}/sessions/{SESSION}')
     panel = page.get_by_role('region', name='Durées écoulées')
     panel.get_by_text('sur Gobelin : durée écoulée. À vous de décider.').wait_for()
+    panel.get_by_text('Empoisonné sur Gobelin').wait_for()  # libellé du catalogue, chargé en parallèle de l'échéance
     assert 'Empoisonné' in panel.inner_text() and 'Concentration : hold-person' in panel.inner_text()
     panel.scroll_into_view_if_needed()
     table.shot('rolls-gm-due-conditions')

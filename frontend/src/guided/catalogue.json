@@ -39,6 +39,8 @@
       "text": {"fr": "Cette action n’est pas possible depuis ton écran.", "en": "This action is not available from your screen."}},
     "human_gm_only": {"register": "clear", "codes": ["human_gm_required"],
       "text": {"fr": "Cette commande est réservée au MJ humain.", "en": "This command is for the human GM only."}},
+    "ambiance_locked": {"register": "clear", "codes": ["ambiance_locked"],
+      "text": {"fr": "Le MJ a verrouillé l’ambiance sonore : elle ne change pas tant qu’il ne la libère pas.", "en": "The GM has locked the sound ambiance: it stays as it is until they release it."}},
     "table_changed": {"register": "clear", "codes": ["conflict"],
       "text": {"fr": "La table vient de changer. Regarde où en est la partie, puis refais ton action.", "en": "The table just changed. Check where the game stands, then try your action again."}},
     "rules_incomplete": {"register": "clear", "codes": ["insufficient_data"],

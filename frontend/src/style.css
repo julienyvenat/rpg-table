@@ -142,6 +142,8 @@ button.small{min-height:44px;padding:.3rem .7rem}
 .caret{animation:blink .8s steps(1) infinite;color:#d4af64}@keyframes blink{50%{opacity:0}}
 .dialogue-nav{display:flex;align-items:center;gap:.4rem;flex-wrap:wrap;font-size:.75rem;color:#a3a2ad}.dialogue-nav button{min-height:44px;padding:.2rem .6rem}.dialogue-nav .hint{margin-left:auto}
 @media(prefers-reduced-motion:reduce){.fx *,.fx *::before,.fx *::after{animation:none!important;transition:none!important}}
+/* « Réduire les animations » (effets visuels, lot 5): the screen's or the GM's choice, like the system preference. */
+.reduced-motion.fx *,.reduced-motion.fx *::before,.reduced-motion.fx *::after{animation:none!important;transition:none!important}.reduced-motion .gm-rolling .die-icon{animation:none}.reduced-motion .thinking-dots i{animation:none;opacity:.8}
 @media(max-width:540px){.movement{margin-left:0}.story-stage{min-height:240px}.dice-tray{left:16px;right:16px;max-width:none}}
 .table-name{margin:0;font-size:1rem;line-height:1.2;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:40vw}
 .game-clock{font-variant-numeric:tabular-nums;color:var(--gold);white-space:nowrap}.rules-panel h3{margin:.8rem 0 .3rem}.clock-controls{flex-wrap:wrap}
@@ -266,6 +268,11 @@ p.waiting{color:var(--muted,#a3a2ad);font-style:italic;margin:.3rem 0}
 .tv .turn-economy{flex-direction:column;align-items:stretch;font-size:1.1rem}.tv .economy{justify-content:space-around}.tv .economy .resource .da-diamond{--da-size:54px}
 .turn-economy .whose{flex-basis:100%;font:600 1.05rem var(--da-font-title);color:var(--gold)}.tv-combat .tv-side{align-self:start}
 .tv .combatant{min-width:150px;max-width:220px}.tv .combatant .who{font-size:1rem}.tv .combatant .avatar{width:48px;height:48px;font-size:1rem}.tv .combatant .avatar.da-hex-frame{--da-size:68px;width:var(--da-size);height:calc(var(--da-size) * 1.1547)}.tv .move-left{flex:0 0 auto}
+/* Pupitre d'ambiance (lots 1 et 3) : choix d'ambiance, bruitages et trois curseurs (zones tactiles 44 px). */
+.ambiance-choices,.ambiance-sfx{display:flex;flex-wrap:wrap;gap:.4rem;margin:.6rem 0}.ambiance-choices button,.ambiance-sfx button{min-height:44px}
+.ambiance-sliders{border:0;padding:0;margin:.6rem 0;display:grid;gap:.3rem}.ambiance-sliders legend{font-weight:600;margin-bottom:.2rem}
+.ambiance-sliders label{display:grid;grid-template-columns:6rem 1fr 2.5rem;align-items:center;gap:.6rem;margin:0}.ambiance-sliders input{min-height:44px;width:100%}
+.remote-sound .credit{position:static;display:block;margin-top:.4rem}
 /* PRS-8: help bubbles of a player's first session, and their switch with « Comment jouer » in the settings. */
 .help-tip{border:1px solid var(--gold);border-radius:10px;background:#d4af6418;padding:.6rem .8rem;margin:.4rem 0}.help-tip p{margin:0 0 .4rem;color:#ecebf1}.help-tip .controls{display:flex;flex-wrap:wrap;gap:.5rem}
 /* Page santé, lot 3 : voyant discret de la plateforme et message manuel de l'admin. */
@@ -302,6 +309,9 @@ article.undone p{text-decoration:line-through;opacity:.65}
 .turn-pause .guided{margin-bottom:.4rem}
 .turn-pause .da-label{margin:0;color:var(--da-gold)}
 .connection-lost{position:sticky;top:0;z-index:20}
+.session-effects{border:1px solid var(--line,#444);border-radius:8px;margin:.5rem 0;padding:.4rem .6rem;display:grid;gap:.4rem}.session-effects legend{font-size:.9rem;color:#a3a2ad}
+/* A phone: the menu stays inside the screen, long labels wrap. */
+@media(max-width:540px){.fx-settings>.fx-panel{width:min(17.5rem,calc(100vw - 1rem))}.fx-panel>label{white-space:normal}}
 .screen-footer{display:flex;justify-content:center;padding:1rem 0 .5rem}
 .report-problem{display:grid;justify-items:center;gap:.6rem;width:min(26rem,100%)}
 .report-problem>button{min-height:44px}
@@ -315,3 +325,10 @@ article.undone p{text-decoration:line-through;opacity:.65}
 .loot-item .da-chip{align-self:flex-start}.loot-coins input{width:22px;min-height:22px;margin:0}
 .loot-assign{display:flex;gap:.4rem;align-items:end}.loot-assign label{margin:0}.loot-result .danger{color:var(--da-danger)}
 .loot-open summary{min-height:44px;display:flex;align-items:center;cursor:pointer}
+/* Étal du marchand (CDC Butin, lot 4) : une marchandise par ligne, achat en un clic, marchandage, vente, réponses du MJ. */
+.market-stall{display:grid;gap:.4rem;padding:.6rem 0;border-top:1px solid #3a3944}.market-stall:first-of-type{border-top:0}
+.market-item{display:flex;flex-direction:column;gap:.15rem;flex:1;min-width:12rem}.market-item small{color:var(--muted)}
+.market-item small.good{color:var(--gold)}.market-item small.danger{color:var(--da-danger)}
+.market-actions{display:flex;gap:.4rem;flex-wrap:wrap;align-items:center}.market-actions button,.market-haggle summary,.market-open summary{min-height:44px}
+.market-haggle summary,.market-open summary,.market-log summary{display:flex;align-items:center;cursor:pointer}.market-haggle[open]{display:flex;gap:.3rem;flex-wrap:wrap}
+.market-answer{display:flex;gap:.4rem;align-items:end;flex-wrap:wrap}.market-answer label{margin:0}.market-answer input{width:7rem}

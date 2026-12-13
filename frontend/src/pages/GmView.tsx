@@ -8,10 +8,12 @@ import {Feed,Initiative,ModePill,ConnectionLost,Notice,PartyBar,RulesAbsent} fro
 import {AiIndicator,HostConsole,useAiControl} from '../components/HostConsole';
 import {ReportProblem} from '../components/ReportProblem';
 import {CampaignMemory} from '../components/CampaignMemory';
+import {AmbianceConsole} from '../components/Ambiance';
 import {GameEvent} from '../components/GameEvent';
 import {Breadcrumb,MapLevel} from '../components/Exploration';
 import {GmHiddenRolls} from '../components/HiddenRolls';
 import {LootPanel} from '../components/Loot';
+import {MarketPanel} from '../components/Market';
 import {InitiativeBar} from '../components/InitiativeBar';
 import {TurnEconomy} from '../components/TurnEconomy';
 import {PresentationView} from '../components/PresentationView';
@@ -27,10 +29,11 @@ import {GuidedMessage} from '../components/GuidedMessage';
 import {RecapPanel} from '../components/Recap';
 import {ActiveZones,GmZones,ZonePad,useActiveZones} from '../components/Zones';
 import type {Zone} from '../components/Zones';
-import {Staging,FxSettings,useStaging} from '../components/Staging';
+import {Staging,FxSettings,SessionEffects,useStaging} from '../components/Staging';
 import {useChoices} from '../hooks/useChoices';
 import {useHiddenRolls} from '../hooks/useHiddenRolls';
 import {useLoot} from '../hooks/useLoot';
+import {useMarket} from '../hooks/useMarket';
 import type {Choice} from '../hooks/useChoices';
 import {MODES,ORDER,label,op} from '../modes';
 import type {Table} from '../hooks/useTable';
@@ -54,23 +57,28 @@ export function GmView({table}:{table:Table}){
   const mapHandle=useRef<MapElement|null>(null);
   const staging=useStaging(table,choices.names,mapHandle);
   const [placing,setPlacing]=useState(false),[moving,setMoving]=useState<Zone|null>(null);
+  // Lot 7 (MV-9): the GM sees everything; the party's clouds over it, semi-transparent, may be switched off (this screen).
+  const [clouds,setCloudsState]=useState(()=>{try{return localStorage.getItem('rpg-table.vision.clouds')!=='0';}catch{return true;}});
+  const setClouds=(value:boolean)=>{try{localStorage.setItem('rpg-table.vision.clouds',value?'1':'0');}catch{}setCloudsState(value);};
   const active=useActiveZones(table);
   const players=context!.participants.filter(p=>p.role!=='gm').map((p,i)=>({subject:p.subject,label:table.party?.characters.find(c=>c.owner_sub===p.subject)?.name||choices.names[p.character_ref||'']||`Joueur ${i+1}`}));
   const members=[...context!.participants.filter(p=>p.role==='gm').map((p,i)=>({subject:p.subject,role:'gm',label:p.subject===me!.subject?'vous (hôte)':`MJ ${i+1}`})),...players.map(p=>({...p,role:'player'}))];
   const rolls=useHiddenRolls(table);
   const loot=useLoot(table);
+  const market=useMarket(table);
   const catalog=useConditionCatalog(table),conditionActions=useConditionActions(table);
   const pose=host?null:<><PoseCondition table={table} catalog={catalog} gm/><RulesRoll table={table} catalog={catalog} rollers={snapshot.tokens} targets={snapshot.tokens}/></>;
   const combat=snapshot.phase==='combat';
   const map=<section className="panel map-panel"><div className="section-title"><h2>Carte complète</h2><span className={'phase-tag '+(combat?'combat':'')}>{combat?'⚔ Combat · ':''}Vue MJ · tout est visible</span></div>
     {snapshot.combat&&<InitiativeBar snapshot={snapshot} subject={me!.subject} lang={table.lang} session={session} gm/>}
     <TurnEconomy snapshot={snapshot} token={snapshot.tokens.find(t=>t.id===snapshot.combat?.active_token_id)} lang={table.lang} editable={!host} titled send={send}/>
-    <BattleMap snapshot={snapshot} session={session} subject={me!.subject} role="gm" lang={table.lang} move={move} readonly={host} fog={host?undefined:fogChange} fx={staging.fx.visual} handle={mapHandle} zones={game.zones}
-      conditions={catalog.byId} roundSeconds={catalog.roundSeconds} reveal={host?undefined:conditionActions.reveal} remove={host?undefined:conditionActions.remove}/>
+    <BattleMap snapshot={snapshot} session={session} subject={me!.subject} role="gm" lang={table.lang} move={move} readonly={host} fog={host?undefined:fogChange} fx={staging.fx.visual&&!staging.reduced} handle={mapHandle} zones={game.zones}
+      conditions={catalog.byId} roundSeconds={catalog.roundSeconds} reveal={host?undefined:conditionActions.reveal} remove={host?undefined:conditionActions.remove} clouds={clouds}/>
+    {snapshot.vision&&<label className="check"><input type="checkbox" checked={clouds} onChange={e=>setClouds(e.target.checked)}/>Nuages des joueurs (ce que voit le groupe)</label>}
     {!host&&<div className="controls"><button className="secondary" onClick={()=>setPlacing(true)}>Placer une zone</button>
       <label className="check"><input type="checkbox" checked={snapshot.map.grid!==false} onChange={e=>send('map.update',{map:{...snapshot.map,grid:e.target.checked}})}/>Carte quadrillée (gabarits aimantés)</label></div>}</section>;
   const feed=<Feed table={table} recipients={players} readonly={host} names={choices.names}/>;
-  return <div className={'screen gm mode-'+mode+(host?' host':'')+(staging.fx.visual?' fx':'')+(combat?' in-combat':'')}>
+  return <div className={'screen gm mode-'+mode+(host?' host':'')+(staging.fx.visual?' fx':'')+(staging.reduced?' reduced-motion':'')+(combat?' in-combat':'')}>
     <Staging table={table} staging={staging}/>
     {placing&&<ZonePad table={table} caster={null} spells={[]} gm onClose={()=>setPlacing(false)}/>}
     {moving&&<ZonePad table={table} caster={moving.user} spells={moving.spell?[moving.spell]:[]} gm moving={moving} onClose={()=>setMoving(null)}/>}
@@ -80,7 +88,7 @@ export function GmView({table}:{table:Table}){
       <ModePill mode={mode}/><GameClock table={table} gm/>
       <a className="quiet link" href={`/sessions/${session}/tv`} target="_blank" rel="noopener">Ouvrir l’écran TV</a>
       <a className="quiet link" href={`/sessions/${session}/screen`} target="_blank" rel="noopener">Écran de présentation</a>
-      <FxSettings fx={staging.fx}/>
+      <FxSettings fx={staging.fx}><SessionEffects table={table}/></FxSettings>
       <span className={'connection '+(game.connected?'live':'')}>{game.connected?'En direct':'En attente'}</span>
       <HealthLight health={game.health} lang={table.lang}/>
     </header>
@@ -93,8 +101,10 @@ export function GmView({table}:{table:Table}){
       {aiTable&&<HostConsole table={table} players={players} members={members}/>}
       <CampaignMemory table={table}/>
       {!host&&<QuickBar table={table} players={players} send={send} audio={audio}/>}
+      <AmbianceConsole table={table}/>
       <GmHiddenRolls table={table} rolls={rolls} players={players} host={host}/>
       <LootPanel table={table} loot={loot} gm nameOf={ref=>table.party?.characters.find(c=>c.ref===ref)?.name||choices.names[ref]||ref.slice(-8)}/>
+      <MarketPanel table={table} market={market} gm nameOf={ref=>table.party?.characters.find(c=>c.ref===ref)?.name||choices.names[ref]||ref.slice(-8)}/>
       <RulesPanel table={table} readonly={host} steps={mode!=='narration'}/>
       <DueConditions table={table} catalog={catalog} remove={host?undefined:conditionActions.remove}/>
       <RecapPanel table={table} events={game.events} canRead={context!.gm_type==='human'}/>

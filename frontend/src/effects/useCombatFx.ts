@@ -26,7 +26,8 @@ async function engineFor(host:Host,feel:boolean){
   return engine;
 }
 
-type Options={enabled:boolean;feel:boolean;busy?:()=>boolean};
+/** `reduced`: « Réduire les animations », this screen's or the GM's for the whole table (lot 5). */
+type Options={enabled:boolean;feel:boolean;reduced?:boolean;busy?:()=>boolean};
 const sleep=(ms:number)=>new Promise(resolve=>setTimeout(resolve,ms));
 export async function playOn(map:MapElement|null,cues:Cue[],options:Options){
   try{
@@ -37,7 +38,7 @@ export async function playOn(map:MapElement|null,cues:Cue[],options:Options){
     const host=map?.fxHost?.();
     if(!host)return null;
     const engine=await engineFor(host,options.feel);
-    engine.feel=options.feel;
+    engine.feel=options.feel;engine.reduced=options.reduced===true;
     engine.play(cues);
     return engine;
   }catch{return null;}  // an effect in error is ignored, never the turn (§7)

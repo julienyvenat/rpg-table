@@ -17,14 +17,14 @@ from rpg_table.errors import TableError, envelope, request_id
 from rpg_table.logging_utils import CONTEXT, begin, log_event
 
 
-DISPLAY_FIELDS = ('mode', 'fog', 'elements', 'notes', 'scene', 'clock')
+DISPLAY_FIELDS = ('mode', 'fog', 'elements', 'notes', 'scene', 'clock', 'effects')
 PREVIEW_RECHECK = 2
 X_CARD_RECHECK = 60
 
 
 class Command(Strict):
     v: StrictInt = Field(ge=1, le=1)
-    type: Literal['resume', 'ping', 'chat.send', 'state.replace', 'roll.request', 'map.update', 'token.create', 'token.update', 'token.delete', 'token.move', 'combat.start', 'combat.next', 'combat.end', 'combat.end_turn', 'combat.spend', 'mode.set', 'fog.update', 'element.create', 'element.update', 'element.delete', 'notes.update', 'action.submit', 'action.cancel', 'narration.publish', 'consult.request', 'hidden_roll.create', 'hidden_roll.roll', 'hidden_roll.resolve', 'hidden_roll.reveal', 'hidden_roll.cancel', 'zone.preview', 'x_card.play', 'walls.update', 'vision.explore', 'ambiance.set', 'light.toggle', 'door.update', 'door.use', 'loot.open', 'loot.claim', 'loot.coins', 'loot.ready', 'loot.resolve', 'loot.assign']
+    type: Literal['resume', 'ping', 'chat.send', 'state.replace', 'roll.request', 'map.update', 'token.create', 'token.update', 'token.delete', 'token.move', 'combat.start', 'combat.next', 'combat.end', 'combat.end_turn', 'combat.spend', 'mode.set', 'fog.update', 'element.create', 'element.update', 'element.delete', 'notes.update', 'action.submit', 'action.cancel', 'narration.publish', 'consult.request', 'hidden_roll.create', 'hidden_roll.roll', 'hidden_roll.resolve', 'hidden_roll.reveal', 'hidden_roll.cancel', 'zone.preview', 'x_card.play', 'walls.update', 'vision.explore', 'ambiance.set', 'light.toggle', 'door.update', 'door.use', 'loot.open', 'loot.claim', 'loot.coins', 'loot.ready', 'loot.resolve', 'loot.assign', 'market.open', 'market.set', 'market.close', 'market.haggle', 'market.trade', 'effects.set', 'effects.replay', 'ambiance.audio', 'ambiance.sfx']
     request_id: UUID
     payload: dict
 
@@ -302,8 +302,13 @@ class Rooms:
                 scope(actor, 'write')
                 # A full replacement omitting display fields keeps the GM's current mode, fog and notes.
                 kept = {key: current[key] for key in DISPLAY_FIELDS if key not in command.state.model_fields_set}
+                if actor.get('token_use') == 'service':
+                    kept['effects'] = current['effects']  # the AI GM commands no visual effect (EV-5)
                 from rpg_table.state import State
                 merged = command.state.model_dump(mode='json') | kept
+                # Pupitre d'ambiance : un remplacement complet ne touche jamais l'ambiance (verrou, curseurs de la TV) ;
+                # seules les commandes `ambiance.audio` la changent, avec leurs droits.
+                merged['ambiance'] = current.get('ambiance') or State().ambiance.model_dump(mode='json')
                 # Rules data (conditions, hit points, counters) survive a replacement that does not restate them.
                 previous = {token['id']: token.get('rules') for token in current['tokens']}
                 for token, sent in zip(merged['tokens'], command.state.tokens):
@@ -607,10 +612,12 @@ class Rooms:
                 'status': {'session.pause': 'paused', 'session.resume': 'running', 'session.end': 'ended'}[action]}
 
     async def display(self, actor, session_id, command, rid, *, action, element_id=None):
-        """GM-only display commands (mode, fog, elements, notes), versioned like the battlemap."""
+        """GM-only display commands (mode, fog, elements, notes, effects), versioned like the battlemap."""
         from pydantic import ValidationError
         from rpg_table.auth import scope
         from rpg_table.table_modes import change_display
+        if action == 'effects.set' and actor.get('token_use') == 'service':
+            raise TableError(403)  # the AI GM commands no visual effect (CDC Effets visuels, EV-5)
         room = self.rooms.setdefault(session_id, Room())
         async with room.lock:
             context = await self.hub.authorize(actor, session_id, rid, permission='write', gm=True)
@@ -900,7 +907,8 @@ class Rooms:
             peer.task = asyncio.create_task(self.sender(peer))
             audience, subject = peer.audience(context['role'])
             async with room.lock:
-                snapshot = self.store.snapshot(session_id, context['campaign_ref'], role=audience, subject=peer.seer(context['role']))
+                snapshot = self.store.snapshot(session_id, context['campaign_ref'], role=audience, subject=peer.seer(context['role']),
+                                               drawing=True)
                 if resume.after_seq > snapshot['last_seq']:
                     raise TableError(409)
                 if sum(len(r.peers) for r in self.rooms.values()) >= 500:
@@ -998,7 +1006,10 @@ class Rooms:
                         model = {'combat.start': Start, 'combat.spend': Spend}.get(command.type, Versioned)
                         result = await self.combat(actor, session_id, model.model_validate(command.payload), rid, action=command.type)
                         await self.queue(peer, {'v': 1, 'type': 'ack', 'request_id': rid, 'payload': result})
-                    elif command.type in ('mode.set', 'notes.update') or command.type.startswith('element.') or (
+                    elif command.type == 'effects.replay':
+                        result = await self.resolver.replay(actor, session_id, rid)
+                        await self.queue(peer, {'v': 1, 'type': 'ack', 'request_id': rid, 'payload': result})
+                    elif command.type in ('mode.set', 'notes.update', 'effects.set') or command.type.startswith('element.') or (
                             command.type == 'fog.update' and 'fog' not in command.payload):
                         # fog.update carries either lot 1's {enabled, revealed} or the NAS painter's {fog: [hidden areas]}.
                         from rpg_table.table_modes import MODELS, element_ref
@@ -1020,6 +1031,14 @@ class Rooms:
                             token_id = 'token/' + str(UUID(payload.pop('token_id')))
                         result = await self.battlemap(actor, session_id, model.model_validate(payload), rid,
                             action=action, token_id=token_id)
+                        await self.queue(peer, {'v': 1, 'type': 'ack', 'request_id': rid, 'payload': result})
+                    elif command.type in ('ambiance.audio', 'ambiance.sfx'):
+                        # Pupitre d'ambiance (lots 1 et 3) : la TV ne pilote rien, même ouverte avec un compte de MJ.
+                        from rpg_table.ambiance import AmbianceSet, Sfx
+                        if command.type == 'ambiance.audio':
+                            result = await self.ambiance.change(actor, session_id, AmbianceSet.model_validate(command.payload), rid, view=peer.view)
+                        else:
+                            result = await self.ambiance.sfx(actor, session_id, Sfx.model_validate(command.payload), rid, view=peer.view)
                         await self.queue(peer, {'v': 1, 'type': 'ack', 'request_id': rid, 'payload': result})
                     elif command.type in ('walls.update', 'vision.explore', 'ambiance.set', 'door.update'):
                         from rpg_table.doors import DoorUpdate
@@ -1051,6 +1070,12 @@ class Rooms:
                             await self.queue(peer, {'v': 1, 'type': 'error', 'request_id': rid, 'payload': envelope(error, rid)})
                         else:
                             await self.queue(peer, {'v': 1, 'type': 'ack', 'request_id': rid, 'payload': result})
+                    elif command.type.startswith('market.'):
+                        # Étal du marchand (CDC Butin, lot 4) : la télé ne fait qu'afficher.
+                        if peer.view == 'tv':
+                            raise TableError(403)
+                        result = await self.market.command(actor, session_id, command.type, command.payload, rid)
+                        await self.queue(peer, {'v': 1, 'type': 'ack', 'request_id': rid, 'payload': result})
                     elif command.type == 'x_card.play':
                         # Carte X (garde-fous GF-8, GF-10) : anonyme, jamais de ligne de journal liée à son auteur.
                         result = await self.guard.x_card(actor, session_id, peer.role, rid)
