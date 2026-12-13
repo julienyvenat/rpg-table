@@ -8,6 +8,7 @@ import {Feed,Initiative,ModePill,ConnectionLost,Notice,PartyBar,RulesAbsent} fro
 import {AiIndicator,HostConsole,useAiControl} from '../components/HostConsole';
 import {ReportProblem} from '../components/ReportProblem';
 import {CampaignMemory} from '../components/CampaignMemory';
+import {AmbianceConsole} from '../components/Ambiance';
 import {GameEvent} from '../components/GameEvent';
 import {Breadcrumb,MapLevel} from '../components/Exploration';
 import {GmHiddenRolls} from '../components/HiddenRolls';
@@ -100,6 +101,7 @@ export function GmView({table}:{table:Table}){
       {aiTable&&<HostConsole table={table} players={players} members={members}/>}
       <CampaignMemory table={table}/>
       {!host&&<QuickBar table={table} players={players} send={send} audio={audio}/>}
+      <AmbianceConsole table={table}/>
       <GmHiddenRolls table={table} rolls={rolls} players={players} host={host}/>
       <LootPanel table={table} loot={loot} gm nameOf={ref=>table.party?.characters.find(c=>c.ref===ref)?.name||choices.names[ref]||ref.slice(-8)}/>
       <MarketPanel table={table} market={market} gm nameOf={ref=>table.party?.characters.find(c=>c.ref===ref)?.name||choices.names[ref]||ref.slice(-8)}/>

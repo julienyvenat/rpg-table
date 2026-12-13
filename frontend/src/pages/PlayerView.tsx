@@ -34,6 +34,7 @@ import {useHiddenRolls} from '../hooks/useHiddenRolls';
 import {useLoot} from '../hooks/useLoot';
 import {useMarket} from '../hooks/useMarket';
 import {useVoice} from '../hooks/useVoice';
+import {RemoteSound} from '../components/Ambiance';
 import {Correct,XCard} from '../components/TableGuard';
 import {label,op,pretty} from '../modes';
 import type {Table} from '../hooks/useTable';
@@ -110,6 +111,7 @@ export function PlayerView({table}:{table:Table}){
       <TableRolls table={table} rolls={rolls} nameOf={nameOf}/>
       <LootPanel table={table} loot={loot} nameOf={ref=>party?.characters.find(c=>c.ref===ref)?.name||choices.names[ref]||'un joueur'}/>
       <MarketPanel table={table} market={market} nameOf={ref=>party?.characters.find(c=>c.ref===ref)?.name||choices.names[ref]||'un joueur'}/>
+      <RemoteSound table={table}/>
       {audio.enabled===null&&<section className="panel private audio-ask" aria-label="Audio privé">
         <h2>🎧 Avez-vous un audio privé ?</h2>
         <p>Oreillette, casque ou jeu à distance : les messages privés du MJ vous seront lus à l’oreille. Sinon, ils restent en texte, visibles par vous seul.</p>

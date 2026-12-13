@@ -335,6 +335,8 @@ class Store(ActionStore, HiddenRollStore, VisionStore):
             if prepare:
                 source = prepare(db, room, source)
             state = (transform(source) if transform else command.state).model_dump(mode='json')
+            from rpg_table.ambiance import follow_mode
+            state = follow_mode(current.data if current else None, state)  # PA-1 : l'ambiance suit le mode
             previous_tokens = {t['id']: t for t in (current.data['tokens'] if current else [])}
             for token in state['tokens']:
                 identity = db.get(TokenIdentity, token['id'])

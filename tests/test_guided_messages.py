@@ -18,7 +18,7 @@ JARGON = re.compile(r'\d|_|\b(erreur|error|code|http|api|exception|timeout|serve
 # Codes que l'interface recevait déjà (REST, WebSocket, actions du MJ IA) : chacun garde un message.
 KNOWN_CODES = {'unauthorized', 'forbidden', 'conflict', 'insufficient_data', 'voice_disabled', 'presence_authorization_required',
                'connection_required', 'service_unavailable', 'rate_limited', 'reconciliation_required', 'movement_exceeded', 'move_blocked',
-               'request_failed', 'ai_gm_suspended', 'human_gm_control', 'human_gm_required',
+               'request_failed', 'ai_gm_suspended', 'human_gm_control', 'human_gm_required', 'ambiance_locked',
                # refus des commandes de la console de l'hôte
                'undo_superseded', 'undo_unavailable', 'relief_not_pending', 'relief_order_empty', 'human_gm_session',
                'claude_operator_not_gm', 'claude_not_designated', 'claude_assistant_is_principal'}

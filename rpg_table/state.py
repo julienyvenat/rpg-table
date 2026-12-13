@@ -263,6 +263,30 @@ class Effects(Strict):
     reduced: StrictBool = False
 
 
+# Pupitre d'ambiance (PA-1) : vocabulaire de la bibliothèque libre de rpg-media (lot 0) — modes, tons, taverne.
+AMBIANCES = ('narration', 'exploration', 'combat', 'calme', 'tension', 'mystere', 'victoire', 'repos', 'taverne')
+TRACK = r'^track/[a-z0-9]+(?:-[a-z0-9]+)*$'
+
+
+class Volumes(Strict):
+    """Curseurs de la TV (PA-5, PA-6), 0 à 100 ; ceux d'un joueur à distance restent sur son appareil."""
+    music: StrictInt = Field(default=70, ge=0, le=100)
+    sfx: StrictInt = Field(default=80, ge=0, le=100)
+    voice: StrictInt = Field(default=100, ge=0, le=100)
+
+
+class Ambiance(Strict):
+    """Ambiance sonore pilotée par le serveur : suit le mode tant que le MJ ne l'a pas verrouillée (PA-9)."""
+    ambiance: Literal[AMBIANCES] = 'narration'
+    # Piste précise choisie au pupitre ; sinon chaque écran prend la première musique de l'ambiance dans la bibliothèque.
+    track: str | None = Field(default=None, pattern=TRACK, max_length=120)
+    # Choix du MJ humain au pupitre : passe devant la musique préparée de la scène, jusqu'au prochain changement auto.
+    manual: StrictBool = False
+    music: Literal['playing', 'stopped'] = 'playing'
+    locked: StrictBool = False
+    tv: Volumes = Field(default_factory=Volumes)
+
+
 class State(Strict):
     map: Map = Field(default_factory=Map)
     tokens: list[Token] = Field(default_factory=list, max_length=200)
@@ -276,6 +300,7 @@ class State(Strict):
     scene: Scene = Field(default_factory=Scene)
     clock: Clock = Field(default_factory=Clock)
     effects: Effects = Field(default_factory=Effects)
+    ambiance: Ambiance = Field(default_factory=Ambiance)
 
     @model_validator(mode='after')
     def token_invariants(self):
@@ -312,7 +337,8 @@ class Update(Strict):
 
 DEFAULTS = {'mode': 'narration', 'fog': {'enabled': False, 'revealed': [], 'hidden': []}, 'elements': [],
     'notes': {'scenario': '', 'next_step': '', 'goal': ''}, 'scene': {'title': ''},
-    'clock': {'seconds': 0, 'visible': True}, 'effects': {'enabled': True, 'reduced': False}}
+    'clock': {'seconds': 0, 'visible': True}, 'effects': {'enabled': True, 'reduced': False},
+    'ambiance': Ambiance().model_dump(mode='json')}
 
 
 def normalize_fog(fog) -> dict:
