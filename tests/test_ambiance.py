@@ -10,6 +10,7 @@ import pytest
 
 from tests.test_battlemap import operation
 from tests.test_combat import snapshot
+from tests.test_console import ai_campaign
 from tests.test_rooms import auth, live, path, resume, until  # noqa: F401 (fixture)
 from tests.test_table_modes import command, set_mode, tv_resume, ws
 from tests.test_state import body as state_body
@@ -75,7 +76,7 @@ def test_ambiance_follows_the_mode_until_the_gm_locks_it(table):
     """PA-1 : narration → combat → exploration change l'ambiance ; PA-9 : verrouillée, elle ne bouge plus."""
     live = table
     assert snapshot(live, 'alice')['ambiance'] == {'ambiance': 'narration', 'track': None, 'manual': False,
-        'music': 'playing', 'locked': False, 'tv': {'music': 70, 'sfx': 80, 'voice': 100}}
+        'music': 'playing', 'locked': False, 'tv': {'music': 70, 'sfx': 80, 'voice': 100}, 'scene_id': None}
     with ws(live, 'alice') as alice, ws(live, 'bob') as tv:
         resume(alice); tv_resume(tv)
         assert set_mode(live, 'combat').status_code == 200
@@ -87,7 +88,7 @@ def test_ambiance_follows_the_mode_until_the_gm_locks_it(table):
         response = ambiance(live, {'ambiance': 'taverne', 'locked': True})
         assert response.status_code == 200, response.text
         assert response.json()['ambiance'] | {'tv': None} == {'ambiance': 'taverne', 'track': None, 'manual': True,
-            'music': 'playing', 'locked': True, 'tv': None}
+            'music': 'playing', 'locked': True, 'tv': None, 'scene_id': None}
         event = until(tv, 'state.updated')
         assert event['payload']['change'] == {'type': 'ambiance.audio', 'fields': ['ambiance', 'locked']}
         assert set_mode(live, 'combat').status_code == 200
@@ -102,6 +103,7 @@ def test_ambiance_follows_the_mode_until_the_gm_locks_it(table):
 def test_ai_gm_chooses_ambiances_but_never_overrides_the_console(table):
     """Le MJ IA déclenche une ambiance ; il ne verrouille rien, ne règle pas la TV et respecte le verrou du MJ."""
     live = table
+    ai_campaign(live)  # partie menée par le MJ IA (devant un MJ humain, il ne fait que suggérer : test_ambiance_auto.py)
     token = gm_agents_token(live)
     response = ambiance(live, {'ambiance': 'tension'}, token=token)
     assert response.status_code == 200, response.text
@@ -172,7 +174,7 @@ def test_gm_sets_the_tv_sliders_and_stops_the_music_over_websocket(table):
         gm.send_json(command('ambiance.audio', operation(2) | {'music': 'stopped'}))
         assert until(tv, 'state.updated')['payload']['state']['ambiance']['music'] == 'stopped'
     assert ambiance(live, {'track': 'track/heroic-age'}).json()['ambiance'] | {'tv': None} == {'ambiance': 'narration',
-        'track': 'track/heroic-age', 'manual': True, 'music': 'playing', 'locked': False, 'tv': None}
+        'track': 'track/heroic-age', 'manual': True, 'music': 'playing', 'locked': False, 'tv': None, 'scene_id': None}
 
 
 def test_sfx_is_played_once_live_and_never_replayed(table):

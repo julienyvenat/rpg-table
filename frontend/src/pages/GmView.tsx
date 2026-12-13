@@ -9,6 +9,7 @@ import {AiIndicator,HostConsole,useAiControl} from '../components/HostConsole';
 import {ReportProblem} from '../components/ReportProblem';
 import {CampaignMemory} from '../components/CampaignMemory';
 import {AmbianceConsole} from '../components/Ambiance';
+import {AMBIANCE_LABELS} from '../hooks/useAmbiance';
 import {GameEvent} from '../components/GameEvent';
 import {Breadcrumb,MapLevel} from '../components/Exploration';
 import {GmHiddenRolls} from '../components/HiddenRolls';
@@ -175,8 +176,8 @@ function Notes({snapshot,send,readonly=false}:{snapshot:Snapshot;send:(type:stri
 
 function Storyteller({table,takenOver=false}:{table:Table;takenOver?:boolean}){
   const {context}=table;
-  const [narration,setNarration]=useState(''),[advice,setAdvice]=useState(''),[kind,setKind]=useState('narrator'),[pending,setPending]=useState<string|null>(null),[advisory,setAdvisory]=useState('');
-  useEffect(()=>{if(!pending)return;let stopped=false;const poll=async()=>{try{const result=await api(table.base+'/actions/'+pending);if(stopped)return;if(['completed','failed','cancelled','indeterminate','uncertain'].includes(result.status)){setPending(null);const value=result.result||{};setAdvisory(value.narrative||value.text||value.summary||value.message||(value.suggestion?[value.suggestion.ambiance,value.suggestion.gm_tip].filter(Boolean).join('\n\n'):'')||'Consultation terminée.');}}catch{if(!stopped)setPending(null);}};const timer=setInterval(poll,1000);poll();return()=>{stopped=true;clearInterval(timer);};},[pending,table.base]);
+  const [narration,setNarration]=useState(''),[advice,setAdvice]=useState(''),[kind,setKind]=useState('narrator'),[pending,setPending]=useState<string|null>(null),[advisory,setAdvisory]=useState(''),[suggested,setSuggested]=useState<string|null>(null);
+  useEffect(()=>{if(!pending)return;let stopped=false;const poll=async()=>{try{const result=await api(table.base+'/actions/'+pending);if(stopped)return;if(['completed','failed','cancelled','indeterminate','uncertain'].includes(result.status)){setPending(null);const value=result.result||{};const music=value.suggestion?.music;setSuggested(typeof music==='string'&&AMBIANCE_LABELS[music]?music:null);setAdvisory(value.narrative||value.text||value.summary||value.message||(value.suggestion?[value.suggestion.ambiance,value.suggestion.gm_tip].filter(Boolean).join('\n\n'):'')||'Consultation terminée.');}}catch{if(!stopped)setPending(null);}};const timer=setInterval(poll,1000);poll();return()=>{stopped=true;clearInterval(timer);};},[pending,table.base]);
   const link=async()=>{await table.mutate(context!.agents_pending?'/agent-session/reconcile':'/agent-session',context!.agents_pending?{}:{lang:table.lang});await table.refresh().catch(()=>{});};
   if(takenOver)return <section className="panel"><h2>Raconter</h2><p className="muted small">Vous avez repris la main : votre récit remplace celui du MJ IA jusqu’à ce que vous lui rendiez la main.</p>
     <form onSubmit={async e=>{e.preventDefault();if(await table.mutate('/narrations',{text:narration,visibility:'public',lang:table.lang}))setNarration('');}}><label>Récit officiel (affiché en sous-titre sur la TV)<textarea rows={3} maxLength={16000} required value={narration} onChange={e=>setNarration(e.target.value)}/></label><button disabled={table.busy}>Publier la narration</button></form></section>;
@@ -187,7 +188,9 @@ function Storyteller({table,takenOver=false}:{table:Table;takenOver?:boolean}){
     <form className="private-form" onSubmit={async e=>{e.preventDefault();const result=await table.mutate('/consult/'+kind,{text:advice,lang:table.lang,...(kind==='arbiter'?{character_ref:context!.participants.find(p=>p.character_ref)?.character_ref}:{})});if(result)setPending(result.action_id.replace('action/',''));}}>
       <label>Conseil privé<select value={kind} onChange={e=>setKind(e.target.value)}><option value="narrator">Narrateur</option><option value="arbiter">Arbitre</option><option value="scene">Scène</option></select></label>
       <label>Votre question<textarea rows={2} maxLength={2000} required value={advice} onChange={e=>setAdvice(e.target.value)}/></label><button className="secondary" disabled={table.busy||Boolean(pending)}>Demander</button></form>}
-    {pending&&<p role="status">Le conseil se prépare…</p>}{advisory&&<aside className="advice"><strong>Conseil privé · aucune application automatique</strong><p>{advisory}</p></aside>}
+    {pending&&<p role="status">Le conseil se prépare…</p>}{advisory&&<aside className="advice"><strong>Conseil privé · aucune application automatique</strong><p>{advisory}</p>
+      {/* Pupitre d'ambiance, lot 2 : devant un MJ humain, le MJ IA suggère l'ambiance ; le MJ décide. */}
+      {suggested&&<p>Ambiance suggérée : ♪ {AMBIANCE_LABELS[suggested]} <button className="secondary small" disabled={!table.game.snapshot} onClick={()=>{if(table.game.send('ambiance.audio',{operation_id:op(),expected_version:table.game.snapshot!.version,ambiance:suggested}))setSuggested(null);}}>Appliquer l’ambiance suggérée</button></p>}</aside>}
   </section>;
 }
 

@@ -34,7 +34,7 @@ export function AmbianceConsole({table}:{table:Table}){
   const current=AMBIANCE_LABELS[ambiance.ambiance]||ambiance.ambiance;
   return <section className="panel ambiance-console" aria-label="Pupitre d’ambiance">
     <div className="section-title"><h2>Pupitre d’ambiance</h2>
-      <span role="status">{ambiance.music==='stopped'?'Musique coupée':`♪ ${current}`}{ambiance.locked?' · 🔒 verrouillée':ambiance.manual?' · choix du MJ':' · automatique'}</span></div>
+      <span role="status">{ambiance.music==='stopped'?'Musique coupée':`♪ ${current}`}{ambiance.locked?' · 🔒 verrouillée':ambiance.manual?' · choix du MJ':ambiance.scene_id?' · scène préparée':' · automatique'}</span></div>
     <div className="ambiance-choices" role="group" aria-label="Ambiance">
       {Object.entries(AMBIANCE_LABELS).map(([id,name])=><button key={id} className={id===ambiance.ambiance?'current':'secondary'} aria-pressed={id===ambiance.ambiance&&!ambiance.track} onClick={()=>set({ambiance:id})}>♪ {name}</button>)}
     </div>

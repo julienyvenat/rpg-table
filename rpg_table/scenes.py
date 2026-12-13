@@ -508,6 +508,8 @@ class Scenes:
                 values.append(self.line(narration, lang, scene_id=scene_id))
             return values
         response = await self.publish(session, context, actor, 'scene.launch:' + scene_id, command, events, change)
+        await self.follow_ambiance(actor, session, context, scene_id, next((i for i in items if i.get('kind') == 'music'), None),
+                                   command, rid)
         if monotonic() - started > 1:
             # Au-delà du délai du CDC : quelle étape a pesé (hub, codex, écriture), relevable par `journaux`.
             log_event('scene.launch_slow', 'Prepared scene shown after more than one second', 'WARNING',
@@ -561,12 +563,21 @@ class Scenes:
                 return [('scene.stage', public_stage(data['stage']))]
             return [self.line(item, command.lang, speaker=speaker, scene_id=data['scene_id'], npc=npc)]
         response = await self.publish(session, context, actor, 'scene.play', command, events, change)
+        if item['kind'] == 'music' and data['scene_id']:
+            await self.follow_ambiance(actor, session, context, data['scene_id'], item, command, rid)
         if npc is not None and response.get('event_ids'):
             self.rooms.npc_voices.record(session, response['event_ids'][0], npc['id'], 'scenario', npc['portrait'])
         if assets(item):
             await self.prefetch(context, [(item['id'], 0)], rid)
         await self.usage(context, [item['id'], *([item['npc_id']] if item.get('npc_id') else [])], rid)
         return response
+
+    async def follow_ambiance(self, actor, session, context, scene_id, music, command, rid):
+        """Pupitre d'ambiance, lot 2 (PA-2) : l'ambiance préparée suit la scène ; un échec ne bloque jamais la scène."""
+        ambiance = getattr(self.rooms, 'ambiance', None)
+        if ambiance is not None:
+            with suppress(TableError):
+                await ambiance.follow_scene(actor, session, context, scene_id, music, command.operation_id, rid)
 
     def author(self, actor):
         return 'ai_gm' if actor.get('token_use') == 'service' else 'human_gm'

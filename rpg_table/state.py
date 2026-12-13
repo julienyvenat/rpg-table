@@ -285,6 +285,9 @@ class Ambiance(Strict):
     music: Literal['playing', 'stopped'] = 'playing'
     locked: StrictBool = False
     tv: Volumes = Field(default_factory=Volumes)
+    # Lot 2 (PA-2) : scène lancée dont l'ambiance préparée joue (son ton, et sa musique préparée sur les écrans) ; tout
+    # autre changement (mode, combat, pupitre, MJ IA) la remet à null.
+    scene_id: str | None = Field(default=None, pattern=r'^scene/[a-z0-9]+(?:[_-][a-z0-9]+)*$', max_length=200)
 
 
 class State(Strict):
