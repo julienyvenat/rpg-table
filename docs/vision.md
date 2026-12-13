@@ -168,36 +168,54 @@ Code : `rpg_table/pathing.py`. Sur une carte avec murs :
 - Carte sans murs : rien ne change. Un calcul en échec est journalisé (`route_failed`) et ne bloque jamais le
   déplacement.
 
-## Rendu (lot 7, MV-11, MV-13, MV-28)
+## Rendu (lot 7, MV-11, MV-13, MV-28 ; DA lot 4, EX-DA-3, EX-DA-3b, EX-DA-5, CB-DA-1)
 
 Code : `frontend/src/effects/fog.ts` (dans le bundle des effets `static/play/effects.js`, un seul PixiJS),
-`frontend/src/effects/useFog.ts`, branché par `BattleMap.tsx`. Tests : `tests/test_fog_browser.py`,
-`tests/test_fog_gm.py`.
+`frontend/src/effects/useFog.ts` et `frontend/src/effects/cells.ts`, branchés par `BattleMap.tsx`. Tests :
+`tests/test_fog_browser.py`, `tests/test_fog_gm.py`, `tests/test_da_lot4_browser.py`.
+
+- **Carte sans murs** (DA lot 4) : les mêmes nuages remplacent le masque noir du brouillard du lot 1 (zones révélées
+  et zones toujours cachées du MJ), sur la carte d'exploration comme sur la battlemap. `cells.ts` en tire les cases
+  (`0` hors des zones révélées ou dans une zone cachée, `2` ailleurs) ; ces rectangles ne sont pas secrets, ce qu'ils
+  couvrent n'arrive pas au joueur (image masquée, jetons filtrés par le serveur). Le masque SVG et les zones `.fog`
+  restent le repli si PixiJS ne démarre pas (`rpg-battlemap[clouds]` les cache une fois les nuages dessinés).
 
 - Le navigateur ne fait que **dessiner** ce que le serveur lui a envoyé : `vision.cells` et `vision.light`. Rien de
   caché n'y arrive, le rendu ne peut donc rien révéler (le test inspecte la page : aucune créature hors de vue).
 - Un calque WebGL au-dessus de l'image et de la grille, sous les jetons (le groupe sait toujours où sont ses
   personnages) : une texture d'un pixel par case, étirée avec un filtrage linéaire, donc des bords doux d'une case :
-  - **nuages** opaques couleur nuit (`#0b0c16`) sur les cases non explorées, avec des volutes qui dérivent lentement ;
-  - **grisé** (même nuit à 55 %) sur les cases explorées hors de vue ;
+  - **nuages** opaques sur les cases non explorées : une nuit bleutée sous deux couches de nuages éclairés du coin
+    haut gauche (gros moutonnements, voiles plus fins), qui dérivent à deux vitesses (volume) ;
+  - **dissipation** : quand le groupe découvre des cases, leurs nuages s'éclaircissent en 1,4 s (à l'horloge, même
+    sur un appareil lent ; immédiat si le mouvement réduit est demandé) ;
+  - **hexagones fins** (EX-DA-3) : un anneau d'hexagones clairs borde la zone découverte, sur les cases découvertes
+    voisines des nuages ; sur une région, ce sont les hexagones de la grille de la carte (DA lot 2) ;
+  - **ligne de vue** (CB-DA-1, carte avec murs) : un trait clair suit le bord de ce que voient les personnages ;
+  - **grisé** (nuit `#0b0c16` à 55 %) sur les cases explorées hors de vue ;
   - **ombres** : sur les cases vues, la pénombre (30 %) et l'obscurité (60 %) perçues ; les zones éclairées par une
     lumière restent claires, ce qui dessine les flaques de lumière.
 - **Joueur et télé** : nuages opaques. **MJ** : son écran (WebSocket seulement) reçoit les cases du groupe
   (`vision.cells`, celles de la télé) et la vraie lumière de toute la carte (`vision.light`) ; nuages à 45 %, grisé à
   22 %, ombres atténuées, et une case « Nuages des joueurs » qui retire tout le calque (carte nue, réglage gardé par
-  écran). Les autres lectures du MJ (REST `/state` lu par le MJ IA et Claude MJ, historique, règles) ne les calculent
+  écran et par session : `localStorage` `rpg-table.vision.clouds.<session>`). Sur sa carte, les créatures que le
+  groupe ne voit pas (aucune case de leur emprise visible) sont cerclées de violet en pointillés et annoncées
+  « caché aux joueurs » (MJ-7). Les autres lectures du MJ (REST `/state` lu par le MJ IA et Claude MJ, historique, règles) ne les calculent
   pas : elles n'alourdissent ni la table ni le contexte d'un MJ IA. Un échec de ce calcul laisse la carte du MJ nue,
   sans toucher au statut de la vision.
 - Une carte fermée (« Fermer la carte » du téléphone) rend son contexte WebGL tout de suite.
 - **Silhouettes** des créatures repérées : jetons `perception: "spotted"` dessinés en silhouette par la carte
   (lot 3, CB-DA-4).
-- L'apparence (couleurs, opacités, volutes) reste à juger au lot 4 de la Direction artistique : ce sont des constantes
-  en tête de `fog.ts`.
-- **Fluidité** (§7) : 30 images/s visées sur téléphone (`maxFPS`), 60 sur télé et PC ; téléphone, Safari ou appareil
-  lent dessinent à demi-résolution ; mouvement réduit demandé : nuages immobiles. Mesure continue des images/s
+- L'apparence (couleurs, opacités, nuages) : constantes en tête de `fog.ts`.
+- **Fluidité** (§7, EX-DA-5) : nuages animés sur la télé, la vue MJ, un PC ou une tablette (60 images/s visées) ;
+  **immobiles sur un téléphone** (pointeur tactile et écran de moins de 600 px), sur un appareil lent (≤ 2 cœurs ou
+  ≤ 2 Go) et si le mouvement réduit est demandé (`canvas.vision-layer[data-tier]` : `full` ou `fixed`). Des nuages
+  immobiles ne demandent aucune image : le calque coupe les écouteurs de PixiJS (événements de pointeur et
+  ordonnanceur du ramasse-miettes) qui gardaient son ticker système à 60 i/s. Un appareil autre que `full` dessine à
+  demi-résolution. Mesure continue des images/s
   (`canvas.vision-layer[data-fps]`) : deux secondes de suite sous 80 % de la cible et les nuages s'arrêtent (dessin à
-  la demande seulement). Mesures sur le NAS, sans GPU (Chromium en rendu logiciel) : téléphone 390 px 20 à 30 i/s,
-  télé 1920 × 1080 8 à 12 i/s, donc nuages immobiles ; à mesurer sur un vrai téléphone et la télé au lot 9.
+  la demande seulement). Mesures sur le NAS, sans GPU (Chromium en rendu logiciel) : télé
+  1920 × 1080 5 à 6 i/s avec les deux couches du lot 4, autant que la couche unique du lot 7, donc nuages immobiles ;
+  téléphone : immobiles d'emblée. À mesurer sur la vraie télé au lot 9.
 
 ## MJ IA (lot 8, MV-29)
 

@@ -102,6 +102,8 @@ export class BattleMap extends HTMLElement {
       :host([gm]) .token.silhouette .face { display:block; opacity:.35; filter:grayscale(1); }
       :host([gm]) .token.silhouette .shade { opacity:.75; }
       .token.secret { border-style:dashed; opacity:.75; }
+      /* DA lot 4 (MJ-7): on the GM's map, a creature the party does not see right now (under its clouds). */
+      .token.unseen { outline:2px dashed var(--da-private, #b99cff); outline-offset:2px; }
       .token[disabled] { opacity:1; cursor:default; }
       .token.secret[disabled] { opacity:.75; }
       .token .face { position:absolute; inset:0; border-radius:50%; overflow:hidden; }
@@ -126,6 +128,8 @@ export class BattleMap extends HTMLElement {
       @keyframes fade { 0%,70% { opacity:1; } 100% { opacity:0; } }
       output { min-width:42px; } .status { min-height:1.5em; }
       .reveal-fog { position:absolute; inset:0; pointer-events:none; }
+      /* DA lot 4: once the clouds are drawn (PixiJS, under the tokens), they replace the flat masks of the fog. */
+      :host([clouds]) .reveal-fog, :host([clouds]) .fog { display:none; }
       .conds { position:absolute; z-index:3; display:flex; gap:2px; transform:translate(-30%,-45%); }
       .cond { min-width:22px; height:22px; padding:0 4px; border-radius:11px; border:2px solid #17272d; background:#e7bc72; color:#17272d; font:700 11px/1 system-ui,sans-serif; cursor:pointer; }
       .cond.hidden { background:#3b4a52; color:#f6c66d; border-style:dashed; border-color:#f6c66d; }
@@ -223,6 +227,18 @@ export class BattleMap extends HTMLElement {
     this.render();
   }
   get snapshot() { return this.state; }
+  /** DA lot 4: what the party discovered (0 unexplored, 1 explored, 2 visible per cell), from the screen's app. */
+  set partyCells(value) { this.cells = value || null; }
+  get partyCells() { return this.cells || null; }
+  /** MJ-7: no cell of the creature's footprint is visible to the party. */
+  unseen(token) {
+    const cells = this.cells, map = this.state.map, size = token.size || 1;
+    if (!cells || cells.length !== map.width * map.height) return false;
+    for (let y = token.y; y < token.y + size; y++)
+      for (let x = token.x; x < token.x + size; x++)
+        if (x >= 0 && y >= 0 && x < map.width && y < map.height && cells[y * map.width + x] === '2') return false;
+    return true;
+  }
   /** Visual effects only; the reduced-motion preference always wins. */
   set fx(value) { this.effects = Boolean(value); this.applyEffects(); }
   get fx() { return this.effects; }
@@ -287,13 +303,16 @@ export class BattleMap extends HTMLElement {
       const unknown = !ally && token.identified === false;
       const turn = token.id === active ? ', à son tour' : '';
       const hp = token.rules?.hit_points, max = hp?.max || 0, health = max > 0 ? Math.max(0, Math.min(1, hp.current / max)) : null;
-      const status = (unknown && this.role === 'gm' ? ', non identifié' : '') + (health === null ? '' : `, ${hp.current} PV sur ${max}`);
+      // The party's own characters are always shown to it; other creatures under its clouds are not (MJ-7).
+      const unseen = this.role === 'gm' && !ally && token.visibility === 'public' && this.unseen(token);
+      const status = (unknown && this.role === 'gm' ? ', non identifié' : '') + (unseen ? ', caché aux joueurs' : '') + (health === null ? '' : `, ${hp.current} PV sur ${max}`);
       node.setAttribute('aria-label', `${name}, ${token.x}, ${token.y}${status}${turn}`);
       node.title = unknown && this.role !== 'gm' ? '' : name;
       node.disabled = !this.editable(token);
       node.classList.toggle('npc', !ally);
       node.classList.toggle('silhouette', unknown);
       node.classList.toggle('secret', token.visibility !== 'public');
+      node.classList.toggle('unseen', unseen);
       node.classList.toggle('active', token.id === active);
       node.classList.toggle('in-combat', fighting.has(token.id));
       // CB-DA-2: the token's footprint follows the creature's size (cells of the rules grid).
