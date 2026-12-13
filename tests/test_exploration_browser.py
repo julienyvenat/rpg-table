@@ -141,3 +141,21 @@ def test_player_phone_map_shows_breadcrumb_without_overflow(server, browser):
     table.shot('player-carte-390')
     assert not table.errors, table.errors
     page.close()
+
+
+def test_player_phone_visible_clock_keeps_top_bar_inside_screen(server, browser):
+    """YVE-327: with the game clock shown, the top bar ran past 390 px and widened the layout viewport (innerWidth follows it, so
+    the screen width is the literal 390)."""
+    from tests.test_modes_browser import ALICE, touch_targets_ok
+    page = browser.new_page(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True)
+    table = Table(page, 'player', ALICE, region(version=5) | {'clock': {'seconds': 93784, 'visible': True}})
+    page.goto(f'{server}/sessions/{SESSION}')
+    page.locator('.game-clock').wait_for()
+    assert page.evaluate('document.documentElement.scrollWidth <= 390'), page.evaluate('document.documentElement.scrollWidth')
+    assert touch_targets_ok(page, '.bar button, .fx-settings summary')
+    page.get_by_role('button', name='Voir la carte').click()
+    page.get_by_role('button', name='Fermer la carte').wait_for()
+    assert page.evaluate('document.documentElement.scrollWidth <= 390'), page.evaluate('document.documentElement.scrollWidth')
+    assert page.evaluate("""() => document.querySelector('.map-screen .bar button').getBoundingClientRect().right <= 390""")
+    assert not table.errors, table.errors
+    page.close()
