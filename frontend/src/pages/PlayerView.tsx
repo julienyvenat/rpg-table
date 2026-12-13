@@ -17,6 +17,7 @@ import {InitiativeBar} from '../components/InitiativeBar';
 import {TurnEconomy,metres,shown} from '../components/TurnEconomy';
 import {TableRolls} from '../components/HiddenRolls';
 import {LootPanel} from '../components/Loot';
+import {MarketPanel} from '../components/Market';
 import {PresentationView} from '../components/PresentationView';
 import {StoryStage} from '../components/StoryStage';
 import {TurnPause} from '../components/TurnPause';
@@ -31,6 +32,7 @@ import {useAiAction} from '../hooks/useAiAction';
 import {useChoices} from '../hooks/useChoices';
 import {useHiddenRolls} from '../hooks/useHiddenRolls';
 import {useLoot} from '../hooks/useLoot';
+import {useMarket} from '../hooks/useMarket';
 import {useVoice} from '../hooks/useVoice';
 import {Correct,XCard} from '../components/TableGuard';
 import {label,op,pretty} from '../modes';
@@ -69,6 +71,7 @@ export function PlayerView({table}:{table:Table}){
   const provider=useAiProvider(table);
   const rolls=useHiddenRolls(table);
   const loot=useLoot(table);
+  const market=useMarket(table);
   const catalog=useConditionCatalog(table);
   const help=useHelpTips(me!.subject,table.lang,me!.hub_origin);
   const myTurn=Boolean(snapshot.combat&&own&&snapshot.combat.active_token_id===own.id);
@@ -106,6 +109,7 @@ export function PlayerView({table}:{table:Table}){
       <div className="table-guard" aria-label="Garde-fous"><XCard table={table}/><Correct table={table}/></div>
       <TableRolls table={table} rolls={rolls} nameOf={nameOf}/>
       <LootPanel table={table} loot={loot} nameOf={ref=>party?.characters.find(c=>c.ref===ref)?.name||choices.names[ref]||'un joueur'}/>
+      <MarketPanel table={table} market={market} nameOf={ref=>party?.characters.find(c=>c.ref===ref)?.name||choices.names[ref]||'un joueur'}/>
       {audio.enabled===null&&<section className="panel private audio-ask" aria-label="Audio privé">
         <h2>🎧 Avez-vous un audio privé ?</h2>
         <p>Oreillette, casque ou jeu à distance : les messages privés du MJ vous seront lus à l’oreille. Sinon, ils restent en texte, visibles par vous seul.</p>

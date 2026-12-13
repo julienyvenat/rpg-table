@@ -217,6 +217,8 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
     attach_hidden_rolls(app, rooms, actor, query)
     from rpg_table.loot import attach_loot
     attach_loot(app, rooms, actor, query)  # écran du butin (CDC Butin, lot 1)
+    from rpg_table.market import attach_market
+    attach_market(app, rooms, actor, query)  # étal du marchand (CDC Butin, lot 4)
 
     from rpg_table.recap import attach_recap
     attach_recap(app, rooms, actor, query)

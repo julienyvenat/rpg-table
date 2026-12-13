@@ -65,6 +65,7 @@ aussi à l'auteur et dédupliqué. Un ack perdu ne justifie pas un nouvel effet.
 | media.publish | opération,asset_ref/job_ref,kind,visibility ; scene.ready/audio.ready/map.updated |
 | zone.preview | placement_id,state,template?,arrows? ; zone.preview éphémère sans seq ni ack (voir [zones](zones.md)) |
 | loot.open / loot.claim / loot.coins / loot.ready / loot.resolve / loot.assign | écran du butin (CDC Butin, lot 1) ; pas la TV ; `loot.updated` éphémère sans seq, mêmes champs pour tous (voir [butin](loot.md)) |
+| market.open / market.set / market.close / market.haggle / market.trade | étal du marchand (CDC Butin, lot 4) ; pas la TV ; `market.updated` éphémère sans seq, vue du MJ au MJ, vue filtrée aux joueurs et à la TV (voir [marchand](market.md)) |
 | x_card.play | objet vide ; tout participant humain (pas la TV) ; `x_card.played` public, `payload` vide, enregistré sous `service/table`. Aucune ligne `ws.command` : l'auteur n'apparaît dans aucun journal (garde-fous GF-8 à GF-11, voir [garde-fous](table-safety.md)) |
 
 Chaque commande est validée entièrement avant effet, même si type inconnu.
