@@ -6,7 +6,6 @@ one session to the next. Visibility itself is computed, never stored (`vision.py
 """
 from collections import OrderedDict
 from datetime import datetime, timezone
-import logging
 from threading import Lock
 from typing import Annotated, Literal
 
@@ -16,11 +15,11 @@ from sqlalchemy import Column, JSON
 from sqlmodel import SQLModel, Field as Db, Session, select
 
 from rpg_table.battlemap import Versioned
+from rpg_table.logging_utils import log_event
 from rpg_table.schemas import Strict
 from rpg_table.state import REF, Rect
 from rpg_table.vision import BRIGHT, DARK, AMBIANCES, Walls, ambiance_of, cell_states, lighting, origin, pack, perceive, unpack
 
-log = logging.getLogger('rpg_table.vision')
 MAX_WALLS = 5000
 MAX_LIGHTS = 500
 CHARACTER = Annotated[str, StringConstraints(pattern=r'^characters:character/' + REF + r'$', max_length=160)]
@@ -474,10 +473,12 @@ class VisionStore:
                 walls = self.map_walls(campaign, key, db)[1]
                 self.write_walls(db, campaign, state, [dict(wall, discovered=True) if wall['id'] in noticed else wall
                                                        for wall in walls])
-                log.info('secret_door_noticed', extra={'campaign_ref': campaign, 'count': len(noticed)})
+                log_event('secret_door_noticed', 'Secret door noticed by passive Perception', campaign_ref=campaign,
+                          count=len(noticed))
             self.vision_failed.discard((campaign, map_key(state)))
-        except Exception:
-            log.exception('vision_failed', extra={'campaign_ref': campaign})
+        except Exception as exc:
+            log_event('vision_failed', 'Vision computation failed', 'ERROR', campaign_ref=campaign,
+                      error_type=type(exc).__name__)
             self.vision_failed.add((campaign, map_key(state)))
 
     def notice(self, campaign, state, token, seen, level, db=None):
@@ -601,9 +602,10 @@ class VisionStore:
                 if drawing:
                     try:
                         view |= self.party_drawing(campaign, state, index, levels)
-                    except Exception:
+                    except Exception as exc:
                         # Clouds the GM cannot draw: none, the map stays bare; the vision itself still works.
-                        log.exception('vision_drawing_failed', extra={'campaign_ref': campaign})
+                        log_event('vision_drawing_failed', 'GM clouds could not be drawn', 'ERROR', campaign_ref=campaign,
+                                  error_type=type(exc).__name__)
                 return view
             viewers = [t for t in party(state) if subject is None or t.get('owner_sub') == subject]
             visible = np.zeros((grid['height'], grid['width']), dtype=bool)
@@ -625,8 +627,9 @@ class VisionStore:
                 with self.vision_lock:
                     self.last_view[(campaign, key, role, subject)] = view
             return view
-        except Exception:
-            log.exception('vision_failed', extra={'campaign_ref': campaign})
+        except Exception as exc:
+            log_event('vision_failed', 'Vision computation failed', 'ERROR', campaign_ref=campaign,
+                      error_type=type(exc).__name__)
             self.vision_failed.add((campaign, key))
             if role == 'gm':
                 return {'walls': None, 'status': 'failed'}

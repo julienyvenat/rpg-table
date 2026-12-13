@@ -417,9 +417,9 @@ class Rooms:
             return await asyncio.to_thread(self.store.route, campaign, state, token, x, y, subject)
         except TableError:
             raise
-        except Exception:
-            import logging
-            logging.getLogger('rpg_table.vision').exception('route_failed', extra={'campaign_ref': campaign})
+        except Exception as exc:
+            log_event('route_failed', 'Path computation failed', 'ERROR', campaign_ref=campaign,
+                      error_type=type(exc).__name__)
             return None
 
     async def path(self, actor, session_id, token_id, x, y, rid):
