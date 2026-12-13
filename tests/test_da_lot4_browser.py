@@ -104,8 +104,9 @@ def test_tv_clouds_drift_and_dissipate_as_the_party_advances(server, browser, re
     table = Table(page, 'gm', GM, region['tv'])
     page.goto(f'{server}/sessions/{SESSION}/tv')
     board = board_of(page)
-    assert dataset(page, 'tier') == 'full'
-    page.wait_for_function(f"{LAYER}.dataset.fps")  # the clouds drift on the TV
+    # The clouds drift on the TV; without a GPU (CI, NAS) it may already have judged itself too slow (still clouds).
+    assert dataset(page, 'tier') == 'full' or dataset(page, 'downgrades') == '1'
+    page.wait_for_function(f"{LAYER}.dataset.fps")
     table.shot('da4-nuages-tv')
     width, height = region['tv']['map']['width'], region['tv']['map']['height']
     target = (7, 6)
@@ -138,6 +139,18 @@ def test_gm_clouds_are_switched_off_for_the_session_and_unseen_creatures_marked(
     orc = page.locator('rpg-battlemap .token', has_text='Orque')
     assert 'unseen' in orc.get_attribute('class') and 'caché aux joueurs' in orc.get_attribute('aria-label')
     assert 'unseen' not in page.locator('rpg-battlemap .token', has_text='Lyra').get_attribute('class')
+    # Same rules as the server: a big creature partly in a revealed area reaches the players; touching an area the GM
+    # always hides, it does not.
+    unseen = "document.querySelector('rpg-battlemap').shadowRoot.querySelector('.token[aria-label^=\"Orque\"]').classList.contains('unseen')"
+    move = "(fog) => { const map = document.querySelector('rpg-battlemap'); map.snapshot = {...map.snapshot, fog: {...map.snapshot.fog, ...fog}, tokens: map.snapshot.tokens.map(t => t.name.fr === 'Orque' ? {...t, x: 5, size: 2} : t)}; }"
+    page.evaluate("window.scripted = document.querySelector('rpg-battlemap').snapshot")
+    page.evaluate(move, {})
+    assert not page.evaluate(unseen)
+    page.evaluate(move, {'hidden': [{'x': 6, 'y': 0, 'w': 1, 'h': 1}]})
+    assert not page.evaluate(unseen)  # not on the creature's footprint (rows 3 and 4)
+    page.evaluate(move, {'hidden': [{'x': 6, 'y': 4, 'w': 1, 'h': 1}]})
+    assert page.evaluate(unseen)
+    page.evaluate("document.querySelector('rpg-battlemap').snapshot = window.scripted")
     # Semi-transparent by default: the GM still reads the map under the clouds.
     clouded = shade(page, board, width, height, (10, 6))
     toggle = page.get_by_label('Nuages des joueurs (ce que voit le groupe)')
@@ -188,6 +201,23 @@ def test_battlemap_outlines_what_the_characters_see(server, browser, views):  # 
     bare = peak()
     hide_layer(page, False)
     assert lined > bare + 30, (lined, bare)
+    page.close()
+    # MJ-7 on the GM's map: Bram sees the orc; out of the party's sight it is marked, until a character spots it
+    # (players then get its silhouette: not hidden any more).
+    gm = views['gm']
+    page = browser.new_page(viewport={'width': 1280, 'height': 900})
+    table = Table(page, 'gm', GM, gm)
+    page.goto(f'{server}/sessions/{SESSION}')
+    orc = page.locator('rpg-battlemap .token', has_text='Orque')
+    orc.wait_for()
+    assert 'unseen' not in orc.get_attribute('class')
+    hidden = first(gm['vision']['cells'], '0', width)
+    change = """(change) => { const map = document.querySelector('rpg-battlemap');
+        map.snapshot = {...map.snapshot, tokens: map.snapshot.tokens.map(t => t.name.fr === 'Orque' ? {...t, ...change} : t)}; }"""
+    page.evaluate(change, {'x': hidden[0], 'y': hidden[1]})
+    assert 'unseen' in orc.get_attribute('class') and 'caché aux joueurs' in orc.get_attribute('aria-label')
+    page.evaluate(change, {'spotted_by': [HERO]})
+    assert 'unseen' not in orc.get_attribute('class') and 'caché' not in orc.get_attribute('aria-label')
     assert first(cells, '0', width)  # some clouds too
     table.shot('da4-ligne-de-vue')
     assert not table.errors, table.errors

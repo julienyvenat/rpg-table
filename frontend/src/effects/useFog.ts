@@ -23,7 +23,11 @@ async function fogFor(map:MapElement,options:FogOptions){
   const key=`${host.columns}x${host.rows}x${host.cell}`,known=fogs.get(host.board);
   if(known?.key===key)return known.fog;
   if(known)drop(host.board);
-  const fog=loadEffects().then(effects=>effects.createFog(host,options));
+  const fog=loadEffects().then(effects=>effects.createFog(host,options)).then(made=>{
+    // A lost WebGL context leaves a blank layer: back to the lot 1 masks until the map is drawn again.
+    made.app.canvas.addEventListener('webglcontextlost',()=>{if(fogs.get(host.board)?.fog===fog)drop(host.board);});
+    return made;
+  });
   fogs.set(host.board,{key,fog});
   fog.catch(()=>{if(fogs.get(host.board)?.fog===fog)fogs.delete(host.board);});
   return fog;

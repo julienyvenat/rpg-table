@@ -178,7 +178,8 @@ Code : `frontend/src/effects/fog.ts` (dans le bundle des effets `static/play/eff
   et zones toujours cachées du MJ), sur la carte d'exploration comme sur la battlemap. `cells.ts` en tire les cases
   (`0` hors des zones révélées ou dans une zone cachée, `2` ailleurs) ; ces rectangles ne sont pas secrets, ce qu'ils
   couvrent n'arrive pas au joueur (image masquée, jetons filtrés par le serveur). Le masque SVG et les zones `.fog`
-  restent le repli si PixiJS ne démarre pas (`rpg-battlemap[clouds]` les cache une fois les nuages dessinés).
+  restent le repli si PixiJS ne démarre pas ou perd son contexte WebGL (`rpg-battlemap[clouds]` les cache une fois
+  les nuages dessinés). Les nuages passent au-dessus des gabarits de zone, comme les masques du lot 1.
 
 - Le navigateur ne fait que **dessiner** ce que le serveur lui a envoyé : `vision.cells` et `vision.light`. Rien de
   caché n'y arrive, le rendu ne peut donc rien révéler (le test inspecte la page : aucune créature hors de vue).
@@ -197,16 +198,19 @@ Code : `frontend/src/effects/fog.ts` (dans le bundle des effets `static/play/eff
 - **Joueur et télé** : nuages opaques. **MJ** : son écran (WebSocket seulement) reçoit les cases du groupe
   (`vision.cells`, celles de la télé) et la vraie lumière de toute la carte (`vision.light`) ; nuages à 45 %, grisé à
   22 %, ombres atténuées, et une case « Nuages des joueurs » qui retire tout le calque (carte nue, réglage gardé par
-  écran et par session : `localStorage` `rpg-table.vision.clouds.<session>`). Sur sa carte, les créatures que le
-  groupe ne voit pas (aucune case de leur emprise visible) sont cerclées de violet en pointillés et annoncées
-  « caché aux joueurs » (MJ-7). Les autres lectures du MJ (REST `/state` lu par le MJ IA et Claude MJ, historique, règles) ne les calculent
+  écran et par session : `localStorage` `rpg-table.vision.clouds.<session>`). Sans murs, la case retire aussi les
+  hachures des zones cachées ; le panneau « Zones cachées » les liste toujours. Sur sa carte, les créatures que les
+  joueurs ne reçoivent pas sont cerclées de violet en pointillés et annoncées « caché aux joueurs » (MJ-7), avec les
+  règles du serveur : sous le brouillard du lot 1, puis, avec des murs, sur aucune case vue du groupe et repérées
+  par personne (une silhouette n'est pas cachée). Les autres lectures du MJ (REST `/state` lu par le MJ IA et Claude MJ, historique, règles) ne les calculent
   pas : elles n'alourdissent ni la table ni le contexte d'un MJ IA. Un échec de ce calcul laisse la carte du MJ nue,
   sans toucher au statut de la vision.
 - Une carte fermée (« Fermer la carte » du téléphone) rend son contexte WebGL tout de suite.
 - **Silhouettes** des créatures repérées : jetons `perception: "spotted"` dessinés en silhouette par la carte
   (lot 3, CB-DA-4).
 - L'apparence (couleurs, opacités, nuages) : constantes en tête de `fog.ts`.
-- **Fluidité** (§7, EX-DA-5) : nuages animés sur la télé, la vue MJ, un PC ou une tablette (60 images/s visées) ;
+- **Fluidité** (§7, EX-DA-5) : nuages animés sur la télé, la vue MJ et un PC (60 images/s visées) ou une tablette
+  (30 i/s) ;
   **immobiles sur un téléphone** (pointeur tactile et écran de moins de 600 px), sur un appareil lent (≤ 2 cœurs ou
   ≤ 2 Go) et si le mouvement réduit est demandé (`canvas.vision-layer[data-tier]` : `full` ou `fixed`). Des nuages
   immobiles ne demandent aucune image : le calque coupe les écouteurs de PixiJS (événements de pointeur et

@@ -85,7 +85,7 @@ export class Fog{
   /** Cover and unexplored amount per cell: what is drawn, and what the server's state asks for (the clouds thin out
    * towards it, EX-DA-3). */
   now:{cover:Float32Array;mask:Float32Array};goal:{cover:Float32Array;mask:Float32Array};from:{cover:Float32Array;mask:Float32Array};
-  fading=false;fadeStart=0;drawn=false;cells='';before='';
+  fading=false;fadeStart=0;drawn=false;
   constructor(host:FogHost,options:FogOptions,settings:{tier?:Tier;target?:number}={}){
     this.host=host;this.options=options;
     this.stats={tier:settings.tier||fogTier(),target:settings.target||targetFps(),fps:null,frames:0,draws:0,downgrades:0};
@@ -109,9 +109,10 @@ export class Fog{
     Object.assign(canvas.style,{position:'absolute',left:'0',top:'0',width:`${width}px`,height:`${height}px`,pointerEvents:'none'});
     canvas.className='vision-layer';canvas.setAttribute('aria-hidden','true');
     canvas.dataset.tier=this.stats.tier;canvas.dataset.fading='0';
-    // Over the map image and the grid, under the tokens (the party always knows where its characters stand).
-    const grid=board.querySelector('.grid');
-    if(grid)grid.after(canvas);else board.prepend(canvas);
+    // Over the map image, the grid and the zone templates (as the lot 1 masks were), under the tokens (the party
+    // always knows where its characters stand).
+    const under=board.querySelector('.zone-layer')||board.querySelector('.grid');
+    if(under)under.after(canvas);else board.prepend(canvas);
     this.cover=new Sprite(cellTexture(this.canvases.cover));
     this.shade=new Sprite(cellTexture(this.canvases.shade));
     this.mask=new Sprite(cellTexture(this.canvases.mask));
@@ -151,9 +152,8 @@ export class Fog{
     });
     this.shade.texture.source.update();
     this.lines(cells,shown,who);
-    this.before=this.cells;this.cells=cells;
     // Still clouds also thin out over what the party discovers (a moment, then nothing moves); not with reduced motion.
-    this.fading=changed&&!media('(prefers-reduced-motion: reduce)');
+    this.fading=changed&&shown&&!media('(prefers-reduced-motion: reduce)');
     if(this.fading){this.from.cover.set(this.now.cover);this.from.mask.set(this.now.mask);this.fadeStart=performance.now();}
     else{this.now.cover.set(this.goal.cover);this.now.mask.set(this.goal.mask);}
     this.app.canvas.dataset.fading=this.fading?'1':'0';
@@ -164,8 +164,8 @@ export class Fog{
   /** Paints the cover and the clouds' mask from the current amounts. */
   levels(){
     const count=this.host.columns*this.host.rows;
-    // Clouds over the unexplored cells (and those they are leaving); the night greys the explored ones.
-    paint(this.canvases.cover,count,i=>{const [r,g,b]=this.cells[i]==='0'||this.fading&&this.before[i]==='0'?CLOUD:NIGHT;return [r,g,b,Math.round(this.now.cover[i]*255)];});
+    // Clouds where some are left (unexplored cells, or cells they are leaving); the night greys the explored ones.
+    paint(this.canvases.cover,count,i=>{const [r,g,b]=this.now.mask[i]>0?CLOUD:NIGHT;return [r,g,b,Math.round(this.now.cover[i]*255)];});
     // The clouds only drift over the unexplored cells (white: the mask works the same on its colour or its alpha).
     paint(this.canvases.mask,count,i=>{const a=Math.round(this.now.mask[i]*255);return [a,a,a,a];});
     this.cover.texture.source.update();this.mask.texture.source.update();
@@ -242,7 +242,10 @@ export class Fog{
     this.window={start:now,frames:0};
     this.app.canvas.dataset.fps=String(this.stats.fps);
     this.low=this.stats.fps<this.stats.target*.8?this.low+1:0;
-    if(this.low>=2&&this.stats.tier!=='fixed'){this.stats.tier='fixed';this.stats.downgrades++;this.low=0;this.app.canvas.dataset.tier='fixed';this.run();}
+    if(this.low>=2&&this.stats.tier!=='fixed'){
+      this.stats.tier='fixed';this.stats.downgrades++;this.low=0;
+      Object.assign(this.app.canvas.dataset,{tier:'fixed',downgrades:String(this.stats.downgrades)});this.run();
+    }
   }
   destroy(){this.app.destroy(true,{children:true,texture:true});}
 }

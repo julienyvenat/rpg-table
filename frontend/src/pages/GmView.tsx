@@ -1,6 +1,6 @@
 /** GM tablet: the same three modes, omniscient (whole map, hidden elements, every statistic). */
 import {HealthLight} from '../components/HealthLight';
-import {useCallback,useEffect,useRef,useState} from 'react';
+import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import {api} from '../api';
 import {BattleMap} from '../components/BattleMap';
 import type {MapElement} from '../components/BattleMap';
@@ -64,6 +64,7 @@ export function GmView({table}:{table:Table}){
   const cloudsKey=`rpg-table.vision.clouds.${session}`;
   const [clouds,setCloudsState]=useState(()=>{try{return localStorage.getItem(cloudsKey)!=='0';}catch{return true;}});
   const setClouds=(value:boolean)=>{try{localStorage.setItem(cloudsKey,value?'1':'0');}catch{}setCloudsState(value);};
+  const fogged=useMemo(()=>partyCells(snapshot)!==null,[snapshot]);
   const active=useActiveZones(table);
   const players=context!.participants.filter(p=>p.role!=='gm').map((p,i)=>({subject:p.subject,label:table.party?.characters.find(c=>c.owner_sub===p.subject)?.name||choices.names[p.character_ref||'']||`Joueur ${i+1}`}));
   const members=[...context!.participants.filter(p=>p.role==='gm').map((p,i)=>({subject:p.subject,role:'gm',label:p.subject===me!.subject?'vous (hôte)':`MJ ${i+1}`})),...players.map(p=>({...p,role:'player'}))];
@@ -78,7 +79,7 @@ export function GmView({table}:{table:Table}){
     <TurnEconomy snapshot={snapshot} token={snapshot.tokens.find(t=>t.id===snapshot.combat?.active_token_id)} lang={table.lang} editable={!host} titled send={send}/>
     <BattleMap snapshot={snapshot} session={session} subject={me!.subject} role="gm" lang={table.lang} move={move} readonly={host} fog={host?undefined:fogChange} fx={staging.fx.visual&&!staging.reduced} handle={mapHandle} zones={game.zones}
       conditions={catalog.byId} roundSeconds={catalog.roundSeconds} reveal={host?undefined:conditionActions.reveal} remove={host?undefined:conditionActions.remove} clouds={clouds}/>
-    {partyCells(snapshot)!==null&&<label className="check"><input type="checkbox" checked={clouds} onChange={e=>setClouds(e.target.checked)}/>Nuages des joueurs (ce que voit le groupe)</label>}
+    {fogged&&<label className="check"><input type="checkbox" checked={clouds} onChange={e=>setClouds(e.target.checked)}/>Nuages des joueurs (ce que voit le groupe)</label>}
     {!host&&<div className="controls"><button className="secondary" onClick={()=>setPlacing(true)}>Placer une zone</button>
       <label className="check"><input type="checkbox" checked={snapshot.map.grid!==false} onChange={e=>send('map.update',{map:{...snapshot.map,grid:e.target.checked}})}/>Carte quadrillée (gabarits aimantés)</label></div>}</section>;
   const feed=<Feed table={table} recipients={players} readonly={host} names={choices.names}/>;

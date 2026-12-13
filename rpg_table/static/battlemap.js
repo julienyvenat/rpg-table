@@ -227,13 +227,14 @@ export class BattleMap extends HTMLElement {
     this.render();
   }
   get snapshot() { return this.state; }
-  /** DA lot 4: what the party discovered (0 unexplored, 1 explored, 2 visible per cell), from the screen's app. */
-  set partyCells(value) { this.cells = value || null; }
-  get partyCells() { return this.cells || null; }
-  /** MJ-7: no cell of the creature's footprint is visible to the party. */
+  /** MJ-7 (DA lot 4): the server sends players nothing of this creature. Same rules as `project_state`: under the
+   * lot 1 fog (touches a hidden area, or outside every revealed one), then on a map with walls neither on a cell the
+   * party sees nor spotted by it (a silhouette is not hidden). */
   unseen(token) {
-    const cells = this.cells, map = this.state.map, size = token.size || 1;
-    if (!cells || cells.length !== map.width * map.height) return false;
+    const fog = this.state.fog, map = this.state.map, size = token.size || 1, cells = this.state.vision?.cells;
+    const overlaps = r => r.x < token.x + size && token.x < r.x + r.w && r.y < token.y + size && token.y < r.y + r.h;
+    if (this.hiddenFog().some(overlaps) || !Array.isArray(fog) && fog?.enabled && !(fog.revealed || []).some(overlaps)) return true;
+    if (!cells || cells.length !== map.width * map.height || token.spotted_by?.length) return false;
     for (let y = token.y; y < token.y + size; y++)
       for (let x = token.x; x < token.x + size; x++)
         if (x >= 0 && y >= 0 && x < map.width && y < map.height && cells[y * map.width + x] === '2') return false;
