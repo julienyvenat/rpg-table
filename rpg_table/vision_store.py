@@ -18,7 +18,7 @@ from sqlmodel import SQLModel, Field as Db, Session, select
 from rpg_table.battlemap import Versioned
 from rpg_table.schemas import Strict
 from rpg_table.state import REF, Rect
-from rpg_table.vision import BRIGHT, DARK, AMBIANCES, Walls, ambiance_of, lighting, origin, pack, perceive, unpack
+from rpg_table.vision import BRIGHT, DARK, AMBIANCES, Walls, ambiance_of, cell_states, lighting, origin, pack, perceive, unpack
 
 log = logging.getLogger('rpg_table.vision')
 MAX_WALLS = 5000
@@ -564,25 +564,47 @@ class VisionStore:
             before = np.zeros((height, width), dtype=bool) if before is None else before
             self.remember(db, campaign, key, ref, before | area if command.action == 'reveal' else before & ~area)
 
+    def party_drawing(self, campaign, state, index, levels):
+        """Lot 7 (MV-9, MV-13): what the GM's semi-transparent clouds show: the party's cells (the TV's) over the
+        real light of the whole map."""
+        grid, key = state['map'], map_key(state)
+        seen = np.zeros((grid['height'], grid['width']), dtype=bool)
+        for token in party(state):
+            seen |= eyes(index, token, levels, grid)[0]
+        drawing = {'cells': cell_states(seen, self.remembered(campaign, key, grid['width'], grid['height'], None))}
+        if levels is not None:
+            drawing['light'] = (levels.astype(np.uint8) + ord('0')).tobytes().decode('ascii')
+        return drawing
+
     # Projection ------------------------------------------------------------------------------------------------
-    def vision_view(self, state, campaign, role, subject, remember=True):
+    def vision_view(self, state, campaign, role, subject, remember=True, drawing=False):
         """What `project_state` needs for this audience, or None on a map without walls (everything visible).
 
         A player sees through the characters they control (MV-5, MV-6); the TV (no subject) through the whole party
         (MV-8); the GM sees everything (MV-9) and only learns whether the computation works. If it fails, players
-        keep their last vision and the GM is told (`status: failed`); the turn goes on."""
+        keep their last vision and the GM is told (`status: failed`); the turn goes on.
+
+        `drawing`: a GM screen (lot 7), which also gets the party's cells and the light of every cell for its clouds;
+        every other GM reader (rules, REST, MCP, history) does without them."""
         key = map_key(state)
         try:
             index = self.walls_index(campaign, state)
             if index is None:
                 return None
             levels, ambiance = self.lighting_of(campaign, state, index)
+            grid = state['map']
             if role == 'gm':
                 lit = self.map_lights(campaign, key)
-                return {'walls': len(self.map_walls(campaign, key)[1]),
+                view = {'walls': len(self.map_walls(campaign, key)[1]),
                         'status': 'failed' if (campaign, key) in self.vision_failed else 'ok'} | (
                     {'ambiance': ambiance, 'ambiance_setting': lit[2]} if lit else {})
-            grid = state['map']
+                if drawing:
+                    try:
+                        view |= self.party_drawing(campaign, state, index, levels)
+                    except Exception:
+                        # Clouds the GM cannot draw: none, the map stays bare; the vision itself still works.
+                        log.exception('vision_drawing_failed', extra={'campaign_ref': campaign})
+                return view
             viewers = [t for t in party(state) if subject is None or t.get('owner_sub') == subject]
             visible = np.zeros((grid['height'], grid['width']), dtype=bool)
             light = np.zeros((grid['height'], grid['width']), dtype=np.int8)
@@ -639,7 +661,9 @@ class Audience:
 
     def view(self, state):
         # A past state never becomes the "last vision" kept when the computation fails.
-        return self.store.vision_view(state, self.campaign, self.role, self.subject, remember=not self.history)
+        # Only a live screen draws the GM's clouds; the history never does.
+        return self.store.vision_view(state, self.campaign, self.role, self.subject, remember=not self.history,
+                                      drawing=not self.history)
 
     def unseen(self, state=None):
         if self.role == 'gm':
