@@ -17,14 +17,14 @@ from rpg_table.errors import TableError, envelope, request_id
 from rpg_table.logging_utils import CONTEXT, begin, log_event
 
 
-DISPLAY_FIELDS = ('mode', 'fog', 'elements', 'notes', 'scene', 'clock')
+DISPLAY_FIELDS = ('mode', 'fog', 'elements', 'notes', 'scene', 'clock', 'effects')
 PREVIEW_RECHECK = 2
 X_CARD_RECHECK = 60
 
 
 class Command(Strict):
     v: StrictInt = Field(ge=1, le=1)
-    type: Literal['resume', 'ping', 'chat.send', 'state.replace', 'roll.request', 'map.update', 'token.create', 'token.update', 'token.delete', 'token.move', 'combat.start', 'combat.next', 'combat.end', 'combat.end_turn', 'combat.spend', 'mode.set', 'fog.update', 'element.create', 'element.update', 'element.delete', 'notes.update', 'action.submit', 'action.cancel', 'narration.publish', 'consult.request', 'hidden_roll.create', 'hidden_roll.roll', 'hidden_roll.resolve', 'hidden_roll.reveal', 'hidden_roll.cancel', 'zone.preview', 'x_card.play', 'walls.update', 'vision.explore', 'ambiance.set', 'light.toggle', 'door.update', 'door.use', 'loot.open', 'loot.claim', 'loot.coins', 'loot.ready', 'loot.resolve', 'loot.assign', 'market.open', 'market.set', 'market.close', 'market.haggle', 'market.trade']
+    type: Literal['resume', 'ping', 'chat.send', 'state.replace', 'roll.request', 'map.update', 'token.create', 'token.update', 'token.delete', 'token.move', 'combat.start', 'combat.next', 'combat.end', 'combat.end_turn', 'combat.spend', 'mode.set', 'fog.update', 'element.create', 'element.update', 'element.delete', 'notes.update', 'action.submit', 'action.cancel', 'narration.publish', 'consult.request', 'hidden_roll.create', 'hidden_roll.roll', 'hidden_roll.resolve', 'hidden_roll.reveal', 'hidden_roll.cancel', 'zone.preview', 'x_card.play', 'walls.update', 'vision.explore', 'ambiance.set', 'light.toggle', 'door.update', 'door.use', 'loot.open', 'loot.claim', 'loot.coins', 'loot.ready', 'loot.resolve', 'loot.assign', 'market.open', 'market.set', 'market.close', 'market.haggle', 'market.trade', 'effects.set', 'effects.replay']
     request_id: UUID
     payload: dict
 
@@ -302,6 +302,8 @@ class Rooms:
                 scope(actor, 'write')
                 # A full replacement omitting display fields keeps the GM's current mode, fog and notes.
                 kept = {key: current[key] for key in DISPLAY_FIELDS if key not in command.state.model_fields_set}
+                if actor.get('token_use') == 'service':
+                    kept['effects'] = current['effects']  # the AI GM commands no visual effect (EV-5)
                 from rpg_table.state import State
                 merged = command.state.model_dump(mode='json') | kept
                 # Rules data (conditions, hit points, counters) survive a replacement that does not restate them.
@@ -607,10 +609,12 @@ class Rooms:
                 'status': {'session.pause': 'paused', 'session.resume': 'running', 'session.end': 'ended'}[action]}
 
     async def display(self, actor, session_id, command, rid, *, action, element_id=None):
-        """GM-only display commands (mode, fog, elements, notes), versioned like the battlemap."""
+        """GM-only display commands (mode, fog, elements, notes, effects), versioned like the battlemap."""
         from pydantic import ValidationError
         from rpg_table.auth import scope
         from rpg_table.table_modes import change_display
+        if action == 'effects.set' and actor.get('token_use') == 'service':
+            raise TableError(403)  # the AI GM commands no visual effect (CDC Effets visuels, EV-5)
         room = self.rooms.setdefault(session_id, Room())
         async with room.lock:
             context = await self.hub.authorize(actor, session_id, rid, permission='write', gm=True)
@@ -999,7 +1003,10 @@ class Rooms:
                         model = {'combat.start': Start, 'combat.spend': Spend}.get(command.type, Versioned)
                         result = await self.combat(actor, session_id, model.model_validate(command.payload), rid, action=command.type)
                         await self.queue(peer, {'v': 1, 'type': 'ack', 'request_id': rid, 'payload': result})
-                    elif command.type in ('mode.set', 'notes.update') or command.type.startswith('element.') or (
+                    elif command.type == 'effects.replay':
+                        result = await self.resolver.replay(actor, session_id, rid)
+                        await self.queue(peer, {'v': 1, 'type': 'ack', 'request_id': rid, 'payload': result})
+                    elif command.type in ('mode.set', 'notes.update', 'effects.set') or command.type.startswith('element.') or (
                             command.type == 'fog.update' and 'fog' not in command.payload):
                         # fog.update carries either lot 1's {enabled, revealed} or the NAS painter's {fog: [hidden areas]}.
                         from rpg_table.table_modes import MODELS, element_ref

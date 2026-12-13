@@ -73,8 +73,10 @@ export class Engine{
   app=new Application();layer=new Container();dot:Texture=Texture.WHITE;shard:Texture=Texture.WHITE;puff:Texture=Texture.WHITE;live:Live[]=[];timers=new Set<number>();
   prepared=new WeakMap<Cue,HTMLVideoElement>();
   stats:Stats;host:Host;feel:boolean;window:{start:number;frames:number}|null=null;slowUntil=0;low=0;
-  constructor(host:Host,options:{tier?:Tier;feel?:boolean;target?:number}={}){
-    this.host=host;this.feel=options.feel!==false;
+  /** « Réduire les animations » (§7, lot 5): still effects whatever the device can do, without flashes nor shaking. */
+  reduced=false;
+  constructor(host:Host,options:{tier?:Tier;feel?:boolean;target?:number;reduced?:boolean}={}){
+    this.host=host;this.feel=options.feel!==false;this.reduced=options.reduced===true;
     this.stats={tier:options.tier||deviceTier(),target:options.target||targetFps(),fps:null,lowest:null,frames:0,played:0,skipped:0,errors:0,videos:0,downgrades:0};
   }
   async init(){
@@ -100,13 +102,15 @@ export class Engine{
     this.app.ticker.add(ticker=>this.frame(ticker.deltaMS));
     return this;
   }
+  /** The tier effects play at now: the device's, or still when animations are reduced. */
+  get tier():Tier{return this.reduced?'fixed':this.stats.tier;}
   /** Plays a resolution's cues at their planned time; an effect in error is skipped, never the turn (§7). */
   play(cues:Cue[]){
     if(!Array.isArray(cues))return;
     cues=cues.slice(0,40).filter(cue=>cue&&typeof cue==='object');
     // The clips start loading now, while the earlier beats play.
     const busy=this.live.filter(effect=>effect.clip).length;
-    const clips=this.stats.tier!=='full'?[]:cues.filter(cue=>clipFor(cue)).sort((a,b)=>PRIORITY.indexOf(a.family)-PRIORITY.indexOf(b.family)).slice(0,Math.max(0,MAX_CLIPS-busy));
+    const clips=this.tier!=='full'?[]:cues.filter(cue=>clipFor(cue)).sort((a,b)=>PRIORITY.indexOf(a.family)-PRIORITY.indexOf(b.family)).slice(0,Math.max(0,MAX_CLIPS-busy));
     for(const cue of clips){const media=document.createElement('video');media.muted=true;media.playsInline=true;media.preload='auto';media.src=CLIPS+clipFor(cue)!.file;this.prepared.set(cue,media);}
     for(const cue of cues){
       const start=Math.max(0,Math.min(MAX_MS,Number(cue.start_ms)||0));
@@ -152,7 +156,7 @@ export class Engine{
   effect(cue:Cue):Live|null{
     const {cell}=this.host,color=colorOf(cue),length=Math.min(MAX_MS,Math.max(200,Number(cue.duration_ms)||700));
     const target=this.point(cue.target),source=this.point(cue.source);
-    const feel=this.feel&&this.stats.tier!=='fixed';
+    const feel=this.feel&&this.tier!=='fixed';
     if(feel&&cue.shake&&cue.target&&target)this.host.shake(cue.target);
     if(feel&&cue.quake)this.host.quake();
     if(feel&&cue.slow){this.app.ticker.speed=.35;this.slowUntil=performance.now()+380;}
@@ -167,9 +171,9 @@ export class Engine{
     const parent=this.clipped(cue);
     if(!parent)return null;
     const own=(live:Live):Live=>parent===this.layer?live:{...live,destroy:()=>{live.destroy();parent.destroy({children:true});}};
-    if(this.stats.tier==='fixed')return own(this.still(parent,to,radius,color,cue.family));
+    if(this.tier==='fixed')return own(this.still(parent,to,radius,color,cue.family));
     const parts=this.particles(parent,cue,from,to!,radius,color,length);
-    const art=this.stats.tier==='full'&&this.prepared.has(cue)?this.video(parent,cue,from,to!,radius,length):null;
+    const art=this.tier==='full'&&this.prepared.has(cue)?this.video(parent,cue,from,to!,radius,length):null;
     let age=0,wall=performance.now();
     return own({clip:Boolean(art),update:(ms:number)=>{age+=ms;parts.update(age/length);art?.update(age/length);return age<length&&performance.now()-wall<MAX_MS;},
       destroy:()=>{parts.destroy();art?.destroy();}});
@@ -205,7 +209,7 @@ export class Engine{
     return {texture:this.dot,smoke:false,twinkle:false,scale:1,alpha:1};
   }
   particles(parent:Container,cue:Cue,from:{x:number;y:number}|null,to:{x:number;y:number},radius:number,color:number,length:number){
-    const lite=this.stats.tier==='lite',{cell}=this.host,look=this.look(cue);
+    const lite=this.tier==='lite',{cell}=this.host,look=this.look(cue);
     const count=Math.round(({zone_burst:90,aura:60,ray:60,projectile:40,impact:30,healing:36,condition:24,critical:60,miss:18,death:40} as Record<string,number>)[cue.family]??30)*(lite?.5:1);
     const box=new ParticleContainer<Particle>({texture:look.texture,dynamicProperties:{position:true,vertex:true,color:true}});
     box.label=`fx:${cue.family}:${look.texture===this.dot?'default':cue.style}`;
@@ -276,7 +280,7 @@ export class Engine{
   destroy(){for(const t of this.timers)clearTimeout(t);this.timers.clear();for(const e of this.live)try{e.destroy();}catch{}this.live=[];this.app.destroy(true);}
 }
 
-export async function createEngine(host:Host,options?:{tier?:Tier;feel?:boolean;target?:number}){return new Engine(host,options).init();}
+export async function createEngine(host:Host,options?:{tier?:Tier;feel?:boolean;target?:number;reduced?:boolean}){return new Engine(host,options).init();}
 
 // Lot 7 of the walls (clouds, grey explored areas, shadows): same bundle, one PixiJS.
 export {createFog} from './fog';

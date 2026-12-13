@@ -56,6 +56,8 @@ aussi à l'auteur et dédupliqué. Un ack perdu ne justifie pas un nouvel effet.
 | combat.end_turn | opération/version ; propriétaire du jeton actif ou MJ ; state.updated |
 | combat.spend | opération/version, token_id, resource, used ; propriétaire du PJ ou MJ ; state.updated |
 | mode.set | opération/version,mode ; state.updated (change.type mode.set) |
+| effects.set | MJ humain ; opération/version, `enabled` et/ou `reduced` ; state.updated (change.type effects.set) |
+| effects.replay | MJ humain ; objet vide ; ack `{event_id}` et `fx.played` rejoué (`payload.replay: true`) |
 | fog.update / notes.update | opération/version, champs fournis ; state.updated |
 | walls.update / vision.explore | MJ ; murs de la carte (`walls` ou `source`) / mémoire d'exploration ; state.updated projeté par vision (voir [vision](vision.md)) |
 | element.create/update/delete | mêmes données REST, element_id pour update/delete ; state.updated |
@@ -89,7 +91,8 @@ Une consultation MJ ne rejoint jamais l'historique joueur ni un broadcast brut.
 Effets visuels de combat (CDC Effets visuels, lot 2, [visual-effects.md](visual-effects.md)) : `fx.played` est
 éphémère, sans `seq`, avec son propre `event_id` ; il suit `rules.resolved` de chaque action résolue. `payload.cues`
 est le plan d'effets déjà filtré pour l'écran (joueurs, télé et vision) ; le MJ reçoit le plan complet. Une
-résolution secrète du MJ n'en produit qu'un pour le MJ.
+résolution secrète du MJ n'en produit qu'un pour le MJ. Effets coupés par le MJ pour la séance (`state.effects.enabled`
+faux, lot 5) : aucun `fx.played`. Un rejeu (`effects.replay`) renvoie le dernier avec un nouvel `event_id`.
 
 Console de l'hôte (v1.2, [host-console.md](host-console.md)) : `console.suspended`, `console.resumed` et
 `console.taken_over` sont publics, avec seulement `{suspended, controller}`. `console.relief*` et
