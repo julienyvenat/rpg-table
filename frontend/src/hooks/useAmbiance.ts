@@ -1,7 +1,8 @@
 /** Pupitre d'ambiance, lot 1 : ce que joue un écran. L'ambiance vient du serveur (`snapshot.ambiance`) ; l'écran
  * choisit la même musique que les autres (règle déterministe ci-dessous), fait les fondus et le ducking (mixer.ts).
  * Musique jouée, par priorité : piste choisie au pupitre ; ambiance publiée en exploration ou musique préparée de la
- * scène (PA-2), sauf choix manuel du MJ ; sinon la première musique de la bibliothèque libre pour l'ambiance. */
+ * scène (PA-2), sauf choix manuel du MJ ; sinon la première musique de la bibliothèque libre pour l'ambiance, dans le
+ * style de l'univers (lot 4, PA-4). Quand Music Assistant joue dans la pièce de l'hôte, la TV se tait (lot 4, PA-12). */
 import {useEffect,useMemo,useRef,useState} from 'react';
 import {api} from '../api';
 import {mixer} from '../audio/mixer';
@@ -10,20 +11,38 @@ import {useSceneStage} from '../components/PreparedScenes';
 import type {Event} from '../types';
 import type {Table} from './useTable';
 
-export type AmbianceState={ambiance:string;track:string|null;manual:boolean;music:'playing'|'stopped';locked:boolean;tv:Levels;scene_id:string|null};
+export type AmbianceState={ambiance:string;track:string|null;manual:boolean;music:'playing'|'stopped';locked:boolean;tv:Levels;scene_id:string|null;style:string|null;source:'library'|'music_assistant';player:string|null};
 export type LibraryTrack={id:string;kind:'music'|'sfx';ambiances:string[];style:string;title:string;author?:string;duration_seconds?:number;license?:string;attribution?:{fr?:string;en?:string}};
-export type Library={ambiances:{id:string;label:{fr?:string;en?:string}}[];styles:{id:string;label:{fr?:string;en?:string}}[];items:LibraryTrack[]};
+export type Library={ambiances:{id:string;label:{fr?:string;en?:string}}[];styles:{id:string;label:{fr?:string;en?:string}}[];default_style?:string|null;items:LibraryTrack[]};
 
-export const DEFAULT_AMBIANCE:AmbianceState={ambiance:'narration',track:null,manual:false,music:'playing',locked:false,tv:{music:70,sfx:80,voice:100},scene_id:null};
+export const DEFAULT_AMBIANCE:AmbianceState={ambiance:'narration',track:null,manual:false,music:'playing',locked:false,tv:{music:70,sfx:80,voice:100},scene_id:null,style:null,source:'library',player:null};
 export const AMBIANCE_LABELS:Record<string,string>={narration:'Narration',exploration:'Exploration',combat:'Combat',calme:'Calme',tension:'Tension',mystere:'Mystère',victoire:'Victoire',repos:'Repos',taverne:'Taverne animée'};
 
 export function ambianceOf(snapshot:{[key:string]:any}|null|undefined):AmbianceState{
   return {...DEFAULT_AMBIANCE,...(snapshot?.ambiance||{}),tv:{...DEFAULT_AMBIANCE.tv,...(snapshot?.ambiance?.tv||{})}};
 }
 
-/** Première musique de la bibliothèque pour une ambiance : tous les écrans font le même choix. */
-export function pickMusic(library:Library|null,ambiance:string){
-  return library?.items.find(t=>t.kind==='music'&&t.ambiances.includes(ambiance))||null;
+/** Première musique de la bibliothèque pour une ambiance, dans le style de l'univers, sinon le style par défaut, sinon
+ * n'importe lequel : tous les écrans font le même choix (même règle que `pick_music` de la table). */
+export function pickMusic(library:Library|null,ambiance:string,style?:string|null){
+  const music=library?.items.filter(t=>t.kind==='music'&&t.ambiances.includes(ambiance))||[];
+  for(const wanted of [style,library?.default_style])if(wanted){const found=music.find(t=>t.style===wanted);if(found)return found;}
+  return music[0]||null;
+}
+
+/** Source musicale de la partie et son état (lot 4) : relue à l'ouverture, puis suivie par `ambiance.source`. */
+export function useMusicSource(table:Table,view:'default'|'tv'){
+  const [value,setValue]=useState<{source:string;status:string}>({source:'library',status:'ok'});
+  const suffix=view==='tv'?'?view=tv':'';
+  useEffect(()=>{
+    if(!table.ready)return;
+    let active=true;
+    api(`${table.base}/ambiance/source${suffix}`).then(next=>{if(active&&next?.source)setValue(next);}).catch(()=>{});
+    return()=>{active=false;};
+  },[table.ready,table.base,suffix]);
+  const last=[...table.game.events].reverse().find(e=>e.type==='ambiance.source');
+  useEffect(()=>{if(last?.payload?.source)setValue({source:last.payload.source,status:last.payload.status});},[last]);
+  return value;
 }
 
 const trackUrl=(base:string,id:string,suffix:string)=>`${base}/ambiance/tracks/${id.replace('track/','')}${suffix}`;
@@ -51,8 +70,11 @@ export function useAmbiance(table:Table,view:'default'|'tv',enabled:boolean,leve
   const prepared=stage||own;
   const mode=table.game.snapshot?.mode||'narration';
   const published=table.publications.find(p=>p.media.kind==='ambience');
+  const source=useMusicSource(table,view);
+  // PA-12 : l'enceinte de Music Assistant joue dans la pièce de l'hôte ; injoignable, la TV reprend la bibliothèque.
+  const elsewhere=view==='tv'&&ambiance.source==='music_assistant'&&source.source==='music_assistant'&&source.status==='ok';
   const choice=useMemo(()=>{
-    if(ambiance.music==='stopped')return null;
+    if(ambiance.music==='stopped'||elsewhere)return null;
     if(ambiance.track){
       const item=library?.items.find(t=>t.id===ambiance.track);
       return {src:trackUrl(table.base,ambiance.track,suffix),credit:item?.attribution?.[table.lang]||item?.attribution?.fr||''};
@@ -65,14 +87,14 @@ export function useAmbiance(table:Table,view:'default'|'tv',enabled:boolean,leve
       const license=prepared.stage.music.license;
       return {src:prepared.file(prepared.stage.music),credit:license?[license.attribution,license.license,license.source].filter(Boolean).join(' · '):''};
     }
-    const item=pickMusic(library,ambiance.ambiance);
+    const item=pickMusic(library,ambiance.ambiance,ambiance.style);
     return item?{src:trackUrl(table.base,item.id,suffix),credit:item.attribution?.[table.lang]||item.attribution?.fr||''}:null;
-  },[ambiance.music,ambiance.track,ambiance.manual,ambiance.ambiance,ambiance.scene_id,library,prepared.stage,mode,published?.event_id,table.base,table.lang,suffix]);
+  },[ambiance.music,ambiance.track,ambiance.manual,ambiance.ambiance,ambiance.scene_id,ambiance.style,elsewhere,library,prepared.stage,mode,published?.event_id,table.base,table.lang,suffix]);
   useEffect(()=>{mixer.setLevels(levels);},[levels.music,levels.sfx,levels.voice]);
   useEffect(()=>{if(enabled)mixer.enable();else mixer.disable();},[enabled]);
   // Une scène vient d'être lancée : l'état arrive souvent avant la scène diffusée ; l'écran attend celle-ci plutôt que de
   // jouer un instant la musique de la bibliothèque (un seul fondu, vers la musique préparée).
-  const waiting=Boolean(ambiance.music!=='stopped'&&!ambiance.manual&&!ambiance.track&&ambiance.scene_id&&prepared.stage?.scene?.id!==ambiance.scene_id);
+  const waiting=Boolean(!elsewhere&&ambiance.music!=='stopped'&&!ambiance.manual&&!ambiance.track&&ambiance.scene_id&&prepared.stage?.scene?.id!==ambiance.scene_id);
   useEffect(()=>{if(enabled&&!waiting)mixer.setMusic(choice?.src||null);},[enabled,waiting,choice?.src]);
   useEffect(()=>()=>mixer.disable(),[]);
   // PA-8 : un bruitage du MJ arrive une fois, en direct ; ceux reçus avant le son ou l'ouverture ne sont jamais joués.

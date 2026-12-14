@@ -16,6 +16,9 @@ from tests.test_table_modes import command, set_mode, tv_resume, ws
 from tests.test_state import body as state_body
 from tests.test_voice_private import gm_agents_token
 
+# Lot 4 : sans réglage de l'hôte, la bibliothèque libre, dans le style par défaut.
+LIBRARY = {'style': None, 'source': 'library', 'player': None}
+
 TRACKS = [
     {'id': 'track/heroic-age', 'kind': 'music', 'ambiances': ['combat', 'victoire'], 'style': 'epique', 'title': 'Heroic Age',
      'author': 'Kevin MacLeod', 'duration_seconds': 97, 'license': 'CC-BY-4.0', 'available': True,
@@ -76,7 +79,7 @@ def test_ambiance_follows_the_mode_until_the_gm_locks_it(table):
     """PA-1 : narration → combat → exploration change l'ambiance ; PA-9 : verrouillée, elle ne bouge plus."""
     live = table
     assert snapshot(live, 'alice')['ambiance'] == {'ambiance': 'narration', 'track': None, 'manual': False,
-        'music': 'playing', 'locked': False, 'tv': {'music': 70, 'sfx': 80, 'voice': 100}, 'scene_id': None}
+        'music': 'playing', 'locked': False, 'tv': {'music': 70, 'sfx': 80, 'voice': 100}, 'scene_id': None, **LIBRARY}
     with ws(live, 'alice') as alice, ws(live, 'bob') as tv:
         resume(alice); tv_resume(tv)
         assert set_mode(live, 'combat').status_code == 200
@@ -88,7 +91,7 @@ def test_ambiance_follows_the_mode_until_the_gm_locks_it(table):
         response = ambiance(live, {'ambiance': 'taverne', 'locked': True})
         assert response.status_code == 200, response.text
         assert response.json()['ambiance'] | {'tv': None} == {'ambiance': 'taverne', 'track': None, 'manual': True,
-            'music': 'playing', 'locked': True, 'tv': None, 'scene_id': None}
+            'music': 'playing', 'locked': True, 'tv': None, 'scene_id': None, **LIBRARY}
         event = until(tv, 'state.updated')
         assert event['payload']['change'] == {'type': 'ambiance.audio', 'fields': ['ambiance', 'locked']}
         assert set_mode(live, 'combat').status_code == 200
@@ -174,7 +177,7 @@ def test_gm_sets_the_tv_sliders_and_stops_the_music_over_websocket(table):
         gm.send_json(command('ambiance.audio', operation(2) | {'music': 'stopped'}))
         assert until(tv, 'state.updated')['payload']['state']['ambiance']['music'] == 'stopped'
     assert ambiance(live, {'track': 'track/heroic-age'}).json()['ambiance'] | {'tv': None} == {'ambiance': 'narration',
-        'track': 'track/heroic-age', 'manual': True, 'music': 'playing', 'locked': False, 'tv': None, 'scene_id': None}
+        'track': 'track/heroic-age', 'manual': True, 'music': 'playing', 'locked': False, 'tv': None, 'scene_id': None, **LIBRARY}
 
 
 def test_sfx_is_played_once_live_and_never_replayed(table):

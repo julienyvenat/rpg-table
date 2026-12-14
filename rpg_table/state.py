@@ -275,6 +275,9 @@ class Volumes(Strict):
     voice: StrictInt = Field(default=100, ge=0, le=100)
 
 
+PLAYER = r'^[A-Za-z0-9_.:-]{1,200}$'
+
+
 class Ambiance(Strict):
     """Ambiance sonore pilotée par le serveur : suit le mode tant que le MJ ne l'a pas verrouillée (PA-9)."""
     ambiance: Literal[AMBIANCES] = 'narration'
@@ -288,6 +291,12 @@ class Ambiance(Strict):
     # Lot 2 (PA-2) : scène lancée dont l'ambiance préparée joue (son ton, et sa musique préparée sur les écrans) ; tout
     # autre changement (mode, combat, pupitre, MJ IA) la remet à null.
     scene_id: str | None = Field(default=None, pattern=r'^scene/[a-z0-9]+(?:[_-][a-z0-9]+)*$', max_length=200)
+    # Lot 4 (PA-4) : style musical de l'univers, vocabulaire de la bibliothèque ; null : `default_style` de la bibliothèque.
+    # Point d'accroche de la partie « son » de la fiche de direction artistique de l'univers (docs/ambiance.md).
+    style: str | None = Field(default=None, pattern=r'^[a-z]{1,30}$')
+    # Lot 4 (PA-11 à PA-13) : source musicale choisie par l'hôte ; Music Assistant joue dans sa pièce, sur `player`.
+    source: Literal['library', 'music_assistant'] = 'library'
+    player: str | None = Field(default=None, pattern=PLAYER, max_length=200)
 
 
 class State(Strict):

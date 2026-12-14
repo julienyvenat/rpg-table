@@ -40,12 +40,18 @@ def ambiance(**values):
             'tv': {'music': 70, 'sfx': 80, 'voice': 100}} | values
 
 
-def library(page, down=False):
+def library(page, down=False, catalog=LIBRARY, sources=None):
     def route(route):
-        if route.request.url.split('?')[0].endswith('/ambiance/library'):
+        url = route.request.url.split('?')[0]
+        if url.endswith('/ambiance/library'):
             if down:
                 return route.fulfill(status=503, content_type='application/json', body='{"error":{"code":"service_unavailable"}}')
-            return route.fulfill(status=200, content_type='application/json', body=json.dumps(LIBRARY))
+            return route.fulfill(status=200, content_type='application/json', body=json.dumps(catalog))
+        if url.endswith('/ambiance/source'):
+            return route.fulfill(status=200, content_type='application/json', body='{"source":"library","status":"ok"}')
+        if url.endswith('/ambiance/sources'):
+            body = sources or {'sources': [{'id': 'library', 'available': True}], 'players': []}
+            return route.fulfill(status=200, content_type='application/json', body=json.dumps(body))
         route.fulfill(status=200, content_type='audio/mpeg', body=wav())
     page.route('**/ambiance/**', route)
 
@@ -292,5 +298,57 @@ def test_stopping_the_music_is_never_held_by_a_missing_scene(server, browser):
     page.wait_for_timeout(300)
     updated(table, dict(first, version=7, ambiance=ambiance(ambiance='calme', scene_id='scene/dock', music='stopped')), 5)
     wait(page, 'window.rpgAmbiance.probe().music === null')
+    assert not table.errors, table.errors
+    page.close()
+
+
+STYLED = LIBRARY | {'default_style': 'medieval', 'items': [*LIBRARY['items'], {
+    'id': 'track/final-battle', 'kind': 'music', 'ambiances': ['combat'], 'style': 'sombre', 'title': 'Final Battle',
+    'author': 'Kevin MacLeod', 'license': 'CC-BY-4.0', 'attribution': {'fr': '« Final Battle », Kevin MacLeod', 'en': 'x'}}]}
+
+
+def source_event(table, source, status):
+    table.socket.send(json.dumps({'v': 1, 'type': 'ambiance.source', 'event_id': f'source-{status}',
+                                  'created_at': '2026-12-14T10:00:00Z', 'payload': {'source': source, 'status': status}}))
+
+
+def test_tv_follows_the_universe_style_and_leaves_the_music_to_music_assistant(server, browser):
+    """Lot 4 : la TV joue la musique de combat du style de l'univers (PA-4) ; quand Music Assistant joue dans la pièce
+    de l'hôte, la TV se tait ; quand il ne répond plus, elle reprend la bibliothèque (repli)."""
+    page = browser.new_page(viewport={'width': 1920, 'height': 1080})
+    page.add_init_script(STUBS)
+    first = state() | {'mode': 'combat', 'ambiance': ambiance(ambiance='combat', style='sombre')}
+    table = Table(page, 'gm', GM, first)
+    library(page, catalog=STYLED)
+    page.goto(f'{server}/sessions/{SESSION}/tv')
+    page.get_by_role('button', name='Activer le son').click()
+    wait(page, "(window.rpgAmbiance.probe().music || '').endsWith('/ambiance/tracks/final-battle?view=tv')")
+    # Style sans musique de narration : la musique du style par défaut de la bibliothèque.
+    updated(table, dict(first, version=6, ambiance=ambiance(style='sombre')), 4)
+    wait(page, "window.rpgAmbiance.probe().music.includes('teller-of-the-tales')")
+    music = ambiance(style='sombre', source='music_assistant', player='media_player.salon')
+    updated(table, dict(first, version=7, ambiance=music), 5)
+    source_event(table, 'music_assistant', 'ok')
+    wait(page, 'window.rpgAmbiance.probe().music === null')
+    source_event(table, 'music_assistant', 'unavailable')
+    wait(page, "(window.rpgAmbiance.probe().music || '').includes('teller-of-the-tales')")
+    assert not table.errors, table.errors
+    page.close()
+
+
+def test_only_the_host_console_offers_the_music_source(server, browser):
+    """PA-11, PA-12 : l'hôte choisit Music Assistant et son enceinte ; Deezer n'est jamais proposé."""
+    page = browser.new_page(viewport={'width': 1280, 'height': 900})
+    page.add_init_script(STUBS)
+    table = Table(page, 'gm', GM, state(gm=True) | {'ambiance': ambiance()})
+    library(page, sources={'sources': [{'id': 'library', 'available': True}, {'id': 'music_assistant', 'available': True}],
+                           'players': [{'id': 'media_player.salon', 'name': 'Salon', 'available': True}]})
+    page.goto(f'{server}/sessions/{SESSION}')
+    select = page.locator('.ambiance-console').get_by_label('Source musicale')
+    select.wait_for()
+    assert 'Deezer' not in select.inner_text()
+    select.select_option(label='Music Assistant · Salon')
+    assert table.command('ambiance.audio')['payload'] | {'operation_id': None} == {
+        'operation_id': None, 'expected_version': 5, 'source': 'music_assistant', 'player': 'media_player.salon'}
     assert not table.errors, table.errors
     page.close()
