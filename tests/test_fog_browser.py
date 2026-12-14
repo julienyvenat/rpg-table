@@ -149,7 +149,7 @@ def test_the_gm_clouds_are_semi_transparent_and_can_be_switched_off(server, brow
     page.evaluate(layer + "''")
     assert abs(clear - bare) < 2, (clear, bare)  # switched off: the GM sees the bare map
     assert abs(clouded - bare) > 3, (clouded, bare)
-    assert page.evaluate("localStorage.getItem('rpg-table.vision.clouds')") == '0'
+    assert page.evaluate(f"localStorage.getItem('rpg-table.vision.clouds.{SESSION}')") == '0'  # this session (DA lot 4)
     toggle.check()
     page.wait_for_timeout(300)
     table.shot('nuages-mj')
@@ -160,7 +160,8 @@ def test_the_gm_clouds_are_semi_transparent_and_can_be_switched_off(server, brow
 @pytest.mark.parametrize('screen', ['tv', 'phone'])
 def test_the_drifting_clouds_keep_their_frame_rate(server, browser, views, screen):
     """§7: measured frames per second of the cloud layer. Without a GPU (CI, NAS) the device may be judged too slow:
-    the clouds then stand still (tier `fixed`), which is the expected fallback, never a frozen page."""
+    the clouds then stand still (tier `fixed`), which is the expected fallback, never a frozen page. On a phone the
+    clouds stand still from the start (CDC Direction artistique, lot 4, EX-DA-5): no frame to measure."""
     phone = screen == 'phone'
     page = browser.new_page(viewport={'width': 390, 'height': 844} if phone else {'width': 1920, 'height': 1080},
                             is_mobile=phone, has_touch=phone)
@@ -171,7 +172,13 @@ def test_the_drifting_clouds_keep_their_frame_rate(server, browser, views, scree
         page.get_by_role('button', name='Voir la carte').click()
     board_of(page)
     page.wait_for_timeout(3500)
-    fps = page.evaluate("document.querySelector('rpg-battlemap').shadowRoot.querySelector('canvas.vision-layer').dataset.fps")
+    layer = page.evaluate("Object.assign({}, document.querySelector('rpg-battlemap').shadowRoot.querySelector('canvas.vision-layer').dataset)")
+    if phone:
+        assert layer['tier'] == 'fixed' and 'fps' not in layer, layer
+        assert not table.errors, table.errors
+        page.close()
+        return
+    fps = layer.get('fps')
     assert fps is not None
     print(f'\n{screen}: {fps} i/s')
     assert int(fps) > 0
