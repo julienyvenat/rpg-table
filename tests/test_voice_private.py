@@ -146,6 +146,15 @@ def test_paired_tv_voices_public_lines_and_nothing_else(live, media):
     private = chat(live, 'Tu sens un regard.', to=live.alice.id)
     assert tv.get(f'voice/{private}', params={'view': 'tv'}).status_code == 404
     assert tv.get(f'voice/{public}').status_code == 403
+    # Elle ne lit que sa session, et n'écrit rien : pas de déclaration d'audio privé.
+    other = live.client.get(path(live, f'voice/{public}', live.other_id), headers=tv.headers(), params={'view': 'tv'})
+    live.client.cookies.clear()
+    assert other.status_code in (403, 404)
+    declared = live.client.put(path(live, 'private-audio'), json={'enabled': True},
+                               headers=tv.headers(**{'X-CSRF-Token': tv.browser.csrf(tv.cookie)}))
+    live.client.cookies.clear()
+    assert declared.status_code == 403
+    assert live.client.get(path(live, 'private-audio'), headers=auth(live)).json()['subjects'] == [live.alice.id]
 
 
 def test_consent_session_voice_and_media_outage(live, media):
