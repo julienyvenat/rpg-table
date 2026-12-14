@@ -50,7 +50,7 @@ pas sa musique préparée. Si le suivi de la scène échoue (base occupée, donn
 | `POST /api/v1/sessions/{id}/ambiance/audio` `{operation_id, expected_version, ambiance?, track?, music?, locked?, tv?}` | `ambiance.audio` | MJ | `state.updated` avec `change: {type: ambiance.audio, fields}` ; reçu idempotent comme les autres commandes versionnées |
 | `POST /api/v1/sessions/{id}/ambiance/sfx` `{operation_id, track}` | `ambiance.sfx` | MJ | bruitage de la bibliothèque (`kind: sfx`) : événement public éphémère `ambiance.sfx {track}`, sans `seq`, jamais rejoué ; la même `operation_id` rend le même reçu sans second bruitage |
 | `GET /api/v1/sessions/{id}/ambiance/library?view=` | — | membre, TV | catalogue relayé (pistes disponibles : id, type, ambiances, style, titre, auteur, durée, licence, crédit FR/EN), relu au plus toutes les 5 min |
-| `GET /api/v1/sessions/{id}/ambiance/source?view=` | — | membre, TV | `{source, status}` : source de la partie et son état (`ok`, `unavailable`) ; la TV le lit à l'ouverture, puis suit l'événement éphémère `ambiance.source` |
+| `GET /api/v1/sessions/{id}/ambiance/source?view=` | — | membre, TV | `{source, status}` : source de la partie et son état (`ok`, `unavailable`, ou `pending` tant que la table ne sait pas encore si l'enceinte répond) ; la TV le relit à chaque (re)connexion, puis suit l'événement éphémère `ambiance.source` |
 | `GET /api/v1/sessions/{id}/ambiance/sources` | — | MJ humain (l'hôte) | sources proposées (`library`, et `music_assistant` si le déploiement l'a configuré, avec `available`) et lecteurs de Music Assistant `{id, name, available}` |
 | `GET /api/v1/sessions/{id}/ambiance/tracks/{slug}?view=` | — | membre, TV | MP3 de la piste, relayé en flux avec l'identité de service de la table (`media:read`) ; l'en-tête `Range` est transmis (206), Safari et iOS lisent l'audio par plages |
 
@@ -123,17 +123,20 @@ changent pas (403, `human_gm_required` pour le MJ IA).
   application, `docs/verification-sources.md` de rpg-media) ; `source: deezer` est refusé (422).
 - **Music Assistant** (PA-12), option de déploiement : `TABLE_MUSIC_ASSISTANT_URL` (`http(s)://hôte[:port]`, souvent
   en http sur le réseau local de l'hôte) et `TABLE_MUSIC_ASSISTANT_TOKEN_FILE` (fichier mode 600 du jeton, jamais dans
-  un journal). Sans eux, l'option n'est pas proposée (`source_unavailable`, 422). L'hôte choisit une enceinte
+  un journal, relu à chaque appel : absent, vide ou lisible par d'autres, l'option est seulement indisponible). Sans
+  eux, l'option n'est pas proposée (`source_unavailable`, 422). L'hôte choisit une enceinte
   (`player` ; sans enceinte : `player_required`, 422).
 
 Avec Music Assistant, la table lui envoie en tâche de fond, à chaque changement d'état qui touche la musique, par son
 API HTTP (`POST /api`, jeton Bearer, 3 s au plus) : `players/cmd/volume_set` (curseur musique de la TV),
 `player_queues/play_media` avec l'adresse publique d'origine de la piste (`source_url` de la bibliothèque, licence
-libre vérifiée), ou `players/cmd/stop` (musique coupée, retour à la bibliothèque). Une commande identique à la
-précédente n'est pas renvoyée. La TV se tait tant que l'état est `ok` et garde bruitages et voix ; les joueurs à
-distance gardent leur lecteur.
+libre vérifiée) puis `player_queues/repeat` (`one` : la piste boucle, comme sur la TV), ou `players/cmd/stop`
+(musique coupée, autre enceinte choisie pour l'ancienne, retour à la bibliothèque). Une commande identique à la
+précédente n'est pas renvoyée. Un seul envoi à la fois par partie, avec le dernier état : une panne lente n'empile
+rien. La TV se tait tant que l'état est `ok`, garde bruitages et voix, et affiche le crédit
+de la piste jouée sur l'enceinte ; les joueurs à distance gardent leur lecteur.
 
-**Repli** : Music Assistant injoignable, en erreur ou sans piste à jouer → `ambiance.source {status: unavailable}` : la
+**Repli** : Music Assistant injoignable, en erreur, ou rien à lui faire jouer (piste sans adresse publique) → `ambiance.source {status: unavailable}` : la
 TV rejoue la bibliothèque, la partie continue. La table réessaie au changement suivant (et à l'ouverture de la TV après
 un redémarrage). Retour à `ok` : la TV se retire en fondu.
 

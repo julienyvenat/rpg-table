@@ -4,7 +4,9 @@ Vrai hub ; rpg-media simulé au contrat de sa bibliothèque (`docs/library.md` d
 au contrat de son API HTTP (`POST /api`, jeton Bearer). Tests §13 : sans l'infrastructure de Julien et sans Deezer, la
 partie a du son ; source indisponible → repli sur la bibliothèque. Tests par rôle : seul l'hôte change la source.
 """
+import asyncio
 import json
+import time
 
 import httpx
 import pytest
@@ -19,8 +21,8 @@ from tests.test_voice_private import gm_agents_token
 
 ORIGIN = 'https://incompetech.com/music/royalty-free/mp3-royaltyfree/'
 STYLED = [dict(TRACKS[0], source_url=ORIGIN + 'Heroic%20Age.mp3'),
-          {**TRACKS[0], 'id': 'track/final-battle', 'style': 'sombre', 'title': 'Final Battle',
-           'source_url': ORIGIN + 'Final%20Battle.mp3'},
+          # Sans adresse publique (rpg-media antérieur au lot 4) : l'enceinte ne peut pas la jouer.
+          {**TRACKS[0], 'id': 'track/final-battle', 'style': 'sombre', 'title': 'Final Battle'},
           *TRACKS[1:]]
 
 
@@ -36,9 +38,10 @@ class FakeMusicAssistant:
     """`POST /api` de Music Assistant : `players/all`, `players/cmd/volume_set`, `player_queues/play_media`,
     `players/cmd/stop`. `down` simule un serveur injoignable."""
     def __init__(self):
-        self.down, self.commands, self.tokens = False, [], set()
+        self.down, self.delay, self.commands, self.tokens = False, 0, [], set()
 
-    def __call__(self, request):
+    async def __call__(self, request):
+        await asyncio.sleep(self.delay)
         if self.down:
             raise httpx.ConnectError('injoignable', request=request)
         assert request.url.path == '/api' and request.method == 'POST'
@@ -52,7 +55,7 @@ class FakeMusicAssistant:
 
 
 @pytest.fixture
-def table(live):
+def table(live, tmp_path):
     from rpg_table.music_assistant import MusicAssistant
     from rpg_table.sources import Sources
     media = StyledMedia()
@@ -64,13 +67,24 @@ def table(live):
     service = live.app.state.rooms.ambiance
     service.sources = sources
     live.media, live.assistant = media, FakeMusicAssistant()
+    token = tmp_path / 'ma-token'
+    token.write_text('ma-secret\n')
+    token.chmod(0o600)
+    live.token_file = token
     live.connect = lambda: setattr(service, 'music_assistant', MusicAssistant(
-        'http://ma.local:8095', 'ma-secret', transport=httpx.MockTransport(live.assistant)))
+        'http://ma.local:8095', token, transport=httpx.MockTransport(live.assistant)))
     return live
 
 
 def source(live, who='gm', view=''):
     return live.client.get(path(live, 'ambiance/source') + view, headers=auth(live, who))
+
+
+def eventually(check, timeout=5):
+    deadline = time.monotonic() + timeout
+    while not check():
+        assert time.monotonic() < deadline, 'condition jamais remplie'
+        time.sleep(0.05)
 
 
 def played(live):
@@ -142,6 +156,8 @@ def test_music_assistant_plays_in_the_host_room_and_the_tv_takes_over_when_it_fa
         assert live.assistant.commands[-1] == ('players/cmd/stop', {'player_id': 'media_player.salon'})
         # Retour à la bibliothèque : l'enceinte s'arrête, la TV rejoue.
         assert ambiance(live, {'music': 'playing'}).status_code == 200
+        # Aucune musique d'exploration jouable sur l'enceinte : la TV reprend.
+        assert until(tv, 'ambiance.source')['payload']['status'] == 'unavailable'
         assert ambiance(live, {'source': 'library'}).status_code == 200
         assert until(tv, 'ambiance.source')['payload'] == {'source': 'library', 'status': 'ok'}
         assert live.assistant.commands[-1] == ('players/cmd/stop', {'player_id': 'media_player.salon'})
@@ -169,3 +185,56 @@ def test_music_assistant_is_a_deployment_option_with_a_token_file(tmp_path):
                       ('http://ma.local/api?x=1', token), ('ftp://ma.local', token)):
         with pytest.raises(ValueError):
             Settings(music_assistant_url=url, music_assistant_token_file=file)
+
+
+def test_music_assistant_switches_speakers_loops_and_falls_back_without_a_public_address(table):
+    """Revue : une autre enceinte arrête la précédente ; la piste boucle comme sur la TV ; une piste sans adresse
+    publique n'est pas jouable sur l'enceinte → la TV reprend (repli) ; une source encore inconnue est `pending`."""
+    live = table
+    live.connect()
+    with ws(live, 'bob') as tv:
+        tv_resume(tv)
+        assert ambiance(live, {'source': 'music_assistant', 'player': 'media_player.salon', 'ambiance': 'combat'}).status_code == 200
+        assert until(tv, 'ambiance.source')['payload']['status'] == 'ok'
+        assert ('player_queues/repeat', {'queue_id': 'media_player.salon', 'repeat_mode': 'one'}) in live.assistant.commands
+        assert ambiance(live, {'player': 'media_player.cuisine'}).status_code == 200
+        eventually(lambda: played(live) == [[ORIGIN + 'Heroic%20Age.mp3']] * 2)
+        names = [(name, args.get('player_id') or args.get('queue_id')) for name, args in live.assistant.commands]
+        stop, play = names.index(('players/cmd/stop', 'media_player.salon')), names.index(('player_queues/play_media', 'media_player.cuisine'))
+        assert stop < play
+        assert ambiance(live, {'track': 'track/final-battle'}).status_code == 200
+        assert until(tv, 'ambiance.source')['payload'] == {'source': 'music_assistant', 'status': 'unavailable'}
+        assert live.assistant.commands[-1] == ('players/cmd/stop', {'player_id': 'media_player.cuisine'})
+    # La table redémarre : l'état de l'enceinte est inconnu, la TV joue la bibliothèque le temps de le savoir.
+    live.app.state.rooms.ambiance.status.clear()
+    assert source(live, 'bob', '?view=tv').json() == {'source': 'music_assistant', 'status': 'pending'}
+
+
+def test_an_unreachable_music_assistant_never_piles_up_commands(table):
+    """Revue : pendant une panne lente, seul le dernier état part (un envoi à la fois par partie)."""
+    live = table
+    live.connect()
+    assert ambiance(live, {'source': 'music_assistant', 'player': 'media_player.salon', 'ambiance': 'combat'}).status_code == 200
+    eventually(lambda: played(live))
+    live.assistant.delay = 0.3
+    for music in range(10, 60, 10):
+        assert ambiance(live, {'tv': {'music': music, 'sfx': 80, 'voice': 100}}).status_code == 200
+    service = live.app.state.rooms.ambiance
+    eventually(lambda: not service.workers)
+    volumes = [args['volume_level'] for name, args in live.assistant.commands if name == 'players/cmd/volume_set']
+    assert volumes[-1] == 50 and len(volumes) <= 4, volumes
+
+
+def test_a_missing_or_open_token_file_only_disables_the_option(tmp_path):
+    """Revue : jeton relu au besoin, fichier mode 600 ; absent, vide ou lisible par tous → option indisponible
+    (repli), jamais une table qui refuse de démarrer."""
+    from rpg_table.errors import TableError
+    from rpg_table.music_assistant import MusicAssistant
+    assistant = FakeMusicAssistant()
+    opened, empty = tmp_path / 'open', tmp_path / 'empty'
+    opened.write_text('ma-secret'); opened.chmod(0o644)
+    empty.write_text(''); empty.chmod(0o600)
+    for path in (tmp_path / 'absent', opened, empty):
+        with pytest.raises(TableError):
+            asyncio.run(MusicAssistant('http://ma.local', path, transport=httpx.MockTransport(assistant)).players())
+    assert assistant.commands == []

@@ -34,13 +34,16 @@ export function pickMusic(library:Library|null,ambiance:string,style?:string|nul
 export function useMusicSource(table:Table,view:'default'|'tv'){
   const [value,setValue]=useState<{source:string;status:string}>({source:'library',status:'ok'});
   const suffix=view==='tv'?'?view=tv':'';
-  useEffect(()=>{
-    if(!table.ready)return;
-    let active=true;
-    api(`${table.base}/ambiance/source${suffix}`).then(next=>{if(active&&next?.source)setValue(next);}).catch(()=>{});
-    return()=>{active=false;};
-  },[table.ready,table.base,suffix]);
   const last=[...table.game.events].reverse().find(e=>e.type==='ambiance.source');
+  const latest=useRef(last);latest.current=last;
+  // Relu à chaque (re)connexion : `ambiance.source` est éphémère, une panne survenue pendant la coupure serait perdue.
+  // Un événement arrivé pendant la lecture l'emporte sur la réponse.
+  useEffect(()=>{
+    if(!table.ready||!table.game.connected)return;
+    let active=true;const before=latest.current;
+    api(`${table.base}/ambiance/source${suffix}`).then(next=>{if(active&&next?.source&&latest.current===before)setValue(next);}).catch(()=>{});
+    return()=>{active=false;};
+  },[table.ready,table.game.connected,table.base,suffix]);
   useEffect(()=>{if(last?.payload?.source)setValue({source:last.payload.source,status:last.payload.status});},[last]);
   return value;
 }
@@ -74,7 +77,12 @@ export function useAmbiance(table:Table,view:'default'|'tv',enabled:boolean,leve
   // PA-12 : l'enceinte de Music Assistant joue dans la pièce de l'hôte ; injoignable, la TV reprend la bibliothèque.
   const elsewhere=view==='tv'&&ambiance.source==='music_assistant'&&source.source==='music_assistant'&&source.status==='ok';
   const choice=useMemo(()=>{
-    if(ambiance.music==='stopped'||elsewhere)return null;
+    if(ambiance.music==='stopped')return null;
+    // L'enceinte joue la piste du pupitre ou la musique de la bibliothèque pour l'ambiance : son crédit reste affiché.
+    if(elsewhere){
+      const item=ambiance.track?library?.items.find(t=>t.id===ambiance.track):pickMusic(library,ambiance.ambiance,ambiance.style);
+      return item?{src:null,credit:item.attribution?.[table.lang]||item.attribution?.fr||''}:null;
+    }
     if(ambiance.track){
       const item=library?.items.find(t=>t.id===ambiance.track);
       return {src:trackUrl(table.base,ambiance.track,suffix),credit:item?.attribution?.[table.lang]||item?.attribution?.fr||''};

@@ -330,6 +330,7 @@ def test_tv_follows_the_universe_style_and_leaves_the_music_to_music_assistant(s
     updated(table, dict(first, version=7, ambiance=music), 5)
     source_event(table, 'music_assistant', 'ok')
     wait(page, 'window.rpgAmbiance.probe().music === null')
+    page.locator('.credit', has_text='Teller of the Tales').wait_for()  # crédit CC BY de la piste jouée sur l'enceinte
     source_event(table, 'music_assistant', 'unavailable')
     wait(page, "(window.rpgAmbiance.probe().music || '').includes('teller-of-the-tales')")
     assert not table.errors, table.errors

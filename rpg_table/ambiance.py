@@ -159,8 +159,8 @@ class AmbianceService:
         self.played = OrderedDict()  # (session, sujet, operation_id) des bruitages déjà diffusés
         self.music_assistant = None  # option de déploiement (lot 4, music_assistant.py)
         self.status = {}  # session -> (source, statut) annoncé aux écrans
-        self.syncing = {}  # session -> verrou : les commandes à Music Assistant partent dans l'ordre
-        self.tasks = set()
+        self.pending = {}  # session -> dernière ambiance à jouer sur la source
+        self.workers = {}  # session -> tâche qui l'envoie
 
     def room(self, session) -> Room:
         return self.rooms.rooms.setdefault(session, Room())
@@ -223,41 +223,52 @@ class AmbianceService:
         ambiance = (state or {}).get('ambiance')
         if not isinstance(ambiance, dict):
             return
-        if ambiance.get('source') != 'music_assistant' and (self.music_assistant is None
-                                                            or session not in self.music_assistant.sent) \
+        previous = self.music_assistant.sent.get(session) if self.music_assistant else None
+        if ambiance.get('source') != 'music_assistant' and not (previous and previous[0] == 'play') \
                 and self.status.get(session, ('library', 'ok')) == ('library', 'ok'):
             return
-        task = asyncio.get_running_loop().create_task(self.sync(session, ambiance))
-        self.tasks.add(task)
-        task.add_done_callback(self.tasks.discard)
+        self.pending[session] = ambiance
+        if session not in self.workers:
+            self.workers[session] = asyncio.get_running_loop().create_task(self.work(session))
+
+    async def work(self, session):
+        """Un seul travailleur par partie, qui joue le dernier état reçu : une panne de Music Assistant n'empile pas de
+        commandes (une à la fois, 3 s au plus)."""
+        try:
+            while session in self.pending:
+                await self.sync(session, self.pending.pop(session))
+        finally:
+            self.workers.pop(session, None)
 
     async def sync(self, session, ambiance):
-        lock = self.syncing.setdefault(session, asyncio.Lock())
-        async with lock:
-            assistant = self.music_assistant
-            source, status = ambiance.get('source', 'library'), 'ok'
-            try:
-                if assistant is not None:
-                    previous = assistant.sent.get(session)
-                    if source == 'music_assistant' and ambiance.get('player'):
-                        await assistant.apply(session, await self.wanted(ambiance))
-                    elif previous and previous[0] == 'play':
-                        await assistant.apply(session, ('stop', previous[1]))  # retour à la bibliothèque : l'enceinte se tait
-                elif source == 'music_assistant':
-                    status = 'unavailable'
-            except TableError:
-                status = 'unavailable' if source == 'music_assistant' else 'ok'
-                log.warning('ambiance.source_unavailable', extra={'session_id': session})
-            if self.status.get(session, ('library', 'ok')) != (source, status):
-                self.status[session] = (source, status)
-                event = {'v': 1, 'type': 'ambiance.source', 'event_id': str(uuid4()),
-                    'created_at': datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%S.%f')[:-3] + 'Z',
-                    'payload': {'source': source, 'status': status}}
-                await self.rooms.broadcast(self.room(session), event)
+        assistant, source, status = self.music_assistant, ambiance.get('source', 'library'), 'ok'
+        try:
+            previous = assistant.sent.get(session) if assistant else None
+            if source == 'music_assistant':
+                if assistant is None or not ambiance.get('player'):
+                    raise TableError(503)
+                wanted = await self.wanted(ambiance)
+                if previous and previous[0] == 'play' and previous[1] != ambiance['player']:
+                    await assistant.apply(session, ('stop', previous[1]))  # autre enceinte : l'ancienne se tait
+                await assistant.apply(session, wanted or ('stop', ambiance['player']))
+                if wanted is None:
+                    raise TableError(503)  # rien à jouer sur l'enceinte : la TV reprend la bibliothèque
+            elif previous and previous[0] == 'play':
+                await assistant.apply(session, ('stop', previous[1]))  # retour à la bibliothèque : l'enceinte se tait
+        except Exception as error:  # noqa: BLE001 — une panne de la source ne doit jamais toucher la partie
+            status = 'unavailable' if source == 'music_assistant' else 'ok'
+            log.warning('ambiance.source_unavailable', extra={'session_id': session, 'error': type(error).__name__})
+        if self.status.get(session, ('library', 'ok')) != (source, status):
+            self.status[session] = (source, status)
+            event = {'v': 1, 'type': 'ambiance.source', 'event_id': str(uuid4()),
+                'created_at': datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%S.%f')[:-3] + 'Z',
+                'payload': {'source': source, 'status': status}}
+            await self.rooms.broadcast(self.room(session), event)
 
     async def wanted(self, ambiance):
         """Ce que joue l'enceinte : la piste du pupitre, sinon la musique de l'ambiance dans le style de l'univers. La
-        musique préparée d'une scène n'a pas d'adresse publique : l'enceinte joue la bibliothèque pour son ton."""
+        musique préparée d'une scène n'a pas d'adresse publique : l'enceinte joue la bibliothèque pour son ton. None :
+        rien à jouer (piste sans adresse publique, bibliothèque vide)."""
         player = ambiance['player']
         if ambiance.get('music') == 'stopped':
             return ('stop', player)
@@ -265,19 +276,22 @@ class AmbianceService:
         item = (next((t for t in catalog['items'] if t['id'] == ambiance.get('track')), None) if ambiance.get('track')
                 else pick_music(catalog, ambiance.get('ambiance'), ambiance.get('style')))
         if not item or not str(item.get('source_url', '')).startswith('https://'):
-            return ('stop', player)
+            return None
         return ('play', player, item['source_url'], int((ambiance.get('tv') or {}).get('music', 70)))
 
     async def source(self, actor, session, rid):
-        """Source de la partie et son état, pour la TV (repli) et le pupitre ; relance la synchronisation si besoin."""
+        """Source de la partie et son état, pour la TV (repli) et le pupitre. Encore inconnu (table redémarrée) :
+        `pending`, la TV joue la bibliothèque, et la synchronisation part en tâche de fond."""
         context = await self.hub.authorize(actor, session, rid, permission='read')
         state = self.store.snapshot(session, context['campaign_ref'], role='gm')
-        ambiance = state.get('ambiance') or {}
-        current = ambiance.get('source', 'library')
-        if current == 'music_assistant' and self.status.get(session, (None,))[0] != current:
-            await self.sync(session, ambiance)  # après un redémarrage de la table : on sait vite si l'enceinte répond
-        source, status = self.status.get(session, ('library', 'ok'))
-        return {'source': current, 'status': status if source == current else 'ok'}
+        current = (state.get('ambiance') or {}).get('source', 'library')
+        known, status = self.status.get(session, ('library', 'ok'))
+        if known == current:
+            return {'source': current, 'status': status}
+        if current == 'library':
+            return {'source': current, 'status': 'ok'}
+        self.poke(session, state)
+        return {'source': current, 'status': 'pending'}
 
     async def source_options(self, actor, session, rid):
         """Sources proposées à l'hôte et lecteurs de Music Assistant ; Deezer n'en fait pas partie."""
@@ -404,8 +418,7 @@ def attach_ambiance(app, rooms, actor, query, settings=None):
     rooms.ambiance = service
     if settings is not None and settings.music_assistant_url:
         from rpg_table.music_assistant import MusicAssistant
-        service.music_assistant = MusicAssistant(settings.music_assistant_url,
-                                                 settings.music_assistant_token_file.read_text().strip())
+        service.music_assistant = MusicAssistant(settings.music_assistant_url, settings.music_assistant_token_file)
 
     @app.get('/api/v1/sessions/{ident}/ambiance/source')
     async def ambiance_source(ident: UUID, request: Request, view: Literal['default', 'tv'] = 'default'):

@@ -6,6 +6,7 @@ HTTP (`POST /api`, `{command, args}`, jeton Bearer). Les joueurs à distance gar
 Le jeton n'apparaît jamais dans un journal ni une réponse.
 """
 import httpx
+from rpg_kit.secrets import PrivateFileError, read_private_file
 
 from rpg_table.errors import TableError
 
@@ -13,17 +14,25 @@ TIMEOUT = 3
 
 
 class MusicAssistant:
-    def __init__(self, url, token, *, transport=None):
-        self.url, self.token, self.transport = url.rstrip('/'), token, transport
+    def __init__(self, url, token_file, *, transport=None):
+        # Jeton relu à chaque appel (fichier mode 600, comme le secret du hub) : un fichier absent ou mal protégé rend
+        # seulement l'option indisponible, la table démarre quand même.
+        self.url, self.token_file, self.transport = url.rstrip('/'), token_file, transport
         self.sent = {}  # session -> dernière commande réussie ('play', lecteur, adresse, volume) ou ('stop', lecteur)
 
     async def call(self, command, args):
         """Une commande ; serveur injoignable, refus ou réponse d'erreur : 503 (la table se replie sur la bibliothèque)."""
         try:
+            token = read_private_file(self.token_file, 4096).decode().strip()
+        except (PrivateFileError, UnicodeError, OSError, TypeError):
+            raise TableError(503) from None
+        if not token:
+            raise TableError(503)
+        try:
             async with httpx.AsyncClient(timeout=TIMEOUT, trust_env=False, follow_redirects=False,
                                          transport=self.transport) as client:
                 response = await client.post(self.url + '/api', json={'command': command, 'args': args},
-                                             headers={'Authorization': 'Bearer ' + self.token})
+                                             headers={'Authorization': 'Bearer ' + token})
                 body = response.json() if response.content else None
         except (httpx.HTTPError, OSError, ValueError):
             raise TableError(503) from None
@@ -51,4 +60,6 @@ class MusicAssistant:
             previous = self.sent.get(session)
             if not (previous and previous[:3] == wanted[:3]):
                 await self.call('player_queues/play_media', {'queue_id': player, 'media': [url], 'option': 'replace'})
+                # Les écrans bouclent la musique (mixer.ts) ; l'enceinte aussi, sinon elle se tait au bout de la piste.
+                await self.call('player_queues/repeat', {'queue_id': player, 'repeat_mode': 'one'})
         self.sent[session] = wanted
