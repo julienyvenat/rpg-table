@@ -63,7 +63,8 @@ class Voice:
         return self.rooms.rooms.setdefault(session, Room())
 
     async def context(self, actor, session, rid):
-        if actor['token_use'] != 'user':
+        # La télé rattachée (P-5) a sa propre identité : `line` et `route` ne lui ouvrent que les lignes publiques.
+        if actor['token_use'] not in ('user', 'tv'):
             raise TableError(403)
         context = await self.hub.authorize(actor, session, rid, permission='read')
         self.store.snapshot(session, context['campaign_ref'], role=context['role'])

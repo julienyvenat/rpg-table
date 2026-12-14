@@ -128,6 +128,26 @@ def test_public_gm_voice_only_on_the_tv(live, media):
     assert plan(live, str(uuid4()), 'alice', 'tv').status_code == 404
 
 
+def test_paired_tv_voices_public_lines_and_nothing_else(live, media):
+    """P-5 : la télé rattachée par son code (identité de télé, plus le compte du MJ) lit toujours le MJ à voix haute."""
+    from tests.test_tv_pairing import Tv, attach
+    tv = Tv(live)
+    assert attach(live, tv.code).status_code == 201
+    public = chat(live, 'Bienvenue, aventuriers. La nuit tombe.')
+    on_tv = tv.get(f'voice/{public}', params={'view': 'tv'})
+    assert on_tv.status_code == 200, on_tv.text
+    assert on_tv.json() == {'event_id': public, 'audience': 'public', 'sentences': ['Bienvenue, aventuriers.', 'La nuit tombe.']}
+    spoken = live.client.get(path(live, f'voice/{public}/1'), headers=tv.headers(**{'X-Voice-Consent': 'true'}),
+                             params={'view': 'tv'})
+    live.client.cookies.clear()
+    assert spoken.status_code == 200 and spoken.content.startswith(b'RIFF') and media == ['La nuit tombe.']
+    # Une ligne privée n'a jamais de voix sur la télé, même déclarée par son destinataire ; la vue normale reste fermée.
+    declare(live, 'alice')
+    private = chat(live, 'Tu sens un regard.', to=live.alice.id)
+    assert tv.get(f'voice/{private}', params={'view': 'tv'}).status_code == 404
+    assert tv.get(f'voice/{public}').status_code == 403
+
+
 def test_consent_session_voice_and_media_outage(live, media):
     event = chat(live, 'Le pont s’effondre.')
     assert audio(live, event, 'alice', view='tv', consent=False).json()['error']['code'] == 'voice_consent_required'
