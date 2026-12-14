@@ -24,7 +24,8 @@ TRACKS = [
      'author': 'Kevin MacLeod', 'duration_seconds': 97, 'license': 'CC-BY-4.0', 'available': True,
      'attribution': {'fr': '« Heroic Age », Kevin MacLeod', 'en': '"Heroic Age" Kevin MacLeod'}, 'page_url': 'https://x'},
     {'id': 'track/sword-against-sword', 'kind': 'sfx', 'ambiances': ['combat'], 'style': 'medieval', 'title': 'Swords',
-     'author': 'Fenodyrie', 'duration_seconds': 79, 'license': 'CC0-1.0', 'available': True, 'attribution': {'fr': 'x', 'en': 'x'}},
+     'author': 'Fenodyrie', 'duration_seconds': 79, 'license': 'CC0-1.0', 'available': True, 'attribution': {'fr': 'x', 'en': 'x'},
+     'cues': ['hit']},
     {'id': 'track/not-fetched', 'kind': 'sfx', 'ambiances': ['combat'], 'style': 'medieval', 'title': 'Absent',
      'author': 'x', 'duration_seconds': 1, 'license': 'CC0-1.0', 'available': False, 'attribution': {'fr': 'x', 'en': 'x'}},
 ]
@@ -213,6 +214,7 @@ def test_library_and_audio_are_relayed_and_a_media_outage_never_blocks_the_game(
     assert library.status_code == 200, library.text
     assert [t['id'] for t in library.json()['items']] == ['track/heroic-age', 'track/sword-against-sword']
     assert 'page_url' not in library.json()['items'][0] and library.json()['items'][0]['attribution']['fr']
+    assert library.json()['items'][1]['cues'] == ['hit']  # §5.3 : famille de coup du bruitage, choisie par chaque écran
     audio = live.client.get(path(live, 'ambiance/tracks/heroic-age') + '?view=tv', headers=auth(live, 'bob'))
     assert audio.status_code == 200 and audio.content == b'ID3-mp3' and audio.headers['content-type'] == 'audio/mpeg'
     # Safari et iOS lisent l'audio par plages : la plage est transmise et la réponse 206 relayée.

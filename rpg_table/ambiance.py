@@ -351,7 +351,7 @@ class AmbianceService:
         body = await self.sources.read('media', '/api/v1/library', rid)
         try:
             items = [{key: item[key] for key in ('id', 'kind', 'ambiances', 'style', 'title', 'author', 'duration_seconds',
-                    'license', 'attribution', 'source_url') if key in item}
+                    'license', 'attribution', 'source_url', 'cues') if key in item}
                 for item in body['items'] if item.get('available') and isinstance(item.get('id'), str)
                 and item['id'].startswith('track/')]
             result = {'ambiances': body.get('ambiances', []), 'styles': body.get('styles', []),

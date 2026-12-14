@@ -111,7 +111,7 @@ export function PlayerView({table}:{table:Table}){
       <TableRolls table={table} rolls={rolls} nameOf={nameOf}/>
       <LootPanel table={table} loot={loot} nameOf={ref=>party?.characters.find(c=>c.ref===ref)?.name||choices.names[ref]||'un joueur'}/>
       <MarketPanel table={table} market={market} nameOf={ref=>party?.characters.find(c=>c.ref===ref)?.name||choices.names[ref]||'un joueur'}/>
-      <RemoteSound table={table}/>
+      <RemoteSound table={table} busy={staging.busy}/>
       {audio.enabled===null&&<section className="panel private audio-ask" aria-label="Audio privé">
         <h2>🎧 Avez-vous un audio privé ?</h2>
         <p>Oreillette, casque ou jeu à distance : les messages privés du MJ vous seront lus à l’oreille. Sinon, ils restent en texte, visibles par vous seul.</p>

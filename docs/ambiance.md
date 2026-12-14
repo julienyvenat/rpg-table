@@ -1,6 +1,6 @@
 # Pupitre d'ambiance — lecteur, fondus, curseurs, ducking, pupitre du MJ, style et sources
 
-CDC « Pupitre d'ambiance » v1.0, lots 1 à 4 (PA-1 à PA-13). Code : `rpg_table/ambiance.py`, `rpg_table/music_assistant.py`,
+CDC « Pupitre d'ambiance » v1.0, lots 1 à 4 (PA-1 à PA-13) et §5.3 (bruitages des coups). Code : `rpg_table/ambiance.py`, `rpg_table/music_assistant.py`,
 `frontend/src/audio/mixer.ts`, `frontend/src/hooks/useAmbiance.ts`, `frontend/src/components/Ambiance.tsx`. Tests :
 `tests/test_ambiance.py`, `tests/test_ambiance_auto.py` et `tests/test_ambiance_source.py` (vrai hub, rpg-media, codex et Music
 Assistant simulés), `tests/test_ambiance_browser.py` (Chromium). Source musicale :
@@ -82,6 +82,34 @@ attend celle-ci (même `scene_id`) pour n'enchaîner qu'un fondu, vers la musiqu
   (`localStorage`) ; ils ne sont jamais envoyés au serveur et n'agissent pas sur la TV. Après un rechargement, le
   navigateur exige un nouveau geste : l'écran affiche « ▶ Activer le son ».
 - **Tablette du MJ** : pupitre seulement, aucun son (la TV l'entend).
+
+## Bruitages des coups (§5.3)
+
+« Le MJ passe en combat : la musique de combat prend le relais en fondu ; les coups ont leurs bruitages. » La TV et
+l'écran d'un joueur à distance qui a activé le son jouent, à chaque coup résolu, **un** bruitage court de la
+bibliothèque libre, par `mixer.playSfx` sur le bus « bruitages » (curseur PA-5 : celui de la TV, ou celui de
+l'appareil). La tablette du MJ n'en joue pas (la TV l'entend).
+
+- **Coup de la table** (MJ humain, joueur, moteur de règles) : `fx.played`, l'effet visuel du coup. Il est déjà filtré
+  pour chaque écran ([effets visuels](visual-effects.md), EV-11 à EV-13) : rien d'un jet caché ni d'une résolution
+  secrète du MJ, rien sur une créature que l'écran ne voit pas. Un plan vide ne joue rien.
+- **Coup du MJ IA** : `agent.effect.applied` (`damage`, `heal`, `condition_add`), projeté pour chaque écran ; le MJ IA
+  applique ses effets sans passer par la résolution de la table.
+- **Famille** : la plus parlante du plan gagne (`coupOf` dans `useAmbiance.ts`) : `critical` (coup critique), `miss`
+  (coup manqué), `hit` (impact, mort), `heal` (soin), `burst` (explosion de zone), `spell` (projectile, rayon, aura,
+  état). La bibliothèque classe ses bruitages par famille (`cues`, docs/library.md de rpg-media) ; l'écran prend celui
+  du style de l'univers (`style`), sinon du style par défaut, sinon le premier (`pickCoup`). Sans explosion, le sort ;
+  sans critique, le coup porté.
+- **Une fois, en direct** (`useFreshEvents`) : jamais à la reconnexion (`fx.played` est éphémère, et l'historique
+  rejoué ne relance rien), jamais au « Rejouer le dernier effet » du MJ (`replay: true` : l'image seulement).
+- **Après les dés** (EV-6) : chez un joueur, le bruitage attend que le plateau de dés ait montré ses résultats
+  (15 s au plus), comme l'effet visuel ; la TV n'a pas de plateau.
+- Effets visuels de combat coupés par le MJ pour la séance (EV-7) : la table n'envoie plus `fx.played`, les coups de
+  la table n'ont donc plus de bruitage ; le curseur « bruitages » à 0 les coupe sans couper les animations.
+
+Les sons synthétisés de l'écran (`playCue`, case « Bruitages (dés, combat) » du menu Effets, [game-feel](game-feel.md))
+restent pour les dés et l'interface ; avec le son d'ambiance, ils passent par le même bus « bruitages », et le coup ou
+le soin leur est retiré : un seul son par coup.
 
 ## Mixeur (`mixer.ts`)
 
