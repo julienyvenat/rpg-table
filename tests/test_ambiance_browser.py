@@ -390,6 +390,7 @@ def test_tv_plays_one_library_sfx_per_resolved_hit_on_its_sfx_slider(server, bro
     page.get_by_role('button', name='Activer le son').click()
     wait(page, "(window.rpgAmbiance.probe().music || '').includes('heroic-age')")
     wait(page, 'Math.abs(window.rpgAmbiance.probe().gains.sfx - 0.3) < 0.02')  # curseur « bruitages » de la TV
+    page.wait_for_timeout(1400)  # seuls les événements en direct jouent (useFreshEvents s'arme 1,2 s après la connexion)
     # Jet caché (EV-12) : un plan vidé n'est jamais envoyé (test_visual_effects_vision.py) ; vide, il ne joue rien.
     coup(table, 'fx-0')
     coup(table, 'fx-1', 'impact')
