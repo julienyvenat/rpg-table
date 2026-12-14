@@ -8,9 +8,17 @@ from uuid import UUID
 from fastapi import Request, Query
 import re
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from pydantic import Field
 
 from rpg_table.browser import canonical, digest
 from rpg_table.errors import TableError, request_id
+from rpg_table.schemas import Strict
+
+
+class TvPairing(Strict):
+    """Code affiché par la télé, saisi par l'hôte (casse, espaces et tirets indifférents)."""
+    code: str = Field(min_length=1, max_length=16)
+
 
 HEADERS = {'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff'}
 # Play pages. `media-src data:`: PixiJS probes how the browser uploads a transparent video with a tiny `data:` clip
@@ -27,8 +35,8 @@ def attach_browser(app, browser):
     def clear(response, name):
         response.delete_cookie(name, secure=not browser.settings.development, httponly=True, samesite='lax', path='/')
 
-    def page(body):
-        return HTMLResponse('<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Table de jeu RPG</title><link rel="stylesheet" href="/static/play/app.css"></head><body>' + body + '</body></html>', headers=HEADERS | {
+    def page(body, head=''):
+        return HTMLResponse('<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Table de jeu RPG</title><link rel="stylesheet" href="/static/play/app.css">' + head + '</head><body>' + body + '</body></html>', headers=HEADERS | {
             'Referrer-Policy': 'same-origin', 'Content-Security-Policy': CSP + browser.settings.hub_origin})
 
     async def fields(request, allowed):
@@ -111,31 +119,77 @@ def attach_browser(app, browser):
                 'csrf_token': browser.csrf(request.cookies[browser.cookie]), 'hub_origin': browser.settings.hub_origin}
 
     @app.get('/tv', include_in_schema=False)
-    async def tv_pairing(error: str = ''):
-        """P-3 : la TV saisit le code affiché dans le salon de l'hôte ; aucun compte n'est ouvert sur la TV."""
-        nonce = secrets.token_urlsafe(32)
-        message = '<p class="error" role="alert">Code inconnu ou partie terminée. Vérifiez le code du salon.</p>' if error else ''
-        response = page('<main class="welcome tv-pair"><h1>Connecter la télé</h1><p>Saisissez le code affiché dans le salon de l’hôte.</p>' + message + '<form method="post" action="/tv/pair"><input type="hidden" name="csrf_token" value="' + browser.csrf(nonce) + '"><label for="code">Code TV</label><input id="code" name="code" autocomplete="off" autocapitalize="characters" inputmode="text" maxlength="12" required autofocus><button>Afficher la table</button></form></main>')
-        cookie(response, browser.login_cookie, nonce, 300)
+    async def tv_pairing(request: Request):
+        """P-5 : la télé affiche un code (et son QR) ; l'hôte la rattache depuis son salon. Aucun compte sur la télé."""
+        client = request.client.host if request.client else 'unknown'
+        value, row = browser.tv_device(request.cookies.get(browser.tv_cookie), client)
+        if row['session_id']:
+            # Partie close : la télé redevient en attente avec un nouveau code (une panne du hub ne détache rien).
+            try:
+                context = await app.state.hub.request('GET', f'/api/v1/sessions/{row["session_id"]}/context', request_id(),
+                                                      params={'limit': 200, 'offset': 0})
+                closed = context['session']['state'] == 'closed'
+            except (TableError, KeyError, TypeError):
+                closed = False
+            if closed:
+                browser.release_tv(digest(value))
+                value, row = browser.tv_device(value, client)
+        if row['session_id']:
+            response = RedirectResponse('/sessions/' + row['session_id'] + '/tv', 303, headers=HEADERS)
+        else:
+            import io
+            import segno
+            code = row['code']
+            buffer = io.BytesIO()
+            segno.make(browser.settings.hub_origin + '/tv/' + code, error='m').save(buffer, kind='svg', scale=8, border=2,
+                dark='#0b1418', light='#ffffff', xmldecl=False, svgns=True, title='QR de rattachement de la télé')
+            # Sans JavaScript : la page se recharge seule jusqu'au rattachement (puis redirection vers la partie).
+            response = page('<main class="welcome tv-pair"><h1>Connecter la télé</h1><p class="tv-code" aria-label="Code de la télé">' + code
+                + '</p><figure class="tv-qr">' + buffer.getvalue().decode() + '</figure><p>Sur le téléphone de l’hôte : scannez ce code ou saisissez <strong>'
+                + code + '</strong> dans le salon d’attente.</p><p class="muted small" role="status">Cet écran s’ouvrira tout seul sur la partie.</p></main>',
+                '<meta http-equiv="refresh" content="3"><style>:root,body{background:#06090b}.tv-pair{text-align:center;max-width:900px;margin:3vh auto}'
+                '.tv-pair .tv-code{font:700 clamp(4rem,min(16vw,22vh),10rem)/1 ui-monospace,monospace;letter-spacing:.2em;color:#f2e3c6;margin:.5rem 0}'
+                '.tv-qr{margin:1rem auto;width:min(34vh,320px)}.tv-qr svg{width:100%;height:auto;display:block;border-radius:8px}'
+                '.tv-pair p{font-size:clamp(1rem,2.2vw,1.5rem)}</style>')
+        cookie(response, browser.tv_cookie, value, browser.tv_lifetime)
         return response
 
-    @app.post('/tv/pair', include_in_schema=False)
-    async def tv_pair(request: Request):
-        data = await fields(request, {'csrf_token', 'code'})
-        browser.check_csrf(request, request.cookies.get(browser.login_cookie), data.get('csrf_token', ''))
-        browser.pair_allowed(request.client.host if request.client else 'unknown')
-        from rpg_table.preparation import normalize_code
-        try:
-            row = app.state.preparation.by_code(normalize_code(data.get('code')))
-        except TableError:
-            row = None
-        if row is None:
-            return RedirectResponse('/tv?error=1', 303, headers=HEADERS)
-        value = browser.pair(row.session_id)
-        response = RedirectResponse('/sessions/' + row.session_id + '/tv', 303, headers=HEADERS)
-        cookie(response, browser.tv_cookie, value, browser.tv_lifetime)
-        clear(response, browser.login_cookie)
-        return response
+    async def host(ident, request, permission):
+        """Même autorisation que « prépare-toi » : l'hôte (utilisateur MJ) de la session, partie démarrée ou non."""
+        if request.query_params:
+            raise TableError(422)
+        actor = await browser.actor(request)
+        if actor.get('token_use') != 'user':
+            raise TableError(403)
+        await app.state.hub.authorize(actor, str(ident), request.state.request_id, permission=permission, gm=True, running=False)
+        return actor
+
+    @app.post('/api/v1/sessions/{ident}/tv-pairings', status_code=201)
+    async def tv_attach(ident: UUID, body: TvPairing, request: Request):
+        actor = await host(ident, request, 'write')
+        app.state.rooms.rate(actor['sub'])
+        return browser.attach_tv(str(ident), body.code, actor['sub'])
+
+    @app.get('/api/v1/sessions/{ident}/tv-pairings')
+    async def tv_list(ident: UUID, request: Request):
+        await host(ident, request, 'read')
+        return {'items': browser.tv_pairings(str(ident))}
+
+    @app.delete('/api/v1/sessions/{ident}/tv-pairings/{pairing}', status_code=204)
+    async def tv_detach(ident: UUID, pairing: UUID, request: Request):
+        actor = await host(ident, request, 'write')
+        app.state.rooms.rate(actor['sub'])
+        key = browser.detach_tv(str(ident), str(pairing))
+        # Révocation immédiate : ses WebSockets ouvertes sont fermées (4401) ; le front de la télé revient sur /tv.
+        for room in tuple(app.state.rooms.rooms.values()):
+            for peer in tuple(room.peers):
+                if peer.actor.get('_tv_key') == key:
+                    room.peers.discard(peer)
+                    with suppress(RuntimeError):
+                        await peer.socket.close(code=4401)
+                    if peer.task:
+                        peer.task.cancel()
+        return Response(status_code=204)
 
     @app.post('/auth/presence/start', include_in_schema=False)
     async def presence_start(request: Request):

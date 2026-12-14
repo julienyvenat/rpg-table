@@ -93,6 +93,48 @@ rejeu ; le client joueur ou TV ne reçoit jamais :
 `view=tv` (reprise WS, `GET /party`, `GET /media`, fichiers) force la projection
 publique sans sujet : un MJ connecté sur la TV n'y voit ni secret ni message privé.
 
+## Rattacher la télé (P-5)
+
+La télé n'a pas de compte : elle affiche un code, l'hôte la rattache depuis son salon
+(rpg-hub). L'ancien flux du lot 3 (la télé saisissait un code du salon, `POST /tv/pair`,
+`tv_code` de `/prepare`) est retiré ; `/prepare` ne donne plus que `tv_url` (`{table}/tv`).
+
+- `GET /tv` (sans compte) : si le cookie `__Host-rpg-tv` (dev `rpg-table-dev-tv`) désigne
+  une télé rattachée, 303 vers `/sessions/{id}/tv`. Sinon la télé est créée ou reprise
+  **en attente**, avec un code de 4 caractères (`ABCDEFGHJKMNPQRSTUVWXYZ23456789`,
+  unique parmi les télés en attente, valable 10 min prolongées à chaque affichage), le
+  code en grand, un QR SVG (segno) vers `{TABLE_HUB_ORIGIN}/tv/{code}` et
+  `<meta http-equiv="refresh" content="3">` (sans JavaScript) jusqu'au rattachement. Le code
+  change toutes les 10 min même si la page reste ouverte (la page affiche le nouveau).
+  Au plus 10 nouvelles télés par minute et par adresse (429). Au-delà de 1000 télés en
+  attente, les moins récemment rafraîchies sont oubliées ; une télé rattachée ne l'est jamais.
+  La limite par adresse suppose l'adresse réelle du client : `rpg_table.cli serve` lance
+  uvicorn avec les en-têtes de proxy, qui ne sont crus que depuis `FORWARDED_ALLOW_IPS`
+  (défaut 127.0.0.1). Derrière Traefik (`compose.traefik.yaml`), mettre l'IP ou le
+  sous-réseau de Traefik dans `TABLE_FORWARDED_ALLOW_IPS`, sinon toutes les télés partagent
+  l'adresse de Traefik et donc la même limite.
+- Partie close (état hub `closed`) : `/tv` remet la télé en attente avec un nouveau code ; le
+  front de la télé traite un 404 sur sa session comme une fin et revient sur `/tv`.
+- Hôte = utilisateur MJ de la session (autorisation de `POST /prepare`, partie démarrée
+  ou non) ; joueur 403, non-membre 404, télé 403 :
+
+| Route | Corps / réponse |
+|---|---|
+| `POST /api/v1/sessions/{id}/tv-pairings` | `{"code": "4f7k"}` (casse, espaces, tirets indifférents) → 201 `{id, paired_at, last_seen_at}` ; code inconnu, déjà utilisé ou expiré : 404 `tv_code_unknown` ; au-delà de 10 échecs par minute pour la session ou pour l'hôte, ou de 100 pour tout le service : 429 (même pour le bon code) |
+| `GET /api/v1/sessions/{id}/tv-pairings` | `{"items": [{id, paired_at, last_seen_at}]}` (dates ISO UTC, `last_seen_at` null avant la première lecture) |
+| `DELETE /api/v1/sessions/{id}/tv-pairings/{id}` | 204 ; 404 si inconnu dans cette session |
+
+Le détachement révoque tout de suite : WebSockets de la télé fermées en 4401, REST en
+401 ; le même cookie redevient « en attente » et `/tv` affiche un **nouveau** code. Le
+front de la télé (`Tv.tsx`) revient alors sur `/tv` ; sans WebSocket (avant le début de la
+partie), il revérifie son rattachement toutes les 3 s. Les routes `tv-pairings` refusent
+tout paramètre de requête (422). Rattachée, la télé garde les
+garanties du lot 3 (`authorize_tv`) : lecture seule de SA session, vue publique
+(`view=tv`, rôle joueur sans sujet), y compris pour `GET /media` ; aucune identité de
+télé n'est acceptée par MCP. Les télés vivent dans la base privée du navigateur
+(`browser.sqlite`, table `browser_tv_device`) ; `tablepreparation.tv_code` reste en base
+sans être exposé (pas de migration).
+
 ## Commandes MJ (REST, WS, MCP)
 
 Toutes exigent `table:write`, le MJ courant, `operation_id` stable et
@@ -143,6 +185,10 @@ n'est pas une voix de synthèse.
 `tests/test_table_modes.py` : diffusion du mode (joueur, TV, reprise), droits MJ,
 MCP `set_mode`, brouillard (projection et image masquée), éléments et notes jamais
 envoyés aux joueurs/TV, vue TV, messages privés (live, rejeu, `/events`, journal),
-fin de tour joueur, résumé du groupe, migration. `tests/test_modes_browser.py` :
+fin de tour joueur, résumé du groupe, migration. `tests/test_tv_pairing.py` : télé
+rattachée par code (vrai hub), code faux ou expiré, limite, droits, détachement et
+révocation, projection publique seule en REST, WebSocket et MCP ; `tests/test_tv_browser.py` :
+page `/tv` dans Chromium (code, QR, rattachement, nouveau code après détachement).
+`tests/test_modes_browser.py` :
 Chromium sur les trois écrans (390 px, tablette, 1920 px) avec API/WebSocket
 scriptés ; captures dans `docs/proofs/lot1/` (`TABLE_SCREENSHOTS=<dossier>`).

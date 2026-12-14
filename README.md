@@ -46,7 +46,7 @@ Images et voix en jeu, publication MJ et consentement : [docs/media.md](docs/med
 
 Contrats REST et MCP HTTP/stdio : [docs/api-mcp.md](docs/api-mcp.md).
 
-Modes narration/exploration/combat, écrans joueur/TV/MJ, brouillard et visibilité : [docs/modes.md](docs/modes.md).
+Modes narration/exploration/combat, écrans joueur/TV/MJ, rattachement de la télé par code, brouillard et visibilité : [docs/modes.md](docs/modes.md).
 
 Pupitre d'ambiance (musique, bruitages, fondus, trois curseurs, ducking, pupitre du MJ) : [docs/ambiance.md](docs/ambiance.md).
 

@@ -4,6 +4,8 @@ services:
     environment:
       TABLE_ALLOWED_HOSTS: ${TABLE_HOST:-table.example.test},${TABLE_HOST:-table.example.test}:*
       TABLE_ALLOWED_ORIGINS: https://${TABLE_HOST:-table.example.test}
+      # Adresse réelle du client derrière Traefik (limite /tv par adresse) : IP ou sous-réseau de Traefik.
+      FORWARDED_ALLOW_IPS: ${TABLE_FORWARDED_ALLOW_IPS:-127.0.0.1}
     networks:
       - default
       - proxy

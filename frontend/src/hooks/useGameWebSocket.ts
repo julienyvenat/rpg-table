@@ -26,7 +26,7 @@ export class ZoneFeed{
   }
   reset(){this.frames.clear();this.target.dispatchEvent(new CustomEvent('frame',{detail:{placement_id:'*',state:'reset'}}));}
 }
-/** onExpire (1008 close) resolves whether the socket may reconnect: a transient outage keeps the presence. */
+/** onExpire (1008 close, or 4401 when the host detaches a TV) resolves whether the socket may reconnect: a transient outage keeps the presence. */
 export function useGameWebSocket(session:string,enabled:boolean,onExpire:()=>boolean|void|Promise<boolean|void>,lang:'en'|'fr'='fr',view:'default'|'tv'='default',subject?:string){
   const [online,setOnline]=useState<string[]>([]);
   // Remplaçant de l'hôte (messages d'erreur guidés, lot 3) : sujet qui tient ses boutons pendant son absence.
@@ -75,7 +75,7 @@ export function useGameWebSocket(session:string,enabled:boolean,onExpire:()=>boo
         }catch{setError('invalid_message');}
       };
       ws.onerror=()=>{};
-      ws.onclose=event=>{if(stopped||socket.current!==ws)return;setConnected(false);setHealth(null);if(heartbeat)clearInterval(heartbeat);if(document.visibilityState!=='visible')return;const schedule=()=>{if(stopped)return;retry=setTimeout(connect,backoff);backoff=Math.min(backoff*2,2500);/* ME-13 : chaque nouvel essai part en moins de 3 s */};if(event.code===1008){void Promise.resolve(expire.current()).then(allowed=>{if(allowed)schedule();}).catch(schedule);return;}schedule();};
+      ws.onclose=event=>{if(stopped||socket.current!==ws)return;setConnected(false);setHealth(null);if(heartbeat)clearInterval(heartbeat);if(document.visibilityState!=='visible')return;const schedule=()=>{if(stopped)return;retry=setTimeout(connect,backoff);backoff=Math.min(backoff*2,2500);/* ME-13 : chaque nouvel essai part en moins de 3 s */};if(event.code===1008||event.code===4401){void Promise.resolve(expire.current()).then(allowed=>{if(allowed)schedule();}).catch(schedule);return;}schedule();};
     };
     const visibility=()=>{if(document.visibilityState==='visible'){if(!socket.current||socket.current.readyState>WebSocket.OPEN)connect();}else{if(retry)clearTimeout(retry);socket.current?.close();}};
     // Messages guidés, lot 2 (ME-13) : dès que le réseau revient, on reconnecte sans attendre la fin du délai.
