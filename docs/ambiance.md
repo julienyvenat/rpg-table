@@ -93,8 +93,9 @@ l'appareil). La tablette du MJ n'en joue pas (la TV l'entend).
 - **Coup de la table** (MJ humain, joueur, moteur de règles) : `fx.played`, l'effet visuel du coup. Il est déjà filtré
   pour chaque écran ([effets visuels](visual-effects.md), EV-11 à EV-13) : rien d'un jet caché ni d'une résolution
   secrète du MJ, rien sur une créature que l'écran ne voit pas. Un plan vide ne joue rien.
-- **Coup du MJ IA** : `agent.effect.applied` (`damage`, `heal`, `condition_add`), projeté pour chaque écran ; le MJ IA
-  applique ses effets sans passer par la résolution de la table.
+- **Coup du MJ IA** : `agent.effect.applied` (`damage`, `heal`, `condition_add`, `condition_remove`), seulement sur
+  un jeton que l'écran voit, comme la bulle de l'effet sur la carte ; le MJ IA applique ses effets sans passer par la
+  résolution de la table.
 - **Famille** : la plus parlante du plan gagne (`coupOf` dans `useAmbiance.ts`) : `critical` (coup critique), `miss`
   (coup manqué), `hit` (impact, mort), `heal` (soin), `burst` (explosion de zone), `spell` (projectile, rayon, aura,
   état). La bibliothèque classe ses bruitages par famille (`cues`, docs/library.md de rpg-media) ; l'écran prend celui

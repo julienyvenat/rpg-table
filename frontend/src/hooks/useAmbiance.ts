@@ -9,7 +9,7 @@ import {mixer} from '../audio/mixer';
 import type {Levels} from '../audio/mixer';
 import {useSceneStage} from '../components/PreparedScenes';
 import type {Event} from '../types';
-import {useFreshEvents} from '../fx';
+import {tokenForTarget,useFreshEvents} from '../fx';
 import type {Table} from './useTable';
 
 export type AmbianceState={ambiance:string;track:string|null;manual:boolean;music:'playing'|'stopped';locked:boolean;tv:Levels;scene_id:string|null;style:string|null;source:'library'|'music_assistant';player:string|null};
@@ -36,7 +36,7 @@ export function pickMusic(library:Library|null,ambiance:string,style?:string|nul
 const COUP_ORDER:[string,string[]][]=[['critical',['critical']],['miss',['miss']],['hit',['impact','death']],['heal',['healing']],
   ['burst',['zone_burst']],['spell',['projectile','ray','aura','condition']]];
 const COUP_FALLBACK:Record<string,string>={burst:'spell',critical:'hit'};
-const AGENT_COUPS:Record<string,string>={damage:'hit',heal:'heal',condition_add:'spell'};
+const AGENT_COUPS:Record<string,string>={damage:'hit',heal:'heal',condition_add:'spell',condition_remove:'heal'};
 export function coupOf(cues:unknown):string|null{
   const families=new Set(Array.isArray(cues)?cues.map((c:any)=>c?.family):[]);
   return COUP_ORDER.find(([,from])=>from.some(f=>families.has(f)))?.[0]||null;
@@ -143,14 +143,16 @@ export function useAmbiance(table:Table,view:'default'|'tv',enabled:boolean,leve
   },[table.game.events,enabled,table.base,suffix]);
   // §5.3 : chaque coup résolu joue une fois le bruitage de sa famille, après les dés, en direct seulement (jamais à la
   // reconnexion ni au rejeu du MJ). Coup de la table : `fx.played`, déjà filtré pour cet écran (rien d'un jet caché ni
-  // d'une créature qu'il ne voit pas). Coup du MJ IA : `agent.effect.applied` (dégâts, soin, état), projeté pour cet écran.
+  // d'une créature qu'il ne voit pas). Coup du MJ IA : `agent.effect.applied` (dégâts, soin, état), seulement sur un jeton
+  // que cet écran voit, comme sa bulle sur la carte (Staging).
   const live=useRef({enabled,library,style:ambiance.style,busy,base:table.base,suffix});
   live.current={enabled,library,style:ambiance.style,busy,base:table.base,suffix};
   useFreshEvents(table.game.events,table.game.connected,event=>{
     const now=live.current;
     if(!now.enabled)return;
     const coup=event.type==='fx.played'&&!event.payload?.replay?coupOf(event.payload?.cues)
-      :event.type==='agent.effect.applied'?AGENT_COUPS[event.payload?.data?.kind]||null:null;
+      :event.type==='agent.effect.applied'&&tokenForTarget(table.game.snapshot?.tokens||[],event.payload?.data?.target)
+        ?AGENT_COUPS[event.payload?.data?.kind]||null:null;
     const item=pickCoup(now.library,coup,now.style);
     if(!item)return;
     const src=trackUrl(now.base,item.id,now.suffix);

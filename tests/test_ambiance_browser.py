@@ -400,15 +400,17 @@ def test_tv_plays_one_library_sfx_per_resolved_hit_on_its_sfx_slider(server, bro
     coup(table, 'fx-4', 'healing')
     coup(table, 'fx-5', 'zone_burst')  # pas d'explosion dans cette bibliothèque : le bruitage du sort
     coup(table, 'fx-6', 'impact', replay=True)  # le MJ rejoue le dernier effet : l'image seulement
-    # Le MJ IA applique ses effets sans passer par la résolution de la table : son coup a aussi son bruitage.
-    table.push('agent.effect.applied', {'data': {'effect_id': 'effect/1', 'kind': 'damage', 'target': 'goblin'}}, 4)
-    wait(page, "window.__played.filter(p => p.src.includes('sword-hits-the-body')).length === 2")
+    # Le MJ IA applique ses effets sans passer par la résolution de la table : son coup a aussi son bruitage, sauf sur
+    # une créature que cet écran ne voit pas (l'espion caché n'est pas dans ses jetons).
+    table.push('agent.effect.applied', {'data': {'effect_id': 'effect/1', 'kind': 'damage', 'target': 'spy'}}, 4)
+    table.push('agent.effect.applied', {'data': {'effect_id': 'effect/2', 'kind': 'damage', 'target': 'goblin'}}, 5)
+    wait(page, "window.__played.filter(p => p.src.includes('sword-hits-the-body')).length >= 2")
     page.wait_for_timeout(600)
     assert coups(page) == ['sword-hits-the-body?view=tv', 'samurai-slash?view=tv', 'sword-swing-whoosh?view=tv',
                            'healing-spell-chime?view=tv', 'magic-spell?view=tv', 'sword-hits-the-body?view=tv']
     # L'univers est « sombre » : le coup porté prend le bruitage de son style.
     table.push('state.updated', {'state': first | {'version': 6, 'ambiance': first['ambiance'] | {'style': 'sombre'}},
-                                 'version': 6, 'change': {'type': 'ambiance.style'}}, 5)
+                                 'version': 6, 'change': {'type': 'ambiance.style'}}, 6)
     page.wait_for_timeout(300)
     coup(table, 'fx-7', 'impact')
     wait(page, "window.__played.some(p => p.src.includes('dark-hit'))")
