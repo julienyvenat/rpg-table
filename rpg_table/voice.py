@@ -62,8 +62,10 @@ class Voice:
     def room(self, session) -> Room:
         return self.rooms.rooms.setdefault(session, Room())
 
-    async def context(self, actor, session, rid):
-        if actor['token_use'] != 'user':
+    async def context(self, actor, session, rid, *, tv=False):
+        # La télé rattachée (P-5) a sa propre identité ; elle ne fait que lire (`tv`) : `line` et `route` ne lui
+        # ouvrent que les lignes publiques de sa session, et elle ne déclare jamais d'audio privé.
+        if actor['token_use'] != 'user' and not (tv and actor['token_use'] == 'tv'):
             raise TableError(403)
         context = await self.hub.authorize(actor, session, rid, permission='read')
         self.store.snapshot(session, context['campaign_ref'], role=context['role'])
@@ -113,7 +115,7 @@ class Voice:
             raise TableError(403, code='private_audio_required')
 
     async def plan(self, actor, session, event_id, view, rid):
-        context = await self.context(actor, session, rid)
+        context = await self.context(actor, session, rid, tv=True)
         MediaEvents.voice(context)
         text, audience = self.line(session, event_id, context, view)
         self.route(session, audience, actor['sub'], view)
@@ -121,7 +123,7 @@ class Voice:
 
     async def audio(self, actor, session, event_id, index, view, lang, rid, *, consent):
         self.rooms.rate(actor['sub'])
-        context = await self.context(actor, session, rid)
+        context = await self.context(actor, session, rid, tv=True)
         MediaEvents.voice(context, consent)
         text, audience = self.line(session, event_id, context, view)
         self.route(session, audience, actor['sub'], view)
@@ -134,7 +136,7 @@ class Voice:
             return self.cache[key]
         result = await self.synthesize(parts[index], context['campaign_ref'], lang, rid)
         # Rights may change while media works: check again before handing over the audio.
-        context = await self.context(actor, session, rid)
+        context = await self.context(actor, session, rid, tv=True)
         MediaEvents.voice(context, consent)
         self.line(session, event_id, context, view)
         self.route(session, audience, actor['sub'], view)
