@@ -1,8 +1,9 @@
-# Pupitre d'ambiance — lecteur, fondus, curseurs, ducking et pupitre du MJ
+# Pupitre d'ambiance — lecteur, fondus, curseurs, ducking, pupitre du MJ, style et sources
 
-CDC « Pupitre d'ambiance » v1.0, lots 1 à 3 (PA-1 à PA-3, PA-5 à PA-9, PA-13). Code : `rpg_table/ambiance.py`,
+CDC « Pupitre d'ambiance » v1.0, lots 1 à 4 (PA-1 à PA-13). Code : `rpg_table/ambiance.py`, `rpg_table/music_assistant.py`,
 `frontend/src/audio/mixer.ts`, `frontend/src/hooks/useAmbiance.ts`, `frontend/src/components/Ambiance.tsx`. Tests :
-`tests/test_ambiance.py` et `tests/test_ambiance_auto.py` (vrai hub, rpg-media et codex simulés), `tests/test_ambiance_browser.py` (Chromium). Source musicale :
+`tests/test_ambiance.py`, `tests/test_ambiance_auto.py` et `tests/test_ambiance_source.py` (vrai hub, rpg-media, codex et Music
+Assistant simulés), `tests/test_ambiance_browser.py` (Chromium). Source musicale :
 la bibliothèque libre de rpg-media (lot 0, `docs/library.md` de rpg-media).
 
 ## L'ambiance est un état de la table
@@ -20,6 +21,9 @@ les écrans à distance).
 | `locked` | ambiance verrouillée par le MJ (PA-9) |
 | `tv` | curseurs de la TV `{music, sfx, voice}`, 0 à 100 (70, 80, 100 par défaut) |
 | `scene_id` | scène lancée dont l'ambiance préparée joue (lot 2), sinon `null` |
+| `style` | style musical de l'univers (lot 4), vocabulaire de la bibliothèque (`medieval`, `celtique`, `epique`, `sombre`) ; `null` : `default_style` de la bibliothèque |
+| `source` | source musicale choisie par l'hôte (lot 4) : `library` (par défaut) ou `music_assistant` |
+| `player` | enceinte Music Assistant de la pièce de l'hôte (`player_id`), sinon `null` |
 
 **Automatique par défaut (PA-1, lot 2).** Ce qui change l'ambiance tout seul, sans piste ni choix manuel :
 
@@ -46,6 +50,8 @@ pas sa musique préparée. Si le suivi de la scène échoue (base occupée, donn
 | `POST /api/v1/sessions/{id}/ambiance/audio` `{operation_id, expected_version, ambiance?, track?, music?, locked?, tv?}` | `ambiance.audio` | MJ | `state.updated` avec `change: {type: ambiance.audio, fields}` ; reçu idempotent comme les autres commandes versionnées |
 | `POST /api/v1/sessions/{id}/ambiance/sfx` `{operation_id, track}` | `ambiance.sfx` | MJ | bruitage de la bibliothèque (`kind: sfx`) : événement public éphémère `ambiance.sfx {track}`, sans `seq`, jamais rejoué ; la même `operation_id` rend le même reçu sans second bruitage |
 | `GET /api/v1/sessions/{id}/ambiance/library?view=` | — | membre, TV | catalogue relayé (pistes disponibles : id, type, ambiances, style, titre, auteur, durée, licence, crédit FR/EN), relu au plus toutes les 5 min |
+| `GET /api/v1/sessions/{id}/ambiance/source?view=` | — | membre, TV | `{source, status}` : source de la partie et son état (`ok`, `unavailable`, ou `pending` tant que la table ne sait pas encore si l'enceinte répond) ; la TV le relit à chaque (re)connexion, puis suit l'événement éphémère `ambiance.source` |
+| `GET /api/v1/sessions/{id}/ambiance/sources` | — | MJ humain (l'hôte) | sources proposées (`library`, et `music_assistant` si le déploiement l'a configuré, avec `available`) et lecteurs de Music Assistant `{id, name, available}` |
 | `GET /api/v1/sessions/{id}/ambiance/tracks/{slug}?view=` | — | membre, TV | MP3 de la piste, relayé en flux avec l'identité de service de la table (`media:read`) ; l'en-tête `Range` est transmis (206), Safari et iOS lisent l'audio par plages |
 
 `track` doit être une musique de la bibliothèque (422 sinon ; acceptée sans contrôle si rpg-media est absent).
@@ -66,7 +72,8 @@ quand l'hôte reprend la main d'une partie du MJ IA, celui-ci est suspendu (409 
 
 Musique, par priorité : la piste choisie au pupitre ; sinon, hors choix manuel du MJ, l'ambiance publiée en
 exploration ou, tant que `scene_id` est la scène affichée, la musique préparée de la scène (PA-2) ; sinon la **première
-musique de la bibliothèque** pour l'ambiance (même choix sur tous les écrans). Un combat remplace donc la musique de la
+musique de la bibliothèque** pour l'ambiance dans le style `style`, sinon dans le `default_style` de la bibliothèque,
+sinon la première de l'ambiance (même choix sur tous les écrans, `pickMusic` et `pick_music`). Un combat remplace donc la musique de la
 scène par celle du combat, en fondu. Juste après un lancement, l'état arrive souvent avant la scène diffusée : l'écran
 attend celle-ci (même `scene_id`) pour n'enchaîner qu'un fondu, vers la musique préparée. `music: stopped` coupe en fondu. Le crédit de la piste (CC BY) s'affiche.
 
@@ -94,8 +101,51 @@ Web Audio : bus musique → étage de ducking → sortie, bus bruitages → sort
 - **Limite connue** : la voix reste un élément audio hors Web Audio ; sur iOS, où ce volume est en lecture seule, le
   curseur « voix » n'agit pas (le ducking de la musique, lui, fonctionne).
 
+## Style de l'univers (lot 4, PA-4)
+
+Le style musical suit la partie « son » de la fiche de direction artistique de l'univers (CDC « Direction artistique
+par univers »). Cette fiche n'existe pas encore (YVE-250, en attente) : `style` reste `null` et la bibliothèque joue son
+`default_style` (`medieval`). Chaque style de la bibliothèque a une musique en narration, en exploration et en combat
+(`docs/library.md` de rpg-media).
+
+**Point d'accroche** : quand rpg-codex exposera la partie « son » de la fiche, la table posera son style dans
+`state.ambiance.style` au démarrage de la partie (une écriture `ambiance.style`, comme `follow_scene`), et à chaque
+modification de la fiche. Écrans et Music Assistant en tiennent déjà compte ; rien d'autre ne change.
+
+## Source musicale de la partie (lot 4, PA-10 à PA-13)
+
+L'hôte (MJ humain de la partie) choisit la source au pupitre (« Source musicale »). Un joueur, la TV et le MJ IA ne la
+changent pas (403, `human_gm_required` pour le MJ IA).
+
+- **Bibliothèque libre** (par défaut, PA-10, PA-13) : sans l'infrastructure de Julien et sans Deezer, la partie a du
+  son.
+- **Deezer** (PA-11) : pas une source. La vérification du lot 0 est défavorable (extraits de 30 s, plus de nouvelle
+  application, `docs/verification-sources.md` de rpg-media) ; `source: deezer` est refusé (422).
+- **Music Assistant** (PA-12), option de déploiement : `TABLE_MUSIC_ASSISTANT_URL` (`http(s)://hôte[:port]`, souvent
+  en http sur le réseau local de l'hôte) et `TABLE_MUSIC_ASSISTANT_TOKEN_FILE` (fichier mode 600 du jeton, jamais dans
+  un journal, relu à chaque appel : absent, vide ou lisible par d'autres, l'option est seulement indisponible). Sans
+  eux, l'option n'est pas proposée (`source_unavailable`, 422). L'hôte choisit une enceinte
+  (`player` ; sans enceinte : `player_required`, 422).
+
+Avec Music Assistant, la table lui envoie en tâche de fond, à chaque changement d'état qui touche la musique, par son
+API HTTP (`POST /api`, jeton Bearer, 3 s au plus) : `players/cmd/volume_set` (curseur musique de la TV),
+`player_queues/play_media` avec l'adresse publique d'origine de la piste (`source_url` de la bibliothèque, licence
+libre vérifiée) puis `player_queues/repeat` (`one` : la piste boucle, comme sur la TV), ou `players/cmd/stop`
+(musique coupée, autre enceinte choisie pour l'ancienne, retour à la bibliothèque). Une commande identique à la
+précédente n'est pas renvoyée. Un seul envoi à la fois par partie, avec le dernier état : une panne lente n'empile
+rien. La TV se tait tant que l'état est `ok`, garde bruitages et voix, et affiche le crédit
+de la piste jouée sur l'enceinte ; les joueurs à distance gardent leur lecteur.
+
+**Repli** : Music Assistant injoignable, en erreur, ou rien à lui faire jouer (piste sans adresse publique) → `ambiance.source {status: unavailable}` : la
+TV rejoue la bibliothèque, la partie continue. La table réessaie au changement suivant (et à l'ouverture de la TV après
+un redémarrage). Retour à `ok` : la TV se retire en fondu.
+
+**Limites** (vérification du lot 0) : l'enceinte suit l'ambiance sans les fondus ni le ducking de la plateforme (le
+délai d'une commande réseau n'est pas garanti sous 200 ms) ; la musique préparée d'une scène et l'ambiance publiée en
+exploration n'ont pas d'adresse publique : l'enceinte joue la musique de la bibliothèque pour leur ton. Une source
+propre à l'hôte (son abonnement) n'est pas proposée : droits non vérifiés par la plateforme.
+
 ## Pas encore fait
 
-- Lot 4 : style selon la direction artistique de l'univers, sources optionnelles. Le choix « première musique de
-  l'ambiance » sera alors filtré par style.
+- Lecture de la partie « son » de la fiche de direction artistique (après YVE-250) : point d'accroche ci-dessus.
 - La musique de l'écran de présentation (`PresentationView`) garde son propre lecteur, hors mixeur.

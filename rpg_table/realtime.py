@@ -215,6 +215,12 @@ class Rooms:
             session_id = next((key for key, value in self.rooms.items() if value is room), None)
             if session_id is not None:
                 pauses.poke(session_id)
+        ambiance = getattr(self, 'ambiance', None)
+        if ambiance is not None and event.get('type') == 'state.updated':
+            # Source musicale de l'hôte (pupitre d'ambiance, lot 4) : suit l'ambiance en tâche de fond.
+            session_id = next((key for key, value in self.rooms.items() if value is room), None)
+            if session_id is not None:
+                ambiance.poke(session_id, (event.get('payload') or {}).get('state'))
         for peer in tuple(room.peers):
             if event.get('type') == 'roll.result' and event['payload']['visibility'] == 'gm' and (peer.role != 'gm' or peer.view == 'tv'):
                 # JC-3 / IA-4: the table only learns that the GM is rolling, never the roll itself.

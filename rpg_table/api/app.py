@@ -202,7 +202,7 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
     attach_voice(app, rooms, actor, query)
 
     from rpg_table.ambiance import attach_ambiance
-    attach_ambiance(app, rooms, actor, query)
+    attach_ambiance(app, rooms, actor, query, settings)
 
     from rpg_table.api.human import attach_human
     attach_human(app, rooms, actor, query, human)

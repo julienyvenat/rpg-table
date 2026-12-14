@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 import os
+import re
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -32,6 +33,9 @@ class Settings:
     hub_secret_file: Path | None = None
     allowed_origins: tuple[str, ...] = ('https://table.jdr.yvenat.eu',)
     agent_turn_timeout_s: int = DEFAULT_AGENT_TURN_TIMEOUT_S
+    # Pupitre d'ambiance, lot 4 (PA-12) : Music Assistant de l'hôte, option ; jeton lu dans un fichier (secret).
+    music_assistant_url: str | None = None
+    music_assistant_token_file: Path | None = None
 
     def __post_init__(self):
         if type(self.agent_turn_timeout_s) is not int or not 30 <= self.agent_turn_timeout_s <= MAX_AGENT_TURN_TIMEOUT_S:
@@ -46,6 +50,11 @@ class Settings:
             trusted_url(self.issuer, self.development, origin=True)
         for origin in self.allowed_origins:
             trusted_url(origin, self.development, origin=True)
+        if bool(self.music_assistant_url) != bool(self.music_assistant_token_file):
+            raise ValueError('Music Assistant needs both its URL and its token file')
+        if self.music_assistant_url and not re.fullmatch(r'https?://[A-Za-z0-9.-]+(:\d{1,5})?/?', self.music_assistant_url):
+            # Serveur de la pièce de l'hôte, souvent en http sur son réseau local : adresse simple, sans chemin ni identifiants.
+            raise ValueError('Music Assistant URL must be http(s)://host[:port]')
 
     @classmethod
     def from_env(cls):
@@ -65,4 +74,7 @@ class Settings:
             codex_origin=os.environ.get('TABLE_CODEX_ORIGIN', cls.codex_origin),
             rules_origin=os.environ.get('TABLE_RULES_ORIGIN', cls.rules_origin),
             hub_secret_file=Path(os.environ['TABLE_HUB_SECRET_FILE']) if os.environ.get('TABLE_HUB_SECRET_FILE') else None,
+            music_assistant_url=os.environ.get('TABLE_MUSIC_ASSISTANT_URL') or None,
+            music_assistant_token_file=Path(os.environ['TABLE_MUSIC_ASSISTANT_TOKEN_FILE'])
+            if os.environ.get('TABLE_MUSIC_ASSISTANT_TOKEN_FILE') else None,
             allowed_origins=tuple(o.strip() for o in os.environ.get('TABLE_ALLOWED_ORIGINS', cls.allowed_origins[0]).split(',') if o.strip()))
