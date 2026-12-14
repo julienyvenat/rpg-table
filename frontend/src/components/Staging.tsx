@@ -27,8 +27,9 @@ export function useStaging(table:Table,names:Record<string,string>,mapHandle?:Mu
   // « Réduire les animations » (lot 5): this screen's choice, or the GM's for the whole table.
   const reduced=fx.reduced||Boolean(game.snapshot?.effects?.reduced);
   const queue=useRef(dice.queue),noMap=useRef<MapElement|null>(null);queue.current=dice.queue;
-  useCombatFx(game.events,game.connected&&Boolean(game.snapshot),mapHandle||noMap,{enabled:fx.visual,feel:fx.feel&&!reduced,reduced,busy:()=>queue.current.some(item=>!item.revealed)});
-  return {fx,dice,sceneCard,reduced};
+  const busy=()=>queue.current.some(item=>!item.revealed);
+  useCombatFx(game.events,game.connected&&Boolean(game.snapshot),mapHandle||noMap,{enabled:fx.visual,feel:fx.feel&&!reduced,reduced,busy});
+  return {fx,dice,sceneCard,reduced,busy};
 }
 export type StagingState=ReturnType<typeof useStaging>;
 

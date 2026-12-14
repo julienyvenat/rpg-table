@@ -1,6 +1,7 @@
 /** Presentation-only game feel: settings, live-event detection and synthesized cues. Never touches table state. */
 import {useEffect,useRef,useState} from 'react';
 import type {Event} from './types';
+import {mixer} from './audio/mixer';
 
 const read=(key:string,fallback:boolean)=>{try{const value=localStorage.getItem(key);return value===null?fallback:value==='1';}catch{return fallback;}};
 const write=(key:string,value:boolean)=>{try{localStorage.setItem(key,value?'1':'0');}catch{}};
@@ -38,12 +39,16 @@ export function useFreshEvents(events:Event[],ready:boolean,onFresh:(event:Event
 let context:AudioContext|null=null;
 function unlockAudio(){try{context=context||new AudioContext();void context.resume();}catch{context=null;}}
 type Cue='dice'|'crit'|'fumble'|'combat'|'turn'|'hit'|'heal'|'scene';
-/** Tiny synthesized cues: no audio file, so nothing to license or download. */
+/** Tiny synthesized cues: no audio file, so nothing to license or download. With this screen's ambiance sound on, they go
+ * through the mixer's « bruitages » bus (its slider applies), and a hit or a heal is left to the library sound that
+ * `useAmbiance` plays for the resolved blow (CDC Pupitre d'ambiance §5.3): never two sounds for one blow. */
 export function playCue(cue:Cue,enabled:boolean){
   if(!enabled)return;
-  unlockAudio();
-  const audio=context;if(!audio||audio.state!=='running')return;
-  const now=audio.currentTime,out=audio.createGain();out.gain.value=.18;out.connect(audio.destination);
+  const routed=mixer.cueOutput();
+  if(routed&&(cue==='hit'||cue==='heal'))return;
+  if(!routed)unlockAudio();
+  const audio=routed?.context||context;if(!audio||audio.state!=='running')return;
+  const now=audio.currentTime,out=audio.createGain();out.gain.value=.18;out.connect(routed?.bus||audio.destination);
   const tone=(frequency:number,start:number,length:number,type:OscillatorType='sine',level=1,slide=0)=>{
     const osc=audio.createOscillator(),gain=audio.createGain();osc.type=type;osc.frequency.setValueAtTime(frequency,now+start);
     if(slide)osc.frequency.exponentialRampToValueAtTime(Math.max(30,frequency+slide),now+start+length);

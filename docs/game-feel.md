@@ -38,7 +38,11 @@ Seuls les événements arrivés **en direct** déclenchent animations et sons
 
 Menu « Effets » de la barre du haut : animations (actives par défaut) et bruitages
 (désactivés par défaut). Les bruitages sont synthétisés en WebAudio : aucun fichier
-audio, donc aucune licence ni téléchargement. Le choix est mémorisé dans
+audio, donc aucune licence ni téléchargement : lancer de dés, résultat critique des dés, début et fin de combat,
+tour, nouvelle scène. Quand le son d'ambiance de l'écran est actif (joueur à distance), ils passent par le bus
+« bruitages » du mixeur, dont le curseur les règle, et le coup porté ou le soin est laissé au bruitage de la
+bibliothèque joué pour chaque coup ([ambiance.md](ambiance.md), « Bruitages des coups ») : jamais deux sons pour un
+coup. Le choix est mémorisé dans
 `localStorage` seulement après une action explicite. `prefers-reduced-motion`
 désactive toutes les animations, quel que soit le réglage.
 

@@ -353,3 +353,94 @@ def test_only_the_host_console_offers_the_music_source(server, browser):
         'operation_id': None, 'expected_version': 5, 'source': 'music_assistant', 'player': 'media_player.salon'}
     assert not table.errors, table.errors
     page.close()
+
+
+COUPS = [('track/sword-hits-the-body', 'hit', 'medieval'), ('track/sword-swing-whoosh', 'miss', 'medieval'),
+         ('track/samurai-slash', 'critical', 'medieval'), ('track/healing-spell-chime', 'heal', 'medieval'),
+         ('track/magic-spell', 'spell', 'medieval'), ('track/dark-hit', 'hit', 'sombre')]
+COMBAT_LIBRARY = LIBRARY | {'default_style': 'medieval', 'items': LIBRARY['items'] + [
+    {'id': ident, 'kind': 'sfx', 'ambiances': ['combat'], 'style': style, 'title': ident, 'author': 'x', 'license': 'CC0-1.0',
+     'attribution': {'fr': 'x', 'en': 'x'}, 'cues': [cue]} for ident, cue, style in COUPS]}
+HERO_ID, GOBLIN_ID = 'token/00000000-0000-4000-8000-000000000001', 'token/00000000-0000-4000-8000-000000000002'
+
+
+def coup(table, ident, *families, **extra):
+    """`fx.played` éphémère (sans `seq`), tel que la table l'envoie à un écran après une résolution."""
+    cues = [{'family': f, 'target': GOBLIN_ID, 'start_ms': 0, 'duration_ms': 700} for f in families]
+    table.socket.send(json.dumps({'v': 1, 'type': 'fx.played', 'event_id': ident, 'created_at': '2026-12-14T10:00:00Z',
+                                  'payload': {'resolution_id': 'resolution/' + ident, 'cues': cues, **extra}}))
+
+
+def coups(page):
+    return [p['src'].split('/ambiance/tracks/')[1] for p in page.evaluate('window.__played') if '/ambiance/tracks/' in p['src']
+            and 'teller' not in p['src'] and 'heroic' not in p['src']]
+
+
+def test_tv_plays_one_library_sfx_per_resolved_hit_on_its_sfx_slider(server, browser):
+    """§5.3 : « les coups ont leurs bruitages ». Chaque coup résolu (`fx.played`) joue une fois un bruitage de la
+    bibliothèque de sa famille, sur le bus « bruitages » de la TV (curseur PA-5) ; rien au rejeu du MJ ; le style de
+    l'univers choisit le bruitage quand la bibliothèque en a un."""
+    page = browser.new_page(viewport={'width': 1920, 'height': 1080})
+    page.add_init_script(STUBS)
+    first = state(combat={'round': 1, 'active_token_id': HERO_ID, 'order': []}) | {
+        'mode': 'combat', 'ambiance': ambiance(ambiance='combat', tv={'music': 70, 'sfx': 30, 'voice': 100})}
+    table = Table(page, 'gm', GM, first)
+    library(page, catalog=COMBAT_LIBRARY)
+    page.goto(f'{server}/sessions/{SESSION}/tv')
+    page.get_by_role('button', name='Activer le son').click()
+    wait(page, "(window.rpgAmbiance.probe().music || '').includes('heroic-age')")
+    wait(page, 'Math.abs(window.rpgAmbiance.probe().gains.sfx - 0.3) < 0.02')  # curseur « bruitages » de la TV
+    # Jet caché (EV-12) : un plan vidé n'est jamais envoyé (test_visual_effects_vision.py) ; vide, il ne joue rien.
+    coup(table, 'fx-0')
+    coup(table, 'fx-1', 'impact')
+    wait(page, "window.__played.some(p => p.src.endsWith('/ambiance/tracks/sword-hits-the-body?view=tv'))")
+    # Une flèche critique : trajet, coup critique et impact ; un seul bruitage, celui du critique.
+    coup(table, 'fx-2', 'projectile', 'critical', 'impact')
+    coup(table, 'fx-3', 'miss')
+    coup(table, 'fx-4', 'healing')
+    coup(table, 'fx-5', 'zone_burst')  # pas d'explosion dans cette bibliothèque : le bruitage du sort
+    coup(table, 'fx-6', 'impact', replay=True)  # le MJ rejoue le dernier effet : l'image seulement
+    # Le MJ IA applique ses effets sans passer par la résolution de la table : son coup a aussi son bruitage, sauf sur
+    # une créature que cet écran ne voit pas (l'espion caché n'est pas dans ses jetons).
+    table.push('agent.effect.applied', {'data': {'effect_id': 'effect/1', 'kind': 'damage', 'target': 'spy'}}, 4)
+    table.push('agent.effect.applied', {'data': {'effect_id': 'effect/2', 'kind': 'damage', 'target': 'goblin'}}, 5)
+    wait(page, "window.__played.filter(p => p.src.includes('sword-hits-the-body')).length >= 2")
+    page.wait_for_timeout(600)
+    assert coups(page) == ['sword-hits-the-body?view=tv', 'samurai-slash?view=tv', 'sword-swing-whoosh?view=tv',
+                           'healing-spell-chime?view=tv', 'magic-spell?view=tv', 'sword-hits-the-body?view=tv']
+    # L'univers est « sombre » : le coup porté prend le bruitage de son style.
+    table.push('state.updated', {'state': first | {'version': 6, 'ambiance': first['ambiance'] | {'style': 'sombre'}},
+                                 'version': 6, 'change': {'type': 'ambiance.style'}}, 6)
+    page.wait_for_timeout(300)
+    coup(table, 'fx-7', 'impact')
+    wait(page, "window.__played.some(p => p.src.includes('dark-hit'))")
+    assert probe(page)['gains']['sfx'] == pytest.approx(0.3, abs=0.02)
+    assert not table.errors, table.errors
+    page.close()
+
+
+def test_remote_player_hears_the_hit_after_the_dice_and_only_with_the_device_sound(server, browser):
+    """§5.3 chez un joueur à distance qui a activé le son : le bruitage suit les dés (EV-6, jamais avant), une fois ;
+    sans le son de l'appareil, rien."""
+    page = browser.new_page(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True)
+    page.add_init_script(STUBS)
+    table = Table(page, 'player', ALICE, state() | {'ambiance': ambiance(ambiance='combat')})
+    library(page, catalog=COMBAT_LIBRARY)
+    page.goto(f'{server}/sessions/{SESSION}')
+    page.get_by_label('Ambiance sur cet appareil (jeu à distance)').check()
+    wait(page, "(window.rpgAmbiance.probe().music || '').includes('heroic-age')")
+    page.wait_for_timeout(1400)  # seuls les événements en direct jouent
+    table.push('roll.result', {'expression': '1d20+5', 'total': 19, 'terms': [{'sides': 20}], 'actor_sub': ALICE,
+                               'reason': 'Attaque'}, 4)
+    coup(table, 'fx-1', 'impact')
+    page.wait_for_timeout(400)
+    assert coups(page) == []  # les dés roulent encore : le coup ne dit pas son résultat avant eux
+    wait(page, "window.__played.some(p => p.src.endsWith('/ambiance/tracks/sword-hits-the-body'))", timeout=8000)
+    page.wait_for_timeout(500)
+    assert coups(page) == ['sword-hits-the-body']
+    page.get_by_label('Ambiance sur cet appareil (jeu à distance)').uncheck()
+    coup(table, 'fx-2', 'impact')
+    page.wait_for_timeout(1500)
+    assert coups(page) == ['sword-hits-the-body']
+    assert not table.errors, table.errors
+    page.close()

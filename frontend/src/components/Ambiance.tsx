@@ -84,9 +84,9 @@ function MusicSource({table,set}:{table:Table;set:(payload:Record<string,unknown
 }
 
 /** Joueur à distance : le son d'ambiance sur son appareil, avec ses propres curseurs (sans effet sur la télé). */
-export function RemoteSound({table}:{table:Table}){
+export function RemoteSound({table,busy}:{table:Table;busy?:()=>boolean}){
   const device=useDeviceLevels(table.session);
-  const sound=useAmbiance(table,'default',device.enabled,device.levels);
+  const sound=useAmbiance(table,'default',device.enabled,device.levels,undefined,busy);
   // Réglage retrouvé après un rechargement : le navigateur exige un nouveau geste avant de jouer.
   const [primed,setPrimed]=useState(mixer.primed);
   return <section className="panel remote-sound" aria-label="Son sur cet appareil">

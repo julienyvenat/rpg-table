@@ -163,6 +163,10 @@ class Mixer{
     }catch{/* son en panne : la partie continue */}
   }
 
+  /** Sortie des sons synthétisés de l'écran (`playCue`, fx.ts) quand le son d'ambiance est actif : le bus « bruitages »,
+   * pour que son curseur les règle aussi (PA-5). Null sinon : `playCue` garde son propre contexte. */
+  cueOutput(){return this.enabled&&this.context&&this.sfx?{context:this.context,bus:this.sfx as AudioNode}:null;}
+
   /** Lecture de l'état du mixeur, pour les tests et le diagnostic. */
   probe(){
     return {enabled:this.enabled,primed:this.primed,music:this.current?.src||null,levels:this.levels,
