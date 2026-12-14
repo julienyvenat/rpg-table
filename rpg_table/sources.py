@@ -57,8 +57,8 @@ class Sources:
                 raise TableError(503)
             return token
 
-    async def read(self, service, path, rid, *, params=None):
-        """No caller-controlled origins, redirects, ambient proxies or cross-audience JWTs."""
+    async def read(self, service, path, rid, *, params=None, maximum=262144, body=None):
+        """No caller-controlled origins, redirects, ambient proxies or cross-audience JWTs. `body`: a read-only POST."""
         if service not in self.origins or not path.startswith('/api/v1/') or '?' in path or '#' in path or '..' in path:
             raise TableError(422)
         try:
@@ -67,8 +67,8 @@ class Sources:
                 headers['Authorization'] = 'Bearer ' + await self._token(service, rid)
             async with httpx.AsyncClient(timeout=5, trust_env=False, follow_redirects=False,
                     transport=self.transports.get(service, self.transport)) as client:
-                return await bounded_json(client, 'GET', self.origins[service] + path,
-                    maximum=262144, headers=headers, params=params)
+                return await bounded_json(client, 'GET' if body is None else 'POST', self.origins[service] + path,
+                    maximum=maximum, headers=headers, params=params, **({} if body is None else {'json': body}))
         except TableError as error:
             # Hidden, missing and invalid references share one non-disclosing error.
             raise TableError(422 if error.status in (404, 422) else 503) from None
@@ -139,6 +139,23 @@ class Sources:
             raise TableError(422)
         return body
 
+    async def rules_notice(self, context, rid):
+        """Système de règles de la partie pour l'affichage : absent (univers en texte seul) et nommé par le créateur."""
+        from rpg_table.rules import TEXT_ONLY
+        if context.get('edition_id') != TEXT_ONLY:
+            return {'absent': False, 'system': None}
+        system = None
+        universe = context.get('universe_ref') or ''
+        if re.fullmatch('codex:universe/' + SLUG, universe):
+            try:
+                body = await self.read('codex', '/api/v1/universes/' + universe.split('/')[-1], rid,
+                                       params={'campaign_ref': context['campaign_ref'], 'lang': 'fr'})
+                value = body.get('rules_system')
+                system = value[:100] if isinstance(value, str) and value.strip() else None
+            except TableError:
+                system = None  # le signalement ne dépend pas du codex : seul le nom manque
+        return {'absent': True, 'system': system}
+
     async def npc(self, ref, context, rid, *, resolve_rules=False, lang='en'):
         if not re.fullmatch('codex:npc/' + SLUG, ref):
             raise TableError(422)
@@ -156,6 +173,39 @@ class Sources:
                 or block['base'].get('edition_id') != context['edition_id']):
             raise TableError(422)
         return body
+
+    async def visual_effects(self, context, elements, rid):
+        """Codex association of each element of a resolved action (CDC Effets visuels, lot 1, EV-8), in order."""
+        universe = context['universe_ref']
+        if not re.fullmatch('codex:universe/' + SLUG, universe):
+            raise TableError(422)
+        body = await self.read('codex', '/api/v1/universes/' + universe.split('/')[-1] + '/visual-effects/resolve', rid,
+                               params={'campaign_ref': context['campaign_ref']}, body={'elements': elements})
+        associations = body.get('associations')
+        if not isinstance(associations, list) or len(associations) != len(elements):
+            raise TableError(503)
+        return associations
+
+    async def map_walls(self, ref, context, rid):
+        """Walls of a codex map of the campaign's universe (CDC Murs, portes, vision, lot 3)."""
+        return (await self.map_layout(ref, context, rid))['walls']
+
+    async def map_layout(self, ref, context, rid):
+        """Walls and lights (lot 4) of a codex map of the campaign's universe: the table reads them in full with its
+        delegated service token; players never get them from the codex either."""
+        if not re.fullmatch('codex:map/' + SLUG, ref):
+            raise TableError(422)
+        universe = context['universe_ref']
+        if not re.fullmatch('codex:universe/' + SLUG, universe):
+            raise TableError(503)
+        path = '/api/v1/universes/' + universe.split('/')[-1] + '/maps/' + ref.split('/')[-1]
+        # Up to 5 000 walls and 500 lights with the map's places: larger than an NPC.
+        body = await self.read('codex', path, rid, params={'campaign_ref': context['campaign_ref']}, maximum=4 * 1024 * 1024)
+        if body.get('id') != ref.removeprefix('codex:') or body.get('universe_id') != universe.removeprefix('codex:'):
+            raise TableError(422)
+        if not isinstance(body.get('walls'), list) or not isinstance(body.get('lights', []), list):
+            raise TableError(503)  # the codex did not give the full map: the table is not delegated on it
+        return {'walls': body['walls'], 'lights': body.get('lights', [])}
 
     async def combat_mechanics(self, token, context, rid, *, owners=None):
         from rpg_table.combat import mechanics

@@ -200,8 +200,104 @@ def test_stream_disconnect_reconciles_without_replaying_or_reapplying(bridge):
     asyncio.run(run())
 
 
+@pytest.mark.parametrize('status',[503,429])
+def test_transient_lookup_failure_after_stream_loss_keeps_reconciling(bridge,status):
+    """YVE-301 : flux SSE coupé puis une relecture du tour en échec passager (délai dépassé, 5xx, 429) : la table relit
+    jusqu'à l'échéance du tour au lieu de le laisser incertain après deux relectures en échec (préprod : 15 s + 5 s + 5 s), ce qui bloquait toute la séance (409)."""
+    b=bridge
+    turn=str(uuid4())
+    b.remote.frames=[frame(turn,1,'turn.started'),frame(turn,2,text='PUBLIC'),frame(turn,3,'turn.completed')]
+    b.remote.lost=True
+    failures=[TableError(status),TableError(status)]  # la boucle de relecture puis la relecture finale
+    original=b.remote.lookup_turn
+    async def flaky(*args):
+        if failures:
+            b.remote.lookups.append(args[:3])
+            raise failures.pop()
+        return await original(*args)
+    b.remote.lookup_turn=flaky
+    async def run():
+        first=await b.agents.enqueue(b.alice,b.session,command(b),'rid')
+        await b.agents.drain(b.session)
+        result=await b.agents.read(b.alice,b.session,first['action_id'][7:],'rid')
+        assert result['status']=='completed' and result['last_upstream_seq']==3
+        assert len(b.remote.posts)==1 and len(b.remote.lookups)==3
+        b.remote.frames=[frame(str(uuid4()),1,'turn.completed')]
+        b.remote.lost=False
+        second=await b.agents.enqueue(b.alice,b.session,command(b),'rid')  # la séance n'est pas bloquée
+        await b.agents.drain(b.session)
+        assert b.store.get_action(b.session,second['action_id'][7:]).status=='completed'
+    asyncio.run(run())
+
+
+def test_upstream_error_frame_ends_the_turn_as_failed_with_its_code(bridge):
+    """YVE-167 : gm-agents termine le flux par une trame `error` (garde échouée en cours de tour) et refuse la relecture ;
+    l'action est en échec avec le code amont, pas incertaine, et la file continue."""
+    b=bridge
+    turn=str(uuid4())
+    b.remote.frames=[frame(turn,1,'turn.started'),
+        frame(turn,2,'error',error={'code':'not_found','message':'Not found','details':[]},request_id='rid')]
+    b.remote.missing=True  # turn-operations : 404 par la même garde
+    async def run():
+        first=await b.agents.enqueue(b.alice,b.session,command(b),'rid')
+        await b.agents.drain(b.session)
+        result=await b.agents.read(b.alice,b.session,first['action_id'][7:],'rid')
+        assert result['status']=='failed' and result['error_code']=='not_found' and result['last_upstream_seq']==2
+        assert not b.remote.lookups
+        b.remote.missing=False
+        b.remote.frames=[frame(str(uuid4()),1,'turn.completed')]
+        second=await b.agents.enqueue(b.alice,b.session,command(b),'rid')  # la file n'est pas bloquée
+        await b.agents.drain(b.session)
+        assert b.store.get_action(b.session,second['action_id'][7:]).status=='completed'
+    asyncio.run(run())
+
+
+def test_a_turn_refused_upstream_before_it_starts_fails_without_blocking_the_session(bridge):
+    """YVE-198 : gm-agents refuse le tour avant de le créer (HTTP 409 ou 429) ; rien n'existe en amont, la relecture
+    répondrait 404. L'action est en échec avec ce code, jamais incertaine : avant, la séance refusait tout en 409."""
+    b=bridge
+    from rpg_table.agent_client import TurnRefused
+    refused=[TurnRefused(409)]
+    original=b.remote.stream
+    async def stream(*args):
+        if refused:
+            b.remote.posts.append(args[1])
+            raise refused.pop()
+        async for item in original(*args):
+            yield item
+    b.remote.stream=stream
+    async def lookup(*args):
+        b.remote.lookups.append(args[:3])
+        raise TableError(404)
+    b.remote.lookup_turn=lookup
+    async def run():
+        first=await b.agents.enqueue(b.alice,b.session,command(b),'rid')
+        await b.agents.drain(b.session)
+        result=b.store.get_action(b.session,first['action_id'][7:])
+        assert (result.status,result.error_code)==('failed','conflict') and not b.remote.lookups
+        b.remote.frames=[frame(str(uuid4()),1,'turn.completed')]
+        second=await b.agents.enqueue(b.alice,b.session,command(b),'rid')  # la séance n'est pas bloquée
+        await b.agents.drain(b.session)
+        assert b.store.get_action(b.session,second['action_id'][7:]).status=='completed'
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize('error',[None,'x',{'code':'Not Found'},{'code':'a'*65},{'code':7}])
+def test_malformed_upstream_error_code_is_replaced(bridge,error):
+    b=bridge
+    turn=str(uuid4())
+    b.remote.frames=[frame(turn,1,'error',error=error)]
+    async def run():
+        row=await b.agents.enqueue(b.alice,b.session,command(b),'rid')
+        await b.agents.drain(b.session)
+        result=b.store.get_action(b.session,row['action_id'][7:])
+        assert result.status=='failed' and result.error_code=='service_unavailable'
+    asyncio.run(run())
+
+
 def test_unknown_remote_outcome_blocks_fifo_and_requires_authorized_reconciliation(bridge):
     b=bridge
+    b.agents.turn_timeout=1  # relectures en échec passager retentées jusqu'à l'échéance du tour (YVE-301)
     async def run():
         first=await b.agents.enqueue(b.alice,b.session,command(b),'rid')
         second=await b.agents.enqueue(b.alice,b.session,command(b),'rid')
@@ -290,6 +386,7 @@ def test_deadline_requests_cancel_and_never_reposts(bridge):
 
 def test_cancel_uncertain_by_current_gm_uses_current_subject(bridge):
     b=bridge
+    b.agents.turn_timeout=1  # relectures en échec passager retentées jusqu'à l'échéance du tour (YVE-301)
     async def run():
         b.remote.frames=[frame(str(uuid4()),1,'turn.started')]
         b.remote.lost=True;b.remote.missing=True
@@ -437,10 +534,27 @@ def test_configured_long_turn_still_stops_at_actor_expiration(bridge):
         b.agents.turn_timeout=240
         b.remote.wait=asyncio.Event()
         b.remote.frames=[frame(str(uuid4()),1,'turn.started')]
-        b.alice['exp']=time()+.15
+        b.alice['exp']=time()+.6  # margin for a slow enqueue/claim; still well under the 2 s budget
         one=await b.agents.enqueue(b.alice,b.session,command(b),'rid')
         action=b.store.claim_action(b.session)
         await asyncio.wait_for(b.agents.execute(action),timeout=2)
         assert b.remote.cancelled
         assert b.store.get_action(b.session,one['action_id'][7:]).status in ('cancelled','uncertain')
     asyncio.run(exercise())
+
+
+def test_hidden_roll_turn_tells_gm_agents_to_narrate_the_outcome(bridge):
+    """Jets cachés, lot 5: the turn queued after the player's roll carries the trigger; a player's action never does."""
+    from rpg_table.actions import HiddenRollTurn
+    b=bridge
+    b.remote.frames=[frame(str(uuid4()),1,'turn.completed')]
+    async def run():
+        await b.agents.enqueue(b.alice,b.session,HiddenRollTurn(operation_id=uuid4(),character_ref=b.ref,text='Jet lancé · Perception : 17'),'rid')
+        await b.agents.drain(b.session)
+        await b.agents.enqueue(b.alice,b.session,command(b),'rid')
+        await b.agents.drain(b.session)
+    asyncio.run(run())
+    assert b.remote.posts[0]['trigger']=='hidden_roll' and b.remote.posts[0]['text']=='Jet lancé · Perception : 17'
+    assert 'trigger' not in b.remote.posts[1]
+    with pytest.raises(ValueError):
+        ActionCommand(operation_id=uuid4(),character_ref=b.ref,text='x',trigger='hidden_roll')

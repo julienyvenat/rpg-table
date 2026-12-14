@@ -16,6 +16,7 @@ from rpg_table.actions import AgentLink
 from rpg_table.errors import TableError
 from rpg_table.hub import AuthorizedContext
 from rpg_table.schemas import Strict
+from rpg_table.console import SeedSettings
 
 class TablePreparation(SQLModel, table=True):
     session_id: str = Field(primary_key=True)
@@ -37,6 +38,8 @@ class PrepareCommand(Strict):
     lang: Literal['en', 'fr'] = 'fr'
     # Accepté pour l'interface (toute mutation en porte un) mais inutile : le point est idempotent par nature.
     operation_id: UUID | None = None
+    # Réglages choisis dans le hub à la création (H-7) ; appliqués une seule fois, la console garde ensuite la main.
+    settings: SeedSettings | None = None
 
 
 def view(row, table_ready, gm_type, tv_url):
@@ -49,6 +52,7 @@ class Preparation:
     def __init__(self, agents, tv_url):
         self.agents, self.tv_url = agents, tv_url
         self.hub, self.store, self.client = agents.hub, agents.store, agents.client
+        self.console = None
 
     # ---- persistance ----
     def get(self, session):
@@ -100,13 +104,26 @@ class Preparation:
             return row
 
     # ---- points d'entrée ----
-    async def prepare(self, actor, session, command, rid):
-        """OT-1/OT-2 : appelé par le hub au nom de l'hôte (ou par le MJ depuis la table)."""
+    async def prepare(self, actor, session, command, rid, *, stand_in=False):
+        """OT-1/OT-2 : appelé par le hub au nom de l'hôte (ou par le MJ depuis la table). `stand_in` : l'acteur tient
+        les boutons de l'hôte absent (ME-16) ; son « Réessayer » rejoue la préparation de l'hôte mémorisé."""
         if actor['token_use'] != 'user':
             raise TableError(403)
         async with self.agents.room(session).lock:
-            context = await self.hub.authorize(actor, session, rid, permission='write', gm=True, running=False)
+            try:
+                context = await self.hub.authorize(actor, session, rid, permission='write', gm=True, running=False)
+            except TableError as error:
+                row = self.get(session) if error.status == 403 and stand_in else None
+                if row is None:
+                    raise
+                await self.hub.authorize(actor, session, rid, permission='write', running=False)
+                result = await self.ensure(session, await self.host_context(session, row, rid), row, rid)
+                # Ni code TV ni liste des personnages : réservés au MJ.
+                return {key: result.get(key) for key in ('status', 'ai_gm', 'error_code')}
             row = self.reserve(session, context['campaign_ref'], actor['sub'], command.lang)
+            self.store.create(session, context['campaign_ref'])
+            if command.settings is not None and self.console is not None:
+                self.console.seed(session, command.settings)
             return await self.ensure(session, context, row, rid)
 
     async def status(self, actor, session, rid):
@@ -176,6 +193,12 @@ class Preparation:
                     values.update(ai_gm='connected' if connected else 'failed', status='pending' if connected else 'failed',
                         error_code='roster_pending' if connected else error.code)
         row = self.save(session, **values)
+        notices = getattr(self.agents.rooms, 'memory_notices', None)
+        if context['gm_type'] == 'human' and running and notices is not None:
+            notices.send(session, context, row.host_sub, rid)  # mémoire relevée dans le journal du hub (MJ humain)
+        recaps = getattr(self.agents.rooms, 'recaps', None)
+        if values.get('ai_gm') == 'connected' and recaps is not None:
+            await recaps.auto(session, context, row.host_sub, rid)  # « Précédemment… » lu d'office (mémoire, lot 2)
         return view(row, True, context['gm_type'], self.tv_url)
 
     async def attach(self, session, context, row, owners, rid):

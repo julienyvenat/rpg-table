@@ -5,11 +5,16 @@ import type {Event} from './types';
 const read=(key:string,fallback:boolean)=>{try{const value=localStorage.getItem(key);return value===null?fallback:value==='1';}catch{return fallback;}};
 const write=(key:string,value:boolean)=>{try{localStorage.setItem(key,value?'1':'0');}catch{}};
 
-export type FxSettings={visual:boolean;sound:boolean;setVisual:(value:boolean)=>void;setSound:(value:boolean)=>void};
+/** `feel` (EV-4): token and screen shake on an impact, brief slow motion on a critical hit. `reduced` (§7, accessibility):
+ * combat effects stay still, without flashes nor shaking, on this screen. */
+export type FxSettings={visual:boolean;sound:boolean;feel:boolean;reduced:boolean;setVisual:(value:boolean)=>void;setSound:(value:boolean)=>void;setFeel:(value:boolean)=>void;setReduced:(value:boolean)=>void};
 export function useFxSettings():FxSettings{
   const [visual,setVisualState]=useState(()=>read('rpg-table.fx.visual',true));
   const [sound,setSoundState]=useState(()=>read('rpg-table.fx.sound',false));
-  return {visual,sound,setVisual:value=>{write('rpg-table.fx.visual',value);setVisualState(value);},setSound:value=>{write('rpg-table.fx.sound',value);setSoundState(value);if(value)unlockAudio();}};
+  const [feel,setFeelState]=useState(()=>read('rpg-table.fx.feel',true));
+  const [reduced,setReducedState]=useState(()=>read('rpg-table.fx.reduced',false));
+  return {visual,sound,feel,reduced,setReduced:value=>{write('rpg-table.fx.reduced',value);setReducedState(value);},setVisual:value=>{write('rpg-table.fx.visual',value);setVisualState(value);},setSound:value=>{write('rpg-table.fx.sound',value);setSoundState(value);if(value)unlockAudio();},
+    setFeel:value=>{write('rpg-table.fx.feel',value);setFeelState(value);}};
 }
 
 export function prefersReducedMotion(){return typeof matchMedia==='function'&&matchMedia('(prefers-reduced-motion: reduce)').matches;}

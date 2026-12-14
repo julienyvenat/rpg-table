@@ -66,3 +66,59 @@ def test_mobile_map_zoom_pan_drag_keyboard_and_safe_labels():
             browser.close()
     finally:
         server.shutdown(); server.server_close(); thread.join(timeout=5)
+
+
+def test_lot3_round_tokens_rings_initials_hit_points_and_silhouette():
+    """CDC Direction artistique, lot 3: CB-DA-1 (fine square grid), CB-DA-2 (tokens) and CB-DA-4 (silhouette), per role."""
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            raw = MODULE.read_bytes() if self.path == '/battlemap.js' else (b'<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">'
+                b'<style>:root{--da-gold:#d4af64;--da-danger:#e5675a;--da-move:#5fc98a}</style><script type="module" src="/battlemap.js"></script><rpg-battlemap></rpg-battlemap>')
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/javascript' if self.path.endswith('.js') else 'text/html')
+            self.end_headers(); self.wfile.write(raw)
+        def log_message(self, *args):
+            pass
+    server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    snapshot = '''{version:3,phase:'combat',map:{width:12,height:8,cell_size:40,asset_ref:null,distance_per_cell:5,unit:'ft'},
+        combat:{round:1,active_token_id:'token/00000000-0000-4000-8000-000000000001',order:[],moved_ft:0},tokens:[
+        {id:'token/00000000-0000-4000-8000-000000000001',source_ref:'characters:character/alice',owner_sub:'user/alice',visibility:'public',
+         name:{fr:'Lyra Ventvif'},x:1,y:1,size:1,rules:{conditions:[],hit_points:{current:6,max:24,temp:0}}},
+        {id:'token/00000000-0000-4000-8000-000000000002',source_ref:'codex:npc/ogre',visibility:'public',name:{fr:'Ogre des collines'},x:4,y:2,size:2},
+        {id:'token/00000000-0000-4000-8000-000000000003',source_ref:'codex:npc/unknown',visibility:'public',name:{fr:'Créature inconnue'},x:8,y:2,size:1,identified:false}]}'''
+    try:
+        with sync_playwright() as p:
+            browser = p.chromium.launch(headless=True)
+            page = browser.new_page(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True)
+            errors = []
+            page.on('pageerror', lambda e: errors.append(str(e)))
+            page.goto(f'http://127.0.0.1:{server.server_port}')
+            page.wait_for_function("Boolean(customElements.get('rpg-battlemap'))")
+            page.evaluate("() => { window.map = document.querySelector('rpg-battlemap'); map.role = 'player'; map.subject = 'user/alice'; map.lang = 'fr'; map.snapshot = %s; }" % snapshot)
+            hero, ogre, shade = (page.locator('.token').nth(i) for i in range(3))
+            look = "e => { const s = getComputedStyle(e); return [s.borderTopColor, s.borderRadius, e.getBoundingClientRect().width]; }"
+            assert hero.evaluate(look)[:2] == ['rgb(212, 175, 100)', '50%']  # gold ring: the party
+            assert ogre.evaluate(look)[0] == 'rgb(229, 103, 90)'  # red ring: an enemy
+            assert ogre.evaluate(look)[2] == 2 * hero.evaluate(look)[2]  # size follows the creature's size
+            # Initials without a portrait; the full name stays for screen readers only.
+            assert hero.locator('.initials').inner_text() == 'LV' and ogre.locator('.initials').inner_text() == 'OD'
+            assert hero.get_attribute('aria-label').startswith('Lyra Ventvif') and '6 PV sur 24' in hero.get_attribute('aria-label')
+            # Mini hit-point bar, red under a quarter; none when the table did not send hit points (creatures, for players).
+            assert hero.locator('.hp i').evaluate('e => e.style.width') == '25%' and 'low' in hero.locator('.hp').get_attribute('class')
+            assert ogre.locator('.hp').is_hidden()
+            # Silhouette: drawn shape, no initials nor portrait, nothing but « Créature inconnue » in the page.
+            assert 'silhouette' in shade.get_attribute('class') and shade.locator('svg.shade').is_visible()
+            assert shade.locator('.initials').is_hidden() and shade.locator('img').count() == 0
+            assert shade.get_attribute('aria-label').startswith('Créature inconnue') and not shade.get_attribute('title')
+            # A fine square grid: one cell per 5 ft (1,5 m), thin translucent lines.
+            grid = page.evaluate("getComputedStyle(map.shadowRoot.querySelector('.grid')).backgroundSize")
+            assert grid == '40px 40px'
+            # The GM always sees the real creature, marked as not identified yet.
+            page.evaluate("() => { map.role = 'gm'; map.snapshot = {...map.snapshot, tokens: map.snapshot.tokens.map(t => t.identified === false ? {...t, source_ref: 'codex:npc/goblin-boss', name: {fr: 'Chef gobelin'}} : t)}; }")
+            assert page.locator('.token').nth(2).get_attribute('aria-label').startswith('Chef gobelin') and 'non identifié' in page.locator('.token').nth(2).get_attribute('aria-label')
+            assert page.locator('body').evaluate('(e) => e.scrollWidth <= innerWidth')
+            assert not errors, errors
+            browser.close()
+    finally:
+        server.shutdown(); server.server_close()

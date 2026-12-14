@@ -39,6 +39,9 @@ explicitement override_speed=true : placement libre, sans budget consommé, marq
 state.updated.payload.change={type:token.move,placement_gm:true}. Ce flag est
 interdit aux joueurs, y compris en narration.
 
+Joueur déconnecté pendant son tour (messages guidés, lot 2) : tour en pause, puis passé par la table au bout du
+délai de l'hôte (`combat.turn_passed`), voir [guided-messages](guided-messages.md#lot-2--images-et-voix-reconnexion-pause-du-tour-me-12-à-me-14).
+
 Une absence du roster enlève immédiatement les droits de mouvement, sans effacer
 le jeton et son propriétaire déjà vérifié. Le MJ peut avancer/terminer malgré une
 déconnexion. La création d'un nouveau PJ exige toujours l'assignation courante ;
@@ -51,6 +54,17 @@ restent au MJ ; le joueur reçoit l'édition et les métadonnées légales, sans
 privés de fiche ni référence du stat-block secret. Historique, reconnexion, MCP
 et livraison WS appliquent la même projection. Chaque jet est une seule entrée
 hub, sous le même event_id/roll_id et visibilité public/gm que le reçu table.
+
+## Économie d'action (CDC Direction artistique, CB-DA-5)
+
+`combat.spent` = `{token_id: ["action"|"bonus"|"reaction", …]}` : ce qu'un combattant a déjà utilisé.
+POST `/combat/spend` (WS `combat.spend`, MCP `spend_action`) : operation_id, expected_version,
+token_id (UUID nu), resource, used (défaut true ; false rend une ressource touchée par erreur).
+Action et bonus seulement pendant le tour du combattant (sinon 409) ; réaction à tout moment.
+Le MJ marque n'importe quel combattant ; un joueur seulement son PJ public assigné (sinon 403).
+Au début du tour d'un combattant, ses trois ressources reviennent (rebouclage compris) ; un
+combattant retiré perd son entrée. La table n'applique aucune règle : elle garde ce que le
+joueur ou le MJ déclare, et la projection joueur ne garde que les jetons visibles.
 
 Migration5 ajoute combat=null aux états historiques. L'ancienne phase combat
 advisoire de la v04 (sans initiative) est remise en narrative, avec incrément de

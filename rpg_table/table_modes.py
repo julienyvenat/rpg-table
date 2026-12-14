@@ -12,7 +12,7 @@ from rpg_table.battlemap import Versioned
 from rpg_table.errors import TableError
 from rpg_table.state import Element, Name, Notes, Rect, Scene, State
 
-ACTIONS = ('mode.set', 'fog.update', 'element.create', 'element.update', 'element.delete', 'notes.update')
+ACTIONS = ('mode.set', 'fog.update', 'element.create', 'element.update', 'element.delete', 'notes.update', 'effects.set')
 
 
 class ModeSet(Versioned):
@@ -38,6 +38,7 @@ class ElementCreate(Versioned):
     x: StrictInt | None = Field(default=None, ge=0)
     y: StrictInt | None = Field(default=None, ge=0)
     visibility: Literal['public', 'gm'] = 'gm'
+    visited: StrictBool = False
 
 
 class ElementPatch(Versioned):
@@ -45,6 +46,7 @@ class ElementPatch(Versioned):
     label: Name | None = None
     detail: str | None = Field(default=None, max_length=1000, strict=True)
     visibility: Literal['public', 'gm'] | None = None
+    visited: StrictBool | None = None
 
     @model_validator(mode='after')
     def not_empty(self):
@@ -66,8 +68,21 @@ class NotesUpdate(Versioned):
         return self
 
 
+class EffectsSet(Versioned):
+    """Combat visual effects for the session (lot 5, EV-7): only the fields sent change."""
+    enabled: StrictBool | None = None
+    reduced: StrictBool | None = None
+
+    @model_validator(mode='after')
+    def not_empty(self):
+        fields = self.model_fields_set - {'operation_id', 'expected_version'}
+        if not fields or any(getattr(self, key) is None for key in fields):
+            raise ValueError('Empty effects settings')
+        return self
+
+
 MODELS = {'mode.set': ModeSet, 'fog.update': FogUpdate, 'element.create': ElementCreate,
-    'element.update': ElementPatch, 'element.delete': Versioned, 'notes.update': NotesUpdate}
+    'element.update': ElementPatch, 'element.delete': Versioned, 'notes.update': NotesUpdate, 'effects.set': EffectsSet}
 
 
 def element_ref(value):
@@ -87,11 +102,17 @@ def change_display(state, action, command, element_id=None):
         state['mode'] = command.mode
     elif action == 'fog.update':
         state['fog'] = dict(state['fog'], **payload)
+    elif action == 'effects.set':
+        state['effects'] = dict(state.get('effects') or {}, **payload)
     elif action == 'element.create':
         state['elements'] = state['elements'] + [Element.model_validate(
             payload | {'id': 'element/' + str(uuid4())}).model_dump(mode='json')]
     elif action == 'notes.update':
-        state.update(payload)
+        # Only the fields sent change: a caller unaware of the v1.2 fields keeps the scene and off-script flag.
+        if 'notes' in payload:
+            state['notes'] = dict(state.get('notes') or {}, **payload['notes'])
+        if 'scene' in payload:
+            state['scene'] = payload['scene']
     elif action in ('element.update', 'element.delete'):
         element = next((e for e in state['elements'] if e['id'] == element_id), None)
         if element is None:

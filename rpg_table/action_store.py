@@ -18,7 +18,9 @@ def digest(value):
 
 class ActionStore:
     def new_operation_used(self, db, session_id, actor_sub, operation):
-        for model in (AgentLink, AgentAction, Activity, AgentCancellation, AgentControl):
+        from rpg_table.console import ConsoleReceipt
+        from rpg_table.hidden_rolls import HiddenRollOperation
+        for model in (AgentLink, AgentAction, Activity, AgentCancellation, AgentControl, ConsoleReceipt, HiddenRollOperation):
             if db.exec(select(model).where(model.session_id == session_id,
                     model.actor_sub == actor_sub, model.operation_id == operation)).first():
                 return True
@@ -129,6 +131,63 @@ class ActionStore:
             db.add(row); db.commit(); db.refresh(row)
             return row, activity_view(event)
 
+    def retry_target(self, session_id):
+        """« Réessayer » (Messages d'erreur guidés, ME-5) : le dernier tour de joueur parti au MJ IA (les actions encore
+        en file attendent leur tour), s'il a échoué, s'il tourne encore (MJ IA muet) ou s'il a été coupé par le délai
+        d'un tour (annulé sans demande) ; sinon None."""
+        with self.lock, Session(self.engine) as db:
+            row = db.exec(select(AgentAction).where(AgentAction.session_id == session_id, AgentAction.kind == 'action',
+                AgentAction.status != 'queued').order_by(AgentAction.seq.desc(), AgentAction.created_at.desc()).limit(1)).first()
+            stopped = row is not None and row.status == 'cancelled' and not row.cancel_requested
+            return row if row is not None and (row.status in ('failed', 'running') or stopped) else None
+
+    def replay_refusal(self, action):
+        """Pourquoi le tour `action` ne peut pas être rejoué tel quel, ou None. Un tour qui a déjà appliqué un effet
+        (dégâts, soins, états) le rejouerait une seconde fois : l'hôte le termine en MJ humain. Un tour dont le jeton du
+        joueur expire bientôt serait refusé aussitôt : le joueur refait son action. Un tour que le fournisseur a fini par
+        terminer après le clic a déjà sa narration et ses jets : la copie en donnerait d'autres."""
+        if action.status == 'completed':
+            return 'retry_already_answered'
+        with self.lock, Session(self.engine) as db:
+            # Une copie rejoue tout son tour d'origine : les effets de toute la chaîne des relances comptent.
+            chain, row = [action.id], action
+            while row is not None and row.payload.get('retry_of'):
+                chain.append(row.payload['retry_of'])
+                row = db.get(AgentAction, row.payload['retry_of'])
+            applied = db.exec(select(Activity.id).where(Activity.session_id == action.session_id,
+                Activity.action_id.in_(chain), Activity.type == 'agent.effect.applied').limit(1)).first()
+        if applied is not None:
+            return 'retry_after_effects'
+        if float(action.actor.get('exp') or 0) - time() < 60:
+            return 'retry_too_late'
+        return None
+
+    def requeue_action(self, session_id, ident):
+        """Remet en file une copie du tour `ident` (même joueur, même personnage, même texte), sous une opération
+        dérivée du tour : deux clics, ou deux MJ, rendent la même copie. Le tour d'origine garde son issue. La copie
+        garde la place de l'original dans la file (`seq`) : elle passe avant les actions arrivées entre-temps. Elle ne
+        part qu'une fois l'original terminé, et seulement s'il n'a rien appliqué entre-temps (`retry_of`)."""
+        from rpg_table.store import RoomRecord
+        with self.lock, Session(self.engine) as db:
+            self.transaction(db)
+            source = db.get(AgentAction, ident)
+            if source is None or source.session_id != session_id:
+                raise TableError(404)
+            copy_op = str(uuid5(NAMESPACE_URL, f'rpg-table:console-retry:{session_id}:{source.id}'))
+            old = db.exec(select(AgentAction).where(AgentAction.session_id == session_id,
+                AgentAction.actor_sub == source.actor_sub, AgentAction.operation_id == copy_op)).first()
+            if old:
+                return old, None
+            self.require_running(db, session_id)
+            room = db.get(RoomRecord, session_id)
+            body = dict(source.payload) | {'operation_id': copy_op, 'retry_of': source.id}
+            row = AgentAction(id=str(uuid4()), session_id=session_id, actor_sub=source.actor_sub, operation_id=copy_op,
+                command_hash=digest({'kind': source.kind, 'body': body}), actor=source.actor, payload=body,
+                kind=source.kind, visibility=source.visibility, seq=source.seq, created_at=time())
+            event = self._activity(db, room, source.actor_sub, 'action.queued', action_view(row), source.visibility)
+            db.add(row); db.commit(); db.refresh(row)
+            return row, activity_view(event)
+
     def get_action(self, session_id, ident, role='gm'):
         with self.lock, Session(self.engine) as db:
             row = db.get(AgentAction, ident)
@@ -151,6 +210,12 @@ class ActionStore:
             # Paused or ended tables claim nothing: queued actions stay queued until resume (never after end).
             if self.lifecycle_status(db, session_id) != 'running':
                 return None
+            # H-5 : MJ IA suspendu (ou hôte aux commandes) : les actions restent en file jusqu'à la reprise.
+            if self.ai_suspended(db, session_id):
+                return None
+            # YVE-71 : Claude MJ prend lui-même les actions par son outil d'attente (claude_gm.py), jamais le MJ IA interne.
+            if self.ai_driver(db, session_id) == 'claude':
+                return None
             active = db.exec(select(AgentAction).where(AgentAction.session_id == session_id,
                 AgentAction.status.in_(['running', 'uncertain']))).first()
             if active:
@@ -165,13 +230,57 @@ class ActionStore:
     def pending_action_sessions(self):
         with self.lock, Session(self.engine) as db:
             ids = db.exec(select(AgentAction.session_id).where(AgentAction.status == 'queued').distinct()).all()
-            return [i for i in ids if self.lifecycle_status(db, i) == 'running']
+            return [i for i in ids if self.lifecycle_status(db, i) == 'running' and not self.ai_suspended(db, i)
+                    and self.ai_driver(db, i) == 'internal']
+
+    def ai_suspended(self, db, session_id):
+        from rpg_table.console import ConsoleState
+        row = db.get(ConsoleState, session_id)
+        return bool(row and row.data['ai']['suspended'])
+
+    def ai_resumed_at(self, session_id):
+        from rpg_table.console import ConsoleState
+        with self.lock, Session(self.engine) as db:
+            row = db.get(ConsoleState, session_id)
+            return float(row.data['ai'].get('resumed_at') or 0) if row else 0.0
+
+    def ai_control(self, session_id):
+        """Contrôle public du MJ IA : en pause ou non, qui a la main et quel MJ IA mène (affiché aux joueurs)."""
+        from rpg_table.console import ConsoleState, public_control
+        with self.lock, Session(self.engine) as db:
+            row = db.get(ConsoleState, session_id)
+            control = public_control(row.data['ai'] if row else {'suspended': False, 'controller': 'ai'})
+            pending = (row.data.get('relief') or {}).get('pending') if row else None
+            if pending:
+                control['handover'] = pending['to']['kind']  # « Changement de MJ » annoncé (CM-21), pour qui arrive
+            if row and (row.data.get('provider') or {}).get('relieved'):
+                control['provider'] = row.data['provider']['current']  # relève du fournisseur (lot 4) ; None : l'hôte mène
+            if control.get('driver') == 'claude':
+                from rpg_table.claude_gm import ClaudeLink
+                link = db.get(ClaudeLink, session_id)
+                control |= {'thinking': bool(link and link.thinking), 'unresponsive': bool(link and link.alert == 'unresponsive')}
+            return control
+
+    def ai_provider(self, session_id, context):
+        """FIP-21 : qui fait tourner le MJ IA, pour tous les écrans : le fournisseur choisi au hub (contexte de séance),
+        ou celui de la dernière relève (None si l'hôte a repris la main) ; jamais de montant."""
+        control = self.ai_control(session_id)
+        return control['provider'] if 'provider' in control else context.get('ai_provider')
+
+    def ai_driver(self, db, session_id):
+        """« internal » ou « claude » : avec Claude, la file attend Claude au lieu de partir vers le MJ IA interne."""
+        from rpg_table.console import ConsoleState
+        row = db.get(ConsoleState, session_id)
+        return row.data['ai'].get('driver', 'internal') if row else 'internal'
 
     def recover_actions(self):
         with self.lock, Session(self.engine) as db:
             self.transaction(db)
+            from rpg_table.claude_gm import ClaudeClaim
             rows = db.exec(select(AgentAction).where(AgentAction.status == 'running')).all()
             for row in rows:
+                if db.get(ClaudeClaim, row.id) is not None:
+                    continue  # remise à Claude : redonnée à son prochain appel d'attente, rien n'est parti ailleurs
                 row.status, row.error_code = 'uncertain', 'reconciliation_required'
                 db.add(row)
             db.commit()
@@ -261,7 +370,8 @@ class ActionStore:
             kind, payload, visibility = frame['event'], frame['data'], frame['visibility']
             # Authoritative dice already have their event and hub outbox in this service.
             event = None
-            if kind != 'roll':
+            # x_card.applied ne s'inscrit pas sous l'action du joueur qui a parlé ensuite : il n'a pas joué la carte (GF-10).
+            if kind not in ('roll', 'x_card.applied'):
                 stable = str(uuid5(NAMESPACE_URL, 'gm-agents:' + frame['turn_id'] + ':' + str(frame['seq'])))
                 event = self._activity(db, room, action.actor_sub, 'agent.' + kind,
                     {'action_id': 'action/' + ident, 'turn_id': frame['turn_id'], 'upstream_seq': frame['seq'], 'data': payload},

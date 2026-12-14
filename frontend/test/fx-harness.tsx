@@ -2,11 +2,13 @@
 import {useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {InitiativeBar} from '../src/components/InitiativeBar';
+import {TurnEconomy} from '../src/components/TurnEconomy';
 import {CombatBanner} from '../src/components/CombatBanner';
 import {DiceTray,useDiceTray} from '../src/components/DiceTray';
 import {StoryStage} from '../src/components/StoryStage';
 import {useFreshEvents} from '../src/fx';
 import type {Event,Snapshot} from '../src/types';
+import '../src/charte.css';
 import '../src/style.css';
 
 const tokens=[
@@ -21,6 +23,7 @@ function App(){
   window.harness={setSnapshot,setVisual,push:(event:Event)=>setEvents(old=>[...old,event]),base};
   return <main className={'play'+(visual?' fx':'')}>
     {snapshot.combat&&<InitiativeBar snapshot={snapshot} subject="user/alice" lang="fr" session="s"/>}
+    <TurnEconomy snapshot={snapshot} token={snapshot.tokens.find(t=>t.id===snapshot.combat?.active_token_id)} lang="fr"/>
     <StoryStage events={events} scenes={[]} base="/api" visual={visual} card={null}/>
     <CombatBanner snapshot={snapshot} subject="user/alice" lang="fr" sound={false}/>
     <DiceTray queue={dice.queue} setQueue={dice.setQueue} sound={false}/>

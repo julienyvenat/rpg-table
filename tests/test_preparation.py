@@ -462,3 +462,91 @@ def test_new_tvs_are_bounded_per_address(tv_app):
             client.cookies.clear()
             statuses.append(client.get('/tv').status_code)
         assert statuses[:10] == [200] * 10 and statuses[-1] == 429
+
+
+def test_ai_gm_reads_the_previous_recap_from_the_real_gm_agents(world):
+    """Mémoire de campagne, lot 2 (MC-10) : le résumé joueurs de la séance précédente, gardé par rpg-gm-agents, est lu
+    d'office dès que le MJ IA est branché, par la vraie route `/recap` (délégation de la table, scope gm-agents:run)."""
+    from sqlmodel import Session, select
+    from rpg_gm_agents.agents import recap
+    from rpg_gm_agents.config import Limits
+    from rpg_gm_agents.db import CampaignRecap, GameSession
+    from rpg_gm_agents.llm.budget import SessionBudget
+    from rpg_gm_agents.llm.client import LLMClient
+    from rpg_gm_agents.llm.reactive import ReactiveFakeProvider
+    from rpg_table.actions import Activity
+    from rpg_table.recap import EVENT, Recaps
+    secret = 'Le gardien est le chef du culte.'
+    with Session(world.services.engine) as db:
+        previous = GameSession(campaign_ref=CAMPAIGN, universe_ref=UNIVERSE, edition_id=EDITION, owner_sub=world.host['sub'],
+                               status='closed', lang='fr')
+        db.add(previous)
+        db.commit()
+        previous_id = previous.id
+    world.services.memory.append(previous_id, 'gm', 'Vous quittez le port à l’aube.', visibility='all')
+    world.services.memory.append(previous_id, 'gm', secret, visibility='gm')
+    # Résumé joueurs rédigé par le faux fournisseur réactif sur la vue joueurs de la séance précédente (§13).
+    llm = LLMClient(ReactiveFakeProvider(), world.services.settings)
+    budget = SessionBudget(Limits(100_000, 100_000, 1.0, 1.0)).open_turn()
+    text = asyncio.run(recap.player_recap(llm, world.services.memory.context(previous_id, 'player'), budget, lang='fr'))
+    assert text.startswith('Précédemment dans la campagne') and secret not in text
+    with Session(world.services.engine) as db:
+        db.add(CampaignRecap(session_id=previous_id, campaign_ref=CAMPAIGN, hub_session_id=str(uuid.uuid4()), lang='fr',
+                             text=text))
+        db.commit()
+    world.rooms.agents, world.rooms.recaps = world.agents, Recaps(world.rooms)
+    world.state['session']['state'] = 'running'
+    world.join(0)
+    assert prepare(world)['ai_gm'] == 'connected'
+    prepare(world)
+    with Session(world.store.engine) as db:
+        rows = db.exec(select(Activity).where(Activity.session_id == world.table, Activity.type == EVENT)).all()
+    assert [(row.payload['text'], row.visibility) for row in rows] == [(text, 'public')]
+    gm_session = world.store.agent_link(world.table).gm_session_id
+    assert world.transport.calls.count(('GET', f'/api/v1/sessions/{gm_session}/recap')) == 1
+
+
+def test_a_scene_change_reaches_the_real_gm_agents_memory(world):
+    """Mémoire, lot 1 (MC-2) : le changement de titre de scène est une fin de scène pour l'IA de mémoire du MJ IA."""
+    from rpg_table.memory_notices import MemoryNotices
+    from rpg_table.table_modes import NotesUpdate
+    world.rooms.agents, world.rooms.memory_notices = world.agents, MemoryNotices(world.rooms)
+    world.state['session']['state'] = 'running'
+    world.join(0)
+    assert prepare(world)['ai_gm'] == 'connected'
+    gm_session = world.store.agent_link(world.table).gm_session_id
+
+    async def change(title):
+        version = world.store.snapshot(world.table, CAMPAIGN, role='gm')['version']
+        await world.rooms.display(world.host, world.table, NotesUpdate.model_validate({'operation_id': str(uuid.uuid4()),
+            'expected_version': version, 'scene': {'title': title}}), RID, action='notes.update')
+        await world.rooms.memory_notices.drain()
+        await world.services.campaign_memory.drain()  # relevé de gm-agents en tâche de fond, dans la même boucle
+    asyncio.run(change('Le quai'))
+    asyncio.run(change('Le phare'))
+    assert world.transport.calls.count(('POST', f'/api/v1/sessions/{gm_session}/memory/scene-end')) == 2
+    assert world.services.campaign_memory.status(gm_session)['scene_ref'] == 'Le phare'
+
+
+def test_the_host_stand_in_retries_for_the_remembered_host(world):
+    """Messages d'erreur guidés, ME-16 : l'hôte est parti, son remplaçant appuie sur « Réessayer ». La préparation est
+    rejouée au nom de l'hôte mémorisé, jamais du remplaçant ; un joueur qui n'est pas le remplaçant est refusé."""
+    world.state['session']['state'] = 'running'
+    world.join(0)
+    world.transport.down = True
+    assert prepare(world)['status'] == 'failed'
+    world.transport.down = False
+    with pytest.raises(TableError) as error:
+        prepare(world, world.alice)
+    assert error.value.status == 403
+    retried = asyncio.run(world.preparation.prepare(world.alice, world.table, PrepareCommand(), RID, stand_in=True))
+    assert retried == {'status': 'ready', 'ai_gm': 'connected', 'error_code': None}  # ni code TV ni personnages
+    assert len(creations(world)) == 1
+    assert world.store.agent_link(world.table).actor_sub == world.host['sub']
+    assert world.preparation.get(world.table).host_sub == world.host['sub']
+
+
+def test_a_stand_in_cannot_prepare_a_table_the_host_never_asked_for(world):
+    with pytest.raises(TableError) as error:
+        asyncio.run(world.preparation.prepare(world.alice, world.table, PrepareCommand(), RID, stand_in=True))
+    assert error.value.status == 403 and world.preparation.get(world.table) is None

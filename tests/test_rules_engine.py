@@ -171,6 +171,18 @@ def test_conditions_are_stored_as_returned_and_expire_with_the_clock(table):
                             json=operation(state(live)['version']) | {'seconds': 5}).status_code == 403
 
 
+def test_a_hidden_clock_hides_the_expiry_of_player_conditions(table):
+    live, rules, (hero, dragon) = table
+    resolve(live, {'kind': 'apply_condition', 'target': hero, 'condition': 'condition/prone'})
+    def condition(who):
+        return next(t for t in state(live, who)['tokens'] if t['id'] == hero)['rules']['conditions'][0]
+    assert condition('alice')['expires_at'] == 6
+    hide = live.client.post(path(live, 'clock'), headers=auth(live), json=operation(state(live)['version']) | {'visible': False})
+    assert hide.status_code == 200, hide.text
+    assert condition('alice')['id'] == 'condition/prone' and 'expires_at' not in condition('alice')
+    assert condition('gm')['expires_at'] == 6
+
+
 def test_limited_uses_are_counted_by_the_table_and_hidden_from_players(table):
     live, rules, (hero, dragon) = table
     resolve(live, {'kind': 'recipe', 'recipe': 'monster/dragon/breath', 'user': dragon, 'targets': [hero]})
@@ -221,3 +233,25 @@ def test_round_advances_the_clock_and_ends_timed_conditions(table):
     assert 'rules.turn' in events and 'rules.applied' in events
     kinds = [r['action']['kind'] for r in rules.requests]
     assert 'condition_event' in kinds and 'expire_conditions' in kinds
+
+
+def test_light_of_each_creature_reaches_the_rules_engine(table):
+    """MV-18: on a lit map, the light of each creature's cell and its darkvision go to rpg-rules (lot 4)."""
+    live, rules, (hero, dragon) = table
+    throw = {'kind': 'saving_throw', 'ability': 'dex', 'dc': 10, 'rollers': [hero]}
+    resolve(live, throw)
+    assert all('light' not in c for c in rules.requests[-1]['context']['creatures'])  # no lighting: nothing changes
+    lamp = {'id': 'lamp', 'x': 2.5 / 20, 'y': 3.5 / 12, 'bright': 5, 'dim': 10}  # on the hero's cell
+    walls = live.client.put(path(live, 'walls'), headers=auth(live), json=operation(state(live)['version'])
+                            | {'walls': [{'id': 'w', 'c': [.99, 0, .99, 1]}], 'lights': [lamp]})
+    assert walls.status_code == 200, walls.text
+    dark = live.client.post(path(live, 'ambiance'), headers=auth(live), json=operation(state(live)['version'])
+                            | {'ambiance': 'underground'})
+    assert dark.status_code == 200, dark.text
+    patched = live.client.patch(path(live, 'tokens/' + dragon[6:]), headers=auth(live),
+                                json=operation(state(live)['version']) | {'senses': {'darkvision_ft': 60}})
+    assert patched.status_code == 200, patched.text
+    resolve(live, throw)
+    creatures = {c['id']: c for c in rules.requests[-1]['context']['creatures']}
+    assert creatures[hero]['light'] == 'bright' and 'darkvision_ft' not in creatures[hero]
+    assert creatures[dragon]['light'] == 'darkness' and creatures[dragon]['darkvision_ft'] == 60  # 14 ft away

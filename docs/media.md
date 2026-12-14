@@ -76,6 +76,27 @@ serveur ne peut pas retirer un fichier déjà téléchargé du navigateur.
 | Identité expirée / exclusion actuelle | 401 / 404 |
 | Source indisponible, fichier excessif ou réponse invalide | 503 |
 
+## Image de scène en attente (messages guidés, lot 2)
+
+`POST /media` accepte aussi `{operation_id, job_ref, kind: "scene", visibility}` sans `asset_ref` : une image dont le job
+rpg-media n'est pas fini, ou a échoué. Le reçu porte `pending_id` ; l'événement `media.pending`
+`{pending_id, kind}` (même visibilité) fait afficher le visuel de remplacement. En arrière-plan (`media_recovery.py`,
+table `PendingImage`, suivi repris au démarrage), la table relit le job avec l'attente bornée de rpg-media
+(`wait_seconds=25`, la notification « image prête »). S'il a échoué, elle demande `POST /api/v1/jobs/{id}/regenerate`
+avec la campagne de la partie (rpg-media refuse un job d'une autre campagne ; deux fois au plus) ; prêt, l'asset est révélé au nom du MJ si la diffusion est publique
+(`PATCH /api/v1/assets/{id}/visibility`, jeton de service `media:generate`), contrôlé comme une publication, puis
+publié (`media.published` avec `pending_id`, journal du hub). Le MJ qui l'a demandé doit l'être encore. Abandon
+(regénérations épuisées, 15 minutes, job introuvable, MJ retiré) ou choix de l'hôte : `media.dropped`
+`{pending_id, reason: failed|host}`. Les codes d'erreur des jobs restent dans les journaux de la table.
+
+| Route | Qui | Effet |
+| --- | --- | --- |
+| `POST /media/pending/{uuid}/retry` `{operation_id}` | hôte | relit le job tout de suite, regénérations remises à zéro |
+| `POST /media/pending/{uuid}/drop` `{operation_id}` | hôte | « Continuer sans l'image » : `media.dropped` (`host`) |
+
+`GET /media` ajoute `pending` : les images encore attendues de l'audience (`pending_id`, `kind`, `visibility`,
+`status`, `event_id`, `seq`). Joueur, TV et MJ IA (jeton de service) n'ont pas les deux routes de l'hôte (403).
+
 Le vrai directeur gm-agents émet `media.requested` (job_id, kind, status) et
 `media.failed` (kind/code). Le client SSE et sa relecture acceptent ces deux
 événements, toujours privés MJ, sans interrompre le tour et sans publier

@@ -35,13 +35,55 @@ leurs commandes `combat.*`. Le MJ passe en mode combat puis lance l'initiative.
   Exploration : carte complète, brouillard, éléments cachés, pions, image/ambiance.
   Combat : carte, initiative avec statistiques PNJ, PV, dés secrets.
 
+### Vue MJ v1.2 (MJ-6 à MJ-8, PI-9)
+
+- **En haut, dans les trois modes** : bouton de changement de mode et horloge de jeu, toujours affichée au
+  MJ (avec « cachée aux joueurs » quand il l'a masquée).
+- **Narration** : scénario avec la scène en cours (`notes.current_scene`) et la prochaine étape ; bouton
+  « Hors scénario » (`notes.off_script`, déclaré d'un clic, PS-18) ; emplacement « Contenu préparé de la scène »
+  (vide tant que la préparation du scénario n'est pas branchée) ; état des joueurs ; volet « Mémoire de
+  campagne » (voir [memory.md](memory.md)) ; panneau « Le temps
+  passe » : ellipse (10 min, 1 h, 8 h, 1 jour ou durée libre) et repos court ou long, qui avancent l'horloge par
+  le moteur de règles et listent les états expirés (voir [rules-engine.md](rules-engine.md)). Pas de mode
+  repos, ellipse ou commerce : le commerce passe par l'inventaire et la bourse de la fiche.
+- **Exploration** : carte entière sans brouillard ; éléments cachés (pièges d'abord) et zones cachées, chacun
+  révélable ; lieux non visités (éléments `place` avec `visited: false`, bouton « Visité ») ; actions rapides :
+  révéler, message privé, jet secret (voir [hidden-rolls.md](hidden-rolls.md)). Dans les trois modes, le panneau
+  « Jets cachés » gère jets secrets, jets demandés à difficulté cachée, révélation et annulation.
+
+### Carte d'exploration (CDC Direction artistique, lot 2)
+
+EX-DA-1, EX-DA-2 et EX-DA-4, rendus par `<rpg-battlemap>` en mode exploration (TV, vue MJ) :
+
+- **Niveau de la carte** `map.kind` : `world` (vue aérienne, sans grille), `region` (grille hexagonale très
+  discrète, purement visuelle : positions, déplacements et gabarits restent aimantés aux cases) ou `place`
+  (vue de dessus, grille carrée).
+  Absent : grille carrée, comme avant. En combat, la grille est toujours carrée, quel que soit le niveau.
+- **Fil d'Ariane** `map.path` : monde › région › lieu (1 à 3 noms), affiché au-dessus de la carte, le dernier
+  marqué `aria-current="location"`, sur la TV, la vue MJ et l'écran « Voir la carte » du joueur. Le MJ règle niveau et fil d'Ariane dans le panneau « Carte d'exploration »
+  (`map.update` avec la carte entière). Ils sont publics : le groupe sait où il se trouve.
+- **Lieux d'intérêt** : les éléments `place` sont dessinés en losanges or avec leur nom ; un lieu caché
+  (`visibility: gm`) n'apparaît qu'au MJ, en pointillés violets, et n'est jamais envoyé aux joueurs ni à la TV.
+  Comme les créatures, un élément public (lieu, indice…) situé dans une zone non découverte (hors des zones
+  révélées d'un brouillard actif, ou dans une zone toujours cachée) n'est pas envoyé non plus.
+- **Épingle or du groupe** : au centre des personnages des joueurs, pointe sur le bord haut du plus haut d'entre eux.
+- **Image peinte** : l'asset de la carte (`asset_ref`), bords assombris. **Repli** : sans image, fond neutre
+  de la charte (`--da-surface`) et grille seule.
+
+Les nuages du brouillard relèvent du lot 4 ; le brouillard actuel (lot 1) reste inchangé. Le MJ IA n'a pas
+encore d'outil MCP pour modifier la carte : niveau et fil d'Ariane se règlent depuis la tablette MJ ou par
+REST/WS. Preuves : `tests/test_exploration_map.py` (modèle, projection par rôle), `tests/test_exploration_browser.py`
+(TV et vue MJ, captures dans `docs/proofs/da-lot2/` ; l'image « peinte » des captures est synthétique).
+
 ## Visibilité côté serveur
 
 Le serveur projette l'état pour chaque destinataire à l'envoi, au snapshot et au
 rejeu ; le client joueur ou TV ne reçoit jamais :
 
-- les notes MJ (`notes` : scénario, prochaine étape, but) ;
-- les éléments `visibility: gm` (indices, objets, pièges, passages… non révélés) ;
+- les notes MJ (`notes` : scénario, prochaine étape, but, scène en cours, hors scénario) ;
+- le suivi des lieux visités (`visited`), retiré même des éléments révélés ;
+- les éléments `visibility: gm` (indices, objets, pièges, passages… non révélés), ni les éléments publics
+  situés dans une zone non découverte (lot 2 de la direction artistique) ;
 - les pions `gm`, ni, quand le brouillard est actif, les pions non-PJ situés hors des
   zones révélées (ils disparaissent aussi de l'ordre d'initiative projeté) ;
 - les pixels hors zones révélées : `GET /assets/{uuid}/file` renvoie pour la carte une
@@ -103,9 +145,9 @@ Toutes exigent `table:write`, le MJ courant, `operation_id` stable et
 | `POST /mode` | `mode.set` | `mode` |
 | `PATCH /fog` | `fog.update` | `enabled?`, `revealed?` (liste complète de rectangles `{x,y,w,h}`, 256 max, dans la carte) |
 | `PUT /fog` | `fog.update` avec `fog` | `fog` : liste complète des zones toujours cachées (100 max), voir [battlemap.md](battlemap.md#brouillard-de-guerre) |
-| `PATCH /notes` | `notes.update` | `notes?` `{scenario,next_step,goal}`, `scene?` `{title}` |
-| `POST /elements` | `element.create` | `kind` clue/item/trap/door/place/note, `label{fr,en}`, `detail?`, `x?,y?`, `visibility` (défaut `gm`) |
-| `PATCH /elements/{uuid}` | `element.update` | `kind?`, `label?`, `detail?`, `visibility?` |
+| `PATCH /notes` | `notes.update` | `notes?` `{scenario,next_step,goal,current_scene,off_script}` (objet complet), `scene?` `{title}` |
+| `POST /elements` | `element.create` | `kind` clue/item/trap/door/place/note, `label{fr,en}`, `detail?`, `x?,y?`, `visibility` (défaut `gm`), `visited?` |
+| `PATCH /elements/{uuid}` | `element.update` | `kind?`, `label?`, `detail?`, `visibility?`, `visited?` |
 | `DELETE /elements/{uuid}` | `element.delete` | — |
 
 `PUT /state` conserve mode, brouillard, éléments, notes et scène s'ils sont omis.

@@ -45,7 +45,7 @@ aussi à l'auteur et dédupliqué. Un ack perdu ne justifie pas un nouvel effet.
 
 | Commande | Payload et événement |
 |---|---|
-| ping | objet vide ; pong privé |
+| ping | objet vide, ou `latency_ms` (entier 0..60000 : aller-retour ping→pong précédent mesuré par le client) ; valeur invalide ignorée ; pong privé |
 | state.replace | opération/version, état complet validé ; state.updated |
 | chat.send | operation_id,text,to? (privé : `gm`, ou sujet si MJ) ; chat.message |
 | token.move | operation_id,expected_version,token_id,x,y ; token.moved |
@@ -54,24 +54,61 @@ aussi à l'auteur et dédupliqué. Un ack perdu ne justifie pas un nouvel effet.
 | roll.request | operation_id,expression,visibility,reason ; roll.result |
 | combat.start/next/end | opération/version,token_ids pour start ; combat.updated |
 | combat.end_turn | opération/version ; propriétaire du jeton actif ou MJ ; state.updated |
+| combat.spend | opération/version, token_id, resource, used ; propriétaire du PJ ou MJ ; state.updated |
 | mode.set | opération/version,mode ; state.updated (change.type mode.set) |
+| effects.set | MJ humain ; opération/version, `enabled` et/ou `reduced` ; state.updated (change.type effects.set) |
+| effects.replay | MJ humain ; objet vide ; ack `{event_id}` et `fx.played` rejoué (`payload.replay: true`) |
 | fog.update / notes.update | opération/version, champs fournis ; state.updated |
+| walls.update / vision.explore | MJ ; murs de la carte (`walls` ou `source`) / mémoire d'exploration ; state.updated projeté par vision (voir [vision](vision.md)) |
 | element.create/update/delete | mêmes données REST, element_id pour update/delete ; state.updated |
 | action.submit/cancel | opération,text,character_ref / action_id ; action.queued/running/completed/failed/cancelled/uncertain |
 | narration.publish | opération,text ; narration.published |
 | consult.request | opération,kind,text ; consult.result privé MJ |
 | media.publish | opération,asset_ref/job_ref,kind,visibility ; scene.ready/audio.ready/map.updated |
+| zone.preview | placement_id,state,template?,arrows? ; zone.preview éphémère sans seq ni ack (voir [zones](zones.md)) |
+| loot.open / loot.claim / loot.coins / loot.ready / loot.resolve / loot.assign | écran du butin (CDC Butin, lot 1) ; pas la TV ; `loot.updated` éphémère sans seq, mêmes champs pour tous (voir [butin](loot.md)) |
+| market.open / market.set / market.close / market.haggle / market.trade | étal du marchand (CDC Butin, lot 4) ; pas la TV ; `market.updated` éphémère sans seq, vue du MJ au MJ, vue filtrée aux joueurs et à la TV (voir [marchand](market.md)) |
+| ambiance.audio | opération/version, ambiance?, track?, music?, locked?, tv? ; MJ (pupitre : MJ humain), jamais la TV ; state.updated (change.type ambiance.audio), voir [ambiance](ambiance.md) |
+| ambiance.sfx | operation_id, track (bruitage de la bibliothèque) ; MJ ; ambiance.sfx public éphémère sans seq, une fois par operation_id |
+| x_card.play | objet vide ; tout participant humain (pas la TV) ; `x_card.played` public, `payload` vide, enregistré sous `service/table`. Aucune ligne `ws.command` : l'auteur n'apparaît dans aucun journal (garde-fous GF-8 à GF-11, voir [garde-fous](table-safety.md)) |
 
 Chaque commande est validée entièrement avant effet, même si type inconnu.
 Les types hors catalogue renvoient bad_request, jamais une action par défaut.
 Les événements `presence.updated` sont éphémères sans seq, contiennent seulement
-les sujets/refs visibles actuellement connectés ; deux onglets = un sujet.
+les sujets/refs visibles actuellement connectés ; deux onglets = un sujet. `stand_in` y nomme le sujet qui tient
+les boutons de l'hôte déconnecté, ou `null` (messages d'erreur guidés, lot 3, `docs/guided-messages.md`).
 Une déconnexion retire la connexion, pas les participants persistants hub.
+Les événements `health.status` (page santé, lot 3) sont éphémères sans seq :
+`level` (`green`, `orange`, `red`, `unknown`), `message` `{fr, en}` et `notice`
+(message manuel de l'admin `{text, ends_at}` ou `null`), relus du hub toutes les
+30 s. Chaque connexion le reçoit en premier événement, avant `session.ready`,
+puis toutes les parties le reçoivent quand il change. Hub injoignable :
+`unknown`, jamais un faux vert.
 
 Les événements de tour IA sont encapsulés `agent.event` avec action_id,
 turn_id, upstream_seq, event et data validés ; la visibilité calculée serveur
 est filtrée à la livraison et au replay, y compris narration et médias différés.
 Une consultation MJ ne rejoint jamais l'historique joueur ni un broadcast brut.
+
+Effets visuels de combat (CDC Effets visuels, lot 2, [visual-effects.md](visual-effects.md)) : `fx.played` est
+éphémère, sans `seq`, avec son propre `event_id` ; il suit `rules.resolved` de chaque action résolue. `payload.cues`
+est le plan d'effets déjà filtré pour l'écran (joueurs, télé et vision) ; le MJ reçoit le plan complet. Une
+résolution secrète du MJ n'en produit qu'un pour le MJ. Effets coupés par le MJ pour la séance (`state.effects.enabled`
+faux, lot 5) : aucun `fx.played`. Un rejeu (`effects.replay`) renvoie le dernier avec un nouvel `event_id`.
+
+Console de l'hôte (v1.2, [host-console.md](host-console.md)) : `console.suspended`, `console.resumed` et
+`console.taken_over` sont publics, avec seulement `{suspended, controller}`. `console.relief*` et
+`console.settings` sont réservés au MJ. Une commande WebSocket d'un MJ IA suspendu reçoit `error` avec le code
+`ai_gm_suspended`.
+
+Relève du fournisseur de la partie (CDC Fournisseurs d'IA en production, lot 4) : `ai.provider_relief` est public,
+avec `{outcome: key|claude|human}` et, sauf `human`, `{member, mode, model, recipient}` ; ni montant ni raison.
+`console.provider_relief` (raison, fournisseurs précédent et suivant, horodatage) est réservé au MJ.
+
+MJ IA qui tarde (CDC Messages d'erreur guidés, lot 1) : `agent.provider.waiting` (un appel du fournisseur tarde) et
+`agent.provider.retrying` (nouvel essai après un fournisseur muet) sont publics, avec `data` toujours vide. Les écrans en
+tirent « Le narrateur reprend son souffle… » puis, passé le délai, le message clair et les boutons de l'hôte
+([guided-messages.md](guided-messages.md)).
 
 ## Erreurs et fin de connexion
 
@@ -102,3 +139,13 @@ le flag strict override_speed (MJ uniquement). Voir [combat](combat.md) pour les
 initiatives, budgets, reçus et données masquées lorsque l'actif est secret.
 
 Pont MJ IA implémenté, statuts et réconciliation : [agents.md](agents.md).
+
+## Claude comme MJ IA (YVE-71)
+
+- `console.driver` (public) : `{suspended, controller, driver, operator}`, le MJ IA qui mène.
+- `ai.status` (public, non persisté) : `{thinking, unresponsive}`, pour « Le MJ réfléchit… » et « Le MJ ne répond plus ».
+- `narration.retracted` (public) : `{event_id}`. L'hôte a retiré une narration du MJ IA ; les écrans la masquent et ne la
+  lisent plus. Au rejeu, la narration d'origine porte `payload.retracted: true`.
+- `ai.alert`, `ai.tool`, `ai.summary` (réservés au MJ) : alerte de silence, lecture de Claude, résumé de session.
+
+Voir [claude-gm.md](claude-gm.md).

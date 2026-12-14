@@ -68,7 +68,7 @@ def server():
             path = self.path.split('?')[0]
             if path.startswith('/static/'):
                 file = STATIC / path.removeprefix('/static/')
-                kind = 'text/javascript' if path.endswith('.js') else 'text/css' if path.endswith('.css') else 'text/plain'
+                kind = 'text/javascript' if path.endswith('.js') else 'text/css' if path.endswith('.css') else 'text/html' if path.endswith('.html') else 'text/plain'
                 raw = file.read_bytes() if file.is_file() else b''
             else:
                 kind, raw = 'text/html', PAGE
@@ -193,14 +193,50 @@ def test_player_phone_follows_gm_modes_without_big_map(server, browser):
 
     table.push('state.updated', {'state': state('combat', combat=COMBAT), 'version': 7, 'change': {'type': 'mode.set', 'mode': 'combat'}}, 5)
     page.get_by_text('C’est votre tour').wait_for()
-    assert page.locator('.stats-grid').first.inner_text().count('20 / 30 ft') == 1
+    # CB-DA-5: movement left in metres (30 ft = 9 m, 10 ft used), three action diamonds, hexagonal « Fin du tour » (CB-DA-6).
+    assert '6 m / 9 m' in page.locator('.turn-economy').inner_text()
+    assert page.get_by_role('group', name='Économie d’action').get_by_role('button').count() == 3
     page.get_by_role('radio', name='Gobelin').check()
     page.get_by_role('button', name='Attaquer').click()
     assert table.command('chat.send')['payload']['text'] == 'Attaque au corps à corps contre Gobelin.'
-    page.get_by_role('button', name='Finir mon tour').click()
+    page.get_by_role('button', name='Fin du tour').click()
     assert table.command('combat.end_turn')['payload']['expected_version'] == 7
     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
     table.shot('player-combat-390')
+    assert not table.errors, table.errors
+    page.close()
+
+
+GOLD = 'rgb(212, 175, 100)'
+
+
+def charte_of(page):
+    return page.evaluate("""() => { const pill = document.querySelector('.mode-pill'), name = pill.querySelector('.da-mode-name'), look = getComputedStyle(pill);
+        return {pill: look.color, box: [look.borderLeft, look.borderBottom, look.padding, look.background].join(' | '), name: getComputedStyle(name).fontFamily, body: getComputedStyle(document.body).fontFamily,
+                background: getComputedStyle(document.documentElement).backgroundColor, fonts: document.fonts.check('16px Geist') && document.fonts.check('16px Cinzel')}; }""")
+
+
+def test_charte_keeps_gold_in_every_mode(server, browser):
+    """CDC Direction artistique, critère 1 : la charte partout, aucune couleur propre à un mode (DA-2b)."""
+    page = browser.new_page(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True)
+    table = Table(page, 'player', ALICE, state())
+    page.goto(f'{server}/sessions/{SESSION}')
+    page.locator('.mode-pill', has_text='Narration').wait_for()
+    seen = [charte_of(page)]
+    table.push('state.updated', {'state': state('exploration'), 'version': 6, 'change': {'type': 'mode.set', 'mode': 'exploration'}}, 4)
+    page.locator('.mode-pill', has_text='Exploration').wait_for()
+    seen.append(charte_of(page))
+    table.push('state.updated', {'state': state('combat', combat=COMBAT), 'version': 7, 'change': {'type': 'mode.set', 'mode': 'combat'}}, 5)
+    page.locator('.mode-pill', has_text='Combat').wait_for()
+    seen.append(charte_of(page))
+    assert len({charte['box'] for charte in seen}) == 1, [charte['box'] for charte in seen]
+    for charte in seen:
+        assert charte['pill'] == GOLD and charte['background'] == 'rgb(22, 22, 26)' and charte['fonts']
+        assert charte['body'].startswith('Geist') and charte['name'].startswith('Cinzel')
+    page.goto(f'{server}/static/charte.html')
+    page.locator('.da-button.da-hex', has_text='Fin du tour').first.wait_for()
+    loaded = page.evaluate("document.fonts.ready.then(() => [...document.fonts].filter(f => f.status === 'loaded').map(f => f.family + ' ' + f.style))")
+    assert {'Cinzel normal', 'Spectral italic', 'Geist normal'} <= set(loaded), loaded
     assert not table.errors, table.errors
     page.close()
 
@@ -223,6 +259,10 @@ def test_gm_tablet_switches_modes_and_reveals_hidden_elements(server, browser):
     assert reveal['visibility'] == 'public' and reveal['element_id'].endswith('e2')
     page.get_by_role('button', name='Révéler autour du groupe').click()
     assert table.command('fog.update')['payload']['revealed'][-1] == {'x': 0, 'y': 0, 'w': 6, 'h': 7}
+    # CB-DA-4: the GM masks or reveals a creature's identity; players then get a silhouette or its name and portrait.
+    page.locator('.list li', has_text='Gobelin').get_by_role('button', name='Masquer l’identité').click()
+    change = table.command('token.update')['payload']
+    assert change['identified'] is False and change['token_id'] == GOBLIN['id'][6:]
     table.shot('gm-exploration')
     table.push('state.updated', {'state': state('combat', gm=True, combat=COMBAT), 'version': 7}, 5)
     page.get_by_role('button', name='Tour suivant').wait_for()
@@ -249,8 +289,55 @@ def test_tv_shows_public_view_subtitles_map_and_initiative(server, browser):
     assert page.locator('rpg-battlemap .token', has_text='Espion').count() == 0
     table.shot('tv-exploration')
     table.push('state.updated', {'state': state('combat', combat=COMBAT), 'version': 7}, 6)
-    page.locator('.initiative li.active', has_text='Lyra').wait_for()
-    assert 'Ennemi' in page.locator('.initiative').inner_text()
+    # CB-DA-3: the turn order runs across the top of the TV, the active hero in the gold hexagon.
+    page.locator('.tv-initiative .combatant.active .da-hex-frame').wait_for()
+    assert 'Lyra' in page.locator('.tv-initiative .combatant.active').inner_text()
+    assert page.locator('.tv-initiative .combatant.foe', has_text='Gobelin').count() == 1
+    assert '6 m / 9 m' in page.locator('.tv-side .turn-economy').inner_text()
     table.shot('tv-combat')
     assert not table.errors, table.errors
     page.close()
+
+
+def test_a_replayed_older_state_does_not_take_the_screen_back(server, browser):
+    """On a first connection the table sends the current snapshot, then replays the history from the start: its older
+    states must not take the screen back (recette des murs, YVE-199 : la télé repassait en narration)."""
+    page = browser.new_page(viewport={'width': 1920, 'height': 1080})
+    table = Table(page, 'gm', GM, state('exploration', version=6))
+    page.goto(f'{server}/sessions/{SESSION}/tv')
+    page.locator('.tv-map rpg-battlemap').wait_for()
+    table.push('state.updated', {'state': state('narration', version=3), 'version': 3}, 1)
+    table.push('narration.published', {'text': 'Un récit déjà ancien.'}, 2)
+    page.wait_for_timeout(300)
+    assert page.locator('.tv-bar .mode-pill', has_text='Exploration').count() == 1
+    assert page.locator('.tv-map rpg-battlemap').count() == 1
+    table.push('state.updated', {'state': state('combat', combat=COMBAT, version=7), 'version': 7}, 3)
+    page.locator('.tv-initiative').wait_for()
+    assert not table.errors, table.errors
+    page.close()
+
+
+def test_text_only_universe_banner_on_gm_and_player_screens(server, browser):
+    """Lot 8 (univers par chat) : règles absentes signalées, renvoi au MJ annoncé, sur la tablette MJ et le téléphone."""
+    rules = {'rules': {'absent': True, 'system': 'Starfinder'}}
+    page = browser.new_page(viewport={'width': 1024, 'height': 768})
+    table = Table(page, 'gm', GM, state(gm=True), **rules)
+    page.goto(f'{server}/sessions/{SESSION}/gm')
+    banner = page.locator('.rules-absent')
+    banner.wait_for()
+    assert 'Règles absentes' in banner.inner_text() and '« Starfinder »' in banner.inner_text()
+    assert '« Renvoyé au MJ »' in banner.inner_text() and banner.get_attribute('role') == 'status'
+    table.shot('gm-text-only')
+    phone = browser.new_page(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True)
+    Table(phone, 'player', ALICE, state(), **rules)
+    phone.goto(f'{server}/sessions/{SESSION}')
+    phone.locator('.rules-absent').wait_for()
+    assert 'Le MJ tranche chaque action.' in phone.locator('.rules-absent').inner_text()
+    assert phone.evaluate('document.documentElement.scrollWidth <= innerWidth')
+    # Univers avec règles : aucun bandeau.
+    other = browser.new_page(viewport={'width': 390, 'height': 844})
+    Table(other, 'player', ALICE, state(), rules={'absent': False, 'system': None})
+    other.goto(f'{server}/sessions/{SESSION}')
+    other.get_by_text('Narration', exact=True).wait_for()
+    assert other.locator('.rules-absent').count() == 0
+    assert table.errors == []

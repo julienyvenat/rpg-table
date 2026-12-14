@@ -21,6 +21,10 @@ class TvPairing(Strict):
 
 
 HEADERS = {'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff'}
+# Play pages. `media-src data:`: PixiJS probes how the browser uploads a transparent video with a tiny `data:` clip
+# (combat visual effects, lot 2); a media URL runs no code. No `unsafe-eval`: PixiJS uses its static polyfills.
+CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob:; media-src 'self' blob: data:; "
+       "connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self' ")
 
 
 def attach_browser(app, browser):
@@ -33,7 +37,7 @@ def attach_browser(app, browser):
 
     def page(body, head=''):
         return HTMLResponse('<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Table de jeu RPG</title><link rel="stylesheet" href="/static/play/app.css">' + head + '</head><body>' + body + '</body></html>', headers=HEADERS | {
-            'Referrer-Policy': 'same-origin', 'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob:; media-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self' " + browser.settings.hub_origin})
+            'Referrer-Policy': 'same-origin', 'Content-Security-Policy': CSP + browser.settings.hub_origin})
 
     async def fields(request, allowed):
         raw = bytearray()
@@ -283,12 +287,18 @@ def attach_browser(app, browser):
         with Session(app.state.store.engine) as db:
             link = db.get(AgentLink, str(ident))
             agents_ready = link is not None and link.status == 'ready'
-        return {'table_ready': table_ready, 'agents_ready': agents_ready, 'agents_pending': link is not None and link.status != 'ready', 'session_id': str(ident), 'role': value['role'], 'subject': actor['sub'],
+        rules = await app.state.sources.rules_notice(value, request_id())
+        return {'table_ready': table_ready, 'agents_ready': agents_ready, 'rules': rules, 'agents_pending': link is not None and link.status != 'ready', 'session_id': str(ident), 'role': value['role'], 'subject': actor['sub'],
                 'session_state': value['session']['state'], 'gm_type': value['gm_type'],
                 'voice_enabled': value['session'].get('voice_enabled') is True,
                 'name': value['session'].get('name') or 'Table de jeu', 'character_ref': own,
                 'presence_ready': actor.get('token_use') == 'tv' or browser.presence_ready(request.cookies[browser.cookie], str(ident)),
                 'tv': actor.get('token_use') == 'tv',
+                # H-5 : MJ IA en pause ou hôte aux commandes, connu de tous les écrans dès l'ouverture.
+                'ai_control': app.state.store.ai_control(str(ident)),
+                # FIP-21, FIP-22 : fournisseur, modèle et membre du MJ IA, et à qui partent les échanges ; aucun montant.
+                'ai_provider': app.state.store.ai_provider(str(ident), value),
+                'ai_provider_chosen': value.get('ai_provider'),  # le choix du hub, quand le MJ IA interne reprend
                 'participants': [{'subject': row['user_id'], 'role': row['role'], 'character_ref': row.get('character_ref')} for row in value['participants']]}
 
     @app.get('/api/v1/sessions/{ident}/form-choices')

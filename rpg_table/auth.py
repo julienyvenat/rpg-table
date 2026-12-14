@@ -53,9 +53,12 @@ class IdentityVerifier:
 
     async def verify(self, token, audience='rpg-table'):
         try:
-            return await self.cache.verify(token, issuer=self.settings.issuer, audience=audience)
+            claims = await self.cache.verify(token, issuer=self.settings.issuer, audience=audience)
         except InvalidIdentity:
             raise TableError(401) from None
+        from rpg_table.logging_utils import bind
+        bind(user_id=claims.get('sub'))
+        return claims
 
 
 def unverified_campaigns(token):

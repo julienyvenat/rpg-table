@@ -18,7 +18,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "serve":
         import uvicorn
         from rpg_table.api.app import create_app
-        uvicorn.run(create_app(), host=args.host, port=args.port, workers=1, ws_max_size=65536, access_log=False)
+        from rpg_table.logging_utils import LOG_CONFIG
+        uvicorn.run(create_app(), host=args.host, port=args.port, workers=1, ws_max_size=65536, access_log=False,
+                    log_config=LOG_CONFIG)
     elif args.cmd == "mcp":
         from rpg_table.mcp.server import create_mcp
         create_mcp(transport="stdio").run("stdio")

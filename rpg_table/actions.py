@@ -27,6 +27,13 @@ class ActionCommand(Operation):
     lang: Literal['en', 'fr'] = 'en'
 
 
+class HiddenRollTurn(ActionCommand):
+    """Server-made AI GM turn: the player rolled a roll the AI GM asked for, the AI GM narrates its outcome (IA-3).
+
+    Never accepted from a client (players submit ActionCommand)."""
+    trigger: Literal['hidden_roll'] = 'hidden_roll'
+
+
 class AgentLink(SQLModel, table=True):
     session_id: str = Field(primary_key=True)
     actor_sub: str
@@ -101,7 +108,7 @@ def action_view(action):
         'created_at': action.created_at, 'kind': action.kind}
 
 
-def activity_view(row, role='gm'):
+def activity_view(row, role='gm', vision=None):
     from rpg_table.state import project_event
     return project_event({'v': 1, 'type': row.type, 'event_id': row.id, 'seq': row.seq,
-        'visibility': row.visibility, 'created_at': row.created_at, 'payload': row.payload}, role)
+        'visibility': row.visibility, 'created_at': row.created_at, 'payload': row.payload}, role, vision=vision)

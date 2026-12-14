@@ -2,16 +2,21 @@
 import {useEffect,useMemo,useRef,useState} from 'react';
 import type {Event} from '../types';
 import {prefersReducedMotion} from '../fx';
+import {NpcPortrait} from './NpcPortrait';
+import {SceneImage} from './SceneImage';
 
-type Line={key:string;text:string;speaker:string;secret:boolean};
+type Line={key:string;text:string;speaker:string;secret:boolean;event?:Event};
 
 const narrationOf=(event:Event):Line|null=>{
-  if(event.type==='narration.published'&&typeof event.payload?.text==='string')return {key:event.event_id||String(event.seq),text:event.payload.text,speaker:'Le Maître de jeu',secret:event.payload.visibility==='gm'};
-  if(event.type==='agent.narration'&&typeof event.payload?.data?.text==='string')return {key:event.event_id||String(event.seq),text:event.payload.data.text,speaker:'Le MJ IA',secret:false};
+  if(event.type==='narration.published'&&typeof event.payload?.text==='string'&&!event.payload.retracted)return {key:event.event_id||String(event.seq),text:event.payload.text,
+    speaker:typeof event.payload.speaker==='string'&&event.payload.speaker?event.payload.speaker:'Le Maître de jeu',secret:event.payload.visibility==='gm',
+    event:event.payload.npc?event:undefined};
+  if(event.type==='recap.published'&&typeof event.payload?.text==='string')return {key:event.event_id||String(event.seq),text:event.payload.text,speaker:'Précédemment dans la campagne…',secret:false};
+  if(event.type==='agent.narration'&&typeof event.payload?.data?.text==='string'&&!event.payload.retracted&&!event.payload.undone)return {key:event.event_id||String(event.seq),text:event.payload.data.text,speaker:'Le MJ IA',secret:false};
   return null;
 };
 
-export function StoryStage({events,scenes,base,visual,card}:{events:Event[];scenes:any[];base:string;visual:boolean;card:{key:string;title:string}|null}){
+export function StoryStage({events,scenes,base,visual,card,gm=false,pending=[]}:{events:Event[];scenes:any[];base:string;visual:boolean;card:{key:string;title:string}|null;gm?:boolean;pending?:{seq:number;kind:string}[]}){
   const lines=useMemo(()=>events.map(narrationOf).filter((line):line is Line=>Boolean(line)),[events]);
   const [index,setIndex]=useState<number|null>(null); // null follows the latest line
   const [typed,setTyped]=useState(0),[showCard,setShowCard]=useState<{key:string;title:string}|null>(null);
@@ -28,16 +33,20 @@ export function StoryStage({events,scenes,base,visual,card}:{events:Event[];scen
     return()=>clearInterval(timer.current);
   },[line?.key,instant]);
   useEffect(()=>{if(!card)return;setShowCard(card);const hide=setTimeout(()=>setShowCard(null),2800);return()=>clearTimeout(hide);},[card?.key]);
-  const scene=scenes.at(-1);
+  // La plus récente des images publiées (la liste du serveur commence par la plus récente).
+  const scene=scenes.reduce((latest,item)=>!latest||(item.seq||0)>(latest.seq||0)?item:latest,null as any);
+  // Messages guidés, lot 2 : une image de scène demandée plus tard est encore attendue : visuel de remplacement.
+  const waiting=pending.some(item=>item.kind==='scene'&&item.seq>(scene?.seq||0));
   const image=scene?`${base}/media/${scene.payload.asset_ref.split('/')[1]}/file`:null;
   const done=!line||typed>=line.text.length;
   const advance=()=>{if(!line)return;if(!done){clearInterval(timer.current);setTyped(line.text.length);return;}if(shownIndex<lines.length-1)setIndex(shownIndex+1===lines.length-1?null:shownIndex+1);};
   return <section className="story-stage" aria-label="Le récit">
-    <div className="stage-backdrop">{image?<img src={image} alt="Décor de la scène en cours"/>:<div className="stage-placeholder" aria-hidden="true">◆</div>}</div>
+    <div className="stage-backdrop">{image||waiting?<SceneImage src={image} waiting={waiting} alt="Décor de la scène en cours"/>:<div className="stage-placeholder" aria-hidden="true">◆</div>}</div>
     {showCard&&<div key={showCard.key} className="scene-card" role="status"><small>Nouvelle scène</small><strong>{showCard.title}</strong></div>}
     <div className={'dialogue'+(line?.secret?' secret':'')} onClick={advance} onKeyDown={event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();advance();}}} tabIndex={line?0:-1} role="group" aria-roledescription="boîte de dialogue">
       {line?<>
         <span className="speaker">{line.speaker}{line.secret?' · réservé au MJ':''}</span>
+        <NpcPortrait base={base} event={line.event} gm={gm}/>
         <p aria-live={index===null?'polite':'off'}><span className="sr-only">{line.text}</span><span className="typed" aria-hidden="true">{line.text.slice(0,typed)}</span>{!done&&<span className="caret" aria-hidden="true">▍</span>}</p>
         <div className="dialogue-nav" onClick={event=>event.stopPropagation()}>
           <button type="button" className="quiet" disabled={shownIndex<=0} onClick={()=>setIndex(Math.max(0,shownIndex-1))} aria-label="Passage précédent">◀</button>

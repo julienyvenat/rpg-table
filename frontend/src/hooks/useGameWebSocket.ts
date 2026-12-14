@@ -1,28 +1,54 @@
 /** Adapted from AIGM's hook: opaque cookie, protocol v1, authority snapshots and bounded replay. */
 import {useEffect,useRef,useState,useCallback} from 'react';
 import type {Event,Snapshot} from '../types';
+import type {HealthStatus} from '../components/HealthLight';
 /** Display fields postdate older servers (and test doubles): a snapshot always carries them. */
 export function withDisplayDefaults(state:any):Snapshot{
   const fog=Array.isArray(state?.fog)?{enabled:false,revealed:[],hidden:state.fog}:{enabled:false,revealed:[],hidden:[],...(state?.fog||{})};
   return {mode:'narration',elements:[],scene:{title:''},...state,fog};
 }
+/** Live zone frames (`zone.preview`): kept out of the event list and React state, handed straight to the maps. */
+export class ZoneFeed{
+  frames=new Map<string,any>();
+  target=new EventTarget();
+  push(payload:any){
+    if(!payload||typeof payload.placement_id!=='string')return;
+    if(payload.state==='clear')this.frames.delete(payload.placement_id);else this.frames.set(payload.placement_id,payload);
+    if(this.frames.size>50)this.frames.delete(this.frames.keys().next().value!);
+    this.target.dispatchEvent(new CustomEvent('frame',{detail:payload}));
+  }
+  /** Replays the frames received before the map opened, then follows the room. */
+  subscribe(listener:(payload:any)=>void){
+    for(const frame of this.frames.values())listener(frame);
+    const handler=(event:globalThis.Event)=>listener((event as CustomEvent).detail);
+    this.target.addEventListener('frame',handler);
+    return()=>this.target.removeEventListener('frame',handler);
+  }
+  reset(){this.frames.clear();this.target.dispatchEvent(new CustomEvent('frame',{detail:{placement_id:'*',state:'reset'}}));}
+}
 /** onExpire (1008 close, or 4401 when the host detaches a TV) resolves whether the socket may reconnect: a transient outage keeps the presence. */
 export function useGameWebSocket(session:string,enabled:boolean,onExpire:()=>boolean|void|Promise<boolean|void>,lang:'en'|'fr'='fr',view:'default'|'tv'='default',subject?:string){
   const [online,setOnline]=useState<string[]>([]);
+  // Remplaçant de l'hôte (messages d'erreur guidés, lot 3) : sujet qui tient ses boutons pendant son absence.
+  const [standIn,setStandIn]=useState<string|null>(null);
+  const [health,setHealth]=useState<HealthStatus|null>(null);
   const identity=useRef('');
   const [connected,setConnected]=useState(false),[snapshot,setSnapshot]=useState<Snapshot|null>(null),[events,setEvents]=useState<Event[]>([]),[error,setError]=useState('');
+  const zones=useRef(new ZoneFeed());
   const socket=useRef<WebSocket|null>(null),sequence=useRef(0),pending=useRef(new Map<string,any>()),seen=useRef(new Set<string>()),expire=useRef(onExpire);
   expire.current=onExpire;
   useEffect(()=>{
     const key=session+':'+(subject||'');
-    if(identity.current!==key){identity.current=key;sequence.current=0;pending.current.clear();seen.current.clear();setEvents([]);setSnapshot(null);setOnline([]);setError('');}
+    if(identity.current!==key){identity.current=key;sequence.current=0;pending.current.clear();seen.current.clear();setEvents([]);setSnapshot(null);setOnline([]);setStandIn(null);setHealth(null);setError('');zones.current.reset();}
     if(!enabled)return;
     let stopped=false,retry:ReturnType<typeof setTimeout>|undefined,heartbeat:ReturnType<typeof setInterval>|undefined;
     let backoff=1000;
     const connect=()=>{
       if(stopped||document.visibilityState!=='visible')return;
       const ws=new WebSocket(`${location.protocol==='https:'?'wss:':'ws:'}//${location.host}/api/v1/sessions/${session}/ws`,'rpg-table.v1');socket.current=ws;
-      ws.onopen=()=>{backoff=1000;setConnected(true);setError('');ws.send(JSON.stringify({v:1,type:'resume',request_id:crypto.randomUUID(),payload:{after_seq:sequence.current,lang,view}}));heartbeat=setInterval(()=>{if(ws.readyState===WebSocket.OPEN&&document.visibilityState==='visible')ws.send(JSON.stringify({v:1,type:'ping',request_id:crypto.randomUUID(),payload:{}}));},25000);};
+      // Page santé lot 1 : l'aller-retour ping→pong mesuré ici part dans le ping suivant (latency_ms).
+      let ping={id:'',at:0},latency:number|undefined;
+      ws.onopen=()=>{backoff=1000;setConnected(true);setError('');ws.send(JSON.stringify({v:1,type:'resume',request_id:crypto.randomUUID(),payload:{after_seq:sequence.current,lang,view}}));heartbeat=setInterval(()=>{if(ws.readyState===WebSocket.OPEN&&document.visibilityState==='visible'){ping={id:crypto.randomUUID(),at:performance.now()};ws.send(JSON.stringify({v:1,type:'ping',request_id:ping.id,payload:latency===undefined?{}:{latency_ms:latency}}));}},25000);};
       ws.onmessage=message=>{
         if(stopped||socket.current!==ws)return;
         try{
@@ -32,21 +58,33 @@ export function useGameWebSocket(session:string,enabled:boolean,onExpire:()=>boo
           if(event.type==='session.ready'){for(const command of pending.current.values())ws.send(JSON.stringify(command));return;}
           if(event.type==='ack'){pending.current.delete(event.request_id||'');return;}
           if(event.type==='error'){pending.current.delete(event.request_id||'');setError(event.payload?.error?.code||'request_failed');return;}
-          if(event.type==='presence.updated'){setOnline(Array.isArray(event.payload.subjects)?event.payload.subjects.filter((v:unknown)=>typeof v==='string'):[]);return;}
-          if(event.type==='pong')return;
+          if(event.type==='presence.updated'){setOnline(Array.isArray(event.payload.subjects)?event.payload.subjects.filter((v:unknown)=>typeof v==='string'):[]);setStandIn(typeof event.payload.stand_in==='string'?event.payload.stand_in:null);return;}
+          if(event.type==='pong'){if(event.request_id&&event.request_id===ping.id){latency=Math.min(60000,Math.round(performance.now()-ping.at));ping.id='';}return;}
+          if(event.type==='zone.preview'){zones.current.push(event.payload);return;}
+          if(event.type==='health.status'){setHealth(event.payload);return;}
           if(event.event_id){if(seen.current.has(event.event_id))return;seen.current.add(event.event_id);if(seen.current.size>2000)seen.current.delete(seen.current.values().next().value!);}
           sequence.current=Math.max(sequence.current,event.seq||0);
-          if(event.type==='state.updated')setSnapshot(withDisplayDefaults({...event.payload.state,version:event.payload.version,last_seq:event.seq||0}));
+          // The history replayed after the snapshot holds older states: they never take the screen back.
+          if(event.type==='state.updated'){const next=withDisplayDefaults({...event.payload.state,version:event.payload.version,last_seq:event.seq||0});setSnapshot(old=>old&&old.version>next.version?old:next);}
+          // CM-13 : une narration retirée par l'hôte disparaît des écrans (et n'est plus lue) ; l'événement reste au journal.
+          // GF-15 : l'hôte a annulé le dernier tour ; le jeu qui a suivi l'instantané (récit, jets, effets) est barré, le journal
+          // le garde. Le chat des joueurs n'est pas du jeu annulé.
+          if(event.type==='turn.undone'){const since=Number(event.payload?.since_seq)||0,played=(e:Event)=>/^(roll\.|agent\.|action\.|hidden_roll\.|narration\.)/.test(e.type);setEvents(old=>[...old.map(e=>(e.seq||0)>since&&played(e)?{...e,payload:{...e.payload,undone:true}}:e),event].slice(-250));return;}
+          if(event.type==='narration.retracted'){const target=event.payload?.event_id;setEvents(old=>[...old.map(e=>e.event_id===target?{...e,payload:{...e.payload,retracted:true}}:e),event].slice(-250));return;}
           setEvents(old=>[...old,event].slice(-250));
         }catch{setError('invalid_message');}
       };
       ws.onerror=()=>{};
-      ws.onclose=event=>{if(stopped||socket.current!==ws)return;setConnected(false);if(heartbeat)clearInterval(heartbeat);if(document.visibilityState!=='visible')return;const schedule=()=>{if(stopped)return;retry=setTimeout(connect,backoff);backoff=Math.min(backoff*2,10000);};if(event.code===1008||event.code===4401){void Promise.resolve(expire.current()).then(allowed=>{if(allowed)schedule();}).catch(schedule);return;}schedule();};
+      ws.onclose=event=>{if(stopped||socket.current!==ws)return;setConnected(false);setHealth(null);if(heartbeat)clearInterval(heartbeat);if(document.visibilityState!=='visible')return;const schedule=()=>{if(stopped)return;retry=setTimeout(connect,backoff);backoff=Math.min(backoff*2,2500);/* ME-13 : chaque nouvel essai part en moins de 3 s */};if(event.code===1008||event.code===4401){void Promise.resolve(expire.current()).then(allowed=>{if(allowed)schedule();}).catch(schedule);return;}schedule();};
     };
     const visibility=()=>{if(document.visibilityState==='visible'){if(!socket.current||socket.current.readyState>WebSocket.OPEN)connect();}else{if(retry)clearTimeout(retry);socket.current?.close();}};
-    document.addEventListener('visibilitychange',visibility);connect();
-    return()=>{document.removeEventListener('visibilitychange',visibility);stopped=true;if(retry)clearTimeout(retry);if(heartbeat)clearInterval(heartbeat);socket.current?.close();socket.current=null;setConnected(false);};
+    // Messages guidés, lot 2 (ME-13) : dès que le réseau revient, on reconnecte sans attendre la fin du délai.
+    const online=()=>{if(stopped||document.visibilityState!=='visible')return;if(!socket.current||socket.current.readyState>WebSocket.OPEN){if(retry)clearTimeout(retry);backoff=1000;connect();}};
+    document.addEventListener('visibilitychange',visibility);window.addEventListener('online',online);connect();
+    return()=>{document.removeEventListener('visibilitychange',visibility);window.removeEventListener('online',online);stopped=true;if(retry)clearTimeout(retry);if(heartbeat)clearInterval(heartbeat);socket.current?.close();socket.current=null;setConnected(false);};
   },[session,enabled,lang,view,subject]);
   const send=useCallback((type:string,payload:Record<string,unknown>)=>{const ws=socket.current;if(!ws||ws.readyState!==WebSocket.OPEN){setError('connection_required');return false;}if(pending.current.size>=100){setError('connection_required');return false;}const command={v:1,type,request_id:crypto.randomUUID(),payload};pending.current.set(command.request_id,command);ws.send(JSON.stringify(command));return true;},[]);
-  return {connected,snapshot,events,online,error,setError,send,setSnapshot};
+  // Fire-and-forget frames (live zone templates): never queued for replay, never acknowledged by the table.
+  const transient=useCallback((type:string,payload:Record<string,unknown>)=>{const ws=socket.current;if(!ws||ws.readyState!==WebSocket.OPEN||ws.bufferedAmount>65536)return false;ws.send(JSON.stringify({v:1,type,request_id:crypto.randomUUID(),payload}));return true;},[]);
+  return {connected,snapshot,events,online,standIn,error,setError,send,setSnapshot,transient,zones:zones.current,health};
 }

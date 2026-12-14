@@ -23,6 +23,8 @@ class Hub:
         self.token, self.expires = None, 0
         self.lock = asyncio.Lock()
         self.browser = None
+        # Console de l'hôte : refuse les écritures d'un MJ IA suspendu (H-5), quel que soit le canal (REST, MCP, WebSocket).
+        self.gate = None
 
     async def service_token(self, rid):
         """Jeton machine du hub (audience rpg-hub), mis en cache jusqu'à 15 s avant son expiration."""
@@ -43,7 +45,8 @@ class Hub:
         if self.token and campaign not in unverified_campaigns(self.token):
             self.token, self.expires = None, 0
 
-    async def request(self, method, path, rid, *, params=None, json=None):
+    async def request(self, method, path, rid, *, params=None, json=None, keep=()):
+        """`keep` : statuts du hub rendus tels quels (404, 409, 422) au lieu d'un 503 générique."""
         try:
             token = await self.service_token(rid)
             async with httpx.AsyncClient(timeout=5, trust_env=False, follow_redirects=False, transport=self.transport) as client:
@@ -52,6 +55,8 @@ class Hub:
         except TableError as error:
             if method == 'POST' and path.endswith('/journal') and error.status == 409:
                 raise TableError(409) from None
+            if error.status in keep:
+                raise TableError(error.status) from None
             raise TableError(503) from None
         except (httpx.HTTPError, OSError, ValueError, KeyError, TypeError):
             # Upstream credentials, errors and payloads never become caller-visible details.
@@ -111,6 +116,8 @@ class Hub:
                         raise TableError(503)
             scope(actor, permission)
             await self.validate_local(actor)
+            if self.gate is not None:
+                self.gate(actor, session_id, permission)
             return AuthorizedContext(context | {'role': claimed}, actor)
         except (ValueError, TypeError, KeyError, AttributeError):
             raise TableError(503) from None

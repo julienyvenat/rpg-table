@@ -18,7 +18,7 @@ const merge=(events:Event[])=>[...new Map(events.filter(e=>e.event_id).map(e=>[e
 const channelOf=(event:Event):Channel=>event.type==='chat.message'&&event.payload?.channel==='ooc'?'ooc':'adventure';
 
 export function Feed({table,title='Le fil de l’aventure',recipients=[],readonly=false,names={},action}:{table:Table;title?:string;recipients?:{subject:string;label:string}[];readonly?:boolean;names?:Record<string,string>;action?:AiAction}){
-  const {game,me,context,base}=table;
+  const {game,me,context,base,lang}=table;
   const gm=context?.role==='gm';
   const [channel,setChannel]=useState<Channel>('adventure'),[drafts,setDrafts]=useState<Record<Channel,string>>({adventure:'',ooc:''}),[to,setTo]=useState(''),[sending,setSending]=useState(false);
   const [history,setHistory]=useState<Record<Channel,Event[]>>({adventure:[],ooc:[]});
@@ -64,7 +64,7 @@ export function Feed({table,title='Le fil de l’aventure',recipients=[],readonl
       {items.map(event=>{const actor=event.payload.actor_sub,lead=event.payload.author_role==='gm'||context?.participants.find(item=>item.subject===actor)?.role==='gm';
         // Private lines keep the violet lot 5 rendering (audience label, reply button).
         if(event.type==='chat.message'&&event.payload.to)return <div key={event.event_id}><GameEvent event={event} subject={me!.subject} onReply={reply}/></div>;
-        return <div key={event.event_id}>{event.type==='chat.message'||event.type==='action.queued'?<article className={'event chat-message '+(actor===me?.subject?'own':'')}><div className="message-heading"><strong>{nameOf(event)}</strong>{lead&&<span className="role-badge">MJ</span>}{event.created_at&&<time dateTime={event.created_at}>{new Date(event.created_at).toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'})}</time>}</div><p>{event.payload.text}</p>{event.type==='action.queued'&&<small>Au MJ IA</small>}</article>:<GameEvent event={event} subject={me!.subject} host={gm}/>}</div>;})}
+        return <div key={event.event_id}>{event.type==='chat.message'||event.type==='action.queued'?<article className={'event chat-message '+(actor===me?.subject?'own':'')}><div className="message-heading"><strong>{nameOf(event)}</strong>{lead&&<span className="role-badge">MJ</span>}{event.created_at&&<time dateTime={event.created_at}>{new Date(event.created_at).toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'})}</time>}</div><p>{event.payload.text}</p>{event.type==='action.queued'&&<small>Au MJ IA</small>}</article>:<GameEvent event={event} subject={me!.subject} host={gm} lang={table.lang} tone={context?.guided_tone}/>}</div>;})}
       {!items.length&&!loading&&<p className="muted">{channel==='adventure'?'Le premier chapitre reste à écrire.':'Commencez la discussion hors-jeu.'}</p>}
     </div>
     {!readonly&&<form onSubmit={send} className={recipient?'private-form':''}>

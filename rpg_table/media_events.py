@@ -6,7 +6,7 @@ from uuid import UUID
 import httpx
 from fastapi import Request, Query
 from fastapi.responses import Response
-from pydantic import Field
+from pydantic import Field, model_validator
 from sqlalchemy import func
 from sqlmodel import Session, select
 
@@ -24,10 +24,18 @@ MAXIMUM = 8 * 1024 * 1024
 
 
 class Publication(Operation):
-    asset_ref: str = Field(pattern=r'^media:asset/[0-9a-f-]{36}$')
+    # Sans asset_ref, une image de scène diffusée par son job : remplacement d'abord, vraie image ensuite (lot 2 des
+    # messages guidés, voir media_recovery.py).
+    asset_ref: str | None = Field(default=None, pattern=r'^media:asset/[0-9a-f-]{36}$')
     kind: Literal['scene','battlemap','token','voice','ambience']
     job_ref: str | None = Field(default=None, pattern=r'^media:job/[0-9a-f-]{36}$')
     visibility: Literal['public','gm'] = 'public'
+
+    @model_validator(mode='after')
+    def something_to_publish(self):
+        if self.asset_ref is None and self.job_ref is None:
+            raise ValueError('asset_ref or job_ref required')
+        return self
 
 
 def legal(value):
@@ -107,6 +115,8 @@ class MediaEvents:
             return receipt,activity_view(event)
 
     async def publish(self,actor,session,command,rid):
+        if command.asset_ref is None:
+            return await self.recovery.request(actor,session,command,rid)
         async with self.room(session).lock:
             context=await self.context(actor,session,rid,gm=True)
             if command.kind=='voice': self.voice(context)
@@ -155,8 +165,10 @@ class MediaEvents:
             items.append({'event_id':row.id,'seq':row.seq,'visibility':row.visibility,'media':value})
         current=await self.context(actor,session,rid)
         self.same_context(context,current)
+        recovery=getattr(self,'recovery',None)
         return {'items':items,'total':total,'limit':limit,'offset':offset,
-            'voice_enabled':current.get('session',{}).get('voice_enabled') is True}
+            'voice_enabled':current.get('session',{}).get('voice_enabled') is True,
+            'pending':recovery.waiting(session,'player' if view=='tv' else context['role']) if recovery else []}
 
     async def file(self,actor,session,ident,rid,*,consent=False,view='default'):
         context=await self.context(actor,session,rid)

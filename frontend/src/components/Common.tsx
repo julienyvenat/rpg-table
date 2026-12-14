@@ -3,16 +3,47 @@ import {MODES,label} from '../modes';
 import type {Character,Event,Mode,Snapshot,Token} from '../types';
 export {Feed} from './Feed';
 import type {Table} from '../hooks/useTable';
-import {messages} from '../hooks/useTable';
+import {GuidedMessage} from './GuidedMessage';
+import {caseFor} from '../guided/messages';
 
+/** Tracés des icônes de mode (DA-2b) : livre, boussole, épées croisées. */
+const MODE_ICONS:Record<Mode,string>={
+  narration:'M4 6c3-1 6-1 8 1c2-2 5-2 8-1v12c-3-1-6-1-8 1c-2-2-5-2-8-1z M12 7v12',
+  exploration:'M12 3a9 9 0 1 0 0.01 0z M12 6l2.5 6L12 18l-2.5-6z',
+  combat:'M5 5l10 10 M19 5L9 15 M13 17l4-4 M7 13l4 4 M16 16l3 3 M8 16l-3 3',
+};
+
+/** Indicateur de mode : toujours en or, le mode se reconnaît à son icône et à son nom (DA-2b). */
 export function ModePill({mode}:{mode:Mode}){
-  return <span className={'mode-pill '+mode} role="status" aria-live="polite"><b>{MODES[mode].label}</b> · {MODES[mode].hint}</span>;
+  return <span className="mode-pill da-mode" data-mode={mode} role="status" aria-live="polite">
+    <span className="da-hex-frame" aria-hidden="true"><svg viewBox="0 0 24 24"><path d={MODE_ICONS[mode]}/></svg></span>
+    <b className="da-mode-name">{MODES[mode].label}</b><span className="hint">{MODES[mode].hint}</span></span>;
 }
 
 export function Notice({table}:{table:Table}){
   const status=table.error||table.game.error;
   if(!status)return null;
-  return <div className="notice" role="alert">{messages[status]||'Action refusée. Vérifiez vos choix ou réessayez.'}<button className="quiet" onClick={()=>{table.setError('');table.game.setError('');}}>Fermer</button></div>;
+  const id=caseFor(status);
+  // La coupure a déjà son message clair (ConnectionLost) : pas de second message qui la contredit.
+  if(id==='link_flicker'&&!table.game.connected&&table.game.snapshot)return null;
+  return <GuidedMessage className="notice" id={id} lang={table.lang} tone={table.context?.guided_tone} onClose={()=>{table.setError('');table.game.setError('');}}/>;
+}
+
+/** ME-13 : la table était affichée et la liaison en direct tombe ; la reconnexion automatique tourne déjà. */
+export function ConnectionLost({table}:{table:Table}){
+  if(table.game.connected||!table.game.snapshot)return null;
+  return <GuidedMessage className="connection-lost" id="connection_lost" lang={table.lang}/>;
+}
+
+/** Univers en texte seul : aucune règle n'est appliquée, chaque action passe par le MJ (renvoi au MJ). */
+export function RulesAbsent({table,gm=false}:{table:Table;gm?:boolean}){
+  const rules=table.context?.rules;
+  if(!rules?.absent)return null;
+  const system=rules.system?`« ${rules.system} »`:'de cet univers';
+  return <div className="notice rules-absent" role="status">
+    <strong>Règles absentes</strong> · Le système {system} n’est pas encore sur la plateforme : la table n’applique aucune règle.
+    {gm?' Chaque action vous est renvoyée : vous tranchez dans « Renvoyé au MJ ».':' Le MJ tranche chaque action.'}
+  </div>;
 }
 
 export function HpBar({character,compact=false}:{character:Character;compact?:boolean}){
@@ -63,6 +94,6 @@ export function MiniMap({snapshot}:{snapshot:Snapshot}){
 }
 
 export const lastNarration=(events:Event[])=>{
-  for(let i=events.length-1;i>=0;i--){const e=events[i];if(e.type==='narration.published')return e.payload.text as string;if(e.type==='agent.narration')return e.payload.data?.text as string;}
+  for(let i=events.length-1;i>=0;i--){const e=events[i];if(e.type==='narration.published'&&!e.payload.retracted||e.type==='recap.published')return e.payload.text as string;if(e.type==='agent.narration'&&!e.payload.retracted&&!e.payload.undone)return e.payload.data?.text as string;}
   return '';
 };

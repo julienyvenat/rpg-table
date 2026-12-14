@@ -20,7 +20,7 @@ def harness(tmp_path_factory):
         pytest.skip('frontend toolchain not installed')
     out = tmp_path_factory.mktemp('fx')
     subprocess.run(['node', '-e', "require('esbuild').build({entryPoints:['test/fx-harness.tsx'],bundle:true,format:'esm',"
-        "outdir:process.argv[1],define:{'process.env.NODE_ENV':'\"development\"'}})", str(out)], cwd=FRONTEND, check=True)
+        "outdir:process.argv[1],loader:{'.woff2':'file'},define:{'process.env.NODE_ENV':'\"development\"'}})", str(out)], cwd=FRONTEND, check=True)
     (out / 'index.html').write_text('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
         '<link rel="stylesheet" href="/fx-harness.css"><div id="root"></div><script type="module" src="/fx-harness.js"></script>')
 
@@ -67,8 +67,10 @@ def test_combat_flow_initiative_banners_and_your_turn(harness):
         expect(bar.locator('.combatant')).to_have_count(2)
         expect(bar.locator('.combatant.active')).to_contain_text('Loup')
         expect(bar).to_contain_text('Loup joue')
-        expect(bar).to_contain_text('10/40 ft')
-        assert bar.get_by_role('meter').get_attribute('aria-valuenow') == '10'
+        # CB-DA-5: movement left in metres (40 ft = 12 m, 10 ft used), beside the three action diamonds.
+        turn = page.locator('.turn-economy')
+        expect(turn).to_contain_text('9 m / 12 m')
+        assert turn.get_by_role('meter').get_attribute('aria-valuenow') == '9'
         expect(bar.locator('.combatant.own')).to_contain_text('vous')
         expect(page.locator('.combat-banner')).to_have_count(0, timeout=4000)
         # The active token changes to the viewer's own character.
@@ -82,6 +84,40 @@ def test_combat_flow_initiative_banners_and_your_turn(harness):
         page.evaluate("harness.setSnapshot({...harness.base, version: 4})")
         expect(page.locator('.combat-banner.end')).to_contain_text('Fin du combat')
         assert page.locator('.initiative-bar').count() == 0
+        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+        assert not errors, errors
+        browser.close()
+
+
+LOT3 = """() => harness.setSnapshot({...harness.base, version: 3, phase: 'combat',
+  tokens: [harness.base.tokens[0], {...harness.base.tokens[1], name: {fr: 'Créature inconnue', en: 'Unknown creature'}, identified: false}],
+  combat: {round: 3, active_token_id: 'token/a', moved_ft: 15, spent: {'token/a': ['action']},
+    order: [{token_id: 'token/a', initiative: 18, walk_speed_ft: 30}, {token_id: 'token/w', initiative: 11, walk_speed_ft: 40}]}})"""
+
+
+def test_lot3_initiative_hexagon_silhouette_and_action_diamonds(harness):
+    """CDC Direction artistique, lot 3: CB-DA-3 (active in a gold hexagon), CB-DA-4 (silhouette), CB-DA-5 (diamonds, metres)."""
+    with sync_playwright() as p:
+        browser, page, errors = open_page(p, harness)
+        page.evaluate(LOT3)
+        bar = page.get_by_role('region', name='Ordre d’initiative')
+        expect(bar).to_contain_text('Round 3')
+        active = bar.locator('.combatant.active .avatar')
+        assert 'da-hex-frame' in active.get_attribute('class')
+        assert page.evaluate("getComputedStyle(document.querySelector('.combatant.active .avatar')).clipPath").startswith('polygon')
+        # The unidentified wolf: a silhouette, no portrait, no name beyond what the server sent.
+        unknown = bar.locator('.combatant.unknown')
+        expect(unknown).to_contain_text('Créature inconnue')
+        assert unknown.locator('svg.shade').count() == 1 and unknown.locator('img').count() == 0 and 'Loup' not in bar.inner_text()
+        # Three diamonds; the spent action is greyed and announced as used.
+        economy = page.get_by_role('group', name='Économie d’action')
+        assert [b.get_attribute('aria-label') for b in economy.get_by_role('button').all()] == [
+            'Action utilisée', 'Bonus disponible', 'Réaction disponible']
+        assert 'da-used' in economy.locator('.da-diamond').first.get_attribute('class')
+        assert [page.evaluate("e => getComputedStyle(e).clipPath", d) for d in economy.locator('.da-diamond').element_handles()] == [
+            'polygon(50% 0px, 100% 50%, 50% 100%, 0px 50%)'] * 3
+        expect(page.locator('.turn-economy')).to_contain_text('4,5 m / 9 m')
+        assert page.evaluate("[...document.querySelectorAll('.economy button')].every(b => b.getBoundingClientRect().height >= 44 && b.getBoundingClientRect().width >= 44)")
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
         assert not errors, errors
         browser.close()

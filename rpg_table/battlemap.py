@@ -1,11 +1,11 @@
 """Commands shared by REST, WS and MCP; viewport stays in the browser."""
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
-from pydantic import Field, StrictInt, StrictBool, model_validator
+from pydantic import Field, StrictInt, StrictBool, StringConstraints, model_validator
 
 from rpg_table.schemas import Strict
-from rpg_table.state import Map, Token, Name, State, FogRect, clip_fog, normalize_fog
+from rpg_table.state import Map, Token, Name, State, FogRect, CarriedLight, Senses, clip_fog, normalize_fog
 from rpg_table.errors import TableError
 
 
@@ -26,6 +26,10 @@ class TokenCreate(Versioned):
     size: StrictInt = Field(default=1, ge=1, le=4)
     visibility: Literal['public', 'gm'] = 'gm'
     asset_ref: str | None = Field(default=None, pattern=r'^media:asset/[a-z0-9]+(?:[_-][a-z0-9]+)*$', max_length=160)
+    # Absent: a creature appears as a silhouette until the GM or a roll identifies it (CB-DA-4).
+    identified: StrictBool | None = None
+    light: CarriedLight | None = None
+    senses: Senses | None = None
 
 
 class TokenPatch(Versioned):
@@ -33,12 +37,21 @@ class TokenPatch(Versioned):
     size: StrictInt | None = Field(default=None, ge=1, le=4)
     visibility: Literal['public', 'gm'] | None = None
     asset_ref: str | None = Field(default=None, pattern=r'^media:asset/[a-z0-9]+(?:[_-][a-z0-9]+)*$', max_length=160)
+    identified: StrictBool | None = None
+    # MV-12: characters who perceive the creature without seeing it (noise, Perception, GM's call).
+    spotted_by: list[Annotated[str, StringConstraints(pattern=r'^characters:character/[a-z0-9]+(?:[_-][a-z0-9]+)*$',
+        max_length=160)]] | None = Field(default=None, max_length=20)
+    # MV-14, MV-15: a carried light (null removes it) and the senses read by the vision (null: read again).
+    light: CarriedLight | None = None
+    senses: Senses | None = None
+    # MV-25: the GM lets the creature through walls, or stops it again.
+    through_walls: StrictBool | None = None
 
     @model_validator(mode='after')
     def valid_patch(self):
         if not self.model_fields_set - {'operation_id', 'expected_version'}:
             raise ValueError('Empty patch')
-        if any(getattr(self, k) is None for k in self.model_fields_set & {'name', 'size', 'visibility'}):
+        if any(getattr(self, k) is None for k in self.model_fields_set & {'name', 'size', 'visibility', 'identified', 'spotted_by', 'through_walls'}):
             raise ValueError('Null value')
         return self
 
@@ -54,7 +67,7 @@ class Move(Versioned):
     y: StrictInt = Field(ge=0)
 
 
-def change_state(state, action, command, token_id, *, actor, role, owners):
+def change_state(state, action, command, token_id, *, actor, role, owners, cells=None):
     """Apply only after operation lookup/version check in the write transaction."""
     # owner_sub is derived afresh; never accepted as an input field.
     state = {k: v for k, v in state.items() if k in State.model_fields}
@@ -73,6 +86,8 @@ def change_state(state, action, command, token_id, *, actor, role, owners):
             raise TableError(403)
         state['fog'] = dict(normalize_fog(state.get('fog')), hidden=[rect.model_dump(mode='json') for rect in command.fog])
     elif action == 'create':
+        if payload.get('identified') is None:
+            payload['identified'] = command.source_ref.startswith('characters:')
         state['tokens'].append(Token.model_validate(payload | {'id': 'token/' + str(uuid4())}).model_dump(mode='json'))
     else:
         token = next((t for t in state['tokens'] if t['id'] == token_id), None)
@@ -87,7 +102,7 @@ def change_state(state, action, command, token_id, *, actor, role, owners):
             payload.pop('override_speed', None)
             if state['phase'] == 'combat':
                 from rpg_table.combat import move_in_combat
-                move_in_combat(state, token, command, role)
+                move_in_combat(state, token, command, role, cells)
             token.update(payload)
         elif action == 'patch':
             token.update(payload)

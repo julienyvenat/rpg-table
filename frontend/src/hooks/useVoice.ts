@@ -4,16 +4,20 @@
 import {useEffect,useRef,useState} from 'react';
 import type {Event} from '../types';
 import type {Table} from './useTable';
+import {mixer} from '../audio/mixer';
 
 export type VoiceSource='piper'|'browser'|'';
 const TIMEOUT=5000;
+const NPC_WHISPER=/^[^\n]{1,200} : « [\s\S]+ »$/;
 
 /** The GM lines this screen may voice; the server re-checks every request. */
 export function speakable(event:Event,view:'default'|'tv',subject:string,gms:Set<string>){
   const p=event.payload||{};
+  if(p.retracted)return '';
   if(view==='tv'){
     if(event.type==='narration.published'&&event.visibility!=='gm')return p.text as string;
     if(event.type==='agent.narration'&&event.visibility!=='gm')return p.data?.text as string;
+    if(event.type==='recap.published'&&event.visibility!=='gm')return p.text as string;
     if(event.type==='chat.message'&&!p.to&&gms.has(p.actor_sub))return p.text as string;
     return '';
   }
@@ -23,14 +27,20 @@ export function speakable(event:Event,view:'default'|'tv',subject:string,gms:Set
 /** Same split as the server, used only when the server cannot even list the sentences. */
 const split=(text:string)=>text.match(/[^.!?…]+(?:[.!?…]+(?:[\s  ]?["'»”)])*|$)/g)?.map(s=>s.trim()).filter(Boolean)||[];
 
+/** Pupitre d'ambiance (PA-7) : toute voix lue passe par ici ; la musique baisse au début et remonte à la fin. */
+async function voiced(read:()=>Promise<void>){
+  mixer.voiceStart();
+  try{await read();}finally{mixer.voiceEnd();}
+}
+
 function browserSay(text:string,signal:AbortSignal){
-  return new Promise<void>(resolve=>{
+  return voiced(()=>new Promise<void>(resolve=>{
     if(!('speechSynthesis' in window)||signal.aborted)return resolve();
-    const utterance=new SpeechSynthesisUtterance(text);utterance.lang='fr-FR';
+    const utterance=new SpeechSynthesisUtterance(text);utterance.lang='fr-FR';utterance.volume=mixer.voiceVolume();
     utterance.onend=()=>resolve();utterance.onerror=()=>resolve();
     signal.addEventListener('abort',()=>{speechSynthesis.cancel();resolve();});
     speechSynthesis.speak(utterance);
-  });
+  }));
 }
 
 /** Prefetched while the previous sentence plays: its failure is handled when awaited, never left unhandled. */
@@ -39,8 +49,8 @@ function prefetch(url:string,signal:AbortSignal){
   return result;
 }
 
-async function fetchAudio(url:string,signal:AbortSignal){
-  const timeout=new AbortController(),timer=setTimeout(()=>timeout.abort(),TIMEOUT);
+async function fetchAudio(url:string,signal:AbortSignal,limit=TIMEOUT){
+  const timeout=new AbortController(),timer=setTimeout(()=>timeout.abort(),limit);
   const abort=()=>timeout.abort();signal.addEventListener('abort',abort);
   try{
     const response=await fetch(url,{credentials:'same-origin',headers:{'X-Voice-Consent':'true'},signal:timeout.signal});
@@ -50,13 +60,13 @@ async function fetchAudio(url:string,signal:AbortSignal){
 }
 
 function play(blob:Blob,signal:AbortSignal){
-  return new Promise<void>((resolve,reject)=>{
-    const url=URL.createObjectURL(blob),audio=new Audio(url);
+  return voiced(()=>new Promise<void>((resolve,reject)=>{
+    const url=URL.createObjectURL(blob),audio=new Audio(url);audio.volume=mixer.voiceVolume();
     const done=()=>{URL.revokeObjectURL(url);resolve();};
     audio.onended=done;audio.onerror=()=>{URL.revokeObjectURL(url);reject(new Error('play'));};
     signal.addEventListener('abort',()=>{audio.pause();done();});
     audio.play().catch(error=>{URL.revokeObjectURL(url);reject(error);});
-  });
+  }));
 }
 
 /** Reads each new GM line once, in order. `enabled` is the local consent ("Activer le son" / private audio). */
@@ -89,6 +99,19 @@ export function useVoice(table:Table,view:'default'|'tv',enabled:boolean){
           const event=queue.current.shift()!,text=speakable(event,view,subject,gms);
           setSpeaking(true);
           const suffix=view==='tv'?'?view=tv':'';
+          // Identité des PNJ (S-1 à S-6) : la voix du PNJ (réplique enregistrée, cri, voix clonée attendue au plus
+          // wait_ms) ; un chuchotement d'un PNJ s'écrit « Nom : « … » ». Sinon, ou en cas d'échec : voix du narrateur (S-4).
+          const npc=event.payload?.npc,whisper=event.type==='chat.message'&&event.payload?.to&&NPC_WHISPER.test(text);
+          if(npc&&['line','cry','live'].includes(npc.voice)||whisper){
+            try{const blob=await fetchAudio(`${base}/npc/${event.event_id}/audio${suffix}`,signal,(Number(npc?.wait_ms)||0)+TIMEOUT);setSource('piper');await play(blob,signal);continue;}
+            catch{/* pas de voix du PNJ pour cet appareil : voix du narrateur ci-dessous */}
+          }
+          // Préparation du scénario (PS-2, PS-9) : une narration ou une réplique préparée a sa voix enregistrée.
+          const recorded=event.payload?.prepared?.voice;
+          if(recorded&&typeof recorded.element_id==='string'){
+            try{const blob=await fetchAudio(`${base}/scenes/files/${recorded.element_id.replace('prepared/','')}/${Number(recorded.index)||0}${suffix}`,signal);setSource('piper');await play(blob,signal);continue;}
+            catch{/* fichier absent ou lecture refusée : voix directe ci-dessous */}
+          }
           let parts:string[]|null=null;
           try{
             const response=await fetch(`${base}/voice/${event.event_id}${suffix}`,{credentials:'same-origin'});

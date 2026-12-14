@@ -1,12 +1,15 @@
 """Validated table state and audience-specific projections."""
 from copy import deepcopy
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import Field, StrictBool, StrictInt, field_validator, model_serializer, model_validator
+from pydantic import Field, StrictBool, StrictInt, StringConstraints, field_validator, model_serializer, model_validator
 from rpg_table.schemas import Strict
 
 REF = r'[a-z0-9]+(?:[_-][a-z0-9]+)*'
+# What players and the TV receive instead of an unidentified creature's identity (CB-DA-4).
+UNKNOWN = {'en': 'Unknown creature', 'fr': 'Créature inconnue'}
+UNKNOWN_REF = 'codex:npc/unknown'
 
 
 class Name(Strict):
@@ -27,6 +30,25 @@ class Map(Strict):
     cell_size: StrictInt = Field(default=48, ge=16, le=256)
     distance_per_cell: float = Field(default=5, gt=0, le=1000, strict=True, allow_inf_nan=False)
     unit: Literal['ft', 'm'] = 'ft'
+    # Carte sans quadrillage (ZE-5) : gabarits posés librement, sans aimantation. Absent = quadrillée.
+    grid: StrictBool = True
+    # Carte d'exploration (CDC Direction artistique, EX-DA-1/2/4) : niveau de la carte (grille hexagonale sur une
+    # région) et fil d'Ariane monde › région › lieu choisi par le MJ. Publics : le groupe sait où il se trouve.
+    kind: Literal['world', 'region', 'place'] | None = None
+    path: list[Annotated[str, StringConstraints(strict=True, strip_whitespace=True, min_length=1, max_length=80)]] = Field(
+        default_factory=list, max_length=3)
+
+    @model_serializer(mode='wrap')
+    def omit_default_grid(self, handler):
+        # A gridded map keeps the exact shape it had before the zones of effect and the exploration map.
+        value = handler(self)
+        if value.get('grid') is True:
+            value.pop('grid')
+        if value.get('kind') is None:
+            value.pop('kind', None)
+        if not value.get('path'):
+            value.pop('path', None)
+        return value
 
 
 class HitPoints(Strict):
@@ -41,11 +63,38 @@ class Usage(Strict):
     limit: dict | None = None
 
 
+class ConditionMeta(Strict):
+    """What the table knows about a condition instance beyond the rules (CDC États §9): who posed it and who sees it.
+
+    `known`: posed by a player or announced by the GM; `hidden`: GM only until revealed (ET-10, ET-11)."""
+    condition: str = Field(min_length=1, max_length=120)
+    source: str | None = Field(default=None, max_length=120)
+    visibility: Literal['known', 'hidden', 'revealed'] = 'known'
+    posed_by: Literal['gm', 'player', 'rules'] = 'rules'
+    round: StrictInt | None = Field(default=None, ge=0)
+    clock: StrictInt = Field(default=0, ge=0, le=10 ** 11)
+    manual: StrictBool = False
+    # Clock at which the GM was told that a duration of an hour or more ran out (ET-9): the GM decides, never sent to players.
+    due: StrictInt | None = Field(default=None, ge=0, le=10 ** 11)
+
+
+def condition_key(condition: dict) -> str:
+    """Instance key given by rpg-rules; a GM's manual record has none until rpg-rules sees it."""
+    return condition.get('instance') or condition['id'] + '#' + (condition.get('source') or '')
+
+
+def hidden_instances(token: dict) -> set:
+    rules = token.get('rules') or {}
+    return {key for key, meta in (rules.get('condition_meta') or {}).items() if meta.get('visibility') == 'hidden'}
+
+
 class TokenRules(Strict):
     """Game data the rules engine reads back with every request (RM-2): the table is the source of truth.
 
-    `conditions` are the instances returned by rpg-rules, stored as received."""
+    `conditions` are the instances returned by rpg-rules, stored as received; `condition_meta` is keyed by
+    `condition_key` and never sent to rpg-rules."""
     conditions: list[dict] = Field(default_factory=list, max_length=50)
+    condition_meta: dict[str, ConditionMeta] = Field(default_factory=dict, max_length=50)
     hit_points: HitPoints | None = None
     usages: dict[str, Usage] = Field(default_factory=dict, max_length=50)
     concentrating_on: str | None = Field(default=None, max_length=200)
@@ -55,6 +104,27 @@ class Clock(Strict):
     """Single game clock in seconds (RM-21); shown to players unless the GM hides it."""
     seconds: StrictInt = Field(default=0, ge=0, le=10 ** 11)
     visible: StrictBool = True
+
+
+class CarriedLight(Strict):
+    """MV-14: a light carried by a token (torch, lantern, spell); it follows the token. Radii in feet."""
+    bright: float = Field(default=0, ge=0, le=1000, strict=False, allow_inf_nan=False)
+    dim: float = Field(gt=0, le=1000, strict=False, allow_inf_nan=False)
+    color: str | None = Field(default=None, pattern=r'^#[0-9a-f]{6}$')
+    on: StrictBool = True
+
+    @model_validator(mode='after')
+    def radii(self):
+        if self.dim < self.bright:
+            raise ValueError('Dim light reaches at least as far as bright light')
+        return self
+
+
+class Senses(Strict):
+    """What the vision and the secret doors read of a creature (MV-15, MV-23): filled from the sheet or the stat block,
+    corrected by the GM. GM data, never sent to players."""
+    darkvision_ft: StrictInt | None = Field(default=None, ge=0, le=1000)
+    passive_perception: StrictInt | None = Field(default=None, ge=0, le=60)
 
 
 class Token(Strict):
@@ -67,13 +137,31 @@ class Token(Strict):
     visibility: Literal['public', 'gm'] = 'gm'
     asset_ref: str | None = Field(default=None, pattern=r'^media:asset/' + REF + r'$', max_length=160)
     rules: TokenRules | None = None
+    # CB-DA-4: a spotted creature the party has not identified reaches players as a nameless silhouette.
+    identified: StrictBool = True
+    # MV-12: characters who perceive this creature without seeing it (noise, Perception, GM's call); GM bookkeeping.
+    spotted_by: list[Annotated[str, StringConstraints(pattern=r'^characters:character/' + REF + r'$', max_length=160)]] = Field(
+        default_factory=list, max_length=20)
+    light: CarriedLight | None = None
+    senses: Senses | None = None
+    # MV-25: the GM lets this creature move through walls (passe-muraille, forme gazeuse); GM data.
+    through_walls: StrictBool = False
 
     @model_serializer(mode='wrap')
     def omit_empty_rules(self, handler):
-        # Tokens without rules data keep the exact shape they had before the rules engine.
+        # Tokens without rules data, or already identified, keep the exact shape they had before.
         value = handler(self)
         if value.get('rules') is None:
             value.pop('rules', None)
+        if value.get('identified') is True:
+            value.pop('identified', None)
+        if not value.get('spotted_by'):
+            value.pop('spotted_by', None)
+        if not value.get('through_walls'):
+            value.pop('through_walls', None)
+        for key in ('light', 'senses'):
+            if value.get(key) is None:
+                value.pop(key, None)
         return value
 
     @field_validator('id')
@@ -99,6 +187,8 @@ class CombatState(Strict):
     active_token_id: str
     order: list[Combatant] = Field(min_length=1, max_length=200)
     moved_ft: float = Field(default=0, ge=0, le=1000000, strict=True, allow_inf_nan=False)
+    # CB-DA-5: action, bonus action and reaction used, per combatant, until the start of its next turn.
+    spent: dict[str, list[Literal['action', 'bonus', 'reaction']]] = Field(default_factory=dict, max_length=200)
 
 
 MODES = ('narration', 'exploration', 'combat')
@@ -141,6 +231,8 @@ class Element(Strict):
     x: StrictInt | None = Field(default=None, ge=0)
     y: StrictInt | None = Field(default=None, ge=0)
     visibility: Literal['public', 'gm'] = 'gm'
+    # MJ-7: GM bookkeeping for places ("lieux non visités"); never sent to players.
+    visited: StrictBool = False
 
     @field_validator('id')
     @classmethod
@@ -155,10 +247,47 @@ class Notes(Strict):
     scenario: str = Field(default='', max_length=4000, strict=True)
     next_step: str = Field(default='', max_length=2000, strict=True)
     goal: str = Field(default='', max_length=2000, strict=True)
+    # MJ-6: the scene being played, and the GM's one-click "hors scénario" declaration (PS-18).
+    current_scene: str = Field(default='', max_length=2000, strict=True)
+    off_script: StrictBool = False
 
 
 class Scene(Strict):
     title: str = Field(default='', max_length=200, strict=True)
+
+
+class Effects(Strict):
+    """GM settings of the session for combat visual effects (CDC Effets visuels, lot 5, EV-7): on or cut, and reduced
+    animations for the whole table (no flashes nor shaking, TV included)."""
+    enabled: StrictBool = True
+    reduced: StrictBool = False
+
+
+# Pupitre d'ambiance (PA-1) : vocabulaire de la bibliothèque libre de rpg-media (lot 0) — modes, tons, taverne.
+AMBIANCES = ('narration', 'exploration', 'combat', 'calme', 'tension', 'mystere', 'victoire', 'repos', 'taverne')
+TRACK = r'^track/[a-z0-9]+(?:-[a-z0-9]+)*$'
+
+
+class Volumes(Strict):
+    """Curseurs de la TV (PA-5, PA-6), 0 à 100 ; ceux d'un joueur à distance restent sur son appareil."""
+    music: StrictInt = Field(default=70, ge=0, le=100)
+    sfx: StrictInt = Field(default=80, ge=0, le=100)
+    voice: StrictInt = Field(default=100, ge=0, le=100)
+
+
+class Ambiance(Strict):
+    """Ambiance sonore pilotée par le serveur : suit le mode tant que le MJ ne l'a pas verrouillée (PA-9)."""
+    ambiance: Literal[AMBIANCES] = 'narration'
+    # Piste précise choisie au pupitre ; sinon chaque écran prend la première musique de l'ambiance dans la bibliothèque.
+    track: str | None = Field(default=None, pattern=TRACK, max_length=120)
+    # Choix du MJ humain au pupitre : passe devant la musique préparée de la scène, jusqu'au prochain changement auto.
+    manual: StrictBool = False
+    music: Literal['playing', 'stopped'] = 'playing'
+    locked: StrictBool = False
+    tv: Volumes = Field(default_factory=Volumes)
+    # Lot 2 (PA-2) : scène lancée dont l'ambiance préparée joue (son ton, et sa musique préparée sur les écrans) ; tout
+    # autre changement (mode, combat, pupitre, MJ IA) la remet à null.
+    scene_id: str | None = Field(default=None, pattern=r'^scene/[a-z0-9]+(?:[_-][a-z0-9]+)*$', max_length=200)
 
 
 class State(Strict):
@@ -173,6 +302,8 @@ class State(Strict):
     notes: Notes = Field(default_factory=Notes)
     scene: Scene = Field(default_factory=Scene)
     clock: Clock = Field(default_factory=Clock)
+    effects: Effects = Field(default_factory=Effects)
+    ambiance: Ambiance = Field(default_factory=Ambiance)
 
     @model_validator(mode='after')
     def token_invariants(self):
@@ -209,7 +340,8 @@ class Update(Strict):
 
 DEFAULTS = {'mode': 'narration', 'fog': {'enabled': False, 'revealed': [], 'hidden': []}, 'elements': [],
     'notes': {'scenario': '', 'next_step': '', 'goal': ''}, 'scene': {'title': ''},
-    'clock': {'seconds': 0, 'visible': True}}
+    'clock': {'seconds': 0, 'visible': True}, 'effects': {'enabled': True, 'reduced': False},
+    'ambiance': Ambiance().model_dump(mode='json')}
 
 
 def normalize_fog(fog) -> dict:
@@ -234,15 +366,18 @@ def overlaps(r: dict, x: int, y: int, size: int = 1):
     return r['x'] < x + size and x < r['x'] + r['w'] and r['y'] < y + size and y < r['y'] + r['h']
 
 
+def cell_fogged(fog: dict, x: int, y: int, size: int = 1) -> bool:
+    """True when the footprint touches a painted hidden area, or lies outside every revealed area of an active fog."""
+    if any(overlaps(r, x, y, size) for r in fog['hidden']):
+        return True
+    return fog['enabled'] and not revealed(fog, x, y, size)
+
+
 def fogged(token: dict, fog) -> bool:
     """Creatures touching a hidden area stay secret; the party's own characters never do."""
     if token['source_ref'].startswith('characters:'):
         return False
-    fog = normalize_fog(fog)
-    x, y, size = token['x'], token['y'], token.get('size', 1)
-    if any(overlaps(r, x, y, size) for r in fog['hidden']):
-        return True
-    return fog['enabled'] and not revealed(fog, x, y, size)
+    return cell_fogged(normalize_fog(fog), token['x'], token['y'], token.get('size', 1))
 
 
 def clip_rects(rects: list, width: int, height: int) -> list:
@@ -266,14 +401,100 @@ def revealed(fog: dict, x: int, y: int, size: int = 1):
     return any(overlaps(r, x, y, size) for r in fog.get('revealed', []))
 
 
-def project_state(state: dict, role: str):
+def project_vision(result: dict, view: dict):
+    """MV-5 to MV-13: on a map with walls, keep only what the audience's characters see or remember.
+
+    `view` comes from the store: `visible` and `explored` cell masks of the audience (a player's characters, or the
+    whole party for the TV) and `characters`, the refs that may have spotted a creature (None: any, for the TV).
+    The GM's fog tools still apply on top. Creatures out of sight are not sent at all, unless spotted (silhouette)."""
+    import numpy as np
+    from rpg_table.vision import cell_states, manual
+    grid = result['map']
+    open_cells = manual(result['fog'], grid['width'], grid['height'])
+    visible, explored = view['visible'] & open_cells, (view['explored'] | view['visible']) & open_cells
+    clear = visible if view.get('clear') is None else view['clear'] & visible
+    tokens = []
+    for token in result['tokens']:
+        if token['source_ref'].startswith('characters:') or token.get('perception') == 'spotted':
+            # The party always knows where its own characters stand; a silhouette is already projected (snapshot).
+            tokens.append(token)
+            continue
+        size = token.get('size', 1)
+        if np.any(clear[token['y']:token['y'] + size, token['x']:token['x'] + size]):
+            tokens.append(token | {'perception': 'seen'})
+        elif np.any(visible[token['y']:token['y'] + size, token['x']:token['x'] + size]) or token.get('spotted_by') and (
+                view['characters'] is None or set(token['spotted_by']) & view['characters']):
+            # In dim light without darkvision (MV-12, MV-15), or spotted by the party: position perceived without a
+            # clear view, nothing that names or shows the creature.
+            tokens.append({'id': token['id'], 'source_ref': UNKNOWN_REF, 'name': dict(UNKNOWN), 'x': token['x'],
+                           'y': token['y'], 'size': size, 'visibility': 'public', 'asset_ref': None,
+                           'identified': False, 'perception': 'spotted'})
+    hidden = {t['id'] for t in result['tokens']} - {t['id'] for t in tokens}
+    for token in tokens:
+        if token.get('rules') and hidden:
+            # A condition names its source creature (`source`, keys, instances): blanked when it is not perceived.
+            token['rules'] = unname(token['rules'], hidden)
+    result['tokens'] = tokens
+    result['elements'] = [element for element in result['elements']
+                          if element.get('x') is None or explored[element['y'], element['x']]]
+    result['vision'] = {'cells': cell_states(visible, explored)}
+    if view.get('light') is not None:
+        # MV-14 for the renderer: light perceived on each visible cell (0 dark, 1 dim, 2 bright), 0 out of sight.
+        result['vision']['light'] = (np.where(visible, view['light'], 0).astype(np.uint8) + ord('0')).tobytes().decode('ascii')
+    if view.get('ambiance'):
+        result['vision']['ambiance'] = view['ambiance']
+    if view.get('walls'):
+        # Lot 5: the doors the audience knows of, next to what it sees (never a secret, a difficulty or a lock).
+        from rpg_table.doors import player_doors
+        doors = player_doors(view['walls'], grid['width'], grid['height'], visible)
+        if doors:
+            result['vision']['doors'] = doors
+
+
+def unname(value, hidden: set):
+    if isinstance(value, dict):
+        return {unname(key, hidden): unname(item, hidden) for key, item in value.items()}
+    if isinstance(value, list):
+        return [unname(item, hidden) for item in value]
+    if isinstance(value, str) and any(ident in value for ident in hidden):
+        if value in hidden:
+            return None
+        for ident in hidden:
+            value = value.replace(ident, '')
+    return value
+
+
+def project_state(state: dict, role: str, view: dict | None = None):
+    """`view`: vision of the audience on a map with walls (lot 3), None elsewhere; for the GM, the vision status."""
     result = with_defaults(state)
+    if role == 'gm' and view is not None:
+        result['vision'] = view
     if role != 'gm':
         fog = result['fog']
         # Player characters stay visible; other public tokens must also be outside the fog.
         result['tokens'] = [token for token in result.get('tokens', [])
             if token['visibility'] == 'public' and not fogged(token, fog)]
-        result['elements'] = [element for element in result['elements'] if element['visibility'] == 'public']
+        # A public element standing in an undiscovered area (place, clue…) stays hidden like the creatures there.
+        result['elements'] = [{k: v for k, v in element.items() if k != 'visited'}
+            for element in result['elements'] if element['visibility'] == 'public'
+            and (element.get('x') is None or not cell_fogged(fog, element['x'], element['y']))]
+        if view is not None:
+            try:
+                project_vision(result, view)
+            except Exception as exc:
+                # Fail closed, never block: the party's characters only, nothing seen nor explored; the GM is told.
+                from rpg_table.logging_utils import log_event
+                log_event('vision_failed', 'Vision projection failed', 'ERROR', error_type=type(exc).__name__)
+                if view.get('failed') is not None:
+                    view['failed']()
+                result['tokens'] = [{k: v for k, v in t.items() if k != 'rules'} for t in result['tokens']
+                                    if str(t.get('source_ref', '')).startswith('characters:')]
+                result['elements'] = [e for e in result['elements'] if e.get('x') is None]
+                result['vision'] = {'cells': '0' * (result['map']['width'] * result['map']['height'])}
+        for token in result['tokens']:
+            token.pop('spotted_by', None)
+            token.pop('senses', None)
+            token.pop('through_walls', None)
         result.pop('notes', None)
         if not result['clock']['visible']:
             result['clock'] = {'seconds': None, 'visible': False}
@@ -283,10 +504,32 @@ def project_state(state: dict, role: str):
                 # Players see conditions; counters and creature hit points stay with the GM.
                 token['rules'] = {key: value for key, value in rules.items() if key not in ('usages', 'hit_points')
                     or key == 'hit_points' and token['source_ref'].startswith('characters:')}
+                # Hidden conditions never leave the server before a reveal (CDC États §7, ET-11).
+                secret = hidden_instances(token)
+                # An included condition names its parent in its key: it stays as secret as the parent.
+                from rpg_table.rules import descendants
+                secret = descendants(token['rules'].get('conditions', []), secret)
+                token['rules']['conditions'] = [c for c in token['rules'].get('conditions', []) if condition_key(c) not in secret]
+                private = {'manual', 'due'} | (set() if result['clock']['visible'] else {'clock'})  # a pose time would date a hidden clock
+                token['rules']['condition_meta'] = {key: {k: v for k, v in meta.items() if k not in private}
+                    for key, meta in (token['rules'].get('condition_meta') or {}).items() if key not in secret}
+                if not result['clock']['visible'] and token['rules'].get('conditions'):
+                    # An absolute expiry would reveal the hidden clock and the state's duration.
+                    token['rules']['conditions'] = [{k: v for k, v in condition.items() if k != 'expires_at'}
+                        for condition in token['rules']['conditions']]
+        anonymous = set()
+        for token in result['tokens']:
+            if not token.get('identified', True) and not token['source_ref'].startswith('characters:'):
+                # CB-DA-4: a silhouette, never the creature's name, portrait or codex reference (§7, filtered here).
+                anonymous.add(token['id'])
+                token.update(name=dict(UNKNOWN), asset_ref=None, source_ref=UNKNOWN_REF)
         if result.get('combat'):
             visible = {t['id'] for t in result['tokens']}
             result['combat']['order'] = [entry for entry in result['combat']['order'] if entry['token_id'] in visible]
+            result['combat']['spent'] = {k: v for k, v in result['combat'].get('spent', {}).items() if k in visible}
             for entry in result['combat']['order']:
+                if entry['token_id'] in anonymous:
+                    entry['source_ref'] = UNKNOWN_REF
                 provenance = entry['provenance']
                 sources = provenance.get('sources', {})
                 def legal(source):
@@ -307,24 +550,106 @@ def chat_visible(payload: dict, role: str, subject: str | None):
     return subject is not None and subject in (payload.get('actor_sub'), recipient)
 
 
-def project_event(event: dict, role: str, subject: str | None = None):
+def project_event(event: dict, role: str, subject: str | None = None, vision=None):
+    """`vision`: the audience (`vision_store.Audience`) on a map with walls: its view of states, and no event names a
+    creature it does not perceive."""
+    result = audience_event(event, role, subject, vision)
+    if result is None or role == 'gm' or vision is None:
+        return result
+    return conceal(event, result, vision)
+
+
+def conceal(event: dict, result: dict, vision):
+    """MV-27: no event names a creature out of the audience's perception, not even by its opaque id. Entries naming it
+    are removed and any other mention blanked, so the event (and its version) still reaches the audience."""
+    import json
+    if event.get('type') == 'fx.played':
+        from rpg_table.visual_effects import screen
+        return screen(result, vision)  # EV-11: what this screen's characters perceive, a zone clipped to it
+    if event.get('type') in ('state.updated', 'state.snapshot'):
+        raw = event['payload']['state'] if event['type'] == 'state.updated' else event['payload']
+        shown = result['payload']['state'] if event['type'] == 'state.updated' else result['payload']
+        if 'vision' not in shown:
+            return result  # no walls: the existing projections already decide
+        unseen = {t['id'] for t in raw.get('tokens', [])} - {t['id'] for t in shown.get('tokens', [])}
+    elif 'token/' not in json.dumps(result):
+        return result
+    else:
+        unseen = vision.unseen()
+    return scrub(result, unseen) if unseen else result
+
+
+def scrub(value, unseen: set):
+    def named(item):
+        return any(ident in json.dumps(item) for ident in unseen)
+    import json
+    if isinstance(value, dict):
+        return {key: scrub(item, unseen) for key, item in value.items()}
+    if isinstance(value, list):
+        # An entry about the creature itself goes; any other entry stays, its mention blanked.
+        return [scrub(item, unseen) for item in value if not (isinstance(item, str) and named(item)) and not (
+            isinstance(item, dict) and any(item.get(key) in unseen for key in ('creature', 'token_id', 'target', 'id')))]
+    if isinstance(value, str) and named(value):
+        return None
+    return value
+
+
+def audience_event(event: dict, role: str, subject: str | None = None, vision=None):
     if event.get('visibility') == 'gm' and role != 'gm':
         return None
+    if str(event.get('type', '')).startswith('zone.'):
+        from rpg_table.zones import project_zone_event
+        return project_zone_event(deepcopy(event), role)
     if event.get('type') == 'chat.message' and not chat_visible(event['payload'], role, subject):
         return None
     if event.get('type') == 'roll.result' and event['payload']['visibility'] == 'gm' and role != 'gm':
         return None
+    if event.get('type') == 'hidden_roll.updated':
+        # Difficulty, outcome and GM reason never leave the server before a reveal (SEC-1).
+        from rpg_table.hidden_rolls import project_hidden_roll
+        item = project_hidden_roll(deepcopy(event['payload']), role)
+        return None if item is None else dict(deepcopy(event), payload=item)
+    if event.get('type') == 'hidden_rolls.snapshot':
+        from rpg_table.hidden_rolls import project_hidden_roll
+        items = [item for item in (project_hidden_roll(deepcopy(view), role) for view in event['payload']['items'])
+            if item is not None]
+        return dict(event, payload={'items': items}) if items else None
     result = deepcopy(event)
+    gm_payload = result.pop('gm_payload', None)
+    if role == 'gm' and gm_payload is not None:
+        result['payload'] = gm_payload
     if event.get('type') == 'state.updated':
-        result['payload']['state'] = project_state(event['payload']['state'], role)
+        state = event['payload']['state']
+        result['payload']['state'] = project_state(state, role, vision.view(state) if vision else None)
+        change = result['payload'].get('change')
+        if role != 'gm' and isinstance(change, dict) and change.get('type') == 'clock.advanced' and not change.get('visible', True):
+            change.pop('seconds', None)  # a hidden clock hides how much time passed (rest, ellipse)
+        if role != 'gm' and isinstance(change, dict):
+            # Rules changes name creatures: a GM-only token is never named to players and the TV.
+            visible = {t['id'] for t in result['payload']['state']['tokens']}
+            for key in ('applied', 'ended'):
+                if isinstance(change.get(key), list):
+                    change[key] = [e for e in change[key] if not isinstance(e, dict) or e.get('creature') in (None, *visible)]
+        if role != 'gm' and isinstance(change, dict) and isinstance(change.get('ended'), list):
+            # The end of a hidden condition is as secret as the condition itself.
+            change['ended'] = [{k: v for k, v in e.items() if k != 'hidden'} for e in change['ended']
+                               if isinstance(e, dict) and not e.get('hidden')]
+        if role != 'gm' and isinstance(change, dict) and isinstance(change.get('items'), list) and change.get('type') == 'zones.triggered':
+            # A lingering zone acting on a GM-only token, or a hidden zone, is never named to players (ZE-16).
+            change['items'] = [{k: v for k, v in e.items() if k != 'hidden'} for e in change['items']
+                               if isinstance(e, dict) and not e.get('hidden')]
+        if role != 'gm' and isinstance(change, dict) and change.get('type') in ('conditions.revealed', 'conditions.changed', 'rules.applied') and change.get('hidden'):
+            result['payload']['change'] = {'type': change['type']}
     elif role != 'gm' and event.get('type') == 'agent.effect.applied':
         data = result['payload']['data']
         result['payload']['data'] = {key: value for key, value in data.items() if key in ('effect_id', 'kind', 'target')}
     elif role != 'gm' and event.get('type') == 'agent.rule.cited':
         data = result['payload']['data']
         result['payload']['data'] = {key: value for key, value in data.items() if key in ('ref', 'edition_id', 'license', 'attribution', 'modifications', 'content_lang')}
+    elif role != 'gm' and event.get('type') in ('agent.provider.waiting', 'agent.provider.retrying'):
+        result['payload']['data'] = {}  # Messages d'erreur guidés (ME-11) : le signal seul, jamais de détail
     elif role != 'gm' and event.get('type') == 'agent.error':
         result['payload']['data'] = {'code': 'service_unavailable', 'message': 'Agent turn failed'}
     elif event.get('type') == 'state.snapshot':
-        result['payload'] = project_state(event['payload'], role)
+        result['payload'] = project_state(event['payload'], role, vision.view(event['payload']) if vision else None)
     return result

@@ -34,7 +34,8 @@ la table produit un **renvoi au MJ** (`rules_unavailable`, `invalid_request`) : 
 
 Les autres briques sont informatives (jets, zone, aperçu) ou listées dans `unapplied` pour le MJ.
 Les PV des PNJ partent du stat block (ou de la surcharge du codex) au premier dégât. Les joueurs voient les états
-de tous les jetons visibles et les PV de leurs personnages ; les compteurs et les PV des PNJ restent au MJ.
+connus ou révélés des jetons visibles (`docs/conditions.md`) et les PV de leurs personnages ; les compteurs et les PV
+des PNJ restent au MJ.
 
 La consommation d'un objet n'est envoyée à la fiche qu'avec `confirm_consumption: true` dans l'action : c'est la
 confirmation du joueur demandée par rpg-rules (`spell.confirmation`, RM-16).
@@ -48,6 +49,10 @@ confirmation du joueur demandée par rpg-rules (`spell.confirmation`, RM-16).
   et `visible`. Après l'avance, rpg-rules dit quels états ont expiré (`expire_conditions`) ; ils sont retirés et
   listés dans `expired`. `ask_rest: true` signale une ellipse d'au moins un repos court hors combat : l'interface
   propose alors le repos (décision de Julien du 24/11).
+- Repos (PI-9, refonte v1.2) : `rest` seul est une action du MJ qui avance l'horloge de la durée publiée par le
+  paquet de règles (`short_rest`, `long_rest`), puis liste les états expirés (`expired`) et ceux que le repos
+  termine (`ended`). Avec `seconds: 0`, le repos est pris dans le temps déjà écoulé (réponse à `ask_rest`). Si le
+  paquet ne publie pas la durée, la réponse est un renvoi au MJ, sans avancer.
 - Au changement de tour (`combat/next`, `combat/end-turn`), la table avance l'horloge d'un round (durée publiée par
   le paquet de règles), signale `turn_end`/`turn_start` à rpg-rules (sauvegardes répétées lancées par la table),
   puis retire les états expirés. Cet enchaînement produit l'événement d'état `rules.turn` et n'échoue jamais le tour.
@@ -74,6 +79,8 @@ renvoi, `referral_id`. Une même opération rejouée rend la même réponse sans
 Pour un joueur, le contexte ne contient que les jetons qui lui sont visibles.
 
 Outils MCP équivalents : `resolve_rules`, `list_referrals`, `decide_referral`, `advance_clock`.
+
+Pose, visibilité et révélation des états sur les jetons : voir [conditions.md](conditions.md).
 
 ## Déploiement
 

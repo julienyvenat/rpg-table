@@ -3,9 +3,9 @@ from sqlalchemy import Column, Integer, MetaData, Table, inspect, select
 
 SCHEMA = MetaData()
 VERSION = Table('table_schema_version', SCHEMA, Column('id', Integer, primary_key=True), Column('version', Integer, nullable=False))
-LATEST = 11
+LATEST = 15
 # Columns added after their table's creation version; absent in legacy schemas until migrated.
-ADDED = {'chatevent': {'recipient'}}
+ADDED = {'chatevent': {'recipient'}, 'hiddenroll': {'group_id'}, 'zoneplacement': {'durable'}}
 
 
 def add_missing_columns(connection, tables):
@@ -18,7 +18,7 @@ def add_missing_columns(connection, tables):
             connection.exec_driver_sql(f'ALTER TABLE {table.name} ADD COLUMN {name} {kind}')
 
 
-def upgrade(engine, initial_tables, state_tables, roll_table, activity_tables=(), preparation_tables=(), chat_tables=(), lifecycle_tables=(), rules_tables=()):
+def upgrade(engine, initial_tables, state_tables, roll_table, activity_tables=(), preparation_tables=(), chat_tables=(), lifecycle_tables=(), rules_tables=(), hidden_roll_tables=(), console_tables=(), zone_tables=(), scene_tables=(), claude_tables=(), vision_tables=(), loot_tables=()):
     with engine.begin() as connection:
         if engine.dialect.name == 'sqlite':
             connection.exec_driver_sql('BEGIN IMMEDIATE')
@@ -110,3 +110,39 @@ def upgrade(engine, initial_tables, state_tables, roll_table, activity_tables=()
             for table in rules_tables:
                 table.create(connection, checkfirst=True)
             connection.execute(VERSION.update().where(VERSION.c.id == 1).values(version=11))
+        if version < 12:
+            # Hidden rolls (CDC Jets cachés, lots 1-3): additive tables.
+            for table in hidden_roll_tables:
+                table.create(connection, checkfirst=True)
+            connection.execute(VERSION.update().where(VERSION.c.id == 1).values(version=12))
+        if version < 13:
+            # Console de l'hôte (H-4 à H-7) : contrôle du MJ IA, relève, réglages et reçus ; tables additives.
+            for table in console_tables:
+                table.create(connection, checkfirst=True)
+            connection.execute(VERSION.update().where(VERSION.c.id == 1).values(version=13))
+        if version < 14:
+            # Group rolls (CDC Jets cachés, lot 4): members point to their group row.
+            add_missing_columns(connection, hidden_roll_tables[:1])
+            connection.exec_driver_sql('CREATE INDEX IF NOT EXISTS ix_hiddenroll_group_id ON hiddenroll (group_id)')
+            connection.execute(VERSION.update().where(VERSION.c.id == 1).values(version=14))
+        # Zones d'effet (lots 0 à 3) : table additive, créée si absente à chaque démarrage. Elle ne prend pas de
+        # numéro de version, pour ne pas entrer en conflit avec les migrations des branches menées en parallèle.
+        for table in zone_tables:
+            table.create(connection, checkfirst=True)
+        # Préparation du scénario (lots 4 et 6) : scène en cours et textes d'attente lus ; paroles des PNJ (CDC
+        # Identité des PNJ, lot 5) ; même règle additive.
+        for table in scene_tables:
+            table.create(connection, checkfirst=True)
+        # Claude comme MJ IA (YVE-71) : boucle d'attente de Claude et actions qui lui sont remises ; même règle additive.
+        for table in claude_tables:
+            table.create(connection, checkfirst=True)
+        # Murs, portes, vision (lots 3 et 4) : murs et lumières des cartes, mémoire d'exploration ; même règle additive.
+        for table in vision_tables:
+            table.create(connection, checkfirst=True)
+        # Butin, lot 1 : partages du butin (réclamations, dés, décision) ; même règle additive.
+        for table in loot_tables:
+            table.create(connection, checkfirst=True)
+        if version < 15:
+            # Zones durables et cachées (lots 4 et 5) : colonne `durable` de la table des zones.
+            add_missing_columns(connection, zone_tables)
+            connection.execute(VERSION.update().where(VERSION.c.id == 1).values(version=15))

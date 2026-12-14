@@ -1,5 +1,50 @@
 /** Authoritative state in, movement and fog intents out; zoom/pan and effects never write game state. */
 const CELL_PAN = 40;
+const SVG = 'http://www.w3.org/2000/svg';
+// Live zone frames expire if their author vanishes mid-drag; checked and submitted templates stay longer.
+// Lingering zones and traps (`active`) stay until the table says they ended.
+const ZONE_TTL = {drag: 45000, idle: 45000, checked: 600000, submitted: 1800000, active: Infinity};
+const STOP_DELAY = 350;
+
+// A hooded figure drawn in the browser: a silhouette never needs the creature's portrait (CB-DA-4).
+const SHADE = '<svg class="shade" viewBox="0 0 40 40" aria-hidden="true"><path d="M20 5c-5.5 0-9 4.6-9 10.2 0 3.4 1.4 6.2 3.4 8-4.9 1.6-8.4 5.9-8.4 11.8h28c0-5.9-3.5-10.2-8.4-11.8 2-1.8 3.4-4.6 3.4-8C29 9.6 25.5 5 20 5z"/></svg>';
+
+/** Up to two initials of a name, shown on a token without a portrait (CB-DA-2). */
+export function initials(name) {
+  return (name || '').split(/\s+/).filter(Boolean).slice(0, 2).map(part => part[0].toUpperCase()).join('') || '?';
+}
+
+/** Feet per cell of the map grid; metres convert with the rules engine's 0.3 m per foot. */
+export function cellFeet(map) {
+  return map.unit === 'm' ? map.distance_per_cell / 0.3 : map.distance_per_cell;
+}
+
+/** Point where the ray from the centre of `rect` towards `p` leaves the rectangle (origin of a self cone or line). */
+export function edgePoint(rect, p) {
+  const cx = rect.x + rect.size / 2, cy = rect.y + rect.size / 2, dx = p.x - cx, dy = p.y - cy;
+  const scale = Math.max(Math.abs(dx), Math.abs(dy)) / (rect.size / 2);
+  return scale <= 0 ? {x: cx + rect.size / 2, y: cy} : {x: cx + dx / scale, y: cy + dy / scale};
+}
+
+/** SVG outline of a template, in cells: the same geometry names as the rules package (drawing only). */
+export function zonePath(t, map, footprint) {
+  const feet = cellFeet(map), size = (t.size_feet || 0) / feet, o = t.origin, g = t.geometry || 'radius';
+  if (g === 'emanation') {
+    if (!footprint) return null;
+    const r = size, x0 = footprint.x - r, y0 = footprint.y - r, w = footprint.size + 2 * r;
+    return {kind: 'rect', x: x0, y: y0, w, h: w, rx: r};
+  }
+  if (!o) return null;
+  if (g === 'radius') return {kind: 'circle', cx: o.x, cy: o.y, r: size};
+  const d = t.direction || {x: 1, y: 0}, n = Math.hypot(d.x, d.y) || 1, ux = d.x / n, uy = d.y / n, px = -uy, py = ux;
+  const half = g === 'cone' ? (t.width_ratio || 1) * size / 2 : g === 'line' ? ((t.width_feet || feet) / feet) / 2 : size / 2;
+  const tip = {x: o.x + ux * size, y: o.y + uy * size};
+  const pts = g === 'cone'
+    ? [o, {x: tip.x + px * half, y: tip.y + py * half}, {x: tip.x - px * half, y: tip.y - py * half}]
+    : [{x: o.x + px * half, y: o.y + py * half}, {x: tip.x + px * half, y: tip.y + py * half},
+       {x: tip.x - px * half, y: tip.y - py * half}, {x: o.x - px * half, y: o.y - py * half}];
+  return {kind: 'polygon', points: pts.map(p => `${+p.x.toFixed(3)},${+p.y.toFixed(3)}`).join(' ')};
+}
 
 /** Cells of `rect` not covered by `cut`, as at most four rectangles. */
 export function subtract(rect, cut) {
@@ -24,51 +69,112 @@ export class BattleMap extends HTMLElement {
     this.fogMode = null;
     this.effects = true;
     this.shadowRoot.innerHTML = `<style>
-      :host { display:block; min-width:0; font:14px system-ui; color:#e8edf1; }
+      :host { display:block; min-width:0; font:14px var(--da-font-ui, system-ui); color:var(--da-text, #ecebf1);
+        --gold:var(--da-gold, #d4af64); --foe:var(--da-danger, #e5675a); --hp:var(--da-move, #5fc98a); --ink:var(--da-bg, #16161a); }
       * { box-sizing:border-box; }
       nav { display:flex; gap:6px; flex-wrap:wrap; align-items:center; margin-bottom:8px; }
       nav .fog-tools { display:none; gap:6px; flex-wrap:wrap; align-items:center; margin-left:auto; }
       :host([gm]) nav .fog-tools { display:flex; }
-      button { background:#213746; color:inherit; border:1px solid #78909c; border-radius:5px; min-width:36px; min-height:36px; }
-      button[aria-pressed="true"] { background:#e7bc72; color:#17272d; border-color:#e7bc72; }
-      button:focus-visible,.token:focus-visible { outline:3px solid #f6c66d; outline-offset:2px; }
-      .viewport { position:relative; width:100%; height: var(--map-height, min(65vh,560px)); min-height:260px; overflow:hidden; background:radial-gradient(circle at 50% 40%,#18303d,#0b141a 80%); border:1px solid #526575; border-radius:8px; touch-action:none; }
+      nav button { background:transparent; color:var(--gold); border:1px solid var(--gold); border-radius:var(--da-radius, 8px); min-width:44px; min-height:44px; font:600 13px var(--da-font-ui, system-ui); }
+      nav button[aria-pressed="true"] { background:var(--gold); color:var(--ink); }
+      button:focus-visible,.token:focus-visible { outline:3px solid var(--gold); outline-offset:2px; }
+      .viewport { position:relative; width:100%; height: var(--map-height, min(65vh,560px)); min-height:260px; overflow:hidden; background:radial-gradient(circle at 50% 40%,#24232b,var(--ink) 80%); border:1px solid var(--da-line, #3a3944); border-radius:8px; touch-action:none; }
       .viewport.fog-mode { cursor:crosshair; }
-      .board { position:absolute; transform-origin:0 0; background-color:#263640; background-repeat:no-repeat; background-size:100% 100%; box-shadow:0 10px 40px #0009; }
-      .grid { position:absolute; inset:0; pointer-events:none; background-image:linear-gradient(to right,#ffffff30 1px,transparent 1px),linear-gradient(to bottom,#ffffff30 1px,transparent 1px); }
+      .board { position:absolute; transform-origin:0 0; background-color:#1f1f25; background-repeat:no-repeat; background-size:100% 100%; box-shadow:0 10px 40px #0009; }
+      .grid { position:absolute; inset:0; pointer-events:none; background-image:linear-gradient(to right,#ecebf124 1px,transparent 1px),linear-gradient(to bottom,#ecebf124 1px,transparent 1px); }
       .fog { position:absolute; pointer-events:none; background:#05080b; box-shadow:0 0 18px 6px #05080b; }
       :host([gm]) .fog { background:repeating-linear-gradient(45deg,#05080bb0 0 8px,#0d1a22b0 8px 16px); box-shadow:none; outline:1px dashed #8fb3c0; }
       .fog-draft { position:absolute; pointer-events:none; border:2px dashed #e7bc72; background:#e7bc7233; }
       .fog-draft.reveal { border-color:#8fe0c0; background:#8fe0c033; }
-      .token { position:absolute; display:flex; align-items:center; justify-content:center; overflow:visible; border:2px solid #f6c66d; border-radius:50%; background:#254e63; color:#fff; font:inherit; padding:2px; text-align:center; overflow-wrap:anywhere; box-shadow:0 3px 8px #000a; }
-      .token.npc { border-color:#e0705c; background:#5a2b2b; }
+      .token { position:absolute; display:flex; align-items:center; justify-content:center; overflow:visible; border:3px solid var(--gold); border-radius:50%; background:#2a2a31; color:var(--da-text, #ecebf1); font:inherit; padding:0; text-align:center; box-shadow:0 0 0 1px var(--ink), 0 3px 10px #000c; }
+      .token.npc { border-color:var(--foe); background:#3a2226; }
+      .token .label { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; }
+      .token .initials { position:relative; font-family:var(--da-font-title, serif); font-weight:700; line-height:1; letter-spacing:.04em; }
+      .token.portrait .initials { display:none; }
+      .token .hp { position:absolute; left:12%; right:12%; bottom:-7px; height:5px; border-radius:3px; background:#000c; box-shadow:0 0 0 1px var(--ink); overflow:hidden; pointer-events:none; }
+      .token .hp i { display:block; height:100%; background:var(--hp); }
+      .token .hp.low i { background:var(--foe); }
+      /* CB-DA-4: a spotted creature nobody identified is a dark nameless silhouette (players get no name nor portrait). */
+      .token .shade { display:none; position:absolute; inset:8%; fill:#0b0b0e; stroke:#ecebf140; stroke-width:1.2; }
+      .token.silhouette { background:radial-gradient(circle at 50% 35%,#3b3b44,#1a1a1f 70%); }
+      .token.silhouette .shade { display:block; }
+      .token.silhouette .initials, .token.silhouette .face { display:none; }
+      :host([gm]) .token.silhouette .face { display:block; opacity:.35; filter:grayscale(1); }
+      :host([gm]) .token.silhouette .shade { opacity:.75; }
       .token.secret { border-style:dashed; opacity:.75; }
+      /* DA lot 4 (MJ-7): on the GM's map, a creature the party does not see right now (under its clouds). */
+      .token.unseen { outline:2px dashed var(--da-private, #b99cff); outline-offset:2px; }
       .token[disabled] { opacity:1; cursor:default; }
       .token.secret[disabled] { opacity:.75; }
       .token .face { position:absolute; inset:0; border-radius:50%; overflow:hidden; }
       .token img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; }
-      .token span { position:relative; background:#112331bf; border-radius:3px; padding:0 2px; font-size:.85em; line-height:1.2; }
-      .token.active { border-color:#fff3c4; z-index:3; }
-      .token.active::before { content:''; position:absolute; inset:-9px; border-radius:50%; border:3px solid #f6c66d; animation:pulse 1.4s ease-in-out infinite; pointer-events:none; }
-      .token.active::after { content:'▼'; position:absolute; top:-1.6em; left:50%; transform:translateX(-50%); color:#f6c66d; font-size:1.1em; text-shadow:0 0 6px #000; animation:bob 1s ease-in-out infinite; pointer-events:none; }
+      .token.active { z-index:3; box-shadow:0 0 0 2px var(--ink), 0 0 18px 4px var(--gold); }
+      .token.active::before { content:''; position:absolute; inset:-9px; border-radius:50%; border:3px solid var(--gold); animation:pulse 1.4s ease-in-out infinite; pointer-events:none; }
+      .token.active::after { content:'▼'; position:absolute; top:-1.6em; left:50%; transform:translateX(-50%); color:var(--gold); font-size:1.1em; text-shadow:0 0 6px #000; animation:bob 1s ease-in-out infinite; pointer-events:none; }
       .token.dragging { z-index:4; opacity:.85; transition:none !important; box-shadow:0 10px 24px #000c; }
       :host([effects]) .token { transition:left .45s cubic-bezier(.2,.9,.3,1.2), top .45s cubic-bezier(.2,.9,.3,1.2), transform .12s; }
       :host([effects]) .token.hit { animation:shake .4s; }
+      :host([effects]) .viewport.quake .board { animation:quake .32s; }
       .float { position:absolute; z-index:5; pointer-events:none; transform:translate(-50%,0); font-weight:800; font-size:16px; white-space:nowrap; padding:2px 8px; border-radius:999px; background:#000a; text-shadow:0 1px 2px #000; animation:rise 1.6s ease-out forwards; }
       .float.damage { color:#ff8a7a; } .float.heal { color:#8fe0a0; } .float.condition { color:#c7a8ff; } .float.resource { color:#8fd0ff; }
       @keyframes pulse { 0%,100% { transform:scale(1); opacity:.9; } 50% { transform:scale(1.12); opacity:.35; } }
       @keyframes bob { 0%,100% { transform:translate(-50%,0); } 50% { transform:translate(-50%,-4px); } }
       @keyframes rise { 0% { opacity:0; transform:translate(-50%,6px) scale(.8); } 15% { opacity:1; transform:translate(-50%,0) scale(1.15); } 100% { opacity:0; transform:translate(-50%,-38px) scale(1); } }
       @keyframes shake { 0%,100% { transform:translateX(0); } 25% { transform:translateX(-4px); } 75% { transform:translateX(4px); } }
+      /* \`translate\`, not \`transform\`: the board's pan and zoom stay untouched while the screen shakes (EV-4). */
+      @keyframes quake { 0%,100% { translate:0 0; } 25% { translate:-5px 3px; } 50% { translate:4px -3px; } 75% { translate:-3px -2px; } }
       :host(:not([effects])) .token.active::before, :host(:not([effects])) .token.active::after { animation:none; }
       :host(:not([effects])) .float { animation:fade 1.6s forwards; }
       @keyframes fade { 0%,70% { opacity:1; } 100% { opacity:0; } }
       output { min-width:42px; } .status { min-height:1.5em; }
       .reveal-fog { position:absolute; inset:0; pointer-events:none; }
+      /* DA lot 4: once the clouds are drawn (PixiJS, under the tokens), they replace the flat masks of the fog. */
+      :host([clouds]) .reveal-fog, :host([clouds]) .fog { display:none; }
+      .conds { position:absolute; z-index:3; display:flex; gap:2px; transform:translate(-30%,-45%); }
+      .cond { min-width:22px; height:22px; padding:0 4px; border-radius:11px; border:2px solid #17272d; background:#e7bc72; color:#17272d; font:700 11px/1 system-ui,sans-serif; cursor:pointer; }
+      .cond.hidden { background:#3b4a52; color:#f6c66d; border-style:dashed; border-color:#f6c66d; }
+      .cond-detail { position:absolute; z-index:6; width:min(280px,80vw); padding:10px 12px; border-radius:10px; background:#10202a; color:#f3efe6; border:1px solid #e7bc72; box-shadow:0 8px 24px #000c; font:14px/1.35 system-ui,sans-serif; }
+      .cond-detail h4 { margin:0 0 4px; font-size:15px; color:#f6c66d; }
+      .cond-detail p { margin:4px 0; }
+      .cond-detail .actions { display:flex; gap:6px; margin-top:8px; flex-wrap:wrap; }
       .element { position:absolute; display:flex; align-items:center; justify-content:center; pointer-events:none; }
       .element span { width:60%; height:60%; transform:rotate(45deg); border:2px solid #f6c66d; background:#f6c66d55; }
       .element.hidden span { border-style:dashed; border-color:#c59cff; background:#c59cff33; }
+      :host([gridless]) .grid { display:none; }
+      /* Carte d'exploration (DA lot 2) : image peinte assombrie sur les bords, fond neutre de la charte si elle manque,
+         grille hexagonale très discrète sur une région (EX-DA-1, EX-DA-2), lieux en losanges et épingle or du groupe (EX-DA-4). */
+      :host([exploration]) .viewport { background:radial-gradient(circle at 50% 40%,#1f1f25,#0b0b0e 80%); border-color:var(--da-line,#3a3944); }
+      :host([exploration]) .board { background-color:var(--da-surface,#1f1f25); box-shadow:inset 0 0 140px 40px #0b0b0ecc, 0 10px 40px #0009; }
+      :host([hexgrid]) .grid { background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 173.2 300' preserveAspectRatio='none'%3E%3Cpath d='M86.6 0L173.2 50V150L86.6 200L0 150V50ZM86.6 200V300' fill='none' stroke='%23ecebf1' stroke-opacity='.11' stroke-width='1' vector-effect='non-scaling-stroke'/%3E%3C/svg%3E"); }
+      .element.place span { border-color:var(--da-gold,#d4af64); background:#16161acc; box-shadow:0 0 0 2px #16161a99; }
+      .element.place.hidden span { border-color:#c59cff; }
+      .element.place b { position:absolute; top:100%; left:50%; transform:translateX(-50%); white-space:nowrap; font:600 13px var(--da-font-title,serif); letter-spacing:.04em; color:#ecebf1; text-shadow:0 1px 3px #000, 0 0 6px #000; }
+      .party-pin { position:absolute; z-index:4; width:30px; height:42px; transform:translate(-50%,-100%); pointer-events:none; color:var(--da-gold,#d4af64); filter:drop-shadow(0 3px 4px #000c); }
+      .zone-layer { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; overflow:visible; }
+      .zone-layer .shape { fill:#e7bc7233; stroke:#e7bc72; stroke-width:.08; stroke-dasharray:.25 .15; }
+      .zone-layer .valid .shape { fill:#4fd18b38; stroke:#4fd18b; stroke-dasharray:none; }
+      .zone-layer .invalid .shape { fill:#ff5d5d38; stroke:#ff5d5d; stroke-dasharray:none; }
+      .zone-layer .unchecked .shape { stroke-dasharray:none; }
+      .zone-layer .lingering .shape { fill:#a46bff2e; stroke:#b98cff; stroke-dasharray:none; }
+      .zone-layer .lingering .cell { fill:#a46bff26; }
+      .zone-layer .lingering.secret .shape { fill:#a46bff14; stroke-dasharray:.3 .18; }
+      .zone-layer .lingering.spent .shape { stroke-opacity:.5; fill-opacity:.4; }
+      .zone-layer .cell { fill:#ffffff1f; }
+      .zone-layer .arrow { stroke:#8fd0ff; stroke-width:.14; fill:none; marker-end:url(#zone-arrowhead); }
+      .zone-layer marker path { fill:#8fd0ff; }
+      .token.touched { box-shadow:0 0 0 3px #fff3c4, 0 0 14px 6px #ff9a3c; z-index:3; }
+      .zone-hint { position:absolute; left:8px; bottom:8px; z-index:6; background:#000b; border-radius:6px; padding:3px 8px; pointer-events:none; font-size:.9em; }
+      .zone-hint:empty { display:none; }
+      .viewport.placing { cursor:crosshair; }
       :host([readonly]) nav { display:none; }
+      .door-layer { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; overflow:visible; z-index:2; }
+      .door-layer .door { stroke:#c8925a; stroke-width:.22; stroke-linecap:round; }
+      .door-layer .door.open { stroke:#e7d2a8; stroke-dasharray:.18 .14; stroke-width:.12; }
+      .door-layer .hit { stroke:transparent; stroke-width:.8; stroke-linecap:round; }
+      :host([doors]) .door-layer .hit { pointer-events:stroke; cursor:pointer; }
+      .path-layer { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; overflow:visible; z-index:3; }
+      .path-layer polyline { fill:none; stroke:#e7d2a8; stroke-width:.14; stroke-dasharray:.3 .18; stroke-linecap:round; stroke-linejoin:round; }
+      .door-layer g:focus-visible .door { stroke:#fff3c4; }
     </style><nav aria-label="Map controls">
       <button type="button" data-action="out" aria-label="Zoom out">−</button>
       <output aria-label="Zoom">100%</output>
@@ -84,11 +190,24 @@ export class BattleMap extends HTMLElement {
         <button type="button" data-action="fog-all">Tout cacher</button>
         <button type="button" data-action="fog-clear">Tout révéler</button>
       </span>
-    </nav><div class="viewport" role="group" aria-label="Battle map"><div class="board"><div class="grid"></div><div class="fog-layer"></div></div></div>
+    </nav><div class="viewport" role="group" aria-label="Battle map"><div class="board"><div class="grid"></div><svg class="zone-layer" aria-hidden="true"><defs><marker id="zone-arrowhead" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="4" markerHeight="4" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z"/></marker></defs><g class="zones"></g></svg><div class="fog-layer"></div><svg class="door-layer" preserveAspectRatio="none"></svg><svg class="path-layer" preserveAspectRatio="none" aria-hidden="true"></svg></div><div class="zone-hint" role="status" aria-live="polite"></div></div>
       <div class="status" role="status" aria-live="polite"></div>`;
     this.viewport = this.shadowRoot.querySelector('.viewport');
     this.board = this.shadowRoot.querySelector('.board');
     this.fogLayer = this.shadowRoot.querySelector('.fog-layer');
+    this.zoneLayer = this.shadowRoot.querySelector('.zone-layer');
+    this.zoneGroup = this.shadowRoot.querySelector('.zone-layer .zones');
+    this.zoneHint = this.shadowRoot.querySelector('.zone-hint');
+    this.doorLayer = this.shadowRoot.querySelector('.door-layer');
+    this.pathLayer = this.shadowRoot.querySelector('.path-layer');
+    // Lot 5: a click on a door never starts a drag of the map; it asks the table to open or close it.
+    this.doorLayer.addEventListener('pointerdown', e => { if (e.target.closest('g[data-door]')) e.stopPropagation(); });
+    this.doorLayer.addEventListener('click', e => this.useDoor(e.target.closest('g[data-door]')));
+    this.doorLayer.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); this.useDoor(e.target.closest('g[data-door]')); } });
+    // placement_id -> {payload, local, expires}; the local draft of this device is never overwritten by its echo.
+    this.zones = new Map();
+    this.placementSpec = null;
+    this.draft = null;
     this.shadowRoot.querySelector('nav').addEventListener('click', e => { const b = e.target.closest('button'); if (b) this.control(b.dataset.action); });
     this.viewport.addEventListener('wheel', e => {
       e.preventDefault();
@@ -108,6 +227,19 @@ export class BattleMap extends HTMLElement {
     this.render();
   }
   get snapshot() { return this.state; }
+  /** MJ-7 (DA lot 4): the server sends players nothing of this creature. Same rules as `project_state`: under the
+   * lot 1 fog (touches a hidden area, or outside every revealed one), then on a map with walls neither on a cell the
+   * party sees nor spotted by it (a silhouette is not hidden). */
+  unseen(token) {
+    const fog = this.state.fog, map = this.state.map, size = token.size || 1, cells = this.state.vision?.cells;
+    const overlaps = r => r.x < token.x + size && token.x < r.x + r.w && r.y < token.y + size && token.y < r.y + r.h;
+    if (this.hiddenFog().some(overlaps) || !Array.isArray(fog) && fog?.enabled && !(fog.revealed || []).some(overlaps)) return true;
+    if (!cells || cells.length !== map.width * map.height || token.spotted_by?.length) return false;
+    for (let y = token.y; y < token.y + size; y++)
+      for (let x = token.x; x < token.x + size; x++)
+        if (x >= 0 && y >= 0 && x < map.width && y < map.height && cells[y * map.width + x] === '2') return false;
+    return true;
+  }
   /** Visual effects only; the reduced-motion preference always wins. */
   set fx(value) { this.effects = Boolean(value); this.applyEffects(); }
   get fx() { return this.effects; }
@@ -126,20 +258,27 @@ export class BattleMap extends HTMLElement {
     if (!this.state) return;
     const map = this.state.map, cell = map.cell_size;
     this.toggleAttribute('gm', this.role === 'gm');
+    // Exploration (DA lot 2): hexagons on a region, nothing on the world map; combat always keeps the square grid.
+    const kind = this.state.mode === 'exploration' ? map.kind || null : null;
+    this.toggleAttribute('exploration', this.state.mode === 'exploration');
+    this.toggleAttribute('hexgrid', kind === 'region');
+    this.toggleAttribute('gridless', map.grid === false || kind === 'world');
     if (this.role !== 'gm' && this.fogMode) this.setFogMode(null);
     this.board.style.width = `${map.width * cell}px`;
     this.board.style.height = `${map.height * cell}px`;
     const url = this.assetURL(map.asset_ref);
     this.board.style.backgroundImage = url ? `url("${url}")` : 'none';
-    this.board.querySelector('.grid').style.backgroundSize = `${cell}px ${cell}px`;
-    this.board.querySelectorAll('.element,.reveal-fog').forEach(n => n.remove());
+    this.board.querySelector('.grid').style.backgroundSize = kind === 'region' ? `${cell * Math.sqrt(3)}px ${cell * 3}px` : `${cell}px ${cell}px`;
+    this.board.querySelectorAll('.element,.reveal-fog,.party-pin').forEach(n => n.remove());
     for (const element of this.state.elements || []) {
       if (element.x == null || this.role !== 'gm' && element.visibility !== 'public') continue;
       const node = document.createElement('div');
-      node.className = 'element' + (element.visibility === 'public' ? '' : ' hidden');
+      node.className = 'element' + (element.kind === 'place' ? ' place' : '') + (element.visibility === 'public' ? '' : ' hidden');
       node.title = element.label[this.lang || 'en'] || element.label.en || element.label.fr || '';
       Object.assign(node.style, {left:`${element.x * cell}px`, top:`${element.y * cell}px`, width:`${cell}px`, height:`${cell}px`});
-      node.append(document.createElement('span')); this.fogLayer.before(node);
+      node.append(document.createElement('span'));
+      if (element.kind === 'place') { const name = document.createElement('b'); name.textContent = node.title; node.append(name); }
+      this.fogLayer.before(node);
     }
     const active = this.state.combat?.active_token_id;
     const fighting = new Set((this.state.combat?.order || []).map(entry => entry.token_id));
@@ -153,35 +292,177 @@ export class BattleMap extends HTMLElement {
         node = document.createElement('button');
         node.type = 'button'; node.className = 'token'; node.dataset.id = token.id;
         const face = document.createElement('span'); face.className = 'face'; node.append(face);
+        node.insertAdjacentHTML('beforeend', SHADE);
+        const initials = document.createElement('span'); initials.className = 'initials'; initials.setAttribute('aria-hidden', 'true'); node.append(initials);
         const label = document.createElement('span'); label.className = 'label'; node.append(label);
+        const hp = document.createElement('span'); hp.className = 'hp'; hp.setAttribute('aria-hidden', 'true'); hp.append(document.createElement('i')); node.append(hp);
         this.nodes.set(token.id, node); this.board.append(node);
       }
       const name = this.name(token);
+      const ally = token.source_ref.startsWith('characters:');
+      // Players only ever receive « Créature inconnue » here; the GM sees the real creature, marked as unidentified.
+      const unknown = !ally && token.identified === false;
       const turn = token.id === active ? ', à son tour' : '';
-      node.setAttribute('aria-label', `${name}, ${token.x}, ${token.y}${turn}`);
+      const hp = token.rules?.hit_points, max = hp?.max || 0, health = max > 0 ? Math.max(0, Math.min(1, hp.current / max)) : null;
+      // The party's own characters are always shown to it; other creatures under its clouds are not (MJ-7).
+      const unseen = this.role === 'gm' && !ally && token.visibility === 'public' && this.unseen(token);
+      const status = (unknown && this.role === 'gm' ? ', non identifié' : '') + (unseen ? ', caché aux joueurs' : '') + (health === null ? '' : `, ${hp.current} PV sur ${max}`);
+      node.setAttribute('aria-label', `${name}, ${token.x}, ${token.y}${status}${turn}`);
+      node.title = unknown && this.role !== 'gm' ? '' : name;
       node.disabled = !this.editable(token);
-      node.classList.toggle('npc', !token.source_ref.startsWith('characters:'));
+      node.classList.toggle('npc', !ally);
+      node.classList.toggle('silhouette', unknown);
       node.classList.toggle('secret', token.visibility !== 'public');
+      node.classList.toggle('unseen', unseen);
       node.classList.toggle('active', token.id === active);
       node.classList.toggle('in-combat', fighting.has(token.id));
+      // CB-DA-2: the token's footprint follows the creature's size (cells of the rules grid).
       const size = token.size * cell;
-      Object.assign(node.style, {left:`${token.x * cell}px`, top:`${token.y * cell}px`, width:`${size}px`, height:`${size}px`});
+      Object.assign(node.style, {left:`${token.x * cell}px`, top:`${token.y * cell}px`, width:`${size}px`, height:`${size}px`, fontSize:`${Math.max(10, Math.round(size * .34))}px`});
       const face = node.querySelector('.face');
       const portrait = this.assetURL(token.asset_ref);
       if ((face.dataset.src || '') !== (portrait || '')) {
         face.replaceChildren(); face.dataset.src = portrait || '';
         if (portrait) { const img = document.createElement('img'); img.src = portrait; img.alt = ''; img.draggable = false; face.append(img); }
       }
+      node.classList.toggle('portrait', Boolean(portrait));
+      node.querySelector('.initials').textContent = initials(name);
       node.querySelector('.label').textContent = name;
+      const bar = node.querySelector('.hp');
+      bar.hidden = health === null;
+      bar.classList.toggle('low', health !== null && health <= .25);
+      bar.firstChild.style.width = `${Math.round((health || 0) * 100)}%`;
     }
     for (const [id, node] of this.nodes) if (!seen.has(id)) { node.remove(); this.nodes.delete(id); }
+    if (this.state.mode === 'exploration') this.renderPartyPin(cell);
+    this.renderConditions(cell, seen);
     this.renderFog();
+    this.renderZones();
+    this.renderDoors();
     // Under tokens: a player's own character stays visible even when standing in the fog.
     const fog = this.state.fog;
     if (fog && !Array.isArray(fog) && fog.enabled) this.board.querySelector('.grid').after(this.revealLayer(map, fog.revealed || []));
     if (this.hasAttribute('readonly')) this.control('reset');
     else this.transform();
   }
+  /** Lot 5 (MV-20): the doors the server says this screen knows of (`vision.doors`); clickable when `doors` is set. */
+  set doors(value) { this.toggleAttribute('doors', Boolean(value)); this.renderDoors(); }
+  renderDoors() {
+    if (!this.state || !this.doorLayer) return;
+    const map = this.state.map, clickable = this.hasAttribute('doors');
+    this.doorLayer.setAttribute('viewBox', `0 0 ${map.width} ${map.height}`);
+    this.doorLayer.replaceChildren();
+    for (const door of this.state.vision?.doors || []) {
+      const group = document.createElementNS(SVG, 'g');
+      group.dataset.door = door.id;
+      const state = door.door === 'open' ? 'Porte ouverte' : 'Porte fermée';
+      if (clickable) {
+        group.setAttribute('role', 'button'); group.setAttribute('tabindex', '0');
+        group.setAttribute('aria-label', `${state} : ${door.door === 'open' ? 'fermer' : 'ouvrir'}`);
+      } else { group.setAttribute('role', 'img'); group.setAttribute('aria-label', state); }
+      const [x0, y0, x1, y1] = door.c;
+      for (const kind of ['door' + (door.door === 'open' ? ' open' : ''), 'hit']) {
+        const line = document.createElementNS(SVG, 'line');
+        Object.entries({x1: x0 * map.width, y1: y0 * map.height, x2: x1 * map.width, y2: y1 * map.height, class: kind}).forEach(([k, v]) => line.setAttribute(k, v));
+        group.append(line);
+      }
+      this.doorLayer.append(group);
+    }
+  }
+  useDoor(group) {
+    if (!group || !this.hasAttribute('doors')) return;
+    this.dispatchEvent(new CustomEvent('door-use', {bubbles:true, composed:true, detail:{wall_id: group.dataset.door}}));
+  }
+  /** EX-DA-4: one gold pin above the middle of the party's characters (always visible to everyone, server-side too). */
+  renderPartyPin(cell) {
+    const party = this.state.tokens.filter(t => t.source_ref.startsWith('characters:') && (this.role === 'gm' || t.visibility === 'public'));
+    if (!party.length) return;
+    const middle = key => party.reduce((sum, t) => sum + t[key] + t.size / 2, 0) / party.length * cell;
+    const pin = document.createElement('div');
+    pin.className = 'party-pin'; pin.setAttribute('role', 'img'); pin.setAttribute('aria-label', 'Position du groupe');
+    // Tip on the top edge of the highest character, so the pin never covers a lone character's face.
+    Object.assign(pin.style, {left:`${middle('x')}px`, top:`${Math.min(...party.map(t => t.y)) * cell}px`});
+    pin.innerHTML = '<svg viewBox="0 0 30 42" width="100%" height="100%" aria-hidden="true"><path d="M15 1C7.3 1 1 7.2 1 14.9 1 25.3 15 41 15 41s14-15.7 14-26.1C29 7.2 22.7 1 15 1z" fill="currentColor" stroke="#16161a" stroke-width="2"/><path d="M15 8l5 7-5 7-5-7z" fill="#16161a"/></svg>';
+    this.board.append(pin);
+  }
+  /** Condition catalog from the rules system (`{id: {name, text_md, effects, end_triggers}}`) and the round length. */
+  set conditions(value) { this.catalog = value || {}; if (this.state) this.render(); }
+  get conditions() { return this.catalog || {}; }
+  conditionName(id) { return this.conditions[id]?.name || id.split('/').at(-1); }
+  /** One badge per condition the snapshot carries (players only receive the ones they may see, ET-11). */
+  renderConditions(cell, seen) {
+    this.board.querySelectorAll('.conds').forEach(n => n.remove());
+    for (const token of this.state.tokens) {
+      const conditions = (token.rules?.conditions || []).filter(c => !c.parent);
+      if (!seen.has(token.id) || !conditions.length) continue;
+      const box = document.createElement('div'); box.className = 'conds';
+      Object.assign(box.style, {left:`${(token.x + token.size) * cell - 10}px`, top:`${token.y * cell}px`});
+      for (const condition of conditions) {
+        const key = condition.instance || `${condition.id}#${condition.source || ''}`;
+        const meta = token.rules.condition_meta?.[key] || {};
+        const name = this.conditionName(condition.id);
+        const badge = document.createElement('button'); badge.type = 'button';
+        badge.className = 'cond' + (meta.visibility === 'hidden' ? ' hidden' : '');
+        badge.textContent = name.slice(0, 2) + (condition.level ? condition.level : '');
+        badge.setAttribute('aria-label', `État ${name} sur ${this.name(token)}${meta.visibility === 'hidden' ? ' (caché aux joueurs)' : ''}`);
+        badge.addEventListener('click', () => this.showDetail(token, condition, key, meta));
+        box.append(badge);
+      }
+      this.board.append(box);
+    }
+    if (this.detail) {
+      const {token, key} = this.detail;
+      const current = this.state.tokens.find(t => t.id === token);
+      const condition = (current?.rules?.conditions || []).find(c => (c.instance || `${c.id}#${c.source || ''}`) === key);
+      if (current && condition) this.showDetail(current, condition, key, current.rules.condition_meta?.[key] || {});
+      else this.closeDetail();
+    }
+  }
+  remaining(condition) {
+    const clock = this.state.clock?.seconds;
+    if (condition.expires_at == null || clock == null) return null;
+    const left = Math.max(0, condition.expires_at - clock), round = this.roundSeconds;
+    if (round && left <= round * 100) { const n = Math.ceil(left / round); return `${n} round${n > 1 ? 's' : ''} restant${n > 1 ? 's' : ''}`; }
+    if (left >= 3600) return `${Math.round(left / 360) / 10} h restantes`;
+    return `${Math.ceil(left / 60)} min restantes`;
+  }
+  /** Detail on tap (ET-13): name, effect, duration or rounds left, source; the GM can reveal or remove. */
+  showDetail(token, condition, key, meta) {
+    this.closeDetail();
+    const info = this.conditions[condition.id] || {}, cell = this.state.map.cell_size;
+    const panel = document.createElement('div'); panel.className = 'cond-detail';
+    panel.setAttribute('role', 'dialog'); panel.setAttribute('aria-label', `Détail de l’état ${this.conditionName(condition.id)}`);
+    const title = document.createElement('h4'); title.textContent = this.conditionName(condition.id) + (condition.level ? ` (niveau ${condition.level})` : '');
+    const effect = document.createElement('p'); effect.className = 'effect';
+    effect.textContent = (info.effects || []).join(' · ') || (info.text_md || '').replace(/[#*_>]/g, '').slice(0, 300) || 'Effet décrit par les règles du jeu.';
+    const duration = document.createElement('p'); duration.className = 'duration';
+    duration.textContent = 'Durée : ' + (this.remaining(condition) || (info.end_triggers || []).join(' · ') || 'jusqu’à ce qu’il soit retiré');
+    const source = document.createElement('p'); source.className = 'source';
+    const from = this.state.tokens.find(t => t.id === (meta.source || condition.source));
+    source.textContent = 'Source : ' + (from ? this.name(from) : condition.source || (meta.posed_by === 'player' ? 'un joueur' : 'le MJ'));
+    panel.append(title, effect, duration, source);
+    if (this.role === 'gm' && !this.hasAttribute('readonly')) {
+      const visibility = document.createElement('p'); visibility.className = 'visibility';
+      visibility.textContent = meta.visibility === 'hidden' ? 'Caché aux joueurs' : meta.visibility === 'revealed' ? 'Révélé aux joueurs' : 'Connu des joueurs';
+      const actions = document.createElement('div'); actions.className = 'actions';
+      const button = (label, type) => {
+        const b = document.createElement('button'); b.type = 'button'; b.textContent = label;
+        b.addEventListener('click', () => { this.closeDetail(); this.dispatchEvent(new CustomEvent(type, {bubbles:true, composed:true,
+          detail:{token_id:token.id, instance:key, expected_version:this.state.version, operation_id:crypto.randomUUID()}})); });
+        return b;
+      };
+      if (meta.visibility === 'hidden') actions.append(button('Révéler', 'condition-reveal'));
+      actions.append(button('Retirer', 'condition-remove'));
+      panel.append(visibility, actions);
+    }
+    const close = document.createElement('button'); close.type = 'button'; close.className = 'close'; close.textContent = 'Fermer';
+    close.addEventListener('click', () => this.closeDetail());
+    panel.append(close);
+    Object.assign(panel.style, {left:`${(token.x + token.size) * cell}px`, top:`${token.y * cell}px`});
+    this.board.append(panel);
+    this.detail = {token:token.id, key, node:panel};
+  }
+  closeDetail() { this.detail?.node.remove(); this.detail = null; }
   /** Always-hidden areas painted by the GM (NAS); older snapshots carried them as a bare list. */
   hiddenFog() {
     const fog = this.state?.fog;
@@ -214,6 +495,21 @@ export class BattleMap extends HTMLElement {
       Object.assign(node.style, {left:`${rect.x*cell}px`, top:`${rect.y*cell}px`, width:`${rect.w*cell}px`, height:`${rect.h*cell}px`});
       return node;
     }));
+  }
+  /** Where the combat visual effects draw (CDC Effets visuels, lot 2): the board, its grid, the shown tokens, and
+   * the EV-4 feel (token and screen shake) that only plays with effects on and motion allowed. */
+  fxHost() {
+    if (!this.state) return null;
+    const map = this.state.map;
+    return {board: this.board, cell: map.cell_size, columns: map.width, rows: map.height, feet: cellFeet(map),
+      token: id => {
+        const node = this.nodes.get(id);
+        if (!node) return null;
+        const size = parseFloat(node.style.width);
+        return {x: parseFloat(node.style.left) + size / 2, y: parseFloat(node.style.top) + size / 2, r: size / 2};
+      },
+      shake: id => { const node = this.nodes.get(id); if (node) { node.classList.remove('hit'); void node.offsetWidth; node.classList.add('hit'); setTimeout(() => node.classList.remove('hit'), 450); } },
+      quake: () => { this.viewport.classList.remove('quake'); void this.viewport.offsetWidth; this.viewport.classList.add('quake'); setTimeout(() => this.viewport.classList.remove('quake'), 350); }};
   }
   /** Short floating label above a token, e.g. "Dégâts" or "Soin". Purely cosmetic. */
   flash(tokenId, text, tone = 'damage') {
@@ -279,6 +575,12 @@ export class BattleMap extends HTMLElement {
   }
   pointerDown(e) {
     if (e.button !== 0 || !this.state) return;
+    if (this.placementSpec && !this.hasAttribute('readonly')) {
+      e.preventDefault(); this.viewport.setPointerCapture(e.pointerId);
+      this.drag = {placing:true};
+      this.place(this.pointAt(e), true);
+      return;
+    }
     if (this.fogMode && this.role === 'gm' && !this.hasAttribute('readonly')) {
       e.preventDefault(); this.viewport.setPointerCapture(e.pointerId);
       const start = this.cellAt(e);
@@ -288,10 +590,13 @@ export class BattleMap extends HTMLElement {
       this.drawDraft(start);
       return;
     }
+    if (e.target.closest('.cond, .cond-detail')) return;  // a tap on a condition opens its detail (ET-13)
+    if (this.detail) this.closeDetail();
     const node = e.target.closest('.token');
     if (node && node.disabled) return;
     e.preventDefault(); this.viewport.setPointerCapture(e.pointerId);
-    this.drag = {id:node?.dataset.id, node, x:e.clientX, y:e.clientY, pan:{...this.pan}};
+    // Lot 6 (MV-25): the GM holds Shift to place a token freely, through walls (as `override_speed`).
+    this.drag = {id:node?.dataset.id, node, x:e.clientX, y:e.clientY, pan:{...this.pan}, free:e.shiftKey && this.role === 'gm'};
   }
   drawDraft(end) {
     const rect = this.draftRect(this.drag.start, end), cell = this.state.map.cell_size;
@@ -300,16 +605,53 @@ export class BattleMap extends HTMLElement {
   }
   pointerMove(e) {
     if (!this.drag) return;
+    if (this.drag.placing) { this.place(this.pointAt(e), false); return; }
     if (this.drag.fog) { this.drawDraft(this.cellAt(e)); return; }
     if (this.drag.id) {
       // Visual preview only: the token snaps back until the table confirms the move.
       this.drag.node.classList.add('dragging');
       this.drag.node.style.transform = `translate(${(e.clientX-this.drag.x)/this.zoom}px,${(e.clientY-this.drag.y)/this.zoom}px)`;
+      const token = this.state?.tokens.find(t => t.id === this.drag.id), cell = this.state?.map.cell_size * this.zoom;
+      if (token && !this.drag.free) this.previewPath(token, token.x + Math.round((e.clientX-this.drag.x)/cell), token.y + Math.round((e.clientY-this.drag.y)/cell));
       return;
     }
     this.pan = {x:this.drag.pan.x+e.clientX-this.drag.x, y:this.drag.pan.y+e.clientY-this.drag.y}; this.transform();
   }
+  /** Lot 6 (MV-26): on a map with walls, the path the table proposes around them while a token is dragged; the
+   * table computes it (a player's only crosses the cells their character knows, as the move itself) and says when no
+   * way goes through. */
+  previewPath(token, x, y) {
+    const key = `${token.id}:${x}:${y}`;
+    if (!this.state.vision || !/^[0-9a-f-]{36}$/.test(this.sessionId || '') || key === this.pathKey) return;
+    this.pathKey = key;
+    clearTimeout(this.pathTimer);
+    this.pathTimer = setTimeout(async () => {
+      let path = null, refused = false;
+      try {
+        const response = await fetch(`/api/v1/sessions/${this.sessionId}/tokens/${token.id.slice(6)}/path?x=${x}&y=${y}`, {credentials:'same-origin'});
+        if (response.ok) path = (await response.json()).path;
+        else refused = (await response.json().catch(() => ({})))?.error?.code === 'move_blocked';
+      } catch { /* no preview: the move itself is still checked by the table */ }
+      if (this.pathKey !== key) return;
+      this.drawPath(path, token.size || 1);
+      const gm = this.role === 'gm';
+      this.confirm(!refused ? '' : this.lang === 'en'
+        ? (gm ? 'No way through: a wall or a closed door blocks the path (Shift: free placement).' : 'No known way: a wall or a closed door blocks the path, or it goes where your character has not been yet (move step by step).')
+        : (gm ? 'Aucun passage : un mur ou une porte fermée bloque le chemin (Maj : placement libre).' : 'Aucun passage connu : un mur ou une porte fermée bloque le chemin, ou il passe par où votre personnage n’est pas encore allé (avancez pas à pas).'));
+    }, 120);
+  }
+  drawPath(path, size = 1) {
+    if (!this.pathLayer || !this.state) return;
+    const map = this.state.map;
+    this.pathLayer.setAttribute('viewBox', `0 0 ${map.width} ${map.height}`);
+    this.pathLayer.replaceChildren();
+    if (!path || path.length < 2) return;
+    const line = document.createElementNS(SVG, 'polyline');
+    line.setAttribute('points', path.map(([x, y]) => `${x + size / 2},${y + size / 2}`).join(' '));
+    this.pathLayer.append(line);
+  }
   cancelDrag() {
+    clearTimeout(this.pathTimer); this.pathKey = null; this.drawPath(null);
     const drag = this.drag; this.drag = null;
     drag?.draft?.remove();
     if (drag?.node) { drag.node.classList.remove('dragging'); drag.node.style.transform = ''; }
@@ -318,6 +660,7 @@ export class BattleMap extends HTMLElement {
   pointerUp(e) {
     const drag = this.cancelDrag();
     if (!drag || !this.state) return;
+    if (drag.placing) { this.finishPlacement(); return; }
     if (drag.fog) {
       const rect = this.draftRect(drag.start, this.cellAt(e));
       const current = this.hiddenFog();
@@ -328,22 +671,31 @@ export class BattleMap extends HTMLElement {
     const token = this.state.tokens.find(t => t.id === drag.id);
     if (!token) return;
     const cell = this.state.map.cell_size * this.zoom;
-    this.intent(token, token.x + Math.round((e.clientX-drag.x)/cell), token.y + Math.round((e.clientY-drag.y)/cell));
+    this.intent(token, token.x + Math.round((e.clientX-drag.x)/cell), token.y + Math.round((e.clientY-drag.y)/cell), drag.free);
   }
   keyMove(e) {
     const delta = {ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[e.key];
+    if (this.placementSpec && this.draft && (delta || e.key === 'Enter')) {
+      // Keyboard placement: arrows move the aim point by one cell, Enter asks the rules (same as lifting the finger).
+      e.preventDefault();
+      if (e.key === 'Enter') { this.finishPlacement(); return; }
+      const aim = this.draft.aim || this.draft.template?.origin || {x: this.state.map.width / 2, y: this.state.map.height / 2};
+      this.place({x: aim.x + delta[0], y: aim.y + delta[1]}, false);
+      this.scheduleStop();
+      return;
+    }
     const node = e.target.closest('.token');
     if (!delta || !node || node.disabled) return;
     e.preventDefault();
     const token = this.state.tokens.find(t => t.id === node.dataset.id);
-    if (token) this.intent(token, token.x+delta[0], token.y+delta[1]);
+    if (token) this.intent(token, token.x+delta[0], token.y+delta[1], e.shiftKey && this.role === 'gm');
   }
-  intent(token, x, y) {
+  intent(token, x, y, free = false) {
     if (!this.editable(token) || x < 0 || y < 0 || x+token.size > this.state.map.width || y+token.size > this.state.map.height) return;
     if (x === token.x && y === token.y) return;
     this.shadowRoot.querySelector('.status').textContent = 'Waiting for table confirmation…';
     this.dispatchEvent(new CustomEvent('token-move', {bubbles:true, composed:true,
-      detail:{token_id:token.id.slice(6),x,y,expected_version:this.state.version,operation_id:crypto.randomUUID()}}));
+      detail:{token_id:token.id.slice(6),x,y,expected_version:this.state.version,operation_id:crypto.randomUUID(),...(free ? {override_speed:true} : {})}}));
   }
   fogIntent(fog) {
     if (fog.length > 100) { this.confirm('Trop de zones : révélez ou cachez une zone plus large.'); return; }
@@ -352,5 +704,191 @@ export class BattleMap extends HTMLElement {
       detail:{fog, expected_version:this.state.version, operation_id:crypto.randomUUID()}}));
   }
   confirm(message = '') { this.shadowRoot.querySelector('.status').textContent = message; }
+
+  // Zones d'effet (CDC Zones d'effet, ZE-2 à ZE-8) ----------------------------------------------------------
+
+  /** Template being placed on this device: {placement_id, mode:'template'|'arrow', shape, geometry, size_feet,
+   *  width_feet, width_ratio, self_origin, caster}. Null ends placement mode. */
+  set placement(spec) {
+    const previous = this.placementSpec;
+    this.placementSpec = spec || null;
+    this.viewport.classList.toggle('placing', Boolean(spec));
+    if (!spec) {
+      if (previous) this.zones.delete(previous.placement_id);
+      this.draft = null; clearTimeout(this.stopTimer); this.hint(''); this.renderZones();
+      return;
+    }
+    const same = previous && previous.placement_id === spec.placement_id;
+    // The pad opens on the whole map, like a mini-map (ZE-2); zoom buttons stay available for precision.
+    if (!previous && this.state) this.control('reset');
+    const keep = same && this.draft ? this.draft : {arrows: [], template: null, aim: null, status: null};
+    if (!same || previous.shape !== spec.shape || previous.size_feet !== spec.size_feet || previous.mode !== spec.mode) {
+      keep.status = null;
+      if (spec.mode === 'template' && spec.geometry === 'emanation') keep.template = this.templateFor(spec, null);
+      else if (keep.aim && spec.mode === 'template') keep.template = this.templateFor(spec, keep.aim);
+      else if (spec.mode === 'template') keep.template = null;
+    }
+    this.draft = keep;
+    this.hint(spec.mode === 'arrow' ? 'Tracez une flèche du doigt.' : spec.geometry === 'emanation' ? 'Zone autour du lanceur.' : 'Touchez puis glissez pour placer le gabarit.');
+    this.storeDraft();
+  }
+  get placement() { return this.placementSpec; }
+  hint(text) { this.zoneHint.textContent = text; }
+  pointAt(e) {
+    const box = this.board.getBoundingClientRect(), cell = this.state.map.cell_size * this.zoom;
+    return {x: (e.clientX - box.left) / cell, y: (e.clientY - box.top) / cell};
+  }
+  snap(p, centre = false) {
+    // ZE-5: snapped to the grid (intersections, or cell centres for arrows) unless the map has no grid.
+    if (this.state.map.grid === false) return {x: +p.x.toFixed(2), y: +p.y.toFixed(2)};
+    return centre ? {x: Math.floor(p.x) + .5, y: Math.floor(p.y) + .5} : {x: Math.round(p.x), y: Math.round(p.y)};
+  }
+  casterRect(spec) {
+    const token = this.state.tokens.find(t => t.id === spec.caster);
+    return token ? {x: token.x, y: token.y, size: token.size} : null;
+  }
+  templateFor(spec, aim) {
+    const base = {shape: spec.shape, geometry: spec.geometry, size_feet: spec.size_feet, width_ratio: spec.width_ratio || 1,
+      ...(spec.width_feet ? {width_feet: spec.width_feet} : {})};
+    if (spec.geometry === 'emanation') return base;
+    if (!aim) return null;
+    const directional = ['cone', 'line', 'square_from_face'].includes(spec.geometry);
+    const rect = spec.self_origin ? this.casterRect(spec) : null;
+    if (rect && directional) {
+      let origin = edgePoint(rect, aim);
+      if (this.state.map.grid !== false) origin = {x: Math.round(origin.x * 2) / 2, y: Math.round(origin.y * 2) / 2};
+      const d = {x: aim.x - origin.x, y: aim.y - origin.y};
+      return {...base, origin, direction: Math.hypot(d.x, d.y) > .05 ? {x: +d.x.toFixed(3), y: +d.y.toFixed(3)} : {x: 1, y: 0}};
+    }
+    const current = this.draft?.template;
+    if (directional) {
+      const origin = this.draft?.anchor || this.snap(aim);
+      const d = {x: aim.x - origin.x, y: aim.y - origin.y};
+      const direction = Math.hypot(d.x, d.y) > .3 ? {x: +d.x.toFixed(3), y: +d.y.toFixed(3)} : current?.direction || {x: 1, y: 0};
+      return {...base, origin, direction};
+    }
+    return {...base, origin: this.snap(aim)};
+  }
+  place(point, starting) {
+    const spec = this.placementSpec, draft = this.draft;
+    if (!spec || !draft) return;
+    const map = this.state.map;
+    const aim = {x: Math.max(0, Math.min(map.width, point.x)), y: Math.max(0, Math.min(map.height, point.y))};
+    const before = JSON.stringify([draft.template, draft.arrows]);
+    if (spec.mode === 'arrow') {
+      const p = this.snap(aim, true);
+      if (starting) draft.arrows = [...draft.arrows.slice(-4), {start: p, end: p}];
+      else if (draft.arrows.length) draft.arrows[draft.arrows.length - 1] = {...draft.arrows.at(-1), end: p};
+    } else {
+      if (starting && ['cone', 'line', 'square_from_face'].includes(spec.geometry) && !spec.self_origin) draft.anchor = this.snap(aim);
+      draft.aim = aim;
+      const template = this.templateFor(spec, aim);
+      if (JSON.stringify(template) !== JSON.stringify(draft.template)) { draft.template = template; draft.status = null; }
+    }
+    // Finger jitter, or a new touch on the same snapped point, changes nothing: the verdict and the highlight stay.
+    if (JSON.stringify([draft.template, draft.arrows]) === before) return;
+    this.storeDraft();
+    this.emit('zone-draft', 'drag');
+    if (!starting) this.scheduleStop();
+  }
+  scheduleStop() {
+    clearTimeout(this.stopTimer);
+    // The finger rests without lifting: same as lifting it (ZE-5b, 3).
+    this.stopTimer = setTimeout(() => { if (this.drag?.placing || this.placementSpec) this.emit('zone-stop', 'idle'); }, STOP_DELAY);
+  }
+  finishPlacement() {
+    clearTimeout(this.stopTimer);
+    if (!this.placementSpec || !this.draft) return;
+    if (this.placementSpec.mode === 'template' && this.placementSpec.geometry === 'emanation' && !this.draft.template)
+      this.draft.template = this.templateFor(this.placementSpec, null);
+    this.storeDraft();
+    this.emit('zone-stop', 'idle');
+  }
+  emit(type, state) {
+    const spec = this.placementSpec, draft = this.draft;
+    if (!spec || !draft) return;
+    this.dispatchEvent(new CustomEvent(type, {bubbles:true, composed:true, detail:{placement_id: spec.placement_id, state,
+      template: spec.mode === 'template' ? draft.template : null, arrows: draft.arrows.map(a => ({start: a.start, end: a.end}))}}));
+  }
+  /** Rules verdict for this device's draft: green (in range), red (out of range) or neutral (not checked). */
+  zoneStatus(status) {
+    if (!this.draft) return;
+    this.draft.status = status || null;
+    const out = status?.in_range === false;
+    this.hint(out ? 'Hors de portée' : status?.state === 'checked' ? '' : this.zoneHint.textContent);
+    this.storeDraft();
+  }
+  clearArrows() {
+    if (!this.draft) return;
+    this.draft.arrows = [];
+    this.storeDraft();
+    this.emit('zone-draft', 'drag');
+  }
+  storeDraft() {
+    const spec = this.placementSpec, draft = this.draft;
+    if (!spec || !draft || !this.state) { this.renderZones(); return; }
+    const status = draft.status || {};
+    this.zones.set(spec.placement_id, {local: true, expires: Infinity, payload: {placement_id: spec.placement_id,
+      state: status.state || 'drag', template: spec.mode === 'template' ? draft.template : null, arrows: draft.arrows,
+      user: spec.caster || null, in_range: status.in_range, fallback: status.fallback, touched: status.touched || [],
+      cells: status.cells || null}});
+    this.renderZones();
+  }
+  /** A frame from the room (WebSocket `zone.preview`): drawn as received, or removed on `clear`. */
+  zonePreview(payload) {
+    if (!payload || typeof payload.placement_id !== 'string') return;
+    const id = payload.placement_id, current = this.zones.get(id);
+    if (current?.local) return;
+    if (payload.state === 'clear') this.zones.delete(id);
+    else {
+      // A checked verdict arrives after the template it belongs to: keep its arrows if the frame has none.
+      const merged = {...(current?.payload || {}), ...payload};
+      if (!payload.arrows && current?.payload?.arrows) merged.arrows = current.payload.arrows;
+      if (payload.state === 'drag' || payload.state === 'idle') { merged.touched = []; merged.cells = null; merged.in_range = undefined; }
+      this.zones.set(id, {local: false, expires: Date.now() + (ZONE_TTL[payload.state] || ZONE_TTL.drag), payload: merged});
+    }
+    this.renderZones();
+  }
+  clearZones() { for (const [id, zone] of this.zones) if (!zone.local) this.zones.delete(id); this.renderZones(); }
+  renderZones() {
+    if (!this.state || !this.zoneGroup) return;
+    const map = this.state.map, now = Date.now(), touched = new Set(), parts = [];
+    this.zoneLayer.setAttribute('viewBox', `0 0 ${map.width} ${map.height}`);
+    for (const [id, zone] of this.zones) {
+      if (zone.expires < now) { this.zones.delete(id); continue; }
+      const p = zone.payload, group = document.createElementNS(SVG, 'g');
+      group.dataset.placement = id;
+      const tone = p.state === 'active' ? 'lingering' + (p.hidden ? ' secret' : '') + (p.spent ? ' spent' : '')
+        : p.fallback ? 'unchecked' : p.in_range === false ? 'invalid' : ['checked', 'submitted'].includes(p.state) ? 'valid' : 'neutral';
+      group.setAttribute('class', 'zone ' + tone);
+      for (const [x, y] of Array.isArray(p.cells) ? p.cells : []) {
+        const cell = document.createElementNS(SVG, 'rect');
+        Object.entries({x, y, width: 1, height: 1, class: 'cell'}).forEach(([k, v]) => cell.setAttribute(k, v));
+        group.append(cell);
+      }
+      const footprint = p.template && (p.template.origin_creature || p.user) ? this.state.tokens.find(t => t.id === (p.template.origin_creature || p.user)) : null;
+      const shape = p.template ? zonePath(p.template, map, footprint && {x: footprint.x, y: footprint.y, size: footprint.size}) : null;
+      if (shape) {
+        const node = document.createElementNS(SVG, shape.kind);
+        const attrs = shape.kind === 'circle' ? {cx: shape.cx, cy: shape.cy, r: shape.r} : shape.kind === 'rect'
+          ? {x: shape.x, y: shape.y, width: shape.w, height: shape.h, rx: shape.rx} : {points: shape.points};
+        Object.entries({...attrs, class: 'shape'}).forEach(([k, v]) => node.setAttribute(k, v));
+        group.append(node);
+      }
+      for (const arrow of Array.isArray(p.arrows) ? p.arrows : []) {
+        const line = document.createElementNS(SVG, 'line');
+        Object.entries({x1: arrow.start.x, y1: arrow.start.y, x2: arrow.end.x, y2: arrow.end.y, class: 'arrow'}).forEach(([k, v]) => line.setAttribute(k, v));
+        group.append(line);
+      }
+      for (const token of Array.isArray(p.touched) ? p.touched : []) touched.add(token);
+      parts.push(group);
+    }
+    this.zoneGroup.replaceChildren(...parts);
+    for (const [id, node] of this.nodes) node.classList.toggle('touched', touched.has(id));
+    // Frames whose author left mid-drag fade out on their own, even if nothing else redraws the map.
+    const next = Math.min(...[...this.zones.values()].map(z => z.expires));
+    clearTimeout(this.sweep);
+    if (Number.isFinite(next)) this.sweep = setTimeout(() => this.renderZones(), Math.max(1000, next - now + 50));
+  }
 }
 customElements.define('rpg-battlemap', BattleMap);

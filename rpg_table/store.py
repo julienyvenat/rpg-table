@@ -17,6 +17,14 @@ from rpg_table.actions import AgentLink, AgentAction, Activity, AgentCancellatio
 from rpg_table.action_store import ActionStore
 from rpg_table.preparation import TablePreparation
 from rpg_table.rules import RulesResolution, RulesReferral
+from rpg_table.zones import ZonePlacement
+from rpg_table.hidden_rolls import HiddenRoll, HiddenRollOperation, HiddenRollStore
+from rpg_table.console import ConsoleState, ConsoleReceipt
+from rpg_table.scenes import SceneRecord
+from rpg_table.claude_gm import ClaudeLink, ClaudeClaim, ClaudeAssistantLink
+from rpg_table.vision_store import Audience, VisionStore, MapWalls, MapLights, Exploration
+from rpg_table.loot import LootShare
+from rpg_table.market import MarketStall
 
 
 class RoomRecord(SQLModel, table=True):
@@ -120,9 +128,9 @@ def roll_view(row):
     return {'v': 1, 'type': 'roll.result', 'event_id': row.id, 'seq': row.seq,
         'created_at': row.created_at, 'payload': row.payload}
 
-def state_view(row, role):
+def state_view(row, role, vision=None):
     return project_event({'v': 1, 'type': 'state.updated', 'event_id': row.id, 'seq': row.seq,
-        'created_at': row.created_at, 'payload': row.payload}, role)
+        'created_at': row.created_at, 'payload': row.payload}, role, vision=vision)
 
 def chat_view(row, details=None):
     payload = {'actor_sub': row.actor_sub, 'text': row.text, 'operation_id': row.operation_id,
@@ -162,12 +170,22 @@ def state_command_hash(command, action=None, token_id=None):
                 fog.pop('hidden', None)
             if fog == {'enabled': False, 'revealed': []}:
                 request['state'].pop('fog')
+        # The v1.2 GM bookkeeping postdates stored fingerprints: drop it while it keeps its default.
+        notes = request['state'].get('notes')
+        if isinstance(notes, dict):
+            if notes.get('current_scene') == '':
+                notes.pop('current_scene')
+            if notes.get('off_script') is False:
+                notes.pop('off_script')
+        for element in request['state'].get('elements') or []:
+            if element.get('visited') is False:
+                element.pop('visited')
     if action:
         request.update(action=action, token_id=token_id)
     return hashlib.sha256(json.dumps(request, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
 
 
-class Store(ActionStore):
+class Store(ActionStore, HiddenRollStore, VisionStore):
     def __init__(self, database_url):
         options = {}
         if database_url.startswith('sqlite:'):
@@ -176,11 +194,18 @@ class Store(ActionStore):
                 options['poolclass'] = StaticPool
         self.engine = create_engine(database_url, **options)
         self.lock = RLock()
+        from rpg_table.npc_speech import NpcSpeech  # paroles des PNJ (identité des PNJ, lot 5) : table additive
+        from rpg_table.media_recovery import PendingImage  # image en attente (messages guidés, lot 2) : additive
         upgrade(self.engine, [RoomRecord.__table__, ChatEvent.__table__, JournalDelivery.__table__],
             [PersistentState.__table__, StateEvent.__table__, TokenIdentity.__table__], RollRecord.__table__,
             [AgentLink.__table__, AgentAction.__table__, Activity.__table__, AgentCancellation.__table__, AgentControl.__table__],
             [TablePreparation.__table__], [ChatDetails.__table__],
-            [SessionLifecycle.__table__, SessionSnapshot.__table__], [RulesResolution.__table__, RulesReferral.__table__])
+            [SessionLifecycle.__table__, SessionSnapshot.__table__], [RulesResolution.__table__, RulesReferral.__table__],
+            [HiddenRoll.__table__, HiddenRollOperation.__table__],
+            [ConsoleState.__table__, ConsoleReceipt.__table__], [ZonePlacement.__table__], [SceneRecord.__table__, NpcSpeech.__table__, PendingImage.__table__],
+            [ClaudeLink.__table__, ClaudeClaim.__table__, ClaudeAssistantLink.__table__],
+            [MapWalls.__table__, Exploration.__table__, MapLights.__table__], [LootShare.__table__, MarketStall.__table__])
+        self.init_vision()
 
     def transaction(self, db):
         if self.engine.dialect.name == 'sqlite':
@@ -201,16 +226,21 @@ class Store(ActionStore):
             db.commit()
             return {'id': 'table/' + room.id, 'version': room.version}
 
-    def snapshot(self, session_id, campaign, role='player'):
+    def snapshot(self, session_id, campaign, role='player', subject=None, drawing=False):
+        """`subject`: the player whose characters' vision applies on a map with walls; None for the TV (the party).
+        `drawing`: for a screen (WebSocket), the GM also gets what its clouds are drawn from (lot 7)."""
         with self.lock, Session(self.engine) as db:
             room = db.get(RoomRecord, session_id)
             if room is None or room.campaign_ref != campaign:
                 raise TableError(404)
             state = db.get(PersistentState, session_id)
             payload = state.data if state else State().model_dump(mode='json')
-            return project_state(payload, role) | {'version': room.version, 'last_seq': room.seq}
+            view = self.vision_view(payload, campaign, role, subject, drawing=drawing)
+            return project_state(payload, role, view) | {'version': room.version, 'last_seq': room.seq}
 
-    def messages(self, session_id, after=0, limit=50, offset=0, role='player', subject=None):
+    def messages(self, session_id, after=0, limit=50, offset=0, role='player', subject=None, seer=...):
+        """`subject`: private chat audience; `seer`: whose vision on a map with walls (default: `subject`)."""
+        seer = subject if seer is ... else seer
         with self.lock, Session(self.engine) as db:
             visible_chat = select(ChatEvent.id.label('event_id'), ChatEvent.seq.label('seq'), literal('chat').label('kind')).where(
                 ChatEvent.session_id == session_id, ChatEvent.seq > after, chat_audience(role, subject))
@@ -227,9 +257,12 @@ class Store(ActionStore):
                     .where(StateEvent.session_id == session_id, StateEvent.seq > after), visible_rolls, visible_activities).subquery()
             total = db.exec(select(func.count()).select_from(index)).one()
             page = db.execute(select(index).order_by(index.c.seq, index.c.event_id).offset(offset).limit(limit)).all()
+            room = db.get(RoomRecord, session_id)
+            # Past states are projected with the vision of their own token positions (and today's memory).
+            vision = Audience(self, session_id, room.campaign_ref, role, seer, history=True) if room else None
             rows = [chat_view(db.get(ChatEvent, row.event_id), db.get(ChatDetails, row.event_id)) if row.kind == 'chat'
-                else state_view(db.get(StateEvent, row.event_id), role) if row.kind == 'state'
-                else activity_view(db.get(Activity, row.event_id), role) if row.kind == 'activity'
+                else state_view(db.get(StateEvent, row.event_id), role, vision) if row.kind == 'state'
+                else activity_view(db.get(Activity, row.event_id), role, vision) if row.kind == 'activity'
                 else roll_view(db.get(RollRecord, row.event_id)) for row in page]
             return rows, total
 
@@ -302,6 +335,8 @@ class Store(ActionStore):
             if prepare:
                 source = prepare(db, room, source)
             state = (transform(source) if transform else command.state).model_dump(mode='json')
+            from rpg_table.ambiance import follow_mode
+            state = follow_mode(current.data if current else None, state)  # PA-1 : l'ambiance suit le mode
             previous_tokens = {t['id']: t for t in (current.data['tokens'] if current else [])}
             for token in state['tokens']:
                 identity = db.get(TokenIdentity, token['id'])
@@ -328,7 +363,13 @@ class Store(ActionStore):
             db.add_all([room, record, row])
             if finish:
                 finish(db, room, row, state)
-            db.commit()
+            # MV-7: what the characters now see joins their memory; a failure never blocks the change.
+            self.explore(db, campaign, state)
+            try:
+                db.commit()
+            except Exception:
+                self.forget_vision()
+                raise
             return state_view(row, 'gm'), True
 
     def lifecycle_status(self, db, session_id):
@@ -345,7 +386,7 @@ class Store(ActionStore):
         with self.lock, Session(self.engine) as db:
             self.require_running(db, session_id)
 
-    def lifecycle(self, session_id, campaign, role='player'):
+    def lifecycle(self, session_id, campaign, role='player', subject=None):
         with self.lock, Session(self.engine) as db:
             room = db.get(RoomRecord, session_id)
             if room is None or room.campaign_ref != campaign:
@@ -357,7 +398,8 @@ class Store(ActionStore):
                 .order_by(SessionSnapshot.seq.desc())).first()
             if snap:
                 result['snapshot'] = {'id': 'snapshot/' + snap.id, 'kind': snap.kind, 'seq': snap.seq,
-                    'version': snap.version, 'created_at': snap.created_at, 'state': project_state(snap.state, role)}
+                    'version': snap.version, 'created_at': snap.created_at,
+                    'state': project_state(snap.state, role, self.vision_view(snap.state, campaign, role, subject))}
                 if role == 'gm':
                     result['snapshot'] |= {'participants': snap.participants, 'journal': snap.journal}
             return result
