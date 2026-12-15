@@ -166,6 +166,40 @@ def test_missing_clips_and_broken_cues_are_skipped_and_reduced_motion_is_still()
         server.shutdown()
 
 
+# PixiJS probes once per page how the GPU takes a video's alpha, with a tiny data: clip; it is slow on a machine
+# without a GPU (CI, NAS). Held here for 3 s, longer than the first effects.
+SLOW_ALPHA_PROBE = """{const src = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'src');
+  Object.defineProperty(HTMLMediaElement.prototype, 'src', {...src, set(value) {
+    if (String(value).startsWith('data:video/')) setTimeout(() => src.set.call(this, value), 3000); else src.set.call(this, value); }});}"""
+
+
+def test_a_clip_over_before_the_alpha_probe_ends_raises_nothing():
+    """YVE-355 : un clip JB2A fini (ou abandonné) avant la sonde alpha de PixiJS ne lève aucune erreur JavaScript."""
+    server = serve()
+    try:
+        with sync_playwright() as p:
+            browser, page, errors = launch(p, viewport={'width': 1280, 'height': 800})
+            page.add_init_script(SLOW_ALPHA_PROBE)
+            page.goto(f'http://127.0.0.1:{server.server_port}/')
+            page.evaluate(SETUP, [IDS, {'tier': 'full', 'target': 60}])
+            page.evaluate('cues => engine.play(cues)', cues()['zone'] + cues()['critical'])
+            page.wait_for_timeout(4500)  # the effects are over, then the probe ends
+            assert page.evaluate('engine.live.length') == 0 and page.evaluate('engine.stats.errors') == 0
+            assert not errors, errors
+            # Once the probe is known (once per page), the clips play again (EV-1): a fresh engine, since a machine
+            # without a GPU lightens this one in a few seconds.
+            page.evaluate('''async options => { engine.destroy(); window.engine = await fx.createEngine(map.fxHost(), options); }''',
+                          {'tier': 'full', 'target': 60})
+            assert page.evaluate('engine.alphaKnown') is True
+            page.evaluate('cues => engine.play(cues)', cues()['zone'])
+            page.wait_for_timeout(1000)
+            assert page.evaluate('engine.stats.videos') > 0, page.evaluate('engine.stats')
+            assert not errors, errors
+            browser.close()
+    finally:
+        server.shutdown()
+
+
 @pytest.mark.parametrize('tier', ['full', 'fixed'])
 def test_a_blast_seen_in_part_is_drawn_only_on_the_cells_seen(tier):
     """EV-11 (lot 3) : le serveur envoie `clip`, les cases vues d'une zone ; rien n'est dessiné en dehors."""
