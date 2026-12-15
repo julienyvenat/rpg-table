@@ -108,6 +108,10 @@ for line in sys.stdin:
             'rpg-hub': ['hub:read', 'hub:membership']}
         gm_secret = issuer.register_service(admin.id, cookies['admin'], 'gm-agents', gm_grants, {campaign.id: 'gm'})
         out = {'table_secret': table_secret, 'gm_secret': gm_secret}
+    elif cmd["op"] == "table_origin":
+        # Le hub appelle la table au nom du MJ (pause d'une partie, ART-10) : il lui faut l'adresse de cette table-ci.
+        app.state.platform.origins['table'] = cmd['origin']
+        out = {'ok': True}
     elif cmd["op"] == "configure_services":
         for name in ('rules', 'codex', 'characters'):
             os.environ['HUB_' + name.upper() + '_ORIGIN'] = cmd['origins'][name]
