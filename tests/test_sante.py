@@ -118,8 +118,11 @@ def test_no_metrics_when_the_server_token_is_empty(tmp_path, monkeypatch):
 
 def test_metrics_with_the_right_token(app):
     metrics = app.client.get('/healthz', headers=sante()).json()['metrics']
+    empty = {'count': 0, 'p50_ms': None, 'max_ms': None, 'over_target': 0}
     assert metrics == {'connections': {'active_sessions': 0, 'connections': 0, 'latency_ms_p50': None,
-                                       'latency_ms_max': None, 'sessions': []}}
+                                       'latency_ms_max': None, 'sessions': []},
+                       'timings': {'window_s': 3600, 'table_open': {'target_ms': 3000, **empty},
+                                   'view_switch': {'target_ms': 1000, **empty}}}
 
 
 def test_journal_is_hidden_without_the_token(app):
@@ -215,3 +218,45 @@ def test_player_latency_feeds_connection_metrics_without_names(live):
             break
         time.sleep(0.05)
     assert metrics == {'active_sessions': 0, 'connections': 0, 'latency_ms_p50': None, 'latency_ms_max': None, 'sessions': []}
+
+
+def test_client_timings_feed_open_and_view_switch_metrics_without_identity(live):
+    """Accès rapide lot 1 (ART-6, SA-10b) : temps d'ouverture et de changement de vue mesurés par le navigateur."""
+    def timing(socket, kind, duration):
+        socket.send_json({'v': 1, 'type': 'timing', 'request_id': str(uuid4()),
+                          'payload': {'kind': kind, 'duration_ms': duration}})
+
+    with live.client.websocket_connect(path(live), headers=auth(live, 'alice'), subprotocols=['rpg-table.v1']) as alice:
+        resume(alice)
+        for duration in (1200, 2500, 4100):
+            timing(alice, 'table_open', duration)
+        for duration in (300, 1500):
+            timing(alice, 'view_switch', duration)
+        # Invalid frames are refused one by one; the socket stays open and nothing is recorded.
+        for payload in ({}, {'kind': 'other', 'duration_ms': 10}, {'kind': 'table_open', 'duration_ms': -1},
+                        {'kind': 'table_open', 'duration_ms': 120001}, {'kind': 'table_open', 'duration_ms': 1.5},
+                        {'kind': 'table_open', 'duration_ms': True}, {'kind': 'table_open', 'duration_ms': '10'},
+                        {'kind': 'table_open', 'duration_ms': 10, 'user': 'alice'}):
+            alice.send_json({'v': 1, 'type': 'timing', 'request_id': str(uuid4()), 'payload': payload})
+            assert until(alice, 'error')['payload']['error']['code'] in ('bad_request', 'validation_error')
+        # The ping/pong round trip orders the frames: every timing above has been handled.
+        alice.send_json({'v': 1, 'type': 'ping', 'request_id': str(uuid4()), 'payload': {}})
+        until(alice, 'pong')
+        body = live.client.get('/healthz', headers=sante())
+        timings = body.json()['metrics']['timings']
+        assert timings['table_open'] == {'target_ms': 3000, 'count': 3, 'p50_ms': 2500, 'max_ms': 4100, 'over_target': 1}
+        assert timings['view_switch'] == {'target_ms': 1000, 'count': 2, 'p50_ms': 900, 'max_ms': 1500, 'over_target': 1}
+        assert 'alice' not in body.text and live.alice.id not in body.text and str(live.session_id) not in str(timings)
+
+
+def test_timings_keep_only_the_last_hour():
+    from rpg_table.timings import Timings
+    clock = [1000.0]
+    timings = Timings(clock=lambda: clock[0])
+    timings.add('table_open', 5000)
+    clock[0] += 3599
+    timings.add('table_open', 1000)
+    assert timings.summary()['table_open']['count'] == 2
+    clock[0] += 2
+    assert timings.summary()['table_open'] == {'target_ms': 3000, 'count': 1, 'p50_ms': 1000, 'max_ms': 1000,
+                                               'over_target': 0}

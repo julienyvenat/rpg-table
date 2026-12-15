@@ -15,6 +15,7 @@ from rpg_table.schemas import Strict
 from rpg_table.auth import bearer
 from rpg_table.errors import TableError, envelope, request_id
 from rpg_table.logging_utils import CONTEXT, begin, log_event
+from rpg_table.timings import Timing, Timings
 
 
 DISPLAY_FIELDS = ('mode', 'fog', 'elements', 'notes', 'scene', 'clock', 'effects')
@@ -24,7 +25,7 @@ X_CARD_RECHECK = 60
 
 class Command(Strict):
     v: StrictInt = Field(ge=1, le=1)
-    type: Literal['resume', 'ping', 'chat.send', 'state.replace', 'roll.request', 'map.update', 'token.create', 'token.update', 'token.delete', 'token.move', 'combat.start', 'combat.next', 'combat.end', 'combat.end_turn', 'combat.spend', 'mode.set', 'fog.update', 'element.create', 'element.update', 'element.delete', 'notes.update', 'action.submit', 'action.cancel', 'narration.publish', 'consult.request', 'hidden_roll.create', 'hidden_roll.roll', 'hidden_roll.resolve', 'hidden_roll.reveal', 'hidden_roll.cancel', 'zone.preview', 'x_card.play', 'walls.update', 'vision.explore', 'ambiance.set', 'light.toggle', 'door.update', 'door.use', 'loot.open', 'loot.claim', 'loot.coins', 'loot.ready', 'loot.resolve', 'loot.assign', 'market.open', 'market.set', 'market.close', 'market.haggle', 'market.trade', 'effects.set', 'effects.replay', 'ambiance.audio', 'ambiance.sfx']
+    type: Literal['resume', 'ping', 'chat.send', 'state.replace', 'roll.request', 'map.update', 'token.create', 'token.update', 'token.delete', 'token.move', 'combat.start', 'combat.next', 'combat.end', 'combat.end_turn', 'combat.spend', 'mode.set', 'fog.update', 'element.create', 'element.update', 'element.delete', 'notes.update', 'action.submit', 'action.cancel', 'narration.publish', 'consult.request', 'hidden_roll.create', 'hidden_roll.roll', 'hidden_roll.resolve', 'hidden_roll.reveal', 'hidden_roll.cancel', 'zone.preview', 'timing', 'x_card.play', 'walls.update', 'vision.explore', 'ambiance.set', 'light.toggle', 'door.update', 'door.use', 'loot.open', 'loot.claim', 'loot.coins', 'loot.ready', 'loot.resolve', 'loot.assign', 'market.open', 'market.set', 'market.close', 'market.haggle', 'market.trade', 'effects.set', 'effects.replay', 'ambiance.audio', 'ambiance.sfx']
     request_id: UUID
     payload: dict
 
@@ -110,6 +111,8 @@ class Rooms:
         self.rooms = {}
         self.rates = {}
         self.preview_rates = {}
+        # Accès rapide aux tables, lot 1 : temps d'ouverture et de changement de vue envoyés par les navigateurs.
+        self.timings = Timings()
         self.browser = None
         self.preparation = None
         self.light = None
@@ -975,6 +978,10 @@ class Rooms:
                         if type(latency) is int and 0 <= latency <= 60000:
                             peer.latency_ms = latency
                         await self.queue(peer, {'v': 1, 'type': 'pong', 'request_id': rid, 'payload': {}})
+                    elif command.type == 'timing':
+                        # Mesure du navigateur (ART-6, SA-10b) : gardée sans identité, jamais acquittée.
+                        value = Timing.model_validate(command.payload)
+                        self.timings.add(value.kind, value.duration_ms)
                     elif command.type == 'chat.send':
                         result = await self.chat(actor, session_id, Chat.model_validate(command.payload), rid, check_rate=False)
                         await self.queue(peer, {'v': 1, 'type': 'ack', 'request_id': rid, 'payload': result})
@@ -1109,7 +1116,7 @@ class Rooms:
                     if context_token is not None:
                         # Live frames and heartbeats are too frequent to be worth a line each.
                         # x_card.play : l'auteur d'une carte X n'apparaît dans aucun journal (GF-10).
-                        if command.type not in ('zone.preview', 'ping', 'x_card.play'):
+                        if command.type not in ('zone.preview', 'ping', 'timing', 'x_card.play'):
                             log_event('ws.command', 'WebSocket command completed', 'INFO' if outcome == 'ok' else 'WARNING',
                                 type=command.type, status=outcome, duration_ms=round((monotonic() - started) * 1000, 2))
                         CONTEXT.reset(context_token)

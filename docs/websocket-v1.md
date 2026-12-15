@@ -46,6 +46,7 @@ aussi à l'auteur et dédupliqué. Un ack perdu ne justifie pas un nouvel effet.
 | Commande | Payload et événement |
 |---|---|
 | ping | objet vide, ou `latency_ms` (entier 0..60000 : aller-retour ping→pong précédent mesuré par le client) ; valeur invalide ignorée ; pong privé |
+| timing | `kind` (`table_open` ou `view_switch`), `duration_ms` (entier 0..120000) mesurés par le navigateur (accès rapide aux tables, lot 1) ; gardés une heure en mémoire, sans identité, pour `/healthz` (`metrics.timings`) ; aucun ack ni événement |
 | state.replace | opération/version, état complet validé ; state.updated |
 | chat.send | operation_id,text,to? (privé : `gm`, ou sujet si MJ) ; chat.message |
 | token.move | operation_id,expected_version,token_id,x,y ; token.moved |

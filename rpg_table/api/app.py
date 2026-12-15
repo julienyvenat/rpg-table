@@ -260,7 +260,7 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
                 'service': 'rpg-table', 'version': version, 'started_at': STARTED_AT, 'dependencies': dependencies}
         if sante(request):
             # Lu sur la boucle d'événements, comme les salles elles-mêmes.
-            body['metrics'] = {'connections': rooms.connections()}
+            body['metrics'] = {'connections': rooms.connections(), 'timings': rooms.timings.summary()}
         return body
 
     @app.get('/healthz/journaux', include_in_schema=False)
