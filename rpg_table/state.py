@@ -460,6 +460,24 @@ def project_vision(result: dict, view: dict):
             result['vision']['doors'] = doors
 
 
+def project_terrain(result: dict, cells):
+    """MD-10, MD-15: the difficult cells the audience knows (in view or explored on a map with walls, out of the GM's
+    fog everywhere); nothing when it knows none, so not even the existence of mud leaks."""
+    import numpy as np
+    from rpg_table.vision import manual
+    from rpg_table.vision_store import mask_text
+    grid = result['map']
+    if cells.shape != (grid['height'], grid['width']):
+        return
+    if 'vision' in result:
+        known = np.frombuffer(result['vision']['cells'].encode('ascii'), dtype=np.uint8).reshape(cells.shape) != ord('0')
+    else:
+        known = manual(result['fog'], grid['width'], grid['height'])
+    shown = cells & known
+    if shown.any():
+        result['difficult_terrain'] = {'cells': mask_text(shown)}
+
+
 def unname(value, hidden: set):
     if isinstance(value, dict):
         return {unname(key, hidden): unname(item, hidden) for key, item in value.items()}
@@ -474,10 +492,18 @@ def unname(value, hidden: set):
 
 
 def project_state(state: dict, role: str, view: dict | None = None):
-    """`view`: vision of the audience on a map with walls (lot 3), None elsewhere; for the GM, the vision status."""
+    """`view`: vision of the audience on a map with walls (lot 3), None elsewhere; for the GM, the vision status.
+    Its `terrain` (CDC Mesure des distances, lot 4) gives `difficult_terrain`: zones and cells for the GM, only the
+    difficult cells the audience knows for players and the TV."""
     result = with_defaults(state)
-    if role == 'gm' and view is not None:
+    terrain = (view or {}).get('terrain')
+    if view is not None and terrain is not None:
+        view = {k: v for k, v in view.items() if k != 'terrain'}
+    if role == 'gm' and view:
         result['vision'] = view
+    if role == 'gm' and terrain is not None:
+        from rpg_table.vision_store import mask_text
+        result['difficult_terrain'] = {'zones': terrain['zones'], 'cells': mask_text(terrain['cells'])}
     if role != 'gm':
         fog = result['fog']
         # Player characters stay visible; other public tokens must also be outside the fog.
@@ -487,7 +513,7 @@ def project_state(state: dict, role: str, view: dict | None = None):
         result['elements'] = [{k: v for k, v in element.items() if k != 'visited'}
             for element in result['elements'] if element['visibility'] == 'public'
             and (element.get('x') is None or not cell_fogged(fog, element['x'], element['y']))]
-        if view is not None:
+        if view:
             try:
                 project_vision(result, view)
             except Exception as exc:
@@ -500,6 +526,8 @@ def project_state(state: dict, role: str, view: dict | None = None):
                                     if str(t.get('source_ref', '')).startswith('characters:')]
                 result['elements'] = [e for e in result['elements'] if e.get('x') is None]
                 result['vision'] = {'cells': '0' * (result['map']['width'] * result['map']['height'])}
+        if terrain is not None:
+            project_terrain(result, terrain['cells'])
         for token in result['tokens']:
             token.pop('spotted_by', None)
             token.pop('senses', None)

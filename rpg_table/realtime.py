@@ -17,6 +17,9 @@ from rpg_table.errors import TableError, envelope, request_id
 from rpg_table.logging_utils import CONTEXT, begin, log_event
 from rpg_table.timings import Timing, Timings
 
+# Cost of difficult terrain, a rules parameter the universe may set in a house rule (CDC Mesure des distances, lot 4).
+TERRAIN_MULTIPLIER = 'parameter/distances-difficult-terrain-multiplier'
+
 
 DISPLAY_FIELDS = ('mode', 'fog', 'elements', 'notes', 'scene', 'clock', 'effects')
 PREVIEW_RECHECK = 2
@@ -375,9 +378,11 @@ class Rooms:
                     if action == 'move' and not (context['role'] == 'gm' and command.override_speed):
                         # Lot 6 (MV-24, MV-26): walls block the move; in combat it costs its path around them. The GM's
                         # free placement (`override_speed`) and a token let through walls (MV-25) go straight.
+                        # Lot 4 of the distances: difficult terrain costs the universe's multiplier (MD-16).
+                        multiplier = await self.terrain_multiplier(context, current, rid)
                         route = await self.route(session_id, context['campaign_ref'], token_id, command.x, command.y,
-                                                 None if context['role'] == 'gm' else actor['sub'])
-                        cells = len(route) - 1 if route else None
+                                                 None if context['role'] == 'gm' else actor['sub'], multiplier)
+                        cells = route[1] if route else None
                     candidate = change_state(current, action, command, token_id, actor=actor, role=context['role'], owners=owners,
                                              cells=cells)
                     target = candidate.tokens[-1] if action == 'create' else next(
@@ -414,16 +419,34 @@ class Rooms:
                 await zones.after_move(actor, session_id, current, token_id, str(command.operation_id), rid)
         return receipt
 
-    async def route(self, session_id, campaign, token_id, x, y, subject=None):
-        """Path of a token around the walls (`VisionStore.route`), off the event loop (a big map takes a while); a
-        failed computation never blocks the move."""
+    async def terrain_multiplier(self, context, state, rid):
+        """MD-16: what a step into difficult terrain costs: the universe's house rule
+        (`parameter/distances-difficult-terrain-multiplier`, checked by rpg-rules when the GM validated it), otherwise
+        twice as in the SRD 5.2.1. Asked only on a map with difficult terrain; never blocks a move."""
+        from rpg_table.vision_store import map_key
+        zones = getattr(self, 'zones', None)
+        if zones is None or self.store.map_terrain(context['campaign_ref'], map_key(state)) is None:
+            return 2
+        try:
+            rules, _ = await zones.house_rules(context, rid, prefix=TERRAIN_MULTIPLIER)
+        except TableError:
+            return 2
+        for rule in rules:
+            value = (rule.get('recipe') or {}).get('value') if rule.get('target') == TERRAIN_MULTIPLIER else None
+            if type(value) in (int, float) and 0 < value <= 10:
+                return value
+        return 2
+
+    async def route(self, session_id, campaign, token_id, x, y, subject=None, multiplier=2):
+        """Path of a token around the walls and the mud (`VisionStore.route`): `(path, movement cells)` or None, off
+        the event loop (a big map takes a while); a failed computation never blocks the move."""
         import asyncio
         state = self.store.current_state(session_id)
         token = next((t for t in state['tokens'] if t['id'] == token_id), None)
         if token is None:
             return None
         try:
-            return await asyncio.to_thread(self.store.route, campaign, state, token, x, y, subject)
+            return await asyncio.to_thread(self.store.route, campaign, state, token, x, y, subject, multiplier)
         except TableError:
             raise
         except Exception as exc:
@@ -434,7 +457,8 @@ class Rooms:
     async def path(self, actor, session_id, token_id, x, y, rid):
         """MV-26: the path proposed for a move, before it is made: the GM for any token, a player for their character,
         planned through the cells their characters know, with the same verdict as the move. `path`: cells from the
-        token to (x, y); without walls, or through walls, a straight line."""
+        token to (x, y); without walls, or through walls, a straight line. `movement_cells`: what the move spends,
+        difficult terrain counted (MD-16)."""
         from rpg_table.auth import scope
         writer = bool(actor['campaigns']) and 'table:write' in actor['scope']
         context = await self.hub.authorize(actor, session_id, rid, permission='write' if writer else 'state')
@@ -452,12 +476,14 @@ class Rooms:
         size = token.get('size', 1)
         if not (0 <= x <= grid['width'] - size and 0 <= y <= grid['height'] - size):
             raise TableError(422)
-        route = await self.route(session_id, context['campaign_ref'], token_id, x, y, None if gm else actor['sub'])
+        multiplier = await self.terrain_multiplier(context, current, rid)
+        route = await self.route(session_id, context['campaign_ref'], token_id, x, y, None if gm else actor['sub'], multiplier)
         if route is None:
             # No walls in the way: a straight line, as long as the move it proposes.
             straight = [[token['x'], token['y']]] + ([[x, y]] if (x, y) != (token['x'], token['y']) else [])
-            return {'token_id': token_id, 'path': straight, 'cells': max(abs(x - token['x']), abs(y - token['y']))}
-        return {'token_id': token_id, 'path': route, 'cells': len(route) - 1}
+            cells = max(abs(x - token['x']), abs(y - token['y']))
+            return {'token_id': token_id, 'path': straight, 'cells': cells, 'movement_cells': cells}
+        return {'token_id': token_id, 'path': route[0], 'cells': len(route[0]) - 1, 'movement_cells': route[1]}
 
     async def combat(self, actor, session_id, command, rid, *, action):
         from copy import deepcopy
@@ -679,13 +705,17 @@ class Rooms:
             if old:
                 event, created = old, False
             else:
-                walls = lights = None
+                walls = lights = terrain = None
                 senses = {}
+                if action == 'terrain.update':
+                    terrain = [zone.model_dump(mode='json') for zone in command.difficult_terrain]
                 if action == 'walls.update':
-                    from rpg_table.vision_store import codex_lights, codex_walls
+                    from rpg_table.vision_store import codex_lights, codex_terrain, codex_walls
                     if command.source:
                         layout = await self.sources.map_layout(command.source, context, rid)
                         walls, lights = codex_walls(layout['walls']), codex_lights(layout['lights'])
+                        # Lot 4 of the distances (MD-15): the mud drawn in the Studio comes with the walls.
+                        terrain = codex_terrain(layout.get('difficult_terrain', []))
                     else:
                         walls = [wall.model_dump(mode='json') for wall in command.walls]
                         lights = None if command.lights is None else [light.model_dump(mode='json') for light in command.lights]
@@ -703,6 +733,10 @@ class Rooms:
                         self.store.write_walls(db, campaign, state, walls)
                         if lights is not None:
                             self.store.write_lights(db, campaign, state, lights=lights)
+                        if terrain is not None:
+                            self.store.write_terrain(db, campaign, state, terrain)
+                    elif action == 'terrain.update':
+                        self.store.write_terrain(db, campaign, state, terrain)
                     elif action == 'ambiance.set':
                         self.store.write_lights(db, campaign, state, ambiance=command.ambiance)
                     elif action == 'door.update':
@@ -711,6 +745,7 @@ class Rooms:
                     elif action == 'vision.explore':
                         self.store.edit_exploration(db, campaign, state, command)
                 change = {'type': action} | ({'walls': len(walls)} if action == 'walls.update' else
+                                             {'zones': len(terrain)} if action == 'terrain.update' else
                                              {'action': command.action} if action == 'vision.explore' else
                                              {'ambiance': command.ambiance} if action == 'ambiance.set' else {})
                 event, created = self.store.update_state(session_id, campaign, actor['sub'], command, owners, action=action,
@@ -1053,11 +1088,11 @@ class Rooms:
                         else:
                             result = await self.ambiance.sfx(actor, session_id, Sfx.model_validate(command.payload), rid, view=peer.view)
                         await self.queue(peer, {'v': 1, 'type': 'ack', 'request_id': rid, 'payload': result})
-                    elif command.type in ('walls.update', 'vision.explore', 'ambiance.set', 'door.update'):
+                    elif command.type in ('walls.update', 'vision.explore', 'ambiance.set', 'door.update', 'terrain.update'):
                         from rpg_table.doors import DoorUpdate
-                        from rpg_table.vision_store import AmbianceSet, WallsUpdate, ExplorationEdit
+                        from rpg_table.vision_store import AmbianceSet, WallsUpdate, ExplorationEdit, TerrainUpdate
                         model = {'walls.update': WallsUpdate, 'vision.explore': ExplorationEdit, 'ambiance.set': AmbianceSet,
-                                 'door.update': DoorUpdate}[command.type]
+                                 'door.update': DoorUpdate, 'terrain.update': TerrainUpdate}[command.type]
                         result = await self.vision_command(actor, session_id, model.model_validate(command.payload), rid,
                             action=command.type)
                         await self.queue(peer, {'v': 1, 'type': 'ack', 'request_id': rid, 'payload': result})

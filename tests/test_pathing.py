@@ -128,3 +128,37 @@ def test_a_search_too_long_gives_no_verdict(monkeypatch):
     with pytest.raises(pathing.TooLong):
         moves.route((0, 0), (39, 39))
     assert moves.route((0, 0), (3, 3)) == [[0, 0], [1, 1], [2, 2], [3, 3]]
+
+
+def test_difficult_terrain_costs_double_and_the_path_avoids_it_when_cheaper():
+    """CDC Mesure des distances, lot 4 (MD-16): entering a cell of difficult terrain costs the rules' multiplier (twice in
+    the SRD); the proposed path goes around the mud when that is shorter, and the move costs what it really spends."""
+    from rpg_table.pathing import step_cost
+    mud = np.zeros((3, 10), dtype=bool)
+    mud[0:2, 5] = True  # mud on x = 5, rows 0 and 1; row 2 is firm ground
+    moves = Moves([], 10, 3)
+    path = moves.route((2, 0), (8, 0), difficult=mud, multiplier=2)
+    assert [5, 0] not in path and [5, 1] not in path and step_cost(path, 1, mud, 2) == 6
+    mud[2, 5] = True  # the whole column: the token has to cross it
+    path = moves.route((2, 0), (8, 0), difficult=mud, multiplier=2)
+    assert path == [[2, 0], [3, 0], [4, 0], [5, 0], [6, 0], [7, 0], [8, 0]] and step_cost(path, 1, mud, 2) == 7
+    assert step_cost(path, 1, mud, 3) == 8 and step_cost(path, 1, None, 2) == 6
+    # Leaving the mud costs nothing more: only the cells entered count.
+    assert step_cost([[5, 0], [6, 0]], 1, mud, 2) == 1
+    # A large token pays for the step when any cell of its footprint enters the mud.
+    assert step_cost([[3, 0], [4, 0]], 2, mud, 2) == 2 and step_cost([[2, 0], [3, 0]], 2, mud, 2) == 1
+
+
+def test_in_combat_difficult_terrain_spends_more_movement():
+    import pytest
+    from types import SimpleNamespace
+    from rpg_table.combat import move_in_combat
+    from rpg_table.errors import TableError
+    token = {'id': 'token/a', 'x': 4, 'y': 0}
+    state = {'map': {'distance_per_cell': 5, 'unit': 'ft'}, 'combat': {'active_token_id': 'token/a', 'moved_ft': 0,
+             'order': [{'token_id': 'token/a', 'walk_speed_ft': 30}]}}
+    move_in_combat(state, token, SimpleNamespace(x=7, y=0, override_speed=False), 'player', cells=5)  # 3 cells, 2 in mud
+    assert state['combat']['moved_ft'] == 25
+    with pytest.raises(TableError) as refused:
+        move_in_combat(state, token, SimpleNamespace(x=8, y=0, override_speed=False), 'player', cells=2)
+    assert refused.value.code == 'movement_exceeded'
