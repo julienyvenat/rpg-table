@@ -72,6 +72,7 @@ aussi à l'auteur et dédupliqué. Un ack perdu ne justifie pas un nouvel effet.
 | market.open / market.set / market.close / market.haggle / market.trade | étal du marchand (CDC Butin, lot 4) ; pas la TV ; `market.updated` éphémère sans seq, vue du MJ au MJ, vue filtrée aux joueurs et à la TV (voir [marchand](market.md)) |
 | ambiance.audio | opération/version, ambiance?, track?, music?, locked?, tv?, source?, player? ; MJ (pupitre et source musicale : MJ humain, l'hôte), jamais la TV ; state.updated (change.type ambiance.audio) ; `ambiance.source {source, status}` public éphémère sans seq quand la source ou son état change, voir [ambiance](ambiance.md) |
 | ambiance.sfx | operation_id, track (bruitage de la bibliothèque) ; MJ ; ambiance.sfx public éphémère sans seq, une fois par operation_id |
+| (REST) `POST /measures` | mesure des distances : `measure.shared` / `measure.cleared` publics éphémères sans seq, seulement pour une mesure partagée ; une mesure privée n'est diffusée à personne (voir [mesures](measures.md)) |
 | x_card.play | objet vide ; tout participant humain (pas la TV) ; `x_card.played` public, `payload` vide, enregistré sous `service/table`. Aucune ligne `ws.command` : l'auteur n'apparaît dans aucun journal (garde-fous GF-8 à GF-11, voir [garde-fous](table-safety.md)) |
 
 Chaque commande est validée entièrement avant effet, même si type inconnu.
