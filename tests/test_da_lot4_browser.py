@@ -110,17 +110,18 @@ def test_tv_clouds_drift_and_dissipate_as_the_party_advances(server, browser, re
     table.shot('da4-nuages-tv')
     width, height = region['tv']['map']['width'], region['tv']['map']['height']
     target = (7, 6)
-    before = shade(page, board, width, height, target)
+    # The cover's night blue, not the brightness: the drifting wisps leave darker gaps as dark as the bare board.
+    before = blueness(page, board, width, target)
     table.push('state.updated', {'state': region['tv2'], 'version': region['tv2']['version']}, 4)
     # The clouds over the newly discovered cells thin out over a moment instead of vanishing at once (EX-DA-3).
     page.wait_for_function(f"{LAYER}.dataset.fading === '1'", timeout=2000)
     page.wait_for_function(f"{LAYER}.dataset.fading === '0'", timeout=5000)
-    after = shade(page, board, width, height, target)
+    after = shade(page, board, width, height, target), blueness(page, board, width, target)
     hide_layer(page, True)
-    bare = shade(page, board, width, height, target)
+    bare = shade(page, board, width, height, target), blueness(page, board, width, target)
     hide_layer(page, False)
-    assert abs(after - bare) < 2, (after, bare)
-    assert abs(before - bare) > 3, (before, bare)
+    assert abs(after[0] - bare[0]) < 2 and abs(after[1] - bare[1]) < 2, (after, bare)
+    assert before > bare[1] + 3, (before, bare)
     table.shot('da4-nuages-tv-dissipes')
     assert not table.errors, table.errors
     page.close()
