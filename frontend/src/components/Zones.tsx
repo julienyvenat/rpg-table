@@ -11,6 +11,7 @@ import type {Table} from '../hooks/useTable';
 import type {Token} from '../types';
 import {useConditionCatalog} from './Conditions';
 import {DoorDialog,MyLight,useDoors} from './Vision';
+import {useMeasureTool} from './Measure';
 
 type Shape={geometry:string;width_ratio:number;default_width_feet:number|null;label:string};
 type Catalog={available:boolean;shapes:Record<string,Shape>;grid:{snap:boolean;distance_per_cell:number;unit:string};coverage_threshold?:number|null};
@@ -59,11 +60,15 @@ export function MapScreen({table,onClose,token,handle,fx=false}:{table:Table;onC
   // Lots 4 and 5: on a map with walls, the doors the character knows of open in one click; its light switches.
   const doors=useDoors(table,token);
   const door=useCallback((wall:string)=>{doors.use(wall);},[doors.use]);
+  // CDC Mesure des distances, lot 1: « Mesurer » on this screen, private until shared on the TV (MD-1, MD-8, MD-9).
+  const measure=useMeasureTool(table);
   return <div className="map-screen" role="dialog" aria-modal="true" aria-label="Carte de la table">
     <header className="bar"><h2>Carte de la table</h2><span className="muted small">{own?'Ce que voit votre personnage':'Même vue que la télé'}</span>{own&&<MyLight table={table} token={token}/>}<button className="quiet" onClick={onClose}>Fermer la carte</button></header>
     {snapshot.mode==='exploration'&&<Breadcrumb map={snapshot.map}/>}
     {own&&<DoorDialog doors={doors}/>}
-    <BattleMap snapshot={snapshot} session={table.session} subject="" role="player" view={own?'default':'tv'} readonly lang={table.lang} move={()=>{}} zones={table.game.zones} handle={handle} fx={fx} door={own&&token?door:undefined}/>
+    <div className="measure-tool">{measure.toolbar}</div>
+    <BattleMap snapshot={snapshot} session={table.session} subject="" role="player" view={own?'default':'tv'} readonly lang={table.lang} move={()=>{}} zones={table.game.zones} handle={handle} fx={fx} door={own&&token?door:undefined}
+      measures={table.game.measures} ruler={measure.ruler} onMeasure={measure.onMeasure}/>
   </div>;
 }
 

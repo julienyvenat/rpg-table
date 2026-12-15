@@ -160,6 +160,11 @@ button.small{min-height:44px;padding:.3rem .7rem}
 .zones-panel .zone-entry{border-top:1px solid var(--line);padding-top:.6rem}.zones-panel .zone-entry:first-of-type{border-top:0}
 .zones-panel h3{text-transform:none;letter-spacing:0;font-size:.95rem;color:var(--text)}
 .see-map{white-space:nowrap}
+/* CDC Mesure des distances, lot 1 : outil « Mesurer », au doigt sur 390 px. */
+.measure-tool{padding:0 .4rem}
+.measure-bar{display:flex;flex-direction:column;gap:.25rem;padding:.4rem .6rem;border-radius:8px;background:var(--panel,#0002)}
+.measure-bar p{margin:0}.measure-value{font-weight:700;font-size:1.05rem}
+.measure-bar .controls{display:flex;flex-wrap:wrap;gap:.4rem}.measure-bar button,.measure-open{min-height:44px}
 .see-map-row{display:flex;justify-content:flex-end;margin-bottom:.4rem}
 /* Refonte v1.2 : vues MJ en narration et en exploration (MJ-6 à MJ-8, PI-9). */
 .section-title .off-script{margin-left:auto}.off-script.on{background:var(--gold);color:#16161a}

@@ -5,6 +5,7 @@ import {BattleMap} from '../components/BattleMap';
 import {useNextView} from '../hooks/useNextView';
 import {useConditionCatalog} from '../components/Conditions';
 import {useActiveZones} from '../components/Zones';
+import {useSharedMeasures} from '../components/Measure';
 import {ConnectionLost,MiniMap,ModePill,PartyBar,lastNarration} from '../components/Common';
 import {Breadcrumb} from '../components/Exploration';
 import {InitiativeBar} from '../components/InitiativeBar';
@@ -61,12 +62,13 @@ function TvScreen({table}:{table:Table}){
   // Pupitre d'ambiance (lot 1) : musique et bruitages pilotés par le serveur, curseurs de la TV réglés par le MJ.
   const ambiance=useAmbiance(table,'tv',sound,ambianceOf(snapshot).tv,prepared);
   const catalog=useConditionCatalog(table);
-  useActiveZones(table,true);  // ZE-12: lingering zones stay on the TV map, public view even under a GM login
+  useActiveZones(table,true);
+  useSharedMeasures(table,true);  // MD-9, MD-11: rulers shared by a player or the GM  // ZE-12: lingering zones stay on the TV map, public view even under a GM login
   // Combat visual effects (CDC Effets visuels, lot 2): the TV is their main screen, 60 i/s; no dice tray to wait for here.
   // No menu on the TV: the GM reduces the animations for the whole table (lot 5); cut effects are never sent.
   const mapHandle=useRef<MapElement|null>(null),reduced=Boolean(snapshot.effects?.reduced);
   useCombatFx(game.events,game.connected,mapHandle,{enabled:true,feel:!reduced,reduced});
-  const map=<BattleMap snapshot={snapshot} session={session} subject="" role="player" view="tv" readonly lang={table.lang} move={()=>{}} zones={game.zones} conditions={catalog.byId} roundSeconds={catalog.roundSeconds} handle={mapHandle} fx={!reduced}/>;
+  const map=<BattleMap snapshot={snapshot} session={session} subject="" role="player" view="tv" readonly lang={table.lang} move={()=>{}} zones={game.zones} measures={game.measures} conditions={catalog.byId} roundSeconds={catalog.roundSeconds} handle={mapHandle} fx={!reduced}/>;
   // CC BY-NC-SA 4.0 credit wherever the JB2A animations play (docs/visual-effects-assets.md).
   const fxCredit=<small className="fx-credit">Animations : JB2A (CC BY-NC-SA 4.0)</small>;
   return <div className={'screen tv mode-'+mode}>

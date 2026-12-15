@@ -24,6 +24,7 @@ import {TurnPause} from '../components/TurnPause';
 import {RecapPanel} from '../components/Recap';
 import {WaitingLine} from '../components/PreparedScenes';
 import {ActiveZones,MapScreen,ZonePad,useActiveZones} from '../components/Zones';
+import {useSharedMeasures} from '../components/Measure';
 import type {Zone} from '../components/Zones';
 import {Staging,FxSettings,useStaging} from '../components/Staging';
 import type {MapElement} from '../components/BattleMap';
@@ -68,6 +69,7 @@ export function PlayerView({table}:{table:Table}){
   const [view,setView]=useState<'map'|'zone'|null>(null),[moving,setMoving]=useState<Zone|null>(null);
   // ZE-12: lingering zones stay drawn on this phone's maps (« Voir la carte », touch pad).
   const active=useActiveZones(table);
+  useSharedMeasures(table);  // MD-9: rulers shared by the group, drawn on « Voir la carte »
   const own=snapshot.tokens.find(t=>t.source_ref===mine?.ref||t.owner_sub===me!.subject&&t.source_ref.startsWith('characters:'));
   const spells=(mine?.detail?.spells||[]).map(s=>s.replace(/^rules:/,'')).filter(s=>s.startsWith('spell/'));
   const control=useAiControl(table);

@@ -1,0 +1,84 @@
+/** Mesure des distances (CDC Mesure des distances, lot 1): the « Mesurer » tool, a ruler with waypoints, private by
+ *  default and shared on the TV in one gesture. The map draws the ruler under the finger; the table asks the rules
+ *  engine when the finger stops. */
+import {useCallback,useEffect,useRef,useState} from 'react';
+import {api} from '../api';
+import {op} from '../modes';
+import type {Table} from '../hooks/useTable';
+
+type Point={x:number;y:number};
+export type MeasureResult={measure_id:string;points:Point[];shared:boolean;distance:{cells:number;feet:number;meters:number};approximate:boolean;diagonal_method:string|null;notes:string[]};
+export type Ruler={measure_id:string;result:MeasureResult|null};
+
+const TEXT={
+  fr:{tool:'📏 Mesurer',close:'Fermer la règle',hint:'Glissez le doigt d’un point à un autre ; chaque nouvel appui ajoute un point de passage.',
+    pending:'Mesure en cours…',share:'Partager sur la télé',unshare:'Ne plus partager',clear:'Effacer',approximate:'Distance approximative : le moteur de règles ne répond pas.',
+    private:'Visible par vous seul.',shared:'Visible sur la télé et les écrans du groupe.',failed:'La mesure n’a pas pu être envoyée à la table.'},
+  en:{tool:'📏 Measure',close:'Close the ruler',hint:'Slide your finger from one point to another; each new touch adds a waypoint.',
+    pending:'Measuring…',share:'Share on the TV',unshare:'Stop sharing',clear:'Clear',approximate:'Approximate distance: the rules engine is not answering.',
+    private:'Only you can see it.',shared:'Shown on the TV and the group’s screens.',failed:'The measure could not reach the table.'},
+};
+
+/** « 9 m (6 cases) »: metres and cells (MD-1), the same label as on the map. */
+export function distanceText(result:Pick<MeasureResult,'distance'|'approximate'>,lang:'en'|'fr'){
+  const {cells,meters}=result.distance;
+  const unit=lang==='en'?(cells===1?'square':'squares'):(cells===1?'case':'cases');
+  return `${result.approximate?'≈ ':''}${(Math.round(meters*10)/10).toLocaleString(lang)} m (${cells} ${unit})`;
+}
+
+/** Rulers shared by the room (MD-9): read again at each (re)connection, then followed through the WebSocket. */
+export function useSharedMeasures(table:Table,tv=false){
+  const feed=table.game.measures;
+  useEffect(()=>{
+    if(!table.game.connected)return;
+    const known=new Set(feed.items.keys());
+    api(table.base+'/measures'+(tv?'?view=tv':'')).then(value=>feed.replace((Array.isArray(value?.items)?value.items:[]).filter((m:MeasureResult)=>m.shared),known)).catch(()=>{});
+  },[table.game.connected,table.base,feed,tv]);
+}
+
+/** The « Mesurer » tool of one screen: its ruler for the map, its handler for the map's events, and its toolbar. */
+export function useMeasureTool(table:Table){
+  const [ruler,setRuler]=useState<Ruler|null>(null),[pending,setPending]=useState(false),[failed,setFailed]=useState(false);
+  const asked=useRef(''),current=useRef<Ruler|null>(null);
+  current.current=ruler;
+  const lang=table.lang==='en'?'en':'fr',text=TEXT[lang];
+  const send=useCallback(async(points:Point[],shared:boolean)=>{
+    const id=current.current?.measure_id;
+    if(!id||!table.me)return;
+    const key=JSON.stringify([id,points,shared]);
+    if(key===asked.current)return;  // the finger rested, then lifted: the table already answered
+    asked.current=key;setPending(true);setFailed(false);
+    try{
+      const value:MeasureResult=await api(table.base+'/measures',{method:'POST',body:JSON.stringify({measure_id:id,points,shared,lang})},table.me.csrf_token);
+      if(asked.current===key&&current.current?.measure_id===id)setRuler({measure_id:id,result:value});
+    }catch{if(asked.current===key){asked.current='';setFailed(true);}}
+    finally{if(asked.current===key||!asked.current)setPending(false);}  // a newer request keeps « Mesure en cours… »
+  },[table.base,table.me,lang]);
+  const onMeasure=useCallback((value:{measure_id:string;points:Point[];stop:boolean})=>{
+    if(value.measure_id!==current.current?.measure_id)return;
+    if(!value.stop){setPending(true);return;}
+    void send(value.points,Boolean(current.current?.result?.shared));
+  },[send]);
+  // A ruler never outlives its tool: closing it (or leaving the screen) takes it off the TV as well.
+  const forget=useCallback((id:string|undefined)=>{if(id&&table.me)api(`${table.base}/measures/${id}`,{method:'DELETE'},table.me.csrf_token).catch(()=>{});},[table.base,table.me]);
+  const leave=useRef(forget);
+  leave.current=forget;
+  useEffect(()=>()=>leave.current(current.current?.result?current.current.measure_id:undefined),[]);
+  const restart=()=>{forget(ruler?.result?ruler.measure_id:undefined);asked.current='';setPending(false);setFailed(false);setRuler({measure_id:op(),result:null});};
+  const close=()=>{forget(ruler?.result?ruler.measure_id:undefined);asked.current='';setPending(false);setFailed(false);setRuler(null);};
+  const result=ruler?.result;
+  const toolbar=!ruler
+    ?<button type="button" className="secondary small measure-open" onClick={restart}>{text.tool}</button>
+    :<div className="measure-bar" role="group" aria-label={text.tool}>
+      <p className="measure-value" role="status" aria-live="polite">{pending?text.pending:result?distanceText(result,lang):text.hint}</p>
+      {result?.approximate&&!pending&&<p className="muted small">{text.approximate}</p>}
+      {failed&&<p className="muted small" role="alert">{text.failed}</p>}
+      {result&&!pending&&<p className="muted small">{result.shared?text.shared:text.private}</p>}
+      <div className="controls">
+        <button type="button" className="small" aria-pressed={Boolean(result?.shared)} disabled={!result||pending} onClick={()=>result&&send(result.points,!result.shared)}>{result?.shared?text.unshare:text.share}</button>
+        <button type="button" className="secondary small" disabled={!result&&!pending} onClick={restart}>{text.clear}</button>
+        <button type="button" className="quiet small" onClick={close}>{text.close}</button>
+      </div>
+    </div>;
+  return {ruler,onMeasure,toolbar};
+}
