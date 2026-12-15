@@ -6,6 +6,7 @@
  * the recipient and the GMs ever receive them (server-side projection).
  */
 import {useEffect,useRef,useState} from 'react';
+import {keptScope,useKept} from '../hooks/useKept';
 import {api} from '../api';
 import {GameEvent,visibleGameEvents} from './GameEvent';
 import type {Event} from '../types';
@@ -20,7 +21,8 @@ const channelOf=(event:Event):Channel=>event.type==='chat.message'&&event.payloa
 export function Feed({table,title='Le fil de l’aventure',recipients=[],readonly=false,names={},action}:{table:Table;title?:string;recipients?:{subject:string;label:string}[];readonly?:boolean;names?:Record<string,string>;action?:AiAction}){
   const {game,me,context,base,lang}=table;
   const gm=context?.role==='gm';
-  const [channel,setChannel]=useState<Channel>('adventure'),[drafts,setDrafts]=useState<Record<Channel,string>>({adventure:'',ooc:''}),[to,setTo]=useState(''),[sending,setSending]=useState(false);
+  // ART-8 : canal et brouillons gardés pour cette partie (retour d'une autre partie).
+  const [channel,setChannel]=useKept<Channel>(keptScope(table),'feed.channel','adventure',value=>value==='adventure'||value==='ooc'),[drafts,setDrafts]=useKept<Record<Channel,string>>(keptScope(table),'feed.drafts',{adventure:'',ooc:''},value=>typeof value==='object'&&value!==null),[to,setTo]=useState(''),[sending,setSending]=useState(false);
   const [history,setHistory]=useState<Record<Channel,Event[]>>({adventure:[],ooc:[]});
   const [cursors,setCursors]=useState<Record<Channel,number|null>>({adventure:null,ooc:null}),[loading,setLoading]=useState(false),[historyError,setHistoryError]=useState(false);
   const [unread,setUnread]=useState<Record<Channel,number>>({adventure:0,ooc:0});

@@ -81,6 +81,27 @@ le hub revérifie compte, appartenance et fiche ; rien n'est lu ni modifié dans
 un favori. Preuves : `tests/test_quick_access_browser.py`,
 `tests/test_quick_access_real.py` (vraie pile, ignoré sans les dépôts voisins).
 
+## Sélecteur de parties, état conservé, pastilles
+
+CDC « Accès rapide aux tables », lot 4 (ART-7 à ART-9). Dans le coin de la barre (joueur et MJ), **Mes parties** liste
+les parties en cours du compte et ouvre l'autre table d'un geste, sans repasser par le hub (objectif < 2 s ; preuve :
+`tests/test_game_switcher_browser.py`). La liste vient de `GET /api/v1/me/games` (session navigateur, TV 403) : la table
+demande au hub `GET /api/v1/games/current?subject=<sujet de la session navigateur>` avec son jeton machine (rpg-hub
+`docs/sessions.md`, lot 4 ; campagnes allouées seulement) et ne garde que les parties `running` :
+`{session_id, name, gm_type, role, host, url, your_turn}`. `your_turn` est le **seul** élément calculé par la table : vrai
+quand le personnage joueur public du compte a le tour de combat dans cette partie (table en pause ou finie : faux).
+Aucun pion, nom de personnage, position, ni tour d'un autre compte ne part au navigateur (`tests/test_browser.py`).
+Ouvrir une partie repasse par son autorisation, comme le lien direct. La pastille « C'est ton tour dans « … » » mène à
+cette partie. Hub injoignable (503) ou une seule partie : pas de sélecteur, la partie continue.
+
+Changer de partie charge l'autre table à la place de celle-ci : la table quittée libère tout (WebSocket, carte Pixi,
+sons, images), il n'y a jamais deux tables actives dans l'onglet. Chaque table garde son état dans l'onglet
+(**ART-8**) : onglet et vue du joueur, canal et brouillons du fil, action en cours d'écriture, récit et message privé du
+MJ en cours, position dans la page. Stockage `sessionStorage` sous `rpg-table-kept:<partie>:<compte>` : rien n'est
+envoyé au serveur, rien n'est écrit tant qu'on ne change rien, tout disparaît à la fermeture de l'onglet ; la mémoire
+d'un autre compte est effacée au montage (changement d'identité dans l'onglet). Un changement de mode ramène, comme
+avant, au premier onglet du mode.
+
 ## Cookies, stockage, autorité
 
 Cookies opaques host-only HttpOnly, SameSite=Lax, Path=/ :
