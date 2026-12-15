@@ -150,6 +150,10 @@ export class BattleMap extends HTMLElement {
       .element.place.hidden span { border-color:#c59cff; }
       .element.place b { position:absolute; top:100%; left:50%; transform:translateX(-50%); white-space:nowrap; font:600 13px var(--da-font-title,serif); letter-spacing:.04em; color:#ecebf1; text-shadow:0 1px 3px #000, 0 0 6px #000; }
       .party-pin { position:absolute; z-index:4; width:30px; height:42px; transform:translate(-50%,-100%); pointer-events:none; color:var(--da-gold,#d4af64); filter:drop-shadow(0 3px 4px #000c); }
+      /* Mesure des distances, lot 4 (MD-15): difficult terrain, hatched, under the tokens; a player gets the cells they know. */
+      .terrain-layer { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; }
+      .terrain-layer path { fill:url(#terrain-hatch); stroke:#c08a52aa; stroke-width:.04; }
+      .fog-draft.terrain { border-color:#c08a52; background:#c08a5233; }
       .zone-layer { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; overflow:visible; }
       .zone-layer .shape { fill:#e7bc7233; stroke:#e7bc72; stroke-width:.08; stroke-dasharray:.25 .15; }
       .zone-layer .valid .shape { fill:#4fd18b38; stroke:#4fd18b; stroke-dasharray:none; }
@@ -189,8 +193,9 @@ export class BattleMap extends HTMLElement {
         <button type="button" data-action="fog-reveal" aria-pressed="false">Révéler une zone</button>
         <button type="button" data-action="fog-all">Tout cacher</button>
         <button type="button" data-action="fog-clear">Tout révéler</button>
+        <button type="button" data-action="terrain-draw" aria-pressed="false">Terrain difficile</button>
       </span>
-    </nav><div class="viewport" role="group" aria-label="Battle map"><div class="board"><div class="grid"></div><svg class="zone-layer" aria-hidden="true"><defs><marker id="zone-arrowhead" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="4" markerHeight="4" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z"/></marker></defs><g class="zones"></g></svg><div class="fog-layer"></div><svg class="door-layer" preserveAspectRatio="none"></svg><svg class="path-layer" preserveAspectRatio="none" aria-hidden="true"></svg></div><div class="zone-hint" role="status" aria-live="polite"></div></div>
+    </nav><div class="viewport" role="group" aria-label="Battle map"><div class="board"><div class="grid"></div><svg class="terrain-layer" preserveAspectRatio="none" aria-hidden="true"><defs><pattern id="terrain-hatch" width=".5" height=".5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width=".5" height=".5" fill="#8b5e3440"/><line x1="0" y1="0" x2="0" y2=".5" stroke="#c08a52" stroke-width=".12"/></pattern></defs><path/></svg><svg class="zone-layer" aria-hidden="true"><defs><marker id="zone-arrowhead" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="4" markerHeight="4" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z"/></marker></defs><g class="zones"></g></svg><div class="fog-layer"></div><svg class="door-layer" preserveAspectRatio="none"></svg><svg class="path-layer" preserveAspectRatio="none" aria-hidden="true"></svg></div><div class="zone-hint" role="status" aria-live="polite"></div></div>
       <div class="status" role="status" aria-live="polite"></div>`;
     this.viewport = this.shadowRoot.querySelector('.viewport');
     this.board = this.shadowRoot.querySelector('.board');
@@ -337,6 +342,7 @@ export class BattleMap extends HTMLElement {
     if (this.state.mode === 'exploration') this.renderPartyPin(cell);
     this.renderConditions(cell, seen);
     this.renderFog();
+    this.renderTerrain();
     this.renderZones();
     this.renderDoors();
     // Under tokens: a player's own character stays visible even when standing in the fog.
@@ -488,6 +494,16 @@ export class BattleMap extends HTMLElement {
     svg.append(mask, cover);
     return svg;
   }
+  renderTerrain() {
+    // Difficult cells as one path, one square per cell (`difficult_terrain.cells`: 1 per difficult cell, row by row).
+    const map = this.state.map, cells = this.state.difficult_terrain?.cells || '', svg = this.shadowRoot.querySelector('.terrain-layer');
+    svg.setAttribute('viewBox', `0 0 ${map.width} ${map.height}`);
+    let d = '';
+    for (let i = cells.indexOf('1'); i >= 0; i = cells.indexOf('1', i + 1)) d += `M${i % map.width} ${Math.floor(i / map.width)}h1v1h-1z`;
+    svg.querySelector('path').setAttribute('d', d);
+    const draw = this.shadowRoot.querySelector('[data-action="terrain-draw"]');
+    if (draw) draw.textContent = this.lang === 'en' ? 'Difficult terrain' : 'Terrain difficile';
+  }
   renderFog() {
     const cell = this.state.map.cell_size;
     this.fogLayer.replaceChildren(...this.hiddenFog().map(rect => {
@@ -540,7 +556,10 @@ export class BattleMap extends HTMLElement {
     this.viewport.classList.toggle('fog-mode', Boolean(mode));
     this.shadowRoot.querySelector('[data-action="fog-hide"]').setAttribute('aria-pressed', String(mode === 'hide'));
     this.shadowRoot.querySelector('[data-action="fog-reveal"]').setAttribute('aria-pressed', String(mode === 'reveal'));
-    if (mode) this.confirm(mode === 'hide' ? 'Tracez la zone à cacher sur la carte.' : 'Tracez la zone à révéler sur la carte.');
+    this.shadowRoot.querySelector('[data-action="terrain-draw"]').setAttribute('aria-pressed', String(mode === 'terrain'));
+    const en = this.lang === 'en';
+    if (mode) this.confirm(mode === 'hide' ? 'Tracez la zone à cacher sur la carte.' : mode === 'reveal' ? 'Tracez la zone à révéler sur la carte.'
+      : en ? 'Draw the difficult terrain (mud, scree…) on the map.' : 'Tracez le terrain difficile (boue, éboulis…) sur la carte.');
   }
   control(action) {
     if (action === 'in') this.setZoom(this.zoom * 1.25);
@@ -560,6 +579,7 @@ export class BattleMap extends HTMLElement {
       const mode = action === 'fog-hide' ? 'hide' : 'reveal';
       this.setFogMode(this.fogMode === mode ? null : mode);
     }
+    if (action === 'terrain-draw') this.setFogMode(this.fogMode === 'terrain' ? null : 'terrain');
     if (action === 'fog-all') this.fogIntent([{x:0, y:0, w:this.state.map.width, h:this.state.map.height}]);
     if (action === 'fog-clear') this.fogIntent([]);
   }
@@ -584,7 +604,7 @@ export class BattleMap extends HTMLElement {
     if (this.fogMode && this.role === 'gm' && !this.hasAttribute('readonly')) {
       e.preventDefault(); this.viewport.setPointerCapture(e.pointerId);
       const start = this.cellAt(e);
-      const draft = document.createElement('div'); draft.className = 'fog-draft' + (this.fogMode === 'reveal' ? ' reveal' : '');
+      const draft = document.createElement('div'); draft.className = 'fog-draft' + (this.fogMode === 'reveal' ? ' reveal' : this.fogMode === 'terrain' ? ' terrain' : '');
       this.board.append(draft);
       this.drag = {fog:true, start, draft};
       this.drawDraft(start);
@@ -663,6 +683,7 @@ export class BattleMap extends HTMLElement {
     if (drag.placing) { this.finishPlacement(); return; }
     if (drag.fog) {
       const rect = this.draftRect(drag.start, this.cellAt(e));
+      if (this.fogMode === 'terrain') { this.terrainIntent(rect); return; }
       const current = this.hiddenFog();
       this.fogIntent(this.fogMode === 'hide' ? [...current, rect] : current.flatMap(r => subtract(r, rect)));
       return;
@@ -702,6 +723,16 @@ export class BattleMap extends HTMLElement {
     this.confirm('Brouillard envoyé, en attente de la table…');
     this.dispatchEvent(new CustomEvent('fog-change', {bubbles:true, composed:true,
       detail:{fog, expected_version:this.state.version, operation_id:crypto.randomUUID()}}));
+  }
+  /** MD-15: the GM adds a rectangle of difficult terrain; the zone is a contour in fractions of the map, as in the Studio. */
+  terrainIntent(rect) {
+    const map = this.state.map, zones = this.state.difficult_terrain?.zones || [];
+    if (zones.length >= 500) { this.confirm(this.lang === 'en' ? 'Too many zones of difficult terrain.' : 'Trop de zones de terrain difficile.'); return; }
+    const [x0, y0, x1, y1] = [rect.x / map.width, rect.y / map.height, (rect.x + rect.w) / map.width, (rect.y + rect.h) / map.height];
+    const zone = {id:'t-' + crypto.randomUUID().slice(0, 8), c:[x0, y0, x1, y0, x1, y1, x0, y1]};
+    this.confirm(this.lang === 'en' ? 'Difficult terrain sent, waiting for the table…' : 'Terrain difficile envoyé, en attente de la table…');
+    this.dispatchEvent(new CustomEvent('terrain-change', {bubbles:true, composed:true,
+      detail:{difficult_terrain:[...zones, zone], expected_version:this.state.version, operation_id:crypto.randomUUID()}}));
   }
   confirm(message = '') { this.shadowRoot.querySelector('.status').textContent = message; }
 

@@ -168,6 +168,34 @@ Code : `rpg_table/pathing.py`. Sur une carte avec murs :
 - Carte sans murs : rien ne change. Un calcul en échec est journalisé (`route_failed`) et ne bloque jamais le
   déplacement.
 
+## Terrain difficile (Mesure des distances, lot 4, MD-15, MD-16)
+
+Code : `rpg_table/vision_store.py` (table `mapterrain`, `terrain_cells`), `rpg_table/pathing.py` (`step_cost`),
+`state.project_terrain`. Tests : `tests/test_difficult_terrain.py`, `tests/test_difficult_terrain_browser.py`,
+`tests/test_pathing.py`.
+
+- **Données** : zones `{id, c}` du codex (`docs/walls.md` de rpg-codex), un contour fermé en fractions de l'image (3 à
+  100 points), 500 zones au plus. Comme les murs, elles vivent **hors de l'état**, par campagne et image de carte.
+- **Arrivée en partie** : `PUT /walls` avec `source: "codex:map/<slug>"` copie aussi le terrain dessiné dans le Studio.
+  Le MJ le dessine en partie : bouton « Terrain difficile » de la carte (un rectangle glissé au doigt), liste « Terrain
+  difficile » du panneau des éléments pour retirer une zone ; commande `PUT /terrain` ou WS `terrain.update`
+  `{operation_id, expected_version, difficult_terrain}` (liste complète, `[]` retire tout ; MJ courant). Une version et
+  un `state.updated` (`change.type` `terrain.update`, `zones`).
+- **Cases** : une case est difficile quand son centre est dans une zone (l'image étirée sur la grille).
+- **Qui voit quoi** : le MJ reçoit `difficult_terrain: {zones, cells}` ; un joueur et la télé seulement
+  `difficult_terrain: {cells}`, limité aux cases que connaît l'audience (vues ou explorées sur une carte avec murs, hors
+  du brouillard du MJ partout), sans identifiant ni contour, et rien du tout s'ils n'en connaissent aucune. `cells` :
+  `1` par case difficile, ligne par ligne, comme `vision.cells`. `GET /walls` rend aussi `difficult_terrain` (MJ).
+- **Coût** (MD-16) : entrer dans une position dont l'emprise touche une case difficile coûte le multiplicateur des
+  règles : 2 (SRD 5.2.1), ou la règle maison validée de l'univers `parameter/distances-difficult-terrain-multiplier`
+  (contexte des règles maison du codex, en cache 30 s, lu seulement sur une carte qui a du terrain difficile ; codex
+  injoignable : 2). Le trajet proposé (A*) contourne la boue quand c'est moins cher, aussi sur une carte sans murs ;
+  en combat, le déplacement coûte ce qu'il dépense. `GET /tokens/{uuid}/path` (MCP `find_path`) ajoute
+  `movement_cells`, déplacement dépensé en cases, à `cells`, longueur du trajet.
+- **Rien de caché** : un joueur ne paie que la boue qu'il connaît. Une case difficile cachée par le brouillard ou jamais
+  vue compte une case normale pour lui (aperçu comme déplacement), donc ni le coût ni le trajet ne la trahissent.
+- Un passe-muraille (MV-25) traverse les murs mais reste ralenti par la boue.
+
 ## Rendu (lot 7, MV-11, MV-13, MV-28 ; DA lot 4, EX-DA-3, EX-DA-3b, EX-DA-5, CB-DA-1)
 
 Code : `frontend/src/effects/fog.ts` (dans le bundle des effets `static/play/effects.js`, un seul PixiJS),

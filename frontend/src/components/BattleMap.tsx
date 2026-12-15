@@ -8,7 +8,7 @@ import {partyCells} from '../effects/cells';
 export type MapElement=HTMLElement&{snapshot:Snapshot;role:string;subject:string;sessionId:string;lang:string;view:string;fx:boolean;placement:any;conditions:Record<string,unknown>;roundSeconds:number|null;confirm:(message:string)=>void;flash:(tokenId:string,text:string,tone?:string)=>boolean;
   fxHost:()=>import('../effects/engine').Host|null;
   zonePreview:(payload:any)=>void;zoneStatus:(status:any)=>void;clearZones:()=>void;clearArrows:()=>void;finishPlacement:()=>void};
-export function BattleMap({snapshot,session,subject,role,lang,move,view='default',readonly=false,fog,fx=false,handle,zones,placement,onDraft,onStop,conditions,roundSeconds=null,reveal,remove,door,clouds=true}:{snapshot:Snapshot;session:string;subject:string;role:string;lang:'en'|'fr';move:(value:any)=>void;view?:'default'|'tv';readonly?:boolean;fog?:(value:any)=>void;fx?:boolean;handle?:MutableRefObject<MapElement|null>;
+export function BattleMap({snapshot,session,subject,role,lang,move,view='default',readonly=false,fog,terrain,fx=false,handle,zones,placement,onDraft,onStop,conditions,roundSeconds=null,reveal,remove,door,clouds=true}:{snapshot:Snapshot;session:string;subject:string;role:string;lang:'en'|'fr';move:(value:any)=>void;view?:'default'|'tv';readonly?:boolean;fog?:(value:any)=>void;terrain?:(value:any)=>void;fx?:boolean;handle?:MutableRefObject<MapElement|null>;
   zones?:ZoneFeed;placement?:any;onDraft?:(value:any)=>void;onStop?:(value:any)=>void;conditions?:Record<string,unknown>;roundSeconds?:number|null;reveal?:(value:any)=>void;remove?:(value:any)=>void;door?:(wall:string)=>void;clouds?:boolean}){
   const element=useRef<MapElement|null>(null);
   // Zones d'effet: live frames of the room (ZE-4), and this device's own template while placing (ZE-2).
@@ -36,5 +36,7 @@ export function BattleMap({snapshot,session,subject,role,lang,move,view='default
   useEffect(()=>{const map=element.current;if(!map)return;const listener=(event:any)=>move(event.detail);map.addEventListener('token-move',listener);return()=>map.removeEventListener('token-move',listener);},[move]);
   // NAS fog painter: the GM draws hidden areas on the map itself (fog.update {fog:[…]}).
   useEffect(()=>{const map=element.current;if(!map||!fog)return;const listener=(event:any)=>fog(event.detail);map.addEventListener('fog-change',listener);return()=>map.removeEventListener('fog-change',listener);},[fog]);
+  // Mesure des distances, lot 4 (MD-15): the GM draws difficult terrain on the map (terrain.update {difficult_terrain:[…]}).
+  useEffect(()=>{const map=element.current;if(!map||!terrain)return;const listener=(event:any)=>terrain(event.detail);map.addEventListener('terrain-change',listener);return()=>map.removeEventListener('terrain-change',listener);},[terrain]);
   return createElement('rpg-battlemap',{ref:element,...(readonly?{readonly:''}:{})});
 }
