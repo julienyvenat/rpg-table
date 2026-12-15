@@ -133,7 +133,10 @@ def test_switcher_list_and_human_gm_pause_cross_the_real_hub_and_table(tmp_path)
             resumed = admin.request.post(hub + f'/api/v1/games/{ident}/resume', headers=headers)
             assert resumed.status == 200, resumed.text()
             assert world.client.get(world.base + '/lifecycle', headers=world.gm).json()['status'] == 'running'
-            # Un joueur ne met pas la partie en pause.
-            refused = alice.request.post(hub + f'/api/v1/games/{ident}/pause', headers={'Origin': hub})
-            assert refused.status in (403, 404), refused.text()
+            # Un joueur ne met pas la partie en pause : refusé par son rôle dans la partie (404), CSRF valide.
+            token = alice.request.post(hub + '/api/v1/auth/login', headers={'Origin': hub},
+                                       data={'username': 'alice', 'password': PASSWORD}).json()['csrf_token']
+            refused = alice.request.post(hub + f'/api/v1/games/{ident}/pause',
+                                         headers={'Origin': hub, 'X-CSRF-Token': token})
+            assert refused.status == 404, refused.text()
             browser.close()

@@ -90,6 +90,8 @@ demande au hub `GET /api/v1/games/current?subject=<sujet de la session navigateu
 `docs/sessions.md`, lot 4 ; campagnes allouées seulement) et ne garde que les parties `running` :
 `{session_id, name, gm_type, role, host, url, your_turn}`. `your_turn` est le **seul** élément calculé par la table : vrai
 quand le personnage joueur public du compte a le tour de combat dans cette partie (table en pause ou finie : faux).
+Lecture d'ART-9 : la pastille signale le tour **de son personnage** ; l'hôte d'une partie au MJ IA la reçoit quand il y
+joue un personnage, pas quand il n'y a que le rôle de MJ (aucun « tour » à lui sans personnage).
 Aucun pion, nom de personnage, position, ni tour d'un autre compte ne part au navigateur (`tests/test_browser.py`).
 Ouvrir une partie repasse par son autorisation, comme le lien direct. La pastille « C'est ton tour dans « … » » mène à
 cette partie. Hub injoignable (503) ou une seule partie : pas de sélecteur, la partie continue.
