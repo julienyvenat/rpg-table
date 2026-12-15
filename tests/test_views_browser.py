@@ -27,14 +27,20 @@ def with_map(value, *, spy_face=False):
 
 def watch(page):
     """Fichiers d'images demandés au serveur (comme la carte, en no-store) et connexions WebSocket ouvertes."""
-    seen = {'files': [], 'sockets': 0}
+    seen = {'files': []}
+    page.add_init_script("window.__sockets = 0; const Native = window.WebSocket; window.WebSocket = class extends Native { constructor(...a) { super(...a); window.__sockets++; } };")
 
     def asset(route):
         seen['files'].append(route.request.url.split('/assets/')[1].split('/file')[0])
         route.fulfill(status=200, content_type='image/png', headers={'Cache-Control': 'no-store'}, body=PNG)
+    # Appelé après Table : Playwright sert d'abord la dernière route déclarée, celle des images doit passer avant le « tout API » scripté.
     page.route('**/api/v1/sessions/*/assets/*/file*', asset)
-    page.on('websocket', lambda ws: seen.__setitem__('sockets', seen['sockets'] + 1))
     return seen
+
+
+def sockets(page):
+    """Connexions WebSocket ouvertes par la page (le faux serveur de Table n'émet pas l'évènement `websocket` de Playwright)."""
+    return page.evaluate('window.__sockets')
 
 
 def switch(table, page, mode, version, **kw):
@@ -48,19 +54,19 @@ def switch(table, page, mode, version, **kw):
 
 def test_gm_views_follow_one_another_without_reload_or_new_connection(server, browser):
     page = browser.new_page(viewport={'width': 1180, 'height': 820})
-    seen = watch(page)
     table = Table(page, 'gm', GM, with_map(state(gm=True)))
+    seen = watch(page)
     page.goto(f'{server}/sessions/{SESSION}')
     page.get_by_text('Le nécromancien attend au fond.').wait_for()
     page.evaluate('window.__same_page = true')
-    sockets = seen['sockets']
-    assert sockets == 1
+    opened = sockets(page)
+    assert opened == 1
     for mode, version, kw in [('exploration', 6, {'gm': True}), ('combat', 7, {'gm': True, 'combat': COMBAT}), ('narration', 8, {'gm': True})]:
         took = switch(table, page, mode, version, **kw)
         assert took < 1000, (mode, took)
         assert page.evaluate('window.__same_page') is True, 'la page a été rechargée'
         assert page.locator('.loading, [aria-busy="true"]').count() == 0
-    assert seen['sockets'] == sockets, 'une nouvelle connexion WebSocket a été ouverte'
+    assert sockets(page) == opened, 'une nouvelle connexion WebSocket a été ouverte'
     assert not table.errors, table.errors
     page.close()
 
@@ -68,8 +74,8 @@ def test_gm_views_follow_one_another_without_reload_or_new_connection(server, br
 def test_gm_next_view_map_is_prepared_before_the_switch(server, browser):
     """ART-13 : pendant la narration, la carte de l'exploration et du combat est déjà demandée au serveur."""
     page = browser.new_page(viewport={'width': 1180, 'height': 820})
-    seen = watch(page)
     table = Table(page, 'gm', GM, with_map(state(gm=True), spy_face=True))
+    seen = watch(page)
     page.goto(f'{server}/sessions/{SESSION}')
     page.get_by_text('Le nécromancien attend au fond.').wait_for()
     assert page.locator('rpg-battlemap').count() == 0, 'la narration du MJ n\'affiche pas la carte'
@@ -90,13 +96,14 @@ def test_the_prepared_view_never_fetches_a_hidden_element(server, browser):
     for role, subject, viewport, url in [('gm', GM, {'width': 1280, 'height': 720}, f'{SESSION}/tv'),
                                          ('player', ALICE, {'width': 390, 'height': 844}, SESSION)]:
         page = browser.new_page(viewport=viewport)
-        seen = watch(page)
         table = Table(page, role, subject, with_map(state(gm=True), spy_face=True))
+        seen = watch(page)
         page.goto(f'{server}/sessions/{url}')
         page.locator('.mode-pill', has_text='Narration').wait_for()
         for mode, version, kw in [('exploration', 6, {'gm': True}), ('combat', 7, {'gm': True, 'combat': COMBAT})]:
             assert switch(table, page, mode, version, **kw) < 1000
         page.wait_for_timeout(300)
         assert SPY_FACE not in seen['files'], seen['files']
+        assert (MAP in seen['files']) == (role == 'gm'), seen['files']  # la TV prépare la carte publique ; le téléphone ne prépare rien
         assert not table.errors, table.errors
         page.close()
