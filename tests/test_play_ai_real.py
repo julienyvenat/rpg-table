@@ -50,7 +50,7 @@ def test_real_browser_ai_action_two_recipients_effect_journal_and_replay(tmp_pat
                 page.on('request', lambda request: browser_requests.append((request.url, request.headers)))
                 page.on('websocket', lambda socket, who=user: socket.on('framereceived', lambda payload: receive_frame(who, payload)))
                 page.goto(world.table_url + '/sessions/' + world.base.split('/')[-1])
-                page.get_by_role('button', name='Rejoindre la session').click()
+                # Accès rapide : le MJ et Alice (déjà assise dans la partie) rejoignent leur place sans clic.
                 expect(page.get_by_role('heading', name='Le décor attend votre groupe',exact=True)).to_be_visible()
                 cookie = next(item for item in context.cookies() if item['name'] == 'rpg-table-dev-session')
                 assert cookie['httpOnly'] and cookie['sameSite'] == 'Lax' and '.' not in cookie['value']

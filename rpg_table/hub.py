@@ -168,6 +168,23 @@ class Hub:
         except (KeyError, TypeError):
             raise TableError(503) from None
 
+    async def seated(self, campaign, subject, rid):
+        """Accès rapide (ART-1, ART-2) : le membre a-t-il une fiche dans la campagne ? Lue dans les membres du hub, et non
+        dans les participants du contexte, qui ne gardent que les présences des 90 dernières secondes."""
+        offset = 0
+        try:
+            while True:
+                page = await self.request('GET', f"/api/v1/campaigns/{campaign.removeprefix('campaign/')}/members", rid,
+                                          params={'limit': 200, 'offset': offset})
+                for member in page['items']:
+                    if member['user_id'] == subject:
+                        return isinstance(member.get('character_ref'), str)
+                offset += len(page['items'])
+                if not page['items'] or offset >= page['total'] or offset > 10000:
+                    return False
+        except (KeyError, TypeError, AttributeError):
+            raise TableError(503) from None
+
     async def roster(self, context, session_id, rid):
         """Current session participants (all pages), reduced to user, role and character for the save."""
         result, page, offset = [], context, 0
