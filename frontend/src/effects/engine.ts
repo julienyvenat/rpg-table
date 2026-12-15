@@ -2,7 +2,7 @@
  * Draws the cues the server already planned and filtered (`fx.played`, EV-13): JB2A animations and PixiJS
  * particles, never game state. Built as its own bundle (`/static/play/effects.js`), loaded on the first effect. */
 import 'pixi.js/unsafe-eval';
-import {Application,Container,Graphics,Particle,ParticleContainer,Sprite,Texture,VideoSource} from 'pixi.js';
+import {Application,Container,Graphics,Particle,ParticleContainer,Sprite,Texture,VideoSource,detectVideoAlphaMode} from 'pixi.js';
 
 export type Zone={shape:string|null;size_feet:number|null;width_feet:number|null;origin:{x:number;y:number}|null;direction:{x:number;y:number}|null;feet_per_cell:number|null};
 export type Cue={family:string;theme:string|null;color:string|null;size:string|null;style?:string|null;start_ms:number;duration_ms:number;
@@ -75,6 +75,8 @@ export class Engine{
   stats:Stats;host:Host;feel:boolean;window:{start:number;frames:number}|null=null;slowUntil=0;low=0;
   /** « Réduire les animations » (§7, lot 5): still effects whatever the device can do, without flashes nor shaking. */
   reduced=false;
+  /** PixiJS has probed how this GPU takes a video's alpha (see `video`). */
+  alphaKnown=false;
   constructor(host:Host,options:{tier?:Tier;feel?:boolean;target?:number;reduced?:boolean}={}){
     this.host=host;this.feel=options.feel!==false;this.reduced=options.reduced===true;
     this.stats={tier:options.tier||deviceTier(),target:options.target||targetFps(),fps:null,lowest:null,frames:0,played:0,skipped:0,errors:0,videos:0,downgrades:0};
@@ -99,6 +101,8 @@ export class Engine{
     this.puff=this.app.renderer.generateTexture({target:puff,resolution:1});puff.destroy();
     // A phone is held to 30 i/s; at 60 the screen's own rhythm is the cap (Pixi's cap would drop frames just under 16.7 ms).
     if(this.stats.target<60)this.app.ticker.maxFPS=this.stats.target;
+    // The probe starts now, so that the first clip of the evening does not wait for it.
+    if(this.tier==='full')void detectVideoAlphaMode().then(()=>{this.alphaKnown=true;},()=>{});
     this.app.ticker.add(ticker=>this.frame(ticker.deltaMS));
     return this;
   }
@@ -250,6 +254,9 @@ export class Engine{
     let sprite:Sprite|null=null,texture:Texture|null=null,gone=false;
     const ready=()=>{
       if(gone||sprite)return;
+      // A VideoSource reads its video after Pixi's alpha probe (8.23): destroyed meanwhile (clip over, slow probe
+      // without a GPU), it throws on a null video. The clip starts only once the probe is known.
+      if(!this.alphaKnown){void detectVideoAlphaMode().then(()=>{this.alphaKnown=true;ready();},()=>{});return;}
       try{
         texture=new Texture({source:new VideoSource({resource:media,autoPlay:true,loop:false,muted:true,playsinline:true})});
         sprite=new Sprite(texture);
