@@ -119,6 +119,7 @@ class Rooms:
         self.browser = None
         self.preparation = None
         self.light = None
+        self.measures = None  # Mesure des distances (rpg_table.measures), branchée par l'application
 
     async def resume_preparation(self, actor, session_id, context):
         """OT-3 : à la connexion d'un joueur, la table finit seule une préparation demandée par l'hôte."""
@@ -233,6 +234,12 @@ class Rooms:
                 await self.queue(peer, {'v': 1, 'type': 'gm.rolling', 'payload': {}})
                 continue
             await self.queue(peer, event)
+        measures = getattr(self, 'measures', None)  # doubles de test sans __init__
+        if measures is not None and event.get('type') == 'state.updated':
+            # Mesure des distances : les règles quittent les écrans à la fin de la partie ou quand la carte change.
+            session_id = next((key for key, value in self.rooms.items() if value is room), None)
+            if session_id is not None:
+                await measures.follow(session_id, event['payload'])
 
     async def subjects(self, room):
         subjects = set()

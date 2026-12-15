@@ -133,3 +133,26 @@ def test_tv_draws_a_shared_measure_and_removes_it(server, browser):
     tv.wait_for_function(f'''document.querySelector('{host}').shadowRoot.querySelectorAll('.measure-layer g').length === 0''')
     assert not table.errors, table.errors
     tv.close()
+
+
+def test_back_on_the_same_cell_the_answer_shows_again(server, browser):
+    """Le doigt se repose (réponse du moteur), part vers une autre case, revient, se lève : même trajet, la réponse déjà
+    reçue s'affiche et « Partager » reste possible, sans nouvel appel."""
+    page = browser.new_page(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True)
+    table = Table(page, 'player', ALICE, state('exploration'))
+    calls = measures_api(page)
+    page.goto(f'{server}/sessions/{SESSION}')
+    page.get_by_role('button', name='🗺 Voir la carte').click()
+    page.get_by_role('button', name='📏 Mesurer').click()
+    press(page, MAP, (2, 3), (8, 3), release=False)
+    page.wait_for_timeout(600)  # rest: the table answers for (2, 3) → (8, 3)
+    page.locator('.measure-value', has_text='9 m (6 cases)').wait_for()
+    page.mouse.move(*cell_point(page, MAP, 9.5, 3.5), steps=2)
+    page.mouse.move(*cell_point(page, MAP, 8.5, 3.5), steps=2)
+    page.mouse.up()
+    page.locator('.measure-value', has_text='9 m (6 cases)').wait_for()
+    assert page.get_by_role('button', name='Partager sur la télé').is_enabled()
+    page.wait_for_timeout(500)
+    assert len(calls) == 1
+    assert not table.errors, table.errors
+    page.close()

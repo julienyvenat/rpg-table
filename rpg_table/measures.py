@@ -24,6 +24,7 @@ from rpg_table.schemas import Strict
 
 DISTANCE_PARAMETERS = 'parameter/distances-'
 MAX_POINTS = 50
+MAX_CELLS = 2000  # `max_path_cells` du paquet 1.8.0 : au-delà, le moteur refuserait le trajet
 PER_AUTHOR = 5
 METERS_PER_FOOT = 0.3
 
@@ -42,9 +43,19 @@ class Measure(Strict):
     lang: Literal['en', 'fr'] = 'en'
 
 
+def map_key(map_):
+    """Ce qui fait d'une carte la même carte : une mesure posée sur une autre carte n'a plus de sens."""
+    map_ = map_ or {}
+    return [map_.get(k) for k in ('kind', 'asset_ref', 'width', 'height', 'cell_size', 'distance_per_cell', 'unit')]
+
+
+def cells_of(points):
+    return sum(max(abs(b['x'] - a['x']), abs(b['y'] - a['y'])) for a, b in zip(points, points[1:]))
+
+
 def flat(points, map_):
     """Repli sans moteur : une case par pas, diagonales comprises (diagonales du SRD), sans hauteur."""
-    cells = sum(max(abs(b['x'] - a['x']), abs(b['y'] - a['y'])) for a, b in zip(points, points[1:]))
+    cells = cells_of(points)
     per_cell = map_['distance_per_cell'] / METERS_PER_FOOT if map_.get('unit') == 'm' else map_['distance_per_cell']
     feet = round(cells * per_cell, 2)
     return {'cells': cells, 'feet': feet, 'meters': round(feet * METERS_PER_FOOT, 2)}
@@ -77,10 +88,11 @@ class Measures:
 
     async def put(self, actor, session_id, command, rid):
         context = await self.authorize(actor, session_id, rid)
+        self.rooms.store.assert_running(session_id)
         current = self.rooms.store.snapshot(session_id, context['campaign_ref'], role='gm')
         map_ = current['map']
         points = [p.model_dump() for p in command.points]
-        if any(p['x'] >= map_['width'] or p['y'] >= map_['height'] for p in points):
+        if any(p['x'] >= map_['width'] or p['y'] >= map_['height'] for p in points) or cells_of(points) > MAX_CELLS:
             raise TableError(422)
         ident = str(command.measure_id)
         previous = self.mine(session_id, ident, actor)
@@ -93,7 +105,7 @@ class Measures:
             self.sessions.pop(next(iter(self.sessions)))  # bounded memory: the oldest games lose their rulers
         measures = self.sessions.setdefault(session_id, {})
         measures.pop(ident, None)
-        measures[ident] = item | {'at': monotonic()}
+        measures[ident] = item | {'at': monotonic(), 'map': map_key(map_)}
         # An author keeps a few rulers at most: the oldest goes (and leaves the TV if it was there).
         theirs = [m for m in measures.values() if m['actor_sub'] == actor['sub']]
         for old in theirs[:-PER_AUTHOR]:
@@ -137,6 +149,18 @@ class Measures:
             raise TableError(403)
         await self.drop(session_id, str(ident))
 
+    async def follow(self, session_id, payload):
+        """Après chaque changement d'état : fin de partie, toutes les mesures partent ; autre carte, celles de l'ancienne."""
+        measures = self.sessions.get(session_id)
+        if not measures:
+            return
+        ended = (payload.get('change') or {}).get('type') == 'session.end'
+        current = map_key((payload.get('state') or {}).get('map'))
+        for item in [m for m in measures.values() if ended or m['map'] != current]:
+            await self.drop(session_id, item['measure_id'])
+        if ended:
+            self.sessions.pop(session_id, None)
+
     async def drop(self, session_id, ident):
         found = self.sessions.get(session_id, {}).pop(ident, None)
         if found is not None and found['shared']:
@@ -154,7 +178,7 @@ class Measures:
 
     @staticmethod
     def view(item):
-        return {key: deepcopy(value) for key, value in item.items() if key != 'at'}
+        return {key: deepcopy(value) for key, value in item.items() if key not in ('at', 'map')}
 
     async def announce(self, session_id, kind, payload):
         from rpg_table.realtime import Room

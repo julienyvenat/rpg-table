@@ -37,8 +37,8 @@ export class MeasureFeed{
   show(measure:any){
     if(!measure||typeof measure.measure_id!=='string')return;
     this.items.delete(measure.measure_id);this.items.set(measure.measure_id,measure);
-    if(this.items.size>50)this.items.delete(this.items.keys().next().value!);
     this.emit({kind:'shared',measure});
+    if(this.items.size>50)this.clear(this.items.keys().next().value!);  // an evicted ruler leaves the maps too
   }
   clear(id:unknown){if(typeof id!=='string')return;this.items.delete(id);this.emit({kind:'cleared',id});}
   /** `known`: the rulers held when the list was asked for; one shared meanwhile is newer than the list and stays. */

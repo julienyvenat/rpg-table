@@ -37,7 +37,9 @@ système, note `house_rules_unavailable`.
   pèse pas sur la réponse et n'y apparaît pas.
 - Une mesure privée n'est diffusée à personne, pas même au MJ ; `GET /measures` ne la rend qu'à son auteur.
 - Les mesures restent en mémoire de la table (5 par auteur au plus) : jamais dans le journal, jamais rejouées, perdues
-  au redémarrage (« non conservées après la partie »).
+  au redémarrage. La fin de la partie les efface toutes (`measure.cleared` pour les partagées) et une autre carte
+  efface celles de l'ancienne : rien n'est conservé après la partie. On ne mesure que pendant la partie (409 en pause
+  ou terminée).
 - Limite du lot 1 : on peut poser la règle sur n'importe quelle case. « On ne mesure que ce qu'on voit » (MD-10) est le
   lot 3, avec la vision.
 
@@ -45,7 +47,7 @@ système, note `house_rules_unavailable`.
 
 | Route | Rôle |
 |---|---|
-| `POST /api/v1/sessions/{id}/measures` | `{measure_id, points: [{x, y}…], shared?, lang?}` (cases entières, 2 à 50 points, sur la carte) → `{measure_id, actor_sub, points, shared, distance: {cells, feet, meters}, approximate, diagonal_method, notes}` |
+| `POST /api/v1/sessions/{id}/measures` | `{measure_id, points: [{x, y}…], shared?, lang?}` (cases entières, 2 à 50 points, sur la carte, 2 000 cases au plus comme `max_path_cells` du moteur) → `{measure_id, actor_sub, points, shared, distance: {cells, feet, meters}, approximate, diagonal_method, notes}` |
 | `GET /api/v1/sessions/{id}/measures?view=` | Les mesures partagées et les siennes ; `view=tv` (ou la télé) : les partagées seulement |
 | `DELETE /api/v1/sessions/{id}/measures/{measure_id}` | L'auteur ; le MJ pour une mesure partagée (204) |
 

@@ -62,8 +62,8 @@ function TvScreen({table}:{table:Table}){
   // Pupitre d'ambiance (lot 1) : musique et bruitages pilotés par le serveur, curseurs de la TV réglés par le MJ.
   const ambiance=useAmbiance(table,'tv',sound,ambianceOf(snapshot).tv,prepared);
   const catalog=useConditionCatalog(table);
-  useActiveZones(table,true);
-  useSharedMeasures(table,true);  // MD-9, MD-11: rulers shared by a player or the GM  // ZE-12: lingering zones stay on the TV map, public view even under a GM login
+  useActiveZones(table,true);  // ZE-12: lingering zones stay on the TV map, public view even under a GM login
+  useSharedMeasures(table,true);  // MD-9, MD-11: rulers shared by a player or the GM
   // Combat visual effects (CDC Effets visuels, lot 2): the TV is their main screen, 60 i/s; no dice tray to wait for here.
   // No menu on the TV: the GM reduces the animations for the whole table (lot 5); cut effects are never sent.
   const mapHandle=useRef<MapElement|null>(null),reduced=Boolean(snapshot.effects?.reduced);

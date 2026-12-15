@@ -174,3 +174,51 @@ def test_tv_and_strangers_do_not_measure(table):
                                 json={'measure_id': str(uuid4()), 'points': points((0, 0), (1, 1))})
     assert response.status_code in (403, 404)
     assert live.client.get(path(live, 'measures'), headers=auth(live, 'outsider')).status_code in (403, 404)
+
+
+def test_a_paired_tv_shows_shared_measures_and_never_measures(table):
+    """MD-9 avec une vraie télé appairée (cookie, `token_use: tv`) : elle reçoit la mesure partagée, ne liste jamais une
+    mesure privée et ne mesure pas elle-même."""
+    from tests.test_tv_pairing import Tv, attach
+    live, _, _ = table
+    tv = Tv(live)
+    assert attach(live, tv.code).status_code == 201
+    tv.open()
+    private, public = str(uuid4()), str(uuid4())
+    with tv.ws() as screen:
+        screen.send_json({'v': 1, 'type': 'resume', 'request_id': str(uuid4()), 'payload': {'after_seq': 0}})
+        measure(live, 'alice', private, (2, 3), (8, 3))
+        assert drain(screen) == []
+        shared = measure(live, 'alice', public, (2, 3), (5, 3), shared=True)
+        assert [e['payload'] for e in drain(screen)] == [shared]
+    assert [m['measure_id'] for m in tv.get('measures').json()['items']] == [public]
+    refused = live.client.post(path(live, 'measures'), headers=tv.headers(),
+                               json={'measure_id': str(uuid4()), 'points': points((0, 0), (1, 1))})
+    assert refused.status_code == 403
+
+
+def test_measures_leave_with_the_map_and_with_the_game(table):
+    """Non conservées : une autre carte efface les règles de l'ancienne ; la fin de la partie les efface toutes, et l'on
+    ne mesure plus. Un trajet plus long que le moteur ne l'accepte est refusé avant l'appel."""
+    live, rules, _ = table
+    measure(live, 'alice', str(uuid4()), *[(0, 0), (19, 0)] * 50, status=422)  # 50 points, plus de 2 000 cases
+    first = str(uuid4())
+    with socket(live, 'gm', view='tv') as tv:
+        measure(live, 'alice', first, (2, 3), (8, 3), shared=True)
+        drain(tv)
+        state = live.client.get(path(live, 'state'), headers=auth(live)).json()
+        moved = live.client.patch(path(live, 'map'), headers=auth(live), json={
+            'operation_id': str(uuid4()), 'expected_version': state['version'], 'map': state['map'] | {'width': 30}})
+        assert moved.status_code == 200, moved.text
+        assert [e['payload'] for e in drain(tv) if e['type'] == 'measure.cleared'] == [{'measure_id': first}]
+        second = str(uuid4())
+        measure(live, 'alice', second, (2, 3), (8, 3), shared=True)
+        private = str(uuid4())
+        measure(live, 'alice', private, (2, 3), (4, 3))
+        drain(tv)
+        version = live.client.get(path(live, 'state'), headers=auth(live)).json()['version']
+        ended = live.client.post(path(live, 'end'), headers=auth(live), json={'operation_id': str(uuid4()), 'expected_version': version})
+        assert ended.status_code == 200, ended.text
+        assert [e['payload'] for e in drain(tv) if e['type'] == 'measure.cleared'] == [{'measure_id': second}]
+    assert live.app.state.measures.sessions.get(live.session_id) is None
+    measure(live, 'alice', str(uuid4()), (2, 3), (8, 3), status=409)

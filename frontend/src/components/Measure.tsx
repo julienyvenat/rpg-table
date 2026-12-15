@@ -12,10 +12,10 @@ export type Ruler={measure_id:string;result:MeasureResult|null};
 
 const TEXT={
   fr:{tool:'📏 Mesurer',close:'Fermer la règle',hint:'Glissez le doigt d’un point à un autre ; chaque nouvel appui ajoute un point de passage.',
-    pending:'Mesure en cours…',share:'Partager sur la télé',unshare:'Ne plus partager',clear:'Effacer',approximate:'Distance approximative : le moteur de règles ne répond pas.',
+    pending:'Mesure en cours…',share:'Partager sur la télé',unshare:'Ne plus partager',clear:'Effacer',approximate:'Distance approximative : le moteur de règles ne répond pas.',flat:'Distance approximative, calculée à plat par la table.',
     private:'Visible par vous seul.',shared:'Visible sur la télé et les écrans du groupe.',failed:'La mesure n’a pas pu être envoyée à la table.'},
   en:{tool:'📏 Measure',close:'Close the ruler',hint:'Slide your finger from one point to another; each new touch adds a waypoint.',
-    pending:'Measuring…',share:'Share on the TV',unshare:'Stop sharing',clear:'Clear',approximate:'Approximate distance: the rules engine is not answering.',
+    pending:'Measuring…',share:'Share on the TV',unshare:'Stop sharing',clear:'Clear',approximate:'Approximate distance: the rules engine is not answering.',flat:'Approximate distance, measured flat by the table.',
     private:'Only you can see it.',shared:'Shown on the TV and the group’s screens.',failed:'The measure could not reach the table.'},
 };
 
@@ -39,24 +39,27 @@ export function useSharedMeasures(table:Table,tv=false){
 /** The « Mesurer » tool of one screen: its ruler for the map, its handler for the map's events, and its toolbar. */
 export function useMeasureTool(table:Table){
   const [ruler,setRuler]=useState<Ruler|null>(null),[pending,setPending]=useState(false),[failed,setFailed]=useState(false);
-  const asked=useRef(''),current=useRef<Ruler|null>(null);
+  // `drafts` counts the finger's moves: an answer asked before the last move is already stale.
+  const asked=useRef(''),current=useRef<Ruler|null>(null),drafts=useRef(0);
   current.current=ruler;
   const lang=table.lang==='en'?'en':'fr',text=TEXT[lang];
   const send=useCallback(async(points:Point[],shared:boolean)=>{
     const id=current.current?.measure_id;
     if(!id||!table.me)return;
     const key=JSON.stringify([id,points,shared]);
-    if(key===asked.current)return;  // the finger rested, then lifted: the table already answered
+    if(key===asked.current){if(current.current?.result)setPending(false);return;}  // back on the same points: the table already answered
     asked.current=key;setPending(true);setFailed(false);
+    const moves=drafts.current;
     try{
       const value:MeasureResult=await api(table.base+'/measures',{method:'POST',body:JSON.stringify({measure_id:id,points,shared,lang})},table.me.csrf_token);
-      if(asked.current===key&&current.current?.measure_id===id)setRuler({measure_id:id,result:value});
-    }catch{if(asked.current===key){asked.current='';setFailed(true);}}
-    finally{if(asked.current===key||!asked.current)setPending(false);}  // a newer request keeps « Mesure en cours… »
+      if(asked.current!==key||current.current?.measure_id!==id)return;
+      if(drafts.current!==moves){asked.current='';return;}  // the finger moved on: keep « Mesure en cours… » until it stops
+      setRuler({measure_id:id,result:value});setPending(false);
+    }catch{if(asked.current===key){asked.current='';setFailed(true);setPending(false);}}
   },[table.base,table.me,lang]);
   const onMeasure=useCallback((value:{measure_id:string;points:Point[];stop:boolean})=>{
     if(value.measure_id!==current.current?.measure_id)return;
-    if(!value.stop){setPending(true);return;}
+    if(!value.stop){drafts.current+=1;setPending(true);return;}
     void send(value.points,Boolean(current.current?.result?.shared));
   },[send]);
   // A ruler never outlives its tool: closing it (or leaving the screen) takes it off the TV as well.
@@ -71,7 +74,7 @@ export function useMeasureTool(table:Table){
     ?<button type="button" className="secondary small measure-open" onClick={restart}>{text.tool}</button>
     :<div className="measure-bar" role="group" aria-label={text.tool}>
       <p className="measure-value" role="status" aria-live="polite">{pending?text.pending:result?distanceText(result,lang):text.hint}</p>
-      {result?.approximate&&!pending&&<p className="muted small">{text.approximate}</p>}
+      {result?.approximate&&!pending&&<p className="muted small">{result.notes?.includes('rules_unavailable')?text.approximate:text.flat}</p>}
       {failed&&<p className="muted small" role="alert">{text.failed}</p>}
       {result&&!pending&&<p className="muted small">{result.shared?text.shared:text.private}</p>}
       <div className="controls">

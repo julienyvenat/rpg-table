@@ -76,6 +76,7 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
     rooms.zones = zones
     from rpg_table.measures import Measures
     measures = Measures(rooms, zones)
+    rooms.measures = measures
     from rpg_table.console import Console
     console = Console(rooms)
     rooms.console = preparation.console = console
