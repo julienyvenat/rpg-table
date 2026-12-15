@@ -72,7 +72,7 @@ def login(page, context, world, user):
         headers={'Origin':world.stack.urls['hub']},data={'username':user,'password':'A-private-long-password'})
     assert response.status == 200, response.text()
     page.goto(world.table_url+'/sessions/'+world.base.split('/')[-1])
-    page.get_by_role('button',name='Rejoindre la session').click()
+    # Accès rapide : le MJ et Alice (déjà assise dans la partie) rejoignent leur place sans clic.
     expect(page.get_by_role('heading',name='Le décor attend votre groupe',exact=True)).to_be_visible()
 
 

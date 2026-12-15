@@ -49,7 +49,7 @@ localStorage/sessionStorage. Le code OAuth transitoire est consommé et le
 callback redirige vers un chemin canonique sans query. Les réponses privées
 sont `no-store` et les callbacks `no-referrer`.
 
-L’autorisation de présence, déclenchée par le clic explicite **Rejoindre la session**, utilise
+L’autorisation de présence, déclenchée par **Rejoindre la session** (ou sans clic, voir « Accès rapide »), utilise
 `/auth/presence/start` et `/auth/presence/callback`. Authorize et token portent
 `session_ref=session/<UUID>`. Le Hub ne présente plus de confirmation redondante ;
 un GET authorize ne crée aucune participation. La table vérifie signature, audience hub,
@@ -58,6 +58,21 @@ session/browser/character. Le jeton reste au serveur et sert exclusivement au
 `PUT /api/v1/sessions/<UUID>/presence` hub. Celui-ci revalide compte,
 appartenance, client, session navigateur et fiche assignée. Aucun heartbeat
 machine ni mutation du roster par SQL.
+
+## Accès rapide
+
+CDC « Accès rapide aux tables », lot 0 (ART-1 à ART-3). Le lien direct d'une partie est son adresse
+`/sessions/<UUID>` : le hub l'affiche sur l'accueil (« Reprendre », lien à copier en favori ou sur l'écran d'accueil du
+téléphone ; rpg-hub `docs/sessions.md`). Sans session table, la page passe par `/auth/login` puis l'autorisation du
+hub : avec une session hub ouverte, le retour est immédiat, sans identifiants ni clic (une seule connexion pour le hub
+et toutes les tables) ; sinon le hub demande la connexion et revient à la partie.
+
+Le MJ et le joueur déjà assis dans la partie (sa fiche figure parmi les participants du contexte hub) rejoignent ensuite
+leur place sans clic : la page soumet elle-même le formulaire de présence, une seule fois par onglet. La marque de
+tentative (`sessionStorage`, aucune donnée de compte) disparaît dès que la présence est accordée ; si la tentative
+échoue, le bouton **Rejoindre la session** reste. Un joueur pas encore assis clique, comme avant. Un compte sans rôle
+dans la partie reçoit 404, lien direct ou non. Preuves : `tests/test_quick_access_browser.py`,
+`tests/test_quick_access_real.py` (vraie pile, ignoré sans les dépôts voisins).
 
 ## Cookies, stockage, autorité
 
