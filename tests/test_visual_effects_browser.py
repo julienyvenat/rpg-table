@@ -168,9 +168,9 @@ def test_missing_clips_and_broken_cues_are_skipped_and_reduced_motion_is_still()
 
 # PixiJS probes once per page how the GPU takes a video's alpha, with a tiny data: clip; it is slow on a machine
 # without a GPU (CI, NAS). Held here for 3 s, longer than the first effects.
-SLOW_ALPHA_PROBE = """{const load = HTMLMediaElement.prototype.load;
-  HTMLMediaElement.prototype.load = function () { if (String(this.src).startsWith('data:video/')) setTimeout(() => load.call(this), 3000);
-    else load.call(this); };}"""
+SLOW_ALPHA_PROBE = """{const src = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'src');
+  Object.defineProperty(HTMLMediaElement.prototype, 'src', {...src, set(value) {
+    if (String(value).startsWith('data:video/')) setTimeout(() => src.set.call(this, value), 3000); else src.set.call(this, value); }});}"""
 
 
 def test_a_clip_over_before_the_alpha_probe_ends_raises_nothing():
@@ -186,10 +186,14 @@ def test_a_clip_over_before_the_alpha_probe_ends_raises_nothing():
             page.wait_for_timeout(4500)  # the effects are over, then the probe ends
             assert page.evaluate('engine.live.length') == 0 and page.evaluate('engine.stats.errors') == 0
             assert not errors, errors
-            # Once the probe is known, the clips play again (EV-1).
+            # Once the probe is known (once per page), the clips play again (EV-1): a fresh engine, since a machine
+            # without a GPU lightens this one in a few seconds.
+            page.evaluate('''async options => { engine.destroy(); window.engine = await fx.createEngine(map.fxHost(), options); }''',
+                          {'tier': 'full', 'target': 60})
+            assert page.evaluate('engine.alphaKnown') is True
             page.evaluate('cues => engine.play(cues)', cues()['zone'])
-            page.wait_for_timeout(2300)
-            assert page.evaluate('engine.stats.videos') > 0
+            page.wait_for_timeout(1000)
+            assert page.evaluate('engine.stats.videos') > 0, page.evaluate('engine.stats')
             assert not errors, errors
             browser.close()
     finally:
