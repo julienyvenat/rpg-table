@@ -1,5 +1,7 @@
 # rpg-table
 
+[![tests](https://github.com/julienyvenat/rpg-table/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/julienyvenat/rpg-table/actions/workflows/tests.yml)
+
 Service de la plateforme JDR (dossier racine `/home/julieny/rpg-platform`). Spec : [docs/spec-v1.md](docs/spec-v1.md).
 
 ## Installation
