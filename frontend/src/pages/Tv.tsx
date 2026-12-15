@@ -2,6 +2,7 @@
 import {HealthLight} from '../components/HealthLight';
 import {useEffect,useRef,useState} from 'react';
 import {BattleMap} from '../components/BattleMap';
+import {useNextView} from '../hooks/useNextView';
 import {useConditionCatalog} from '../components/Conditions';
 import {useActiveZones} from '../components/Zones';
 import {ConnectionLost,MiniMap,ModePill,PartyBar,lastNarration} from '../components/Common';
@@ -42,6 +43,7 @@ export function Tv(){
 function TvScreen({table}:{table:Table}){
   const {game,session,me,publications,pending}=table;
   const snapshot=game.snapshot!,mode=snapshot.mode||'narration';
+  useNextView(snapshot,session,'tv');
   const [sound,setSound]=useState(false);
   const scene=publications.find(p=>p.media.kind==='scene'),ambience=publications.find(p=>p.media.kind==='ambience');
   const file=(ref:string)=>`${table.base}/media/${ref.split('/')[1]}/file?view=tv`;

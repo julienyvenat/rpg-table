@@ -75,6 +75,22 @@ encore d'outil MCP pour modifier la carte : niveau et fil d'Ariane se règlent d
 REST/WS. Preuves : `tests/test_exploration_map.py` (modèle, projection par rôle), `tests/test_exploration_browser.py`
 (TV et vue MJ, captures dans `docs/proofs/da-lot2/` ; l'image « peinte » des captures est synthétique).
 
+## Changement de vue sans attente (CDC Accès rapide aux tables, lot 3 : ART-11 à ART-13)
+
+Narration, exploration et combat sont des vues d'une même table : un `state.updated` change `state.mode` et l'écran
+suit dans la page ouverte, sur la même connexion WebSocket, sans rechargement ni écran de chargement (objectif : moins
+d'une seconde). La carte du monde n'est pas encore une vue de la table (CDC à rédiger) ; elle reprendra ces règles.
+
+**Vue suivante préparée** (`frontend/src/hooks/useNextView.ts`, tablette MJ et TV) : tant que la vue courante n'affiche pas
+la carte (narration), le navigateur demande à l'avance le fichier de la carte et les portraits des pions, à la même
+adresse que la carte, puis les garde décodés. Ordre probable : narration → exploration ; exploration → combat puis narration ;
+un combat déjà lancé passe devant. Le téléphone du joueur n'affiche pas de grande carte : rien n'est préparé.
+
+Rien de secret n'est préparé (ART-17) : seules les images de l'état reçu, déjà projeté par rôle par le serveur, sont demandées ;
+la TV et les joueurs ne demandent jamais l'image d'un pion non public, même présent dans l'état. Les fichiers de carte restent
+`no-store` et masqués par le serveur selon le brouillard : la préparation ne les met pas en cache, elle ne change aucun contrat.
+Preuves : `tests/test_views_browser.py`.
+
 ## Visibilité côté serveur
 
 Le serveur projette l'état pour chaque destinataire à l'envoi, au snapshot et au

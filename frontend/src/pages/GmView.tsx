@@ -37,6 +37,7 @@ import {useLoot} from '../hooks/useLoot';
 import {useMarket} from '../hooks/useMarket';
 import type {Choice} from '../hooks/useChoices';
 import {MODES,ORDER,label,op} from '../modes';
+import {useNextView} from '../hooks/useNextView';
 import type {Table} from '../hooks/useTable';
 import type {Element,Rect,Snapshot} from '../types';
 import {partyCells} from '../effects/cells';
@@ -45,6 +46,7 @@ export function GmView({table}:{table:Table}){
   const {game,context,me,session}=table;
   const snapshot=game.snapshot!;
   const mode=snapshot.mode||'narration';
+  useNextView(snapshot,session,'gm');
   // H-1/H-2: with an AI GM, the human holding the GM role is the host: same omniscient view, read-only,
   // until they take over as human GM (H-5): the GM tools come back and the console stays to hand back the game.
   const control=useAiControl(table);
