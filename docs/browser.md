@@ -85,7 +85,7 @@ un favori. Preuves : `tests/test_quick_access_browser.py`,
 
 CDC « Accès rapide aux tables », lot 4 (ART-7 à ART-9). Dans le coin de la barre (joueur et MJ), **Mes parties** liste
 les parties en cours du compte et ouvre l'autre table d'un geste, sans repasser par le hub (objectif < 2 s ; preuve :
-`tests/test_game_switcher_browser.py`). La liste vient de `GET /api/v1/me/games` (session navigateur, TV 403) : la table
+`tests/test_game_switcher_browser.py`). La liste vient de `GET /api/v1/me/games` (session navigateur ; sans elle, écran TV compris : 401) : la table
 demande au hub `GET /api/v1/games/current?subject=<sujet de la session navigateur>` avec son jeton machine (rpg-hub
 `docs/sessions.md`, lot 4 ; campagnes allouées seulement) et ne garde que les parties `running` :
 `{session_id, name, gm_type, role, host, url, your_turn}`. `your_turn` est le **seul** élément calculé par la table : vrai
