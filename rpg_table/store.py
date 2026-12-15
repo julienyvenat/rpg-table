@@ -376,6 +376,20 @@ class Store(ActionStore, HiddenRollStore, VisionStore):
         row = db.get(SessionLifecycle, session_id)
         return row.status if row else 'running'
 
+    def turn_owner(self, session_id, campaign):
+        """Pastille du sélecteur de parties (ART-9) : le compte dont c'est le tour de combat (personnage joueur public),
+        sinon None ; table absente, d'une autre campagne, en pause ou finie : None."""
+        with self.lock, Session(self.engine) as db:
+            room, record = db.get(RoomRecord, session_id), db.get(PersistentState, session_id)
+            if room is None or record is None or room.campaign_ref != campaign or self.lifecycle_status(db, session_id) != 'running':
+                return None
+            state = record.data
+        combat = state.get('combat') or {}
+        token = next((t for t in state.get('tokens') or [] if t.get('id') == combat.get('active_token_id')), None)
+        if token is None or token.get('visibility') != 'public' or not str(token.get('source_ref', '')).startswith('characters:'):
+            return None
+        return token.get('owner_sub')
+
     def require_running(self, db, session_id):
         """Paused or ended tables accept no new chat, roll, state or action: 409 with a stable code."""
         status = self.lifecycle_status(db, session_id)

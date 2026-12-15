@@ -263,6 +263,28 @@ def attach_browser(app, browser):
         # NAS public presentation screen (scene, music, NPC cards), opened by a signed-in participant.
         return await game_page(ident, request, '/screen')
 
+    @app.get('/api/v1/me/games')
+    async def my_games(request: Request):
+        """Sélecteur de parties (ART-7, ART-9) : les parties en cours du compte connecté, chacune avec son adresse sur cette
+        table et un seul booléen calculé ici, « c'est ton tour » (tour de combat de son personnage). Rien d'autre d'une
+        partie ne part au navigateur ; l'ouvrir repasse par l'autorisation de cette partie, comme le lien direct."""
+        if not request.cookies.get(browser.cookie):
+            raise TableError(401)
+        actor = await browser.principal(request.cookies.get(browser.cookie))
+        items = []
+        for game in await app.state.hub.games(actor['sub'], request_id()):
+            try:
+                ident = str(UUID(str(game.get('session_id', '')).removeprefix('session/')))
+            except ValueError:
+                continue
+            if game.get('state') != 'running' or not isinstance(game.get('campaign_id'), str):
+                continue
+            items.append({'session_id': 'session/' + ident, 'name': game.get('name') if isinstance(game.get('name'), str) else None,
+                          'gm_type': game.get('gm_type'), 'role': game.get('role'), 'host': game.get('host') is True,
+                          'url': '/sessions/' + ident,
+                          'your_turn': app.state.store.turn_owner(ident, game['campaign_id']) == actor['sub']})
+        return {'items': items}
+
     @app.get('/api/v1/sessions/{ident}/browser-context')
     async def context(ident: UUID, request: Request):
         if not request.cookies.get(browser.cookie) and not browser.tv_session(request):
