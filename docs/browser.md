@@ -161,3 +161,24 @@ signale pas une présence réussie après un logout local.
 Correction P2 de revue indépendante : probe `tests/test_review10.py` conservée
 sans modification ; 28 tests probe/browser/rooms PASS (83,65 s), 5 tests de
 révocation supplémentaires PASS (21,52 s), 12 tests browser PASS (6,28 s).
+
+## Préparation en arrière-plan et affichage progressif
+
+CDC « Accès rapide aux tables », lot 2 (ART-4 à ART-6).
+
+- **Affichage progressif (ART-5).** Le récit, la pastille de mode et la fiche passent d'abord. Les images lourdes (décor de
+  la scène, portrait du PNJ, portraits de l'ordre d'initiative) et la musique de scène ne sont demandées qu'une fois ce
+  premier écran peint (`frontend/src/hooks/useSettled.ts`, déclenché par `Gate` : instantané reçu et rendu, puis deux images
+  d'animation). Entre-temps le décor de remplacement de la charte tient la place, sans message ; l'image arrive seule.
+  Les images sont demandées en basse priorité (`fetchPriority="low"`, `decoding="async"`). Un onglet caché ne retient rien.
+- **Rien de plus, rien de caché (ART-17).** Seul le moment des demandes change : ce lot ne demande aucune adresse de plus que
+  l'écran n'en affichait déjà, et les écrans lisent l'état de leur rôle (la TV et le téléphone n'appellent jamais l'image
+  d'un pion caché, `tests/test_views_browser.py`). Aucun élément secret n'est préchargé.
+- **Préparation depuis le hub (ART-4).** Le bundle (`/static/play/app.js`, `app.css`, polices) est public et sans donnée de
+  compte : il est servi `Cache-Control: public, max-age=300`, alors que la page de jeu et toute l'API restent en
+  `no-store`. Une page du hub peut donc le précharger (`<link rel="prefetch" as="script" href="<table>/static/play/app.js">`
+  et `<link rel="prefetch" as="style" href="<table>/static/play/app.css">`) : « Reprendre » ouvre alors une table dont le
+  code est déjà chez le joueur. Poser ces liens dans l'accueil du hub est un changement de rpg-hub, hors de ce lot.
+- **Objectif de 3 secondes (ART-6).** `tests/test_progressive_browser.py` mesure, dans le navigateur, le temps entre
+  la navigation et l'écran de jeu à l'écran (moins de 3 s), l'image de la scène étant retenue par le test.
+

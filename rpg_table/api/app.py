@@ -156,6 +156,9 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
             result.headers['X-Request-ID'] = rid
             if request.url.path.startswith(('/api/v1/', '/auth/', '/sessions/')) or request.url.path == '/mcp':
                 result.headers['Cache-Control'] = 'no-store'
+            elif request.url.path.startswith('/static/') and result.status_code == 200:
+                # ART-4 : bundle et feuilles publics, sans donnée de compte ; un préchargement depuis le hub sert la table ensuite.
+                result.headers['Cache-Control'] = 'public, max-age=300'
             # Fixed field allowlist: never serialize URLs, exceptions, bodies or headers.
             log_event('http.completed', 'Request completed', request_id=rid, method=request.method,
                 route=getattr(request.scope.get('route'), 'path', 'unmatched'),

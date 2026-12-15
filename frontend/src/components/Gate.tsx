@@ -2,6 +2,7 @@
 import {useEffect,useRef,type ReactNode} from 'react';
 import type {Table} from '../hooks/useTable';
 import {messageFor} from '../guided/messages';
+import {screenReady} from '../hooks/useSettled';
 
 export function Gate({table,children}:{table:Table;children:ReactNode}){
   const {me,context,expired,loading,error,game,busy,mutate,refresh,lang}=table;
@@ -16,6 +17,8 @@ export function Gate({table,children}:{table:Table;children:ReactNode}){
     sessionStorage.setItem(tried,'1');
     join.current.submit();
   },[loading,me,context,expired,tried]);
+  const shown=Boolean(game.snapshot&&context?.table_ready&&context.presence_ready&&me&&!expired);
+  useEffect(()=>{if(shown)screenReady();},[shown]);
   if(loading)return <main className="welcome"><h1>Votre table se prépare…</h1><p role="status">Connexion à la session</p></main>;
   if(!me||!context||expired)return <main className="welcome"><h1>Retrouver votre aventure</h1><p>{messageFor(status||'unauthorized',lang)}</p><a className="button" href={'/auth/login?return_to='+encodeURIComponent(location.pathname)}>Se reconnecter avec RPG Hub</a></main>;
   if(!context.presence_ready)return <main className="welcome"><h1>Votre place autour de la table</h1><p>Autorisez la présence de votre personnage dans cette session. Le hub vérifie votre fiche et votre appartenance.</p><form ref={join} action="/auth/presence/start" method="post"><input type="hidden" name="csrf_token" value={me.csrf_token}/><input type="hidden" name="return_to" value={location.pathname}/><button>Rejoindre la session</button></form></main>;

@@ -1,6 +1,7 @@
 /** CB-DA-3: turn order across the top — portraits in order, the active combatant in a large gold hexagon, round counter. */
 import {useEffect,useRef} from 'react';
 import type {Snapshot,Token} from '../types';
+import {useSettled} from '../hooks/useSettled';
 
 export const initials=(name:string)=>name.split(/\s+/).filter(Boolean).slice(0,2).map(part=>part[0]!.toUpperCase()).join('')||'?';
 // A spotted creature nobody identified: players only receive « Créature inconnue », never a portrait (CB-DA-4).
@@ -11,10 +12,10 @@ export function tokenName(token:Token|undefined,lang:'en'|'fr'){return token?.na
 
 /** Round portrait (initials without one), or the silhouette of an unidentified creature. */
 export function Portrait({token,session,lang,gm=false}:{token?:Token;session:string;lang:'en'|'fr';gm?:boolean}){
-  const match=/^media:asset\/([0-9a-f-]{36})$/.exec(token?.asset_ref||'');
+  const match=/^media:asset\/([0-9a-f-]{36})$/.exec(token?.asset_ref||''),settled=useSettled();
   // The GM always sees the creature itself; players' copy carries neither its name nor its portrait anyway.
   if(unidentified(token)&&!gm)return <Shade/>;
-  return match?<img src={`/api/v1/sessions/${session}/assets/${match[1]}/file`} alt=""/>:<span className="initials">{initials(tokenName(token,lang))}</span>;
+  return match&&settled?<img src={`/api/v1/sessions/${session}/assets/${match[1]}/file`} alt="" decoding="async" fetchPriority="low"/>:<span className="initials">{initials(tokenName(token,lang))}</span>;
 }
 
 export function InitiativeBar({snapshot,subject,lang,session,gm=false}:{snapshot:Snapshot;subject:string;lang:'en'|'fr';session:string;gm?:boolean}){
