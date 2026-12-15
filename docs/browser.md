@@ -67,11 +67,18 @@ téléphone ; rpg-hub `docs/sessions.md`). Sans session table, la page passe par
 hub : avec une session hub ouverte, le retour est immédiat, sans identifiants ni clic (une seule connexion pour le hub
 et toutes les tables) ; sinon le hub demande la connexion et revient à la partie.
 
-Le MJ et le joueur déjà assis dans la partie (sa fiche figure parmi les participants du contexte hub) rejoignent ensuite
-leur place sans clic : la page soumet elle-même le formulaire de présence, une seule fois par onglet. La marque de
-tentative (`sessionStorage`, aucune donnée de compte) disparaît dès que la présence est accordée ; si la tentative
-échoue, le bouton **Rejoindre la session** reste. Un joueur pas encore assis clique, comme avant. Un compte sans rôle
-dans la partie reçoit 404, lien direct ou non. Preuves : `tests/test_quick_access_browser.py`,
+Le MJ et le joueur qui a sa fiche dans la campagne rejoignent ensuite leur place sans clic : `browser-context` porte
+`seated` (booléen seul, calculé tant que la présence manque), lu dans `GET /api/v1/campaigns/<UUID>/members` du hub et
+non dans les participants du contexte, qui ne gardent que les présences des 90 dernières secondes. La page soumet
+elle-même le formulaire de présence, une seule fois par onglet. La marque de tentative (`sessionStorage`, aucune donnée
+de compte) disparaît dès que la présence est accordée ; si la tentative échoue ou si le hub ne répond pas, le bouton
+**Rejoindre la session** reste. Un joueur sans fiche clique, comme avant. Un compte sans rôle dans la partie reçoit 404,
+lien direct ou non.
+
+Risque accepté : un lien vers `/sessions/<UUID>` posé sur un autre site (cookies SameSite=Lax envoyés à la navigation)
+déclare la présence d'un MJ ou d'un joueur qui a sa fiche, sans geste de sa part. Il faut connaître l'UUID de la partie ;
+le hub revérifie compte, appartenance et fiche ; rien n'est lu ni modifié dans la partie. C'est précisément ce que fait
+un favori. Preuves : `tests/test_quick_access_browser.py`,
 `tests/test_quick_access_real.py` (vraie pile, ignoré sans les dépôts voisins).
 
 ## Cookies, stockage, autorité

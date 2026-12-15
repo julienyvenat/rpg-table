@@ -1,6 +1,6 @@
 import type {Tone} from './guided/messages';
 export type Mode='narration'|'exploration'|'combat';
-export type Context={session_id:string;subject:string;role:'gm'|'player';gm_type:'human'|'ai';session_state:string;voice_enabled:boolean;name:string;presence_ready:boolean;table_ready:boolean;agents_ready:boolean;agents_pending:boolean;character_ref:string|null;participants:{subject:string;role:string;character_ref:string|null}[];tv?:boolean;
+export type Context={session_id:string;subject:string;role:'gm'|'player';gm_type:'human'|'ai';session_state:string;voice_enabled:boolean;name:string;presence_ready:boolean;table_ready:boolean;agents_ready:boolean;agents_pending:boolean;character_ref:string|null;seated?:boolean;participants:{subject:string;role:string;character_ref:string|null}[];tv?:boolean;
   // Univers sur un système de règles absent de la plateforme (texte seul) : la table n'applique aucune règle.
   rules?:{absent:boolean;system:string|null};
   // ME-7 : messages dans l'univers au ton de l'univers (fiche de direction artistique, partie voix), par cas du catalogue.

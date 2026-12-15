@@ -1,4 +1,4 @@
-"""Accès rapide (ART-1, ART-2) : le MJ et le joueur déjà assis dans la partie rejoignent leur place sans clic.
+"""Accès rapide (ART-1, ART-2) : le MJ et le joueur qui a sa fiche dans la campagne rejoignent leur place sans clic.
 
 Vrai bundle React ; le hub et la table sont des doubles explicites, comme dans test_presence_browser.py.
 """
@@ -13,13 +13,11 @@ from playwright.sync_api import sync_playwright, expect
 STATIC=Path(__file__).resolve().parents[1]/'rpg_table/static'
 
 
-def open_table(role,seat,*,granted=True):
+def open_table(role,seated,*,granted=True):
     session=str(uuid4())
     context={'session_id':session,'subject':'user/alice','role':role,'gm_type':'ai','session_state':'running',
              'voice_enabled':False,'name':'Le phare','presence_ready':False,'table_ready':False,'agents_ready':False,
-             'agents_pending':False,'character_ref':None,
-             'participants':[{'subject':'user/bob','role':'player','character_ref':'characters:character/other'}]
-                            +([{'subject':'user/alice','role':role,'character_ref':seat}] if seat else [])}
+             'agents_pending':False,'character_ref':None,'seated':seated,'participants':[]}
     me={'subject':'user/alice','expires_at':int(time())+900,'csrf_token':'csrf-test','hub_origin':'https://hub.test'}
     posts=[]
     def serve(route):
@@ -39,9 +37,9 @@ def open_table(role,seat,*,granted=True):
     return session,context,posts,serve
 
 
-@pytest.mark.parametrize('role,seat',[('player','characters:character/hero'),('gm',None)])
-def test_a_seated_reader_rejoins_the_table_without_a_click(role,seat):
-    session,_,posts,serve=open_table(role,seat)
+@pytest.mark.parametrize('role',['player','gm'])
+def test_a_seated_reader_rejoins_the_table_without_a_click(role):
+    session,_,posts,serve=open_table(role,True)
     with sync_playwright() as p:
         browser=p.chromium.launch(headless=True)
         page=browser.new_page()
@@ -55,7 +53,7 @@ def test_a_seated_reader_rejoins_the_table_without_a_click(role,seat):
 
 
 def test_the_automatic_join_is_tried_once_then_the_button_remains():
-    session,_,posts,serve=open_table('player','characters:character/hero',granted=False)
+    session,_,posts,serve=open_table('player',True,granted=False)
     with sync_playwright() as p:
         browser=p.chromium.launch(headless=True)
         page=browser.new_page()
@@ -68,9 +66,9 @@ def test_the_automatic_join_is_tried_once_then_the_button_remains():
         browser.close()
 
 
-def test_a_player_not_yet_seated_in_this_game_joins_with_the_button():
-    """Pas encore assis dans cette partie (ou seule la fiche d'un autre joueur est connue) : rien ne part sans son clic."""
-    session,_,posts,serve=open_table('player',None)
+def test_a_player_without_a_character_joins_with_the_button():
+    """Sans fiche dans la campagne (ou hub injoignable) : rien ne part sans son clic."""
+    session,_,posts,serve=open_table('player',False)
     with sync_playwright() as p:
         browser=p.chromium.launch(headless=True)
         page=browser.new_page()
