@@ -1,0 +1,8 @@
+# CDC Intégration continue, lot 2 (CI-7) : base de départ de gitleaks, faux secrets de test déjà dans l'historique
+# (vérifiés un par un le 15/12/2026). N'ajouter ici que des faux secrets ; un nouveau porte plutôt `gitleaks:allow`
+# en commentaire sur sa ligne.
+02f725ebb4d17309d7d1a67922a52083a7d285b9:frontend/src/components/Zones.tsx:generic-api-key:270
+066c5757695f57615711ab33b3ed25314fba735b:tests/test_logs_context.py:jwt:18
+24ef8b9bd6a88d368605f4dc83c0ebef3d9dabfe:tests/test_logs_context.py:jwt:18
+aa0cbe18950ab7aae3cdec54198002ad8d78b40b:frontend/src/components/Zones.tsx:generic-api-key:273
+b7d4c8cca7b565182c4774e2300b55bd958f2ea7:scripts/docker-smoke.py:generic-api-key:121
