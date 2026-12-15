@@ -40,20 +40,24 @@ export function useSharedMeasures(table:Table,tv=false){
 export function useMeasureTool(table:Table){
   const [ruler,setRuler]=useState<Ruler|null>(null),[pending,setPending]=useState(false),[failed,setFailed]=useState(false);
   // `drafts` counts the finger's moves: an answer asked before the last move is already stale.
-  const asked=useRef(''),current=useRef<Ruler|null>(null),drafts=useRef(0);
+  const asked=useRef(''),current=useRef<Ruler|null>(null),drafts=useRef(0),since=useRef(0);
   current.current=ruler;
   const lang=table.lang==='en'?'en':'fr',text=TEXT[lang];
   const send=useCallback(async(points:Point[],shared:boolean)=>{
     const id=current.current?.measure_id;
     if(!id||!table.me)return;
     const key=JSON.stringify([id,points,shared]);
-    if(key===asked.current){if(current.current?.result)setPending(false);return;}  // back on the same points: the table already answered
+    if(key===asked.current){
+      // Back on the points already asked for: their answer is shown, or the one still on its way is valid again.
+      if(JSON.stringify(current.current?.result?.points)===JSON.stringify(points))setPending(false);else since.current=drafts.current;
+      return;
+    }
     asked.current=key;setPending(true);setFailed(false);
-    const moves=drafts.current;
+    since.current=drafts.current;
     try{
       const value:MeasureResult=await api(table.base+'/measures',{method:'POST',body:JSON.stringify({measure_id:id,points,shared,lang})},table.me.csrf_token);
       if(asked.current!==key||current.current?.measure_id!==id)return;
-      if(drafts.current!==moves){asked.current='';return;}  // the finger moved on: keep « Mesure en cours… » until it stops
+      if(drafts.current!==since.current){asked.current='';return;}  // the finger moved on: keep « Mesure en cours… » until it stops
       setRuler({measure_id:id,result:value});setPending(false);
     }catch{if(asked.current===key){asked.current='';setFailed(true);setPending(false);}}
   },[table.base,table.me,lang]);
