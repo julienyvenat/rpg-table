@@ -153,6 +153,8 @@ def test_back_on_the_same_cell_the_answer_shows_again(server, browser):
     page.locator('.measure-value', has_text='9 m (6 cases)').wait_for()
     assert page.get_by_role('button', name='Partager sur la télé').is_enabled()
     page.wait_for_timeout(500)
-    assert len(calls) == 1
+    # A slow runner may rest on (9, 3) long enough to ask for it, and then the way back is a new rest that asks again.
+    asked = [c['points'][-1] for c in calls]
+    assert asked.count({'x': 8, 'y': 3}) == 1 + asked.count({'x': 9, 'y': 3}), asked
     assert not table.errors, table.errors
     page.close()
