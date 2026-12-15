@@ -814,7 +814,7 @@ class Audience:
         from rpg_table.state import project_state
         state = state if state is not None else self.store.current_state(self.session_id)
         view = self.view(state)
-        if view is None:
+        if view is None or 'visible' not in view:  # no walls (difficult terrain alone hides nothing)
             return set()
         shown = {t['id'] for t in project_state(state, self.role, view)['tokens']}
         return {t['id'] for t in state['tokens']} - shown

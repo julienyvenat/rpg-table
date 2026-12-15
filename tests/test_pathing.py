@@ -162,3 +162,12 @@ def test_in_combat_difficult_terrain_spends_more_movement():
     with pytest.raises(TableError) as refused:
         move_in_combat(state, token, SimpleNamespace(x=8, y=0, override_speed=False), 'player', cells=2)
     assert refused.value.code == 'movement_exceeded'
+
+
+def test_a_cheap_house_rule_still_finds_the_cheapest_path():
+    """A house rule may set difficult terrain below one cell (0 < multiplier <= 10): the A* estimate stays admissible."""
+    from rpg_table.pathing import step_cost
+    road = np.zeros((3, 10), dtype=bool)
+    road[2, :] = True  # a 'difficult' row that costs half a step
+    path = Moves([], 10, 3).route((0, 1), (9, 1), difficult=road, multiplier=.5)
+    assert [5, 2] in path and step_cost(path, 1, road, .5) == 8 * .5 + 1  # along the road: cheaper than 9 steps

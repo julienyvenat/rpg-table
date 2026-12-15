@@ -116,3 +116,32 @@ def test_the_mud_of_a_codex_map_comes_with_its_walls(live):
     assert response.status_code == 200, response.text
     assert [z['id'] for z in state(live, 'gm')['difficult_terrain']['zones']] == ['mud-left']
     assert (4, 3) in cells(state(live, 'alice'))
+
+
+def test_the_gm_draws_over_websocket_and_players_learn_nothing_of_the_zones(live):
+    """The GM's map tool sends `terrain.update` over the WebSocket; a player's event never counts the zones."""
+    from uuid import uuid4
+    scene(live)
+    with live.client.websocket_connect(path(live), headers=auth(live), subprotocols=['rpg-table.v1']) as gm, \
+            live.client.websocket_connect(path(live), headers=auth(live, 'alice'), subprotocols=['rpg-table.v1']) as alice:
+        for socket in (gm, alice):
+            socket.send_json({'v': 1, 'type': 'resume', 'request_id': str(uuid4()), 'payload': {'after_seq': 0}})
+        version = state(live, 'gm')['version']
+        rid = str(uuid4())
+        gm.send_json({'v': 1, 'type': 'terrain.update', 'request_id': rid,
+                      'payload': operation(version) | {'difficult_terrain': [LEFT, RIGHT]}})
+        for _ in range(60):
+            event = gm.receive_json()
+            if event['type'] == 'ack' and event['request_id'] == rid:
+                break
+        else:
+            raise AssertionError('No ack')
+        assert event['payload']['version'] == version + 1
+        for _ in range(60):
+            event = alice.receive_json()
+            if event['type'] == 'state.updated' and event['payload']['version'] == version + 1:
+                break
+        else:
+            raise AssertionError('No update for Alice')
+        assert event['payload']['change'] == {'type': 'terrain.update'}
+        assert cells(event['payload']['state']) == {(x, y) for x in range(3, 6) for y in range(2, 5)}

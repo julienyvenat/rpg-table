@@ -642,20 +642,28 @@ export class BattleMap extends HTMLElement {
    * way goes through. */
   previewPath(token, x, y) {
     const key = `${token.id}:${x}:${y}`;
-    if (!this.state.vision || !/^[0-9a-f-]{36}$/.test(this.sessionId || '') || key === this.pathKey) return;
+    // Difficult terrain (distances, lot 4): the path goes around the mud on a map without walls too.
+    if (!this.state.vision && !this.state.difficult_terrain || !/^[0-9a-f-]{36}$/.test(this.sessionId || '') || key === this.pathKey) return;
     this.pathKey = key;
     clearTimeout(this.pathTimer);
     this.pathTimer = setTimeout(async () => {
-      let path = null, refused = false;
+      let path = null, refused = false, spent = null;
       try {
         const response = await fetch(`/api/v1/sessions/${this.sessionId}/tokens/${token.id.slice(6)}/path?x=${x}&y=${y}`, {credentials:'same-origin'});
-        if (response.ok) path = (await response.json()).path;
+        if (response.ok) {
+          const found = await response.json();
+          path = found.path;
+          // MD-16: the cost of the move when difficult terrain makes it dearer than its length.
+          if (found.movement_cells > found.cells) spent = Math.round(found.movement_cells * this.state.map.distance_per_cell * 10) / 10;
+        }
         else refused = (await response.json().catch(() => ({})))?.error?.code === 'move_blocked';
       } catch { /* no preview: the move itself is still checked by the table */ }
       if (this.pathKey !== key) return;
       this.drawPath(path, token.size || 1);
       const gm = this.role === 'gm';
-      this.confirm(!refused ? '' : this.lang === 'en'
+      const unit = this.state.map.unit === 'm' ? 'm' : 'ft';
+      this.confirm(!refused ? (spent == null ? '' : this.lang === 'en' ? `Move: ${spent} ${unit}, difficult terrain included.`
+        : `Déplacement : ${spent} ${unit}, terrain difficile compris.`) : this.lang === 'en'
         ? (gm ? 'No way through: a wall or a closed door blocks the path (Shift: free placement).' : 'No known way: a wall or a closed door blocks the path, or it goes where your character has not been yet (move step by step).')
         : (gm ? 'Aucun passage : un mur ou une porte fermée bloque le chemin (Maj : placement libre).' : 'Aucun passage connu : un mur ou une porte fermée bloque le chemin, ou il passe par où votre personnage n’est pas encore allé (avancez pas à pas).'));
     }, 120);

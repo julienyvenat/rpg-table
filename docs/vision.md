@@ -195,6 +195,12 @@ Code : `rpg_table/vision_store.py` (table `mapterrain`, `terrain_cells`), `rpg_t
 - **Rien de caché** : un joueur ne paie que la boue qu'il connaît. Une case difficile cachée par le brouillard ou jamais
   vue compte une case normale pour lui (aperçu comme déplacement), donc ni le coût ni le trajet ne la trahissent.
 - Un passe-muraille (MV-25) traverse les murs mais reste ralenti par la boue.
+- Pendant qu'on glisse un jeton, la carte trace le trajet proposé, sans murs aussi, et affiche le coût du déplacement
+  quand le terrain difficile le rend plus cher que sa longueur.
+- Le multiplicateur s'applique dans le calcul local de la table ; la méthode des diagonales en règle maison
+  (`parameter/distances-diagonal-method`) n'y entre pas encore : une diagonale compte une case. Les lots 1 et 2 envoient
+  ces cases au moteur (`measure_path`, `difficult_cells`).
+- L'historique projette les états passés avec le terrain **actuel** de la carte, comme les murs.
 
 ## Rendu (lot 7, MV-11, MV-13, MV-28 ; DA lot 4, EX-DA-3, EX-DA-3b, EX-DA-5, CB-DA-1)
 

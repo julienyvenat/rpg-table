@@ -122,6 +122,7 @@ class Moves:
                     k &= known[j:j + h, i:i + w]
             passable = k.ravel().tobytes()
         rough = footprints(difficult, size, w, h).ravel().tobytes() if difficult is not None and difficult.any() else None
+        floor = min(1, multiplier) if rough is not None else 1
         begin, end = sy * w + sx, gy * w + gx
         cost = {begin: 0.0}
         came = {}
@@ -149,7 +150,8 @@ class Moves:
                 if value < cost.get(nxt, float('inf')):
                     cost[nxt], came[nxt] = value, node
                     ax, ay = abs(gx - x - dx), abs(gy - y - dy)
-                    heapq.heappush(heap, (value + max(ax, ay) + (DIAGONAL - 1) * min(ax, ay), nxt))
+                    # A house rule may make difficult terrain cheaper than a step: the estimate stays below the true cost.
+                    heapq.heappush(heap, (value + floor * (max(ax, ay) + (DIAGONAL - 1) * min(ax, ay)), nxt))
         return None
 
 

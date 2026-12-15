@@ -659,6 +659,8 @@ def audience_event(event: dict, role: str, subject: str | None = None, vision=No
         state = event['payload']['state']
         result['payload']['state'] = project_state(state, role, vision.view(state) if vision else None)
         change = result['payload'].get('change')
+        if role != 'gm' and isinstance(change, dict) and change.get('type') == 'terrain.update':
+            change.pop('zones', None)  # MD-10: how many zones the GM drew says where mud hides
         if role != 'gm' and isinstance(change, dict) and change.get('type') == 'clock.advanced' and not change.get('visible', True):
             change.pop('seconds', None)  # a hidden clock hides how much time passed (rest, ellipse)
         if role != 'gm' and isinstance(change, dict):
