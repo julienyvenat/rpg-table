@@ -215,3 +215,48 @@ def test_heartbeat_does_not_report_success_after_inflight_logout(browser_app):
     with pytest.raises(TableError) as error:
         asyncio.run(b.heartbeat(cookie,session,'rid'))
     assert error.value.status==401 and not b.presence_ready(cookie,session)
+
+
+@pytest.mark.parametrize('role,members,seated',[
+    ('player',[[{'user_id':'user/bob','role':'player','character_ref':'characters:character/bob'}],
+               [{'user_id':'user/alice','role':'player','character_ref':'characters:character/hero'}]],True),
+    ('player',[[{'user_id':'user/alice','role':'player','character_ref':None},
+                {'user_id':'user/bob','role':'player','character_ref':'characters:character/bob'}]],False),
+    ('player',None,False),  # hub indisponible : le bouton reste, rien ne bloque
+    ('gm',[],True)])
+def test_browser_context_says_whether_the_reader_already_has_a_seat(browser_app,role,members,seated):
+    """Accès rapide (ART-1, ART-2) : la fiche du lecteur dans la campagne (pas sa présence récente, qui expire en 90 s)
+    décide si la page rejoint sa place sans clic. Seul un booléen part au navigateur, rien d'un autre compte."""
+    app,origin,tokens=browser_app
+    cookie='local-main-cookie'
+    session=str(uuid4()); campaign=str(uuid4())
+    with app.state.browser.db() as db:
+        db.execute('INSERT INTO browser_session VALUES (?,?,?,?)',(digest(cookie),'secret-server-token','user/alice',time()+900))
+    context={'role':role,'campaign_ref':'campaign/'+campaign,'gm_type':'ai',
+             'session':{'id':'session/'+session,'state':'running','name':'Le phare'},'participants':[]}
+    calls=[]
+    async def authorize(actor,ident,rid,**kwargs):
+        return context
+    async def owners(value,ident,rid):
+        return {}
+    async def rules_notice(value,rid):
+        return None
+    async def request(method,path,rid,*,params=None,**kwargs):
+        if not path.endswith('/members'):
+            return {}  # autres lectures du hub (santé…), hors de ce test
+        assert path=='/api/v1/campaigns/'+campaign+'/members'
+        calls.append((method,path,params))
+        if members is None:
+            raise TableError(503)
+        starts=[sum(map(len,members[:n])) for n in range(len(members))]  # une page par appel, comme le hub
+        return {'items':members[starts.index(params['offset'])],'total':sum(map(len,members)),'limit':200,
+                'offset':params['offset']}
+    app.state.hub.authorize,app.state.hub.owners,app.state.sources.rules_notice=authorize,owners,rules_notice
+    app.state.hub.request=request
+    with TestClient(app,base_url=origin) as client:
+        client.cookies.set(app.state.browser.cookie,cookie)
+        response=client.get('/api/v1/sessions/'+session+'/browser-context')
+    body=response.json()
+    assert response.status_code==200 and body['presence_ready'] is False and body['seated'] is seated
+    assert 'characters:character/bob' not in response.text and 'characters:character/hero' not in response.text
+    assert (calls==[]) is (role=='gm')

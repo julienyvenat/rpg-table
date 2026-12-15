@@ -288,12 +288,21 @@ def attach_browser(app, browser):
             link = db.get(AgentLink, str(ident))
             agents_ready = link is not None and link.status == 'ready'
         rules = await app.state.sources.rules_notice(value, request_id())
-        return {'table_ready': table_ready, 'agents_ready': agents_ready, 'rules': rules, 'agents_pending': link is not None and link.status != 'ready', 'session_id': str(ident), 'role': value['role'], 'subject': actor['sub'],
+        tv = actor.get('token_use') == 'tv'
+        presence = tv or browser.presence_ready(request.cookies[browser.cookie], str(ident))
+        # Accès rapide (ART-1, ART-2) : le MJ et le joueur qui a sa fiche dans la campagne rejoignent leur place sans clic.
+        # Un hub injoignable laisse le bouton, sans bloquer.
+        seated = False
+        if not presence and actor.get('token_use') == 'user':
+            seated = value['role'] == 'gm'
+            if not seated:
+                with suppress(TableError):
+                    seated = await app.state.hub.seated(value['campaign_ref'], actor['sub'], request_id())
+        return {'seated': seated,'table_ready': table_ready, 'agents_ready': agents_ready, 'rules': rules, 'agents_pending': link is not None and link.status != 'ready', 'session_id': str(ident), 'role': value['role'], 'subject': actor['sub'],
                 'session_state': value['session']['state'], 'gm_type': value['gm_type'],
                 'voice_enabled': value['session'].get('voice_enabled') is True,
                 'name': value['session'].get('name') or 'Table de jeu', 'character_ref': own,
-                'presence_ready': actor.get('token_use') == 'tv' or browser.presence_ready(request.cookies[browser.cookie], str(ident)),
-                'tv': actor.get('token_use') == 'tv',
+                'presence_ready': presence, 'tv': tv,
                 # H-5 : MJ IA en pause ou hôte aux commandes, connu de tous les écrans dès l'ouverture.
                 'ai_control': app.state.store.ai_control(str(ident)),
                 # FIP-21, FIP-22 : fournisseur, modèle et membre du MJ IA, et à qui partent les échanges ; aucun montant.
