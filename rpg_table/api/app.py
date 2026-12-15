@@ -42,6 +42,7 @@ from rpg_table.guard import Correction
 from rpg_table.preparation import Preparation, PrepareCommand
 from rpg_table.health_light import ReportCommand, report
 from rpg_table.rules import RulesCommand, ReferralDecision, ClockCommand, ConditionCommand, ConditionChange, ConcentrationEnd
+from rpg_table.measures import Measure
 from rpg_table.zones import Apply, Cancel, MoveZone, Placement, Reveal, Submit, TemplateQuery
 
 def create_app(settings: Settings | None = None, *, hub_transport=None, identity_transport=None, sources=None, bridge_transport=None) -> FastAPI:
@@ -73,6 +74,8 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
     from rpg_table.zones import Zones
     zones = Zones(rooms, resolver)
     rooms.zones = zones
+    from rpg_table.measures import Measures
+    measures = Measures(rooms, zones)
     from rpg_table.console import Console
     console = Console(rooms)
     rooms.console = preparation.console = console
@@ -134,6 +137,7 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
     app.state.browser, app.state.preparation = browser, preparation
     app.state.resolver = resolver
     app.state.zones = zones
+    app.state.measures = measures
     app.state.console = console
     app.state.claude = claude
     app.state.light = light
@@ -568,6 +572,29 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
         query(request, {'status', 'limit', 'offset', 'view'})
         items = await zones.list(await actor(request), str(ident), request.state.request_id, status, limit, offset, view)
         return {'items': items, 'limit': limit, 'offset': offset}
+
+    @app.post('/api/v1/sessions/{ident}/measures')
+    async def measures_put(ident: UUID, body: Measure, request: Request):
+        """Arrêt du doigt sur la règle (CDC Mesure des distances, MD-1, MD-2) : un appel à rpg-rules ; privée par défaut,
+        diffusée à la télé et à la salle seulement si elle est partagée (MD-8, MD-9)."""
+        query(request, set())
+        principal = await actor(request)
+        rooms.rate(principal['sub'])
+        return await measures.put(principal, str(ident), body, request.state.request_id)
+
+    @app.get('/api/v1/sessions/{ident}/measures')
+    async def measures_list(ident: UUID, request: Request, view: Literal['default', 'tv'] = 'default'):
+        """Mesures partagées et les siennes ; `view=tv` : les partagées seulement."""
+        query(request, {'view'})
+        return {'items': await measures.list(await actor(request), str(ident), request.state.request_id, view)}
+
+    @app.delete('/api/v1/sessions/{ident}/measures/{measure}', status_code=204)
+    async def measures_delete(ident: UUID, measure: UUID, request: Request):
+        query(request, set())
+        principal = await actor(request)
+        rooms.rate(principal['sub'])
+        await measures.remove(principal, str(ident), str(measure), request.state.request_id)
+        return Response(status_code=204)
 
     @app.post('/api/v1/sessions/{ident}/zones/{zone}/apply')
     async def zones_apply(ident: UUID, zone: UUID, body: Apply, request: Request):

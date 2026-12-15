@@ -1,0 +1,162 @@
+"""Mesure des distances (CDC Mesure des distances, lot 1) : outil « Mesurer », règle multi-segments, partage sur la télé.
+
+- Pendant le glissement, l'écran de l'auteur dessine la règle et sa distance à plat lui-même (moins de 150 ms) ; rien ne
+  part vers la table.
+- À l'arrêt du doigt, un seul appel à rpg-rules (`measure_path`, paquet 1.8.0) : mètres, cases et méthode des diagonales
+  du système, ou celle d'une règle maison validée de l'univers (MD-1, MD-2).
+- Une mesure est privée par défaut : elle ne quitte pas son auteur (MD-8). Partagée d'un geste, elle va à la télé et à
+  tous les écrans de la salle (`measure.shared`), et « ne plus partager » l'en retire (`measure.cleared`, MD-9). Le MJ
+  mesure et montre comme un joueur (MD-11) ; il peut retirer de la télé une mesure partagée.
+- Rien n'est enregistré : les mesures vivent en mémoire de la table, jamais dans le journal (non conservées après la
+  partie). Le moteur ne reçoit que les points de la règle, aucune créature : une mesure ne révèle rien de caché.
+- Moteur indisponible : distance à plat calculée par la table (une case par pas, diagonales comprises), signalée
+  approximative ; jamais de blocage.
+"""
+from copy import deepcopy
+from time import monotonic
+from typing import Literal
+from uuid import UUID
+
+from pydantic import Field, StrictBool, StrictInt
+
+from rpg_table.errors import TableError
+from rpg_table.schemas import Strict
+
+DISTANCE_PARAMETERS = 'parameter/distances-'
+MAX_POINTS = 50
+PER_AUTHOR = 5
+METERS_PER_FOOT = 0.3
+
+
+class Cell(Strict):
+    """Case du plateau, coin haut gauche comme les jetons."""
+    x: StrictInt = Field(ge=0, le=1000)
+    y: StrictInt = Field(ge=0, le=1000)
+
+
+class Measure(Strict):
+    """Règle posée : un point de départ, puis un point de passage par appui (MD-2)."""
+    measure_id: UUID
+    points: list[Cell] = Field(min_length=2, max_length=MAX_POINTS)
+    shared: StrictBool = False
+    lang: Literal['en', 'fr'] = 'en'
+
+
+def flat(points, map_):
+    """Repli sans moteur : une case par pas, diagonales comprises (diagonales du SRD), sans hauteur."""
+    cells = sum(max(abs(b['x'] - a['x']), abs(b['y'] - a['y'])) for a, b in zip(points, points[1:]))
+    per_cell = map_['distance_per_cell'] / METERS_PER_FOOT if map_.get('unit') == 'm' else map_['distance_per_cell']
+    feet = round(cells * per_cell, 2)
+    return {'cells': cells, 'feet': feet, 'meters': round(feet * METERS_PER_FOOT, 2)}
+
+
+class Measures:
+    """Mesures en cours de chaque partie, en mémoire seulement : {session: {measure_id: mesure}}."""
+
+    def __init__(self, rooms, zones):
+        self.rooms, self.zones = rooms, zones
+        self.sessions = {}
+
+    async def authorize(self, actor, session_id, rid):
+        """Un participant humain ou le MJ IA de la partie ; la télé ne mesure pas, elle montre les mesures partagées."""
+        from rpg_table.auth import scope
+        if actor.get('token_use') == 'tv':
+            raise TableError(403)
+        context = await self.rooms.hub.authorize(actor, session_id, rid, permission='state')
+        scope(actor, 'state')
+        return context
+
+    def mine(self, session_id, ident, actor):
+        """La mesure de l'appelant ; celle d'un autre n'existe pas pour lui si elle est privée (MD-8)."""
+        found = self.sessions.get(session_id, {}).get(str(ident))
+        if found is None:
+            return None
+        if found['actor_sub'] != actor['sub']:
+            raise TableError(403 if found['shared'] else 404)
+        return found
+
+    async def put(self, actor, session_id, command, rid):
+        context = await self.authorize(actor, session_id, rid)
+        current = self.rooms.store.snapshot(session_id, context['campaign_ref'], role='gm')
+        map_ = current['map']
+        points = [p.model_dump() for p in command.points]
+        if any(p['x'] >= map_['width'] or p['y'] >= map_['height'] for p in points):
+            raise TableError(422)
+        ident = str(command.measure_id)
+        previous = self.mine(session_id, ident, actor)
+        if previous is not None and previous['points'] == points:
+            result = {key: deepcopy(previous[key]) for key in ('distance', 'approximate', 'diagonal_method', 'notes')}
+        else:
+            result = await self.engine(context, current, points, command.lang, rid)
+        item = {'measure_id': ident, 'actor_sub': actor['sub'], 'points': points, 'shared': command.shared, **result}
+        if session_id not in self.sessions and len(self.sessions) > 256:
+            self.sessions.pop(next(iter(self.sessions)))  # bounded memory: the oldest games lose their rulers
+        measures = self.sessions.setdefault(session_id, {})
+        measures.pop(ident, None)
+        measures[ident] = item | {'at': monotonic()}
+        # An author keeps a few rulers at most: the oldest goes (and leaves the TV if it was there).
+        theirs = [m for m in measures.values() if m['actor_sub'] == actor['sub']]
+        for old in theirs[:-PER_AUTHOR]:
+            await self.drop(session_id, old['measure_id'])
+        if command.shared:
+            await self.announce(session_id, 'measure.shared', self.view(item))
+        elif previous is not None and previous['shared']:
+            await self.announce(session_id, 'measure.cleared', {'measure_id': ident})
+        return self.view(item)
+
+    async def engine(self, context, current, points, lang, rid):
+        """Un appel à rpg-rules ; à défaut, la distance à plat de la table, signalée approximative."""
+        from rpg_table.rules import context_of
+        # No creature at all: the ruler's points are the whole question, so a hidden token cannot weigh on the answer.
+        rules_context = context_of(current, [{'id': 'measure'}], lang)
+        house, note = await self.zones.house_rules(context, rid, prefix=DISTANCE_PARAMETERS)
+        rules_context['house_rules'] = house
+        data = await self.rooms.resolver.gateway.resolve(context['edition_id'], {
+            'contract_version': '1', 'context': rules_context, 'action': {'kind': 'measure_path', 'path': points}}, lang, rid)
+        effect = next((e for e in data.get('effects') or [] if e.get('brick') == 'outcome.distance'), None)
+        notes = [note] if note else []
+        if data.get('outcome') != 'effects' or effect is None:
+            reason = (data.get('referral') or {}).get('reason') or 'rules_unavailable'
+            return {'distance': flat(points, current['map']), 'approximate': True, 'diagonal_method': None,
+                    'notes': [str(reason)[:100]]}
+        try:
+            distance = {'cells': int(effect['cells']), 'feet': float(effect['feet']), 'meters': float(effect['meters'])}
+        except (KeyError, TypeError, ValueError):
+            return {'distance': flat(points, current['map']), 'approximate': True, 'diagonal_method': None,
+                    'notes': ['rules_unavailable']}
+        return {'distance': distance, 'approximate': False, 'diagonal_method': str(effect.get('diagonal_method') or '')[:40] or None,
+                'notes': notes}
+
+    async def remove(self, actor, session_id, ident, rid):
+        """L'auteur retire sa mesure ; le MJ retire de la télé une mesure partagée (jamais une mesure privée)."""
+        context = await self.authorize(actor, session_id, rid)
+        found = self.sessions.get(session_id, {}).get(str(ident))
+        if found is None or found['actor_sub'] != actor['sub'] and not found['shared']:
+            raise TableError(404)
+        if found['actor_sub'] != actor['sub'] and context['role'] != 'gm':
+            raise TableError(403)
+        await self.drop(session_id, str(ident))
+
+    async def drop(self, session_id, ident):
+        found = self.sessions.get(session_id, {}).pop(ident, None)
+        if found is not None and found['shared']:
+            await self.announce(session_id, 'measure.cleared', {'measure_id': ident})
+
+    async def list(self, actor, session_id, rid, view='default'):
+        """Mesures partagées, et les siennes ; la télé (ou `view=tv`) ne reçoit que les partagées."""
+        if actor.get('token_use') == 'tv':
+            view = 'tv'
+            await self.rooms.hub.authorize(actor, session_id, rid, permission='read')
+        else:
+            await self.authorize(actor, session_id, rid)
+        return [self.view(m) for m in self.sessions.get(session_id, {}).values()
+                if m['shared'] or view != 'tv' and m['actor_sub'] == actor['sub']]
+
+    @staticmethod
+    def view(item):
+        return {key: deepcopy(value) for key, value in item.items() if key != 'at'}
+
+    async def announce(self, session_id, kind, payload):
+        from rpg_table.realtime import Room
+        room = self.rooms.rooms.setdefault(session_id, Room())
+        await self.rooms.broadcast(room, {'v': 1, 'type': kind, 'transient': True, 'payload': payload})
