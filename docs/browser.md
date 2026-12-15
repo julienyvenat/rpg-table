@@ -86,7 +86,10 @@ Les droits hub sont relus à l'entrée et avant chaque commande/livraison.
 
 Un onglet visible émet un heartbeat HTTP toutes les 30 s et un ping WS toutes
 les 25 s ; à partir du deuxième, le ping porte `latency_ms`, l'aller-retour ping→pong précédent
-(page santé). L'onglet masqué ferme son WS, suspend les renouvellements et attend le
+(page santé). Il envoie aussi deux mesures (trame `timing`, accès rapide aux tables, lot 1) : le temps
+d'ouverture, du début de la navigation (« Reprendre », lien direct) au premier écran de jeu peint, sauf si l'hôte
+n'avait pas encore préparé la table ; et chaque changement de vue, du clic du MJ (ou de l'état reçu) à la nouvelle vue
+peinte. Une mesure pendant laquelle l'onglet a été masqué n'est pas envoyée. L'onglet masqué ferme son WS, suspend les renouvellements et attend le
 retour visible pour reconnecter. Aucun timer serveur ne simule sa présence.
 `POST /auth/logout` vérifie CSRF/Origin, supprime les sessions et grants locaux,
 ferme les WS correspondants et empêche le démarrage de tâches en attente avec

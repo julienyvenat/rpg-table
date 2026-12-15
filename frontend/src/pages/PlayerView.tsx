@@ -38,6 +38,7 @@ import {RemoteSound} from '../components/Ambiance';
 import {Correct,XCard} from '../components/TableGuard';
 import {label,op,pretty} from '../modes';
 import type {Table} from '../hooks/useTable';
+import {useViewTiming} from '../timings';
 import type {Character,Mode,Snapshot} from '../types';
 
 type Tab='recit'|'fiche'|'inventaire'|'lore'|'actions'|'decouvertes'|'combat';
@@ -52,6 +53,7 @@ export function PlayerView({table}:{table:Table}){
   const {game,context,me,party}=table;
   const snapshot=game.snapshot!;
   const mode=snapshot.mode||'narration';
+  useViewTiming(mode,game.transient);
   const [tab,setTab]=useState<Tab>(TABS[mode][0][0]);
   useEffect(()=>{setTab(TABS[mode][0][0]);},[mode]);
   const mine=party?.characters.find(c=>c.owner_sub===me!.subject||c.ref===context!.character_ref);

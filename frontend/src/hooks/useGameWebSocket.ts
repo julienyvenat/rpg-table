@@ -2,6 +2,7 @@
 import {useEffect,useRef,useState,useCallback} from 'react';
 import type {Event,Snapshot} from '../types';
 import type {HealthStatus} from '../components/HealthLight';
+import {stateReceived} from '../timings';
 /** Display fields postdate older servers (and test doubles): a snapshot always carries them. */
 export function withDisplayDefaults(state:any):Snapshot{
   const fog=Array.isArray(state?.fog)?{enabled:false,revealed:[],hidden:state.fog}:{enabled:false,revealed:[],hidden:[],...(state?.fog||{})};
@@ -54,7 +55,7 @@ export function useGameWebSocket(session:string,enabled:boolean,onExpire:()=>boo
         try{
           const event:Event=JSON.parse(message.data);
           if(event.v!==1)return;
-          if(event.type==='state.snapshot'){setSnapshot(withDisplayDefaults(event.payload));return;}
+          if(event.type==='state.snapshot'){stateReceived();setSnapshot(withDisplayDefaults(event.payload));return;}
           if(event.type==='session.ready'){for(const command of pending.current.values())ws.send(JSON.stringify(command));return;}
           if(event.type==='ack'){pending.current.delete(event.request_id||'');return;}
           if(event.type==='error'){pending.current.delete(event.request_id||'');setError(event.payload?.error?.code||'request_failed');return;}
@@ -65,7 +66,7 @@ export function useGameWebSocket(session:string,enabled:boolean,onExpire:()=>boo
           if(event.event_id){if(seen.current.has(event.event_id))return;seen.current.add(event.event_id);if(seen.current.size>2000)seen.current.delete(seen.current.values().next().value!);}
           sequence.current=Math.max(sequence.current,event.seq||0);
           // The history replayed after the snapshot holds older states: they never take the screen back.
-          if(event.type==='state.updated'){const next=withDisplayDefaults({...event.payload.state,version:event.payload.version,last_seq:event.seq||0});setSnapshot(old=>old&&old.version>next.version?old:next);}
+          if(event.type==='state.updated'){stateReceived();const next=withDisplayDefaults({...event.payload.state,version:event.payload.version,last_seq:event.seq||0});setSnapshot(old=>old&&old.version>next.version?old:next);}
           // CM-13 : une narration retirée par l'hôte disparaît des écrans (et n'est plus lue) ; l'événement reste au journal.
           // GF-15 : l'hôte a annulé le dernier tour ; le jeu qui a suivi l'instantané (récit, jets, effets) est barré, le journal
           // le garde. Le chat des joueurs n'est pas du jeu annulé.
