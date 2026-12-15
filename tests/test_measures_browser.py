@@ -158,3 +158,58 @@ def test_back_on_the_same_cell_the_answer_shows_again(server, browser):
     assert asked.count({'x': 8, 'y': 3}) == 1 + asked.count({'x': 9, 'y': 3}), asked
     assert not table.errors, table.errors
     page.close()
+
+
+def test_closed_while_the_engine_answers_the_ruler_does_not_stay_on_the_tv(server, browser):
+    """« Fermer la règle » pendant que le moteur répond : la réponse arrivée après coup (qui a remis la mesure partagée
+    sur la télé) est retirée aussitôt par son auteur."""
+    page = browser.new_page(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True)
+    table = Table(page, 'player', ALICE, state('exploration'))
+    calls = measures_api(page)
+    page.goto(f'{server}/sessions/{SESSION}')
+    page.get_by_role('button', name='🗺 Voir la carte').click()
+    page.get_by_role('button', name='📏 Mesurer').click()
+    press(page, MAP, (2, 3), (8, 3))
+    page.get_by_role('button', name='Partager sur la télé').click()
+    page.get_by_role('button', name='Ne plus partager').wait_for()
+    held = []
+    page.route('**/measures', lambda route: held.append(route) if route.request.method == 'POST' else route.fallback())
+    press(page, MAP, (8, 3), (8, 5))
+    for _ in range(50):
+        if held:
+            break
+        page.wait_for_timeout(100)
+    assert held, 'the waypoint was not sent'
+    page.get_by_role('button', name='Fermer la règle').click()
+    page.unroute('**/measures')
+    ident = calls[0]['measure_id']
+    held[0].fallback()  # the engine answers now: the table has put the ruler back on the TV
+    page.wait_for_timeout(500)
+    deletes = [c for c in calls if c == {'delete': ident}]
+    assert len(deletes) == 2, calls  # the close, then the late answer taken back
+    assert not table.errors, table.errors
+    page.close()
+
+
+def test_the_gm_takes_a_shared_ruler_off_the_tv_and_the_author_sees_it_private(server, browser):
+    """MD-11 : le MJ retire de la télé la mesure partagée d'un joueur ; la règle du joueur redevient privée et ne
+    revient pas sur la télé au prochain arrêt du doigt."""
+    page = browser.new_page(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True)
+    table = Table(page, 'player', ALICE, state('exploration'))
+    calls = measures_api(page)
+    page.goto(f'{server}/sessions/{SESSION}')
+    page.get_by_role('button', name='🗺 Voir la carte').click()
+    page.get_by_role('button', name='📏 Mesurer').click()
+    press(page, MAP, (2, 3), (8, 3))
+    page.get_by_role('button', name='Partager sur la télé').click()
+    page.get_by_role('button', name='Ne plus partager').wait_for()
+    table.socket.send(json.dumps({'v': 1, 'type': 'measure.cleared', 'payload': {'measure_id': calls[0]['measure_id']}}))
+    page.get_by_role('button', name='Partager sur la télé').wait_for()
+    page.get_by_text('Visible par vous seul.').wait_for()
+    sent = len(calls)
+    press(page, MAP, (8, 3), (8, 5))
+    page.wait_for_function(f'() => document.querySelector(".measure-value").textContent.endsWith("cases)")')
+    assert len(calls) > sent and calls[-1]['shared'] is False, calls
+    page.get_by_text('Visible par vous seul.').wait_for()
+    assert not table.errors, table.errors
+    page.close()

@@ -40,9 +40,11 @@ export function useSharedMeasures(table:Table,tv=false){
 export function useMeasureTool(table:Table){
   const [ruler,setRuler]=useState<Ruler|null>(null),[pending,setPending]=useState(false),[failed,setFailed]=useState(false);
   // `drafts` counts the finger's moves: an answer asked before the last move is already stale.
-  const asked=useRef(''),current=useRef<Ruler|null>(null),drafts=useRef(0),since=useRef(0);
+  const asked=useRef(''),current=useRef<Ruler|null>(null),drafts=useRef(0),since=useRef(0),gone=useRef(false);
   current.current=ruler;
   const lang=table.lang==='en'?'en':'fr',text=TEXT[lang];
+  // A ruler never outlives its tool: closing it (or leaving the screen) takes it off the TV as well.
+  const forget=useCallback((id:string|undefined)=>{if(id&&table.me)api(`${table.base}/measures/${id}`,{method:'DELETE'},table.me.csrf_token).catch(()=>{});},[table.base,table.me]);
   const send=useCallback(async(points:Point[],shared:boolean)=>{
     const id=current.current?.measure_id;
     if(!id||!table.me)return;
@@ -56,21 +58,28 @@ export function useMeasureTool(table:Table){
     since.current=drafts.current;
     try{
       const value:MeasureResult=await api(table.base+'/measures',{method:'POST',body:JSON.stringify({measure_id:id,points,shared,lang})},table.me.csrf_token);
-      if(asked.current!==key||current.current?.measure_id!==id)return;
+      // An answer for a ruler already closed has put it back at the table (and maybe on the TV): take it away again.
+      if(gone.current||current.current?.measure_id!==id){forget(id);return;}
+      if(asked.current!==key)return;
       if(drafts.current!==since.current){asked.current='';return;}  // the finger moved on: keep « Mesure en cours… » until it stops
       setRuler({measure_id:id,result:value});setPending(false);
     }catch{if(asked.current===key){asked.current='';setFailed(true);setPending(false);}}
-  },[table.base,table.me,lang]);
+  },[table.base,table.me,lang,forget]);
   const onMeasure=useCallback((value:{measure_id:string;points:Point[];stop:boolean})=>{
     if(value.measure_id!==current.current?.measure_id)return;
     if(!value.stop){drafts.current+=1;setPending(true);return;}
     void send(value.points,Boolean(current.current?.result?.shared));
   },[send]);
-  // A ruler never outlives its tool: closing it (or leaving the screen) takes it off the TV as well.
-  const forget=useCallback((id:string|undefined)=>{if(id&&table.me)api(`${table.base}/measures/${id}`,{method:'DELETE'},table.me.csrf_token).catch(()=>{});},[table.base,table.me]);
   const leave=useRef(forget);
   leave.current=forget;
-  useEffect(()=>()=>leave.current(current.current?.result?current.current.measure_id:undefined),[]);
+  useEffect(()=>()=>{gone.current=true;leave.current(current.current?.result?current.current.measure_id:undefined);},[]);
+  // The GM took this ruler off the TV (MD-11): it is private again, and the next stop of the finger keeps it so.
+  const feed=table.game.measures;
+  useEffect(()=>feed.subscribe(change=>{
+    const mine=current.current;
+    if(change.kind!=='cleared'||change.id!==mine?.measure_id||!mine.result?.shared)return;
+    setRuler({measure_id:mine.measure_id,result:{...mine.result,shared:false}});
+  }),[feed]);
   const restart=()=>{forget(ruler?.result?ruler.measure_id:undefined);asked.current='';setPending(false);setFailed(false);setRuler({measure_id:op(),result:null});};
   const close=()=>{forget(ruler?.result?ruler.measure_id:undefined);asked.current='';setPending(false);setFailed(false);setRuler(null);};
   const result=ruler?.result;
