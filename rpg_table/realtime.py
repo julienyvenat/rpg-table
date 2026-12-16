@@ -120,6 +120,7 @@ class Rooms:
         self.preparation = None
         self.light = None
         self.measures = None  # Mesure des distances (rpg_table.measures), branchée par l'application
+        self.ranges = None  # Mesure des distances, lot 2 (rpg_table.ranges) : portées et exceptions de portée
 
     async def resume_preparation(self, actor, session_id, context):
         """OT-3 : à la connexion d'un joueur, la table finit seule une préparation demandée par l'hôte."""

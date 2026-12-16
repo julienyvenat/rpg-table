@@ -43,6 +43,7 @@ partie ; `POST /table` par le MJ effectue cette initialisation explicite.
 | Médias et voix | `POST/GET /media`, `GET /media/{uuid}/file` | [Médias](media.md) |
 | Télé (hôte) | `POST/GET /tv-pairings`, `DELETE /tv-pairings/{uuid}` ; page `GET /tv` | [Modes](modes.md#rattacher-la-télé-p-5) |
 | Moteur de règles | `POST /resolve`, `GET /referrals`, `POST /referrals/{uuid}/decision`, `POST /clock` | [Moteur de règles](rules-engine.md) |
+| Portées et exceptions de portée | `POST /ranges`, `POST`/`GET`/`PATCH /range-requests`, `POST /range-requests/{uuid}/decision` | [Mesure des distances](measures.md) |
 | Effets visuels | `PATCH /effects`, `POST /effects/replay` (MJ humain) | [Effets visuels](visual-effects.md) |
 
 `GET /api/openapi.json` et `/api/docs` décrivent les modèles et les bornes.
