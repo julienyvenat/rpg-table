@@ -62,6 +62,15 @@ class Hub:
             # Upstream credentials, errors and payloads never become caller-visible details.
             raise TableError(503) from None
 
+    async def games(self, subject, rid):
+        """Sélecteur de parties (ART-7) : les parties en cours du compte, lues avec le jeton machine (rpg-hub
+        `docs/sessions.md`, lot 4). `subject` vient toujours de la session navigateur, jamais du client."""
+        data = await self.request('GET', '/api/v1/games/current', rid, params={'subject': subject})
+        items = data.get('items') if isinstance(data, dict) else None
+        if not isinstance(items, list):
+            raise TableError(503)
+        return [item for item in items if isinstance(item, dict)]
+
     async def membership(self, subject, campaign, rid):
         """Appartenance courante (hub identity/check) via rpg_kit.hub.AsyncHubClient : réponse bornée et validée,
         X-Request-ID transmis. Toute défaillance (hub, jeton, réponse) est un 503 générique."""

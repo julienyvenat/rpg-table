@@ -272,3 +272,57 @@ def test_static_bundle_is_cacheable_so_a_prefetch_from_the_hub_is_reused(browser
         assert client.get('/static/play/app.css').headers['cache-control']=='public, max-age=300'
         assert client.get('/sessions/11111111-1111-4111-8111-111111111111',follow_redirects=False).headers['cache-control']=='no-store'
         assert client.get('/api/v1/sessions/11111111-1111-4111-8111-111111111111/browser-context').headers['cache-control']=='no-store'
+
+
+def test_my_games_lists_running_games_with_a_turn_badge_and_nothing_else(browser_app):
+    """Sélecteur de parties (ART-7, ART-9) : la liste vient du hub (jeton machine, sujet de la session navigateur) ; la
+    table n'y ajoute qu'un booléen « c'est ton tour » par partie. Rien d'autre de l'autre partie ne part au navigateur :
+    ni jeton, ni nom de personnage, ni position, ni tour d'un autre compte."""
+    from sqlmodel import Session
+    from rpg_table.store import PersistentState, RoomRecord, SessionLifecycle
+    app,origin,tokens=browser_app
+    cookie='local-main-cookie'
+    with app.state.browser.db() as db:
+        db.execute('INSERT INTO browser_session VALUES (?,?,?,?)',(digest(cookie),'secret-server-token','user/alice',time()+900))
+    mine,theirs,paused,opened,foreign=(str(uuid4()) for _ in range(5))
+    campaign={s:'campaign/'+str(uuid4()) for s in (mine,theirs,paused,opened,foreign)}
+    def fight(owner,ident='t1',name='Kael',visibility='public'):
+        return {'tokens':[{'id':ident,'source_ref':'characters:character/'+name.lower(),'name':name,'x':3,'y':4,
+                           'owner_sub':owner,'visibility':visibility}],
+                'combat':{'active_token_id':ident,'round':2,'order':[]}}
+    with Session(app.state.store.engine) as db:
+        for s,state in ((mine,fight('user/alice')),(theirs,fight('user/bob','t2','Secret-Bob')),(paused,fight('user/alice')),
+                        (foreign,fight('user/alice'))):
+            db.add(RoomRecord(id=s,campaign_ref=campaign[s] if s!=foreign else 'campaign/'+str(uuid4())))
+            db.add(PersistentState(session_id=s,data=state))
+        db.add(SessionLifecycle(session_id=paused,status='paused',updated_at='2026-12-15T10:00:00Z'))
+        db.commit()
+    def game(s,state='running',**extra):
+        return {'session_id':'session/'+s,'campaign_id':campaign[s],'name':'Partie '+s[:4],'state':state,'gm_type':'ai',
+                'role':'player','host':False,'character_ref':'characters:character/kael','last_seen':None,
+                'table_url':'http://127.0.0.1:8090/sessions/'+s if state=='running' else None,'resume_url':'/x'}|extra
+    calls=[]
+    async def request(method,path,rid,*,params=None,**kwargs):
+        if path!='/api/v1/games/current':
+            return {}  # autres lectures du hub (santé…), hors de ce test
+        calls.append((method,path,params))
+        return {'items':[game(mine),game(theirs),game(paused),game(opened,'open'),game(foreign)]}
+    app.state.hub.request=request
+    async def down(*args,**kwargs):
+        raise TableError(503)
+    with TestClient(app,base_url=origin) as client:
+        assert client.get('/api/v1/me/games').status_code==401
+        client.cookies.set(app.state.browser.cookie,cookie)
+        response=client.get('/api/v1/me/games')
+        # Hub injoignable : pas de sélecteur, la partie en cours continue.
+        app.state.hub.request=down
+        assert client.get('/api/v1/me/games').status_code==503
+    assert response.status_code==200, response.text
+    assert calls==[('GET','/api/v1/games/current',{'subject':'user/alice'})]
+    items=response.json()['items']
+    assert [(i['session_id'],i['url'],i['your_turn']) for i in items]==[
+        ('session/'+mine,'/sessions/'+mine,True),('session/'+theirs,'/sessions/'+theirs,False),
+        ('session/'+paused,'/sessions/'+paused,False),('session/'+foreign,'/sessions/'+foreign,False)]
+    assert set(items[0])=={'session_id','name','gm_type','role','host','url','your_turn'}
+    for leak in ('Secret-Bob','user/bob','t2','owner_sub','character','"x"'):
+        assert leak not in response.text

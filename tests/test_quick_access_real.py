@@ -89,3 +89,54 @@ def test_resume_and_direct_link_reach_the_table_without_a_new_sign_in(tmp_path):
             refused = page.request.get(world.table_url + world.base + '/browser-context')
             assert refused.status == 404, refused.text()  # la table ne confirme pas l'existence de la partie
             browser.close()
+
+
+def test_switcher_list_and_human_gm_pause_cross_the_real_hub_and_table(tmp_path):
+    """Lot 4 sur la vraie pile : la table lit les parties du compte au hub avec son jeton machine (ART-7, ART-9) ; le hub
+    met en pause puis reprend la table au nom du MJ humain, par les commandes versionnées de la table (ART-10)."""
+    with human_world(tmp_path) as world:
+        hub = world.stack.urls['hub']
+        world.stack.hub_cmd(op='browser_setup', table_origin=world.table_url)
+        assert world.stack.hub_cmd(op='table_origin', origin=world.table_url) == {'ok': True}
+        session = world.base.split('/')[-1]
+        assert world.client.post(world.base + '/table', headers=world.gm).status_code == 201  # table préparée
+        with sync_playwright() as p:
+            browser = p.chromium.launch(headless=True)
+            alice = browser.new_context(viewport={'width': 390, 'height': 844})
+            sign_in(alice, hub, 'alice')
+            page = alice.new_page()
+            page.goto(world.table_url + '/sessions/' + session)
+            page.locator('.mode-pill').wait_for()
+            mine = page.request.get(world.table_url + '/api/v1/me/games')
+            assert mine.status == 200, mine.text()
+            [game] = [g for g in mine.json()['items'] if g['session_id'] == 'session/' + session]
+            assert game == {'session_id': 'session/' + session, 'name': 'Authoritative table', 'gm_type': 'human',
+                            'role': 'player', 'host': False, 'url': '/sessions/' + session, 'your_turn': False}
+            assert world.ref not in mine.text()  # ni fiche ni pion : un booléen par partie
+
+            # ART-10 : le MJ humain met sa partie en pause depuis le hub ; la table est bien en pause, puis reprend.
+            admin = browser.new_context()
+            sign_in(admin, hub, 'admin')
+            csrf = admin.request.post(hub + '/api/v1/auth/login', headers={'Origin': hub},
+                                      data={'username': 'admin', 'password': PASSWORD}).json()['csrf_token']
+            headers = {'Origin': hub, 'X-CSRF-Token': csrf}
+            ident = session
+            paused = admin.request.post(hub + f'/api/v1/games/{ident}/pause', headers=headers)
+            assert paused.status == 200, paused.text()
+            status = world.client.get(world.base + '/lifecycle', headers=world.gm).json()['status']
+            assert status == 'paused'
+            again = admin.request.post(hub + f'/api/v1/games/{ident}/pause', headers=headers)
+            assert again.status == 200, again.text()  # déjà en pause : rien de plus
+            assert world.client.get(world.base + '/lifecycle', headers=world.gm).json()['snapshot']['kind'] == 'pause'
+            current = admin.request.get(hub + '/api/v1/games/current').json()['items']
+            assert [g['paused'] for g in current if g['session_id'] == 'session/' + session] == [True]
+            resumed = admin.request.post(hub + f'/api/v1/games/{ident}/resume', headers=headers)
+            assert resumed.status == 200, resumed.text()
+            assert world.client.get(world.base + '/lifecycle', headers=world.gm).json()['status'] == 'running'
+            # Un joueur ne met pas la partie en pause : refusé par son rôle dans la partie (404), CSRF valide.
+            token = alice.request.post(hub + '/api/v1/auth/login', headers={'Origin': hub},
+                                       data={'username': 'alice', 'password': PASSWORD}).json()['csrf_token']
+            refused = alice.request.post(hub + f'/api/v1/games/{ident}/pause',
+                                         headers={'Origin': hub, 'X-CSRF-Token': token})
+            assert refused.status == 404, refused.text()
+            browser.close()

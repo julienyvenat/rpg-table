@@ -36,6 +36,8 @@ import {useLoot} from '../hooks/useLoot';
 import {useMarket} from '../hooks/useMarket';
 import {useVoice} from '../hooks/useVoice';
 import {RemoteSound} from '../components/Ambiance';
+import {GameSwitcher} from '../components/GameSwitcher';
+import {keptScope,useKept,useKeptScroll} from '../hooks/useKept';
 import {Correct,XCard} from '../components/TableGuard';
 import {label,op,pretty} from '../modes';
 import type {Table} from '../hooks/useTable';
@@ -55,8 +57,11 @@ export function PlayerView({table}:{table:Table}){
   const snapshot=game.snapshot!;
   const mode=snapshot.mode||'narration';
   useViewTiming(mode,game.transient);
-  const [tab,setTab]=useState<Tab>(TABS[mode][0][0]);
-  useEffect(()=>{setTab(TABS[mode][0][0]);},[mode]);
+  // ART-8 : onglet, vue et position gardés pour cette partie ; un changement de mode ramène au premier onglet du mode.
+  const [tab,setTab]=useKept<Tab>(keptScope(table),'tab',TABS[mode][0][0],value=>TABS[mode].some(([key])=>key===value));
+  const seenMode=useRef(mode);
+  useEffect(()=>{if(seenMode.current!==mode){seenMode.current=mode;setTab(TABS[mode][0][0]);}},[mode,setTab]);
+  useKeptScroll(keptScope(table));
   const mine=party?.characters.find(c=>c.owner_sub===me!.subject||c.ref===context!.character_ref);
   const audio=usePrivateAudio(table);
   const voice=useVoice(table,'default',audio.enabled===true);
@@ -66,7 +71,7 @@ export function PlayerView({table}:{table:Table}){
   const staging=useStaging(table,choices.names,mapHandle);
   const ai=useAiAction(table);
   // ZE-1: the TV's public map on this phone; ZE-2: the touch pad of a zone of effect.
-  const [view,setView]=useState<'map'|'zone'|null>(null),[moving,setMoving]=useState<Zone|null>(null);
+  const [view,setView]=useKept<'map'|'zone'|null>(keptScope(table),'view',null,value=>value==='map'),[moving,setMoving]=useState<Zone|null>(null);
   // ZE-12: lingering zones stay drawn on this phone's maps (« Voir la carte », touch pad).
   const active=useActiveZones(table);
   useSharedMeasures(table);  // MD-9: rulers shared by the group, drawn on « Voir la carte »
@@ -91,7 +96,7 @@ export function PlayerView({table}:{table:Table}){
   };
   return <div className={'screen player mode-'+mode+(staging.fx.visual?' fx':'')+(staging.reduced?' reduced-motion':'')+(snapshot.phase==='combat'?' in-combat':'')}>
     <Staging table={table} staging={staging}/>
-    <header className="bar"><h1 className="table-name">{context!.name}</h1><ModePill mode={mode}/><GameClock table={table}/>
+    <header className="bar"><GameSwitcher session={table.session} lang={table.lang}/><h1 className="table-name">{context!.name}</h1><ModePill mode={mode}/><GameClock table={table}/>
       {audio.enabled!==null&&<button className="quiet small audio-toggle" aria-pressed={audio.enabled} onClick={()=>audio.set(!audio.enabled)} title="Audio privé : oreillette ou jeu à distance">{audio.enabled?'🎧 Audio privé':'🔇 Texte seul'}</button>}
       <FxSettings fx={staging.fx}><HelpSettings help={help}/></FxSettings>
       <span className={'connection '+(game.connected?'live':'')}>{game.connected?'En direct':'En attente'}</span><HealthLight health={game.health} lang={table.lang}/></header>
@@ -137,7 +142,7 @@ export function PlayerView({table}:{table:Table}){
       {tab==='inventaire'&&<Inventory character={mine}/>}
       {(tab==='lore'||tab==='decouvertes')&&<Discoveries snapshot={snapshot}/>}
       {tab==='actions'&&<HelpTip help={help} id="actions" current={tip}/>}
-      {tab==='actions'&&<QuickActions act={act} busy={table.busy||(context!.gm_type==='ai'&&Boolean(context!.character_ref)&&context!.agents_ready&&ai.disabled)}/>}
+      {tab==='actions'&&<QuickActions scope={keptScope(table)} act={act} busy={table.busy||(context!.gm_type==='ai'&&Boolean(context!.character_ref)&&context!.agents_ready&&ai.disabled)}/>}
       {tab==='combat'&&<HelpTip help={help} id="attaque" current={tip}/>}
       {tab==='combat'&&<CombatSheet table={table} character={mine} act={act} catalog={catalog}/>}
       {(tab==='combat'||tab==='actions')&&own&&<PoseCondition table={table} catalog={catalog} gm={false} source={own.id}/>}
@@ -175,8 +180,8 @@ function Discoveries({snapshot}:{snapshot:Snapshot}){
   return <section className="panel"><h2>Découvertes</h2>{found.length?<ul className="list">{found.map(e=><li key={e.id}><span>{label(e.label)}</span>{e.detail&&<small>{e.detail}</small>}</li>)}</ul>:<p className="muted">Rien de notable pour l’instant.</p>}</section>;
 }
 
-function QuickActions({act,busy}:{act:(text:string)=>Promise<boolean>|boolean;busy:boolean}){
-  const [text,setText]=useState('');
+function QuickActions({scope,act,busy}:{scope:string;act:(text:string)=>Promise<boolean>|boolean;busy:boolean}){
+  const [text,setText]=useKept(scope,'action','',value=>typeof value==='string');
   return <section className="panel"><h2>Que faites-vous ?</h2>
     <div className="quick">{QUICK.map(([name,phrase])=><button key={name} className="secondary" disabled={busy} onClick={()=>phrase.endsWith(' ')?setText(phrase):act(phrase)}>{name}</button>)}</div>
     <form onSubmit={async e=>{e.preventDefault();if(await act(text))setText('');}}><label>Décrire mon action<textarea rows={2} maxLength={2000} required value={text} onChange={e=>setText(e.target.value)}/></label><button disabled={busy||!text.trim()}>Agir</button></form>

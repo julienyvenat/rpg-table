@@ -1,5 +1,7 @@
 /** GM tablet: the same three modes, omniscient (whole map, hidden elements, every statistic). */
 import {HealthLight} from '../components/HealthLight';
+import {GameSwitcher} from '../components/GameSwitcher';
+import {keptScope,useKept,useKeptScroll} from '../hooks/useKept';
 import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import {api} from '../api';
 import {BattleMap} from '../components/BattleMap';
@@ -46,6 +48,7 @@ import {partyCells} from '../effects/cells';
 
 export function GmView({table}:{table:Table}){
   const {game,context,me,session}=table;
+  useKeptScroll(keptScope(table));  // ART-8 : position gardée pour cette partie
   const snapshot=game.snapshot!;
   const mode=snapshot.mode||'narration';
   useViewTiming(mode,game.transient);
@@ -99,6 +102,7 @@ export function GmView({table}:{table:Table}){
     {placing&&<ZonePad table={table} caster={null} spells={[]} gm onClose={()=>setPlacing(false)}/>}
     {moving&&<ZonePad table={table} caster={moving.user} spells={moving.spell?[moving.spell]:[]} gm moving={moving} onClose={()=>setMoving(null)}/>}
     <header className="bar gm-bar">
+      <GameSwitcher session={session} lang={table.lang}/>
       {aiTable&&<strong className="host-title">{host?'Console de l’hôte · lecture seule':'Console de l’hôte · vous menez la partie'}</strong>}
       <div className="mode-switch" role="group" aria-label={host?'Forcer le mode de la table':'Mode de la table'}>{ORDER.map(m=><button key={m} className={'mode-button'+(m===mode?' current':'')} data-mode={m} aria-pressed={m===mode} title={host?'Forcer ce mode (le MJ IA garde la main ensuite)':undefined} onClick={()=>{if(m===mode)return;viewRequested(m);send('mode.set',{mode:m});}}>{host&&m!==mode?'Forcer : ':''}{MODES[m].label}</button>)}</div>
       <ModePill mode={mode}/><GameClock table={table} gm/>
@@ -153,7 +157,7 @@ function QuickBar({table,players,send,audio}:{table:Table;players:{subject:strin
   const snapshot=table.game.snapshot!;
   const hidden=[...snapshot.elements.filter(e=>e.visibility==='gm').map(e=>({id:e.id,kind:'element',name:label(e.label)})),
     ...snapshot.tokens.filter(t=>t.visibility==='gm').map(t=>({id:t.id,kind:'token',name:label(t.name)}))];
-  const [target,setTarget]=useState(''),[to,setTo]=useState(''),[text,setText]=useState('');
+  const [target,setTarget]=useState(''),[to,setTo]=useState(''),[text,setText]=useKept(keptScope(table),'gm.whisper','',value=>typeof value==='string');
   const reveal=()=>{const item=hidden.find(h=>h.id===target)||hidden[0];if(!item)return;
     if(item.kind==='element')send('element.update',{element_id:item.id,visibility:'public'});else send('token.update',{token_id:item.id.slice(6),visibility:'public'});setTarget('');};
   const [expression,setExpression]=useState('1d20'),[reason,setReason]=useState('');
@@ -191,7 +195,7 @@ function Notes({snapshot,send,readonly=false}:{snapshot:Snapshot;send:(type:stri
 
 function Storyteller({table,takenOver=false}:{table:Table;takenOver?:boolean}){
   const {context}=table;
-  const [narration,setNarration]=useState(''),[advice,setAdvice]=useState(''),[kind,setKind]=useState('narrator'),[pending,setPending]=useState<string|null>(null),[advisory,setAdvisory]=useState(''),[suggested,setSuggested]=useState<string|null>(null);
+  const [narration,setNarration]=useKept(keptScope(table),'gm.narration','',value=>typeof value==='string'),[advice,setAdvice]=useState(''),[kind,setKind]=useState('narrator'),[pending,setPending]=useState<string|null>(null),[advisory,setAdvisory]=useState(''),[suggested,setSuggested]=useState<string|null>(null);
   useEffect(()=>{if(!pending)return;let stopped=false;const poll=async()=>{try{const result=await api(table.base+'/actions/'+pending);if(stopped)return;if(['completed','failed','cancelled','indeterminate','uncertain'].includes(result.status)){setPending(null);const value=result.result||{};const music=value.suggestion?.music;setSuggested(typeof music==='string'&&AMBIANCE_LABELS[music]?music:null);setAdvisory(value.narrative||value.text||value.summary||value.message||(value.suggestion?[value.suggestion.ambiance,value.suggestion.gm_tip].filter(Boolean).join('\n\n'):'')||'Consultation terminée.');}}catch{if(!stopped)setPending(null);}};const timer=setInterval(poll,1000);poll();return()=>{stopped=true;clearInterval(timer);};},[pending,table.base]);
   const link=async()=>{await table.mutate(context!.agents_pending?'/agent-session/reconcile':'/agent-session',context!.agents_pending?{}:{lang:table.lang});await table.refresh().catch(()=>{});};
   if(takenOver)return <section className="panel"><h2>Raconter</h2><p className="muted small">Vous avez repris la main : votre récit remplace celui du MJ IA jusqu’à ce que vous lui rendiez la main.</p>
