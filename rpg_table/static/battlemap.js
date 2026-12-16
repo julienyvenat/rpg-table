@@ -853,7 +853,7 @@ export class BattleMap extends HTMLElement {
     const previous = this.rulerSpec;
     this.rulerSpec = spec || null;
     this.viewport.classList.toggle('measuring', Boolean(spec));
-    if (previous && (!spec || spec.measure_id !== previous.measure_id)) { clearTimeout(this.rulerTimer); this.measures.delete(previous.measure_id); this.renderMeasures(); }
+    if (previous && (!spec || spec.measure_id !== previous.measure_id)) { clearTimeout(this.rulerTimer); this.measures.delete(previous.measure_id); this.renderMeasures(); this.outOfSight(false); }
   }
   get ruler() { return this.rulerSpec; }
   /** MD-10: a player measures only the cells their characters know (`vision.cells` with walls, the GM's fog without:
@@ -861,15 +861,18 @@ export class BattleMap extends HTMLElement {
   knownCell(cell) {
     if (this.role === 'gm') return true;
     const map = this.state.map, cells = this.state.vision?.cells, inside = r => cell.x >= r.x && cell.x < r.x + r.w && cell.y >= r.y && cell.y < r.y + r.h;
+    // A token on this screen is perceived (a silhouette in the dark too): its position is no secret.
+    if (this.state.tokens.some(t => inside({x:t.x, y:t.y, w:t.size || 1, h:t.size || 1}))) return true;
     if (cells) return cells[cell.y * map.width + cell.x] !== '0';
     const fog = this.state.fog;
     if (this.hiddenFog().some(inside)) return false;
     return !(fog && !Array.isArray(fog) && fog.enabled) || (fog.revealed || []).some(inside);
   }
   outOfSight(on) {
-    if (on === Boolean(this.rulerHidden)) return;
+    if (!on && !this.rulerHidden) return;  // another message of the map stays
     this.rulerHidden = on;
-    this.confirm(!on ? '' : this.lang === 'en' ? 'You can only measure what your characters know.' : 'On ne mesure que ce que vos personnages connaissent.');
+    const text = !on ? '' : this.lang === 'en' ? 'You can only measure what your characters know.' : 'On ne mesure que ce que vos personnages connaissent.';
+    if (this.shadowRoot.querySelector('.status').textContent !== text) this.confirm(text);
   }
   /** The ruler follows the finger at once, with its flat length; the rules engine is asked only when it stops. */
   rulerAt(points) {

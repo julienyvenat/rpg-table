@@ -125,3 +125,18 @@ def test_a_player_path_does_not_cross_what_the_gm_fog_hides(live):
     assert plan(live, 'gm', ids['alice'], 2, 5).json()['cells'] == 6
     # One step into the hidden band stays possible, as into the dark.
     assert plan(live, 'alice', ids['alice'], 5, 5).status_code == 200
+
+
+def test_a_creature_the_player_perceives_can_be_measured_to_even_out_of_sight(live, rules):
+    """MD-10 : une créature repérée (silhouette sur une case jamais vue) n'est pas cachée : sa position est déjà à
+    l'écran, le joueur mesure jusqu'à elle ; la case voisine reste inconnue."""
+    ids = scene(live)
+    alice = next(t for t in state(live, 'gm')['tokens'] if t['id'] == ids['alice'])['source_ref']
+    spotted = live.client.patch(path(live, 'tokens/' + ids['orc'][6:]), headers=auth(live),
+                                json=operation(version(live)) | {'spotted_by': [alice]})
+    assert spotted.status_code == 200, spotted.text
+    silhouette = next(t for t in state(live, 'alice')['tokens'] if t['id'] == ids['orc'])
+    assert silhouette['perception'] == 'spotted' and state(live, 'alice')['vision']['cells'][5 * 20 + 15] == '0'
+    assert measure(live, 'alice', (8, 5), (15, 5)).status_code == 200
+    assert unseen(measure(live, 'alice', (8, 5), (16, 5)))
+    assert unseen(measure(live, 'bob', (2, 1), (15, 5)))  # Bob's character has not spotted it

@@ -13,10 +13,10 @@ export type Ruler={measure_id:string;result:MeasureResult|null};
 const TEXT={
   fr:{tool:'📏 Mesurer',close:'Fermer la règle',hint:'Glissez le doigt d’un point à un autre ; chaque nouvel appui ajoute un point de passage.',
     pending:'Mesure en cours…',share:'Partager sur la télé',unshare:'Ne plus partager',clear:'Effacer',approximate:'Distance approximative : le moteur de règles ne répond pas.',flat:'Distance approximative, calculée à plat par la table.',
-    private:'Visible par vous seul.',shared:'Visible sur la télé et les écrans du groupe.',failed:'La mesure n’a pas pu être envoyée à la table.'},
+    private:'Visible par vous seul.',shared:'Visible sur la télé et les écrans du groupe.',failed:'La mesure n’a pas pu être envoyée à la table.',sight:'On ne mesure que ce que vos personnages connaissent.'},
   en:{tool:'📏 Measure',close:'Close the ruler',hint:'Slide your finger from one point to another; each new touch adds a waypoint.',
     pending:'Measuring…',share:'Share on the TV',unshare:'Stop sharing',clear:'Clear',approximate:'Approximate distance: the rules engine is not answering.',flat:'Approximate distance, measured flat by the table.',
-    private:'Only you can see it.',shared:'Shown on the TV and the group’s screens.',failed:'The measure could not reach the table.'},
+    private:'Only you can see it.',shared:'Shown on the TV and the group’s screens.',failed:'The measure could not reach the table.',sight:'You can only measure what your characters know.'},
 };
 
 /** « 9 m (6 cases) »: metres and cells (MD-1), the same label as on the map. */
@@ -38,7 +38,7 @@ export function useSharedMeasures(table:Table,tv=false){
 
 /** The « Mesurer » tool of one screen: its ruler for the map, its handler for the map's events, and its toolbar. */
 export function useMeasureTool(table:Table){
-  const [ruler,setRuler]=useState<Ruler|null>(null),[pending,setPending]=useState(false),[failed,setFailed]=useState(false);
+  const [ruler,setRuler]=useState<Ruler|null>(null),[pending,setPending]=useState(false),[failed,setFailed]=useState<false|'failed'|'sight'>(false);
   // `drafts` counts the finger's moves: an answer asked before the last move is already stale.
   const asked=useRef(''),current=useRef<Ruler|null>(null),drafts=useRef(0),since=useRef(0),gone=useRef(false);
   current.current=ruler;
@@ -63,7 +63,7 @@ export function useMeasureTool(table:Table){
       if(asked.current!==key)return;
       if(drafts.current!==since.current){asked.current='';return;}  // the finger moved on: keep « Mesure en cours… » until it stops
       setRuler({measure_id:id,result:value});setPending(false);
-    }catch{if(asked.current===key){asked.current='';setFailed(true);setPending(false);}}
+    }catch(error){if(asked.current===key){asked.current='';setFailed((error as Error)?.message==='measure_out_of_sight'?'sight':'failed');setPending(false);}}
   },[table.base,table.me,lang,forget]);
   const onMeasure=useCallback((value:{measure_id:string;points:Point[];stop:boolean})=>{
     if(value.measure_id!==current.current?.measure_id)return;
@@ -88,7 +88,7 @@ export function useMeasureTool(table:Table){
     :<div className="measure-bar" role="group" aria-label={text.tool}>
       <p className="measure-value" role="status" aria-live="polite">{pending?text.pending:result?distanceText(result,lang):text.hint}</p>
       {result?.approximate&&!pending&&<p className="muted small">{result.notes?.includes('rules_unavailable')?text.approximate:text.flat}</p>}
-      {failed&&<p className="muted small" role="alert">{text.failed}</p>}
+      {failed&&<p className="muted small" role="alert">{text[failed]}</p>}
       {result&&!pending&&<p className="muted small">{result.shared?text.shared:text.private}</p>}
       <div className="controls">
         <button type="button" className="small" aria-pressed={Boolean(result?.shared)} disabled={!result||pending} onClick={()=>result&&send(result.points,!result.shared)}>{result?.shared?text.unshare:text.share}</button>

@@ -138,12 +138,14 @@ Exigences MD-5, MD-10 et MD-16 côté trajet.
 **On ne mesure que ce qu'on voit (MD-10).** Un joueur ne pose la règle (départ et points de passage) que sur les cases
 que connaissent ses personnages : vues ou explorées sur une carte avec murs (`vision.cells` différent de `0`), hors du
 brouillard du MJ partout (zones révélées, zones toujours cachées). C'est la même source que sa projection de l'état
-(`state.known_cells`) : la table ne lui interdit que ce qu'il sait déjà ne pas connaître.
+(`state.known_cells`) : la table ne lui interdit que ce qu'il sait déjà ne pas connaître. Une créature qu'il perçoit
+(silhouette repérée dans le noir) est déjà sur son écran : on mesure jusqu'à elle.
 - Sur la carte, la règle s'arrête sur la dernière case connue ; un appui dans l'inexploré ne pose rien. La barre d'état
   de la carte le dit : « On ne mesure que ce que vos personnages connaissent. »
 - La table vérifie de nouveau : `POST /measures` avec un point sur une case inconnue répond `422`
   `measure_out_of_sight`, avant tout appel au moteur. Le refus est le même devant un ennemi caché, une porte secrète ou
-  une case vide : il ne dit rien de ce qu'il y a là.
+  une case vide : il ne dit rien de ce qu'il y a là. Si l'écran est en retard (le MJ vient de cacher une zone), la
+  barre de l'outil donne la même raison.
 - Sur une case connue, une mesure ne trahit rien non plus : le moteur ne reçoit que les points, ni créature, ni mur,
   ni porte (lot 1).
 - Le MJ (humain ou IA) mesure toute la carte (MD-11).
@@ -153,10 +155,13 @@ des murs (`GET /tokens/{uuid}/path`, [vision](vision.md), « Déplacements ») :
 fenêtres et portes fermées, qui compte le terrain difficile (lot 4) ; le déplacement restant du lot 2 en reprend le
 coût. Pour un joueur, il ne passe que par les cases que connaissent ses personnages ; depuis le lot 3, une zone que le
 brouillard du MJ cache de nouveau en est retirée aussi, comme de sa projection : ni le tracé, ni son coût, ni un refus ne
-disent ce qu'elle contient. Seule la case d'arrivée peut être inconnue (un pas dans le noir).
+disent ce qu'elle contient. Seule la case d'arrivée peut être inconnue (un pas dans le noir). Conséquence voulue : sur
+une carte avec murs, si le MJ cache toute la carte (brouillard activé sans zone révélée, « Tout cacher »), un joueur
+n'avance plus que pas à pas, comme dans l'inexploré.
 
 Vérification du lot 3 : `tests/test_measures_vision.py` (tests par rôle : règle refusée sur l'inexploré pour le joueur,
-acceptée pour le MJ ; même refus devant l'orc caché, derrière la porte secrète et sur une case vide ; brouillard du MJ
+acceptée pour le MJ ; une silhouette repérée se mesure ; même refus devant l'orc caché, derrière la porte secrète et sur une case vide ; brouillard du MJ
 sans murs ; trajet du joueur par la porte ouverte, aussi long que celui du MJ ; trajet qui évite une zone cachée de
-nouveau), `tests/test_measures_browser.py` (390 px : la règle s'arrête au bord de l'inexploré et le dit). Démo de
+nouveau), `tests/test_measures_browser.py` (390 px : la règle s'arrête au bord de l'inexploré et le dit, atteint une
+silhouette, et un refus de la table donne sa raison). Démo de
 recette : étape `vision-mesure` du passage « vision » (rpg-platform).

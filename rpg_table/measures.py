@@ -98,7 +98,12 @@ class Measures:
             # MD-10: a player measures only what their characters know; the refusal reads the player's own view, so it
             # says the same before a hidden enemy, a secret door or an empty unexplored cell.
             from rpg_table.state import known_cells
-            known = known_cells(self.rooms.store.snapshot(session_id, context['campaign_ref'], subject=actor['sub']))
+            mine = self.rooms.store.snapshot(session_id, context['campaign_ref'], subject=actor['sub'])
+            known = known_cells(mine)
+            for token in mine['tokens']:
+                # A creature the player perceives (a silhouette in the dark) is already on their screen: measurable.
+                size = token.get('size', 1)
+                known[token['y']:token['y'] + size, token['x']:token['x'] + size] = True
             if not all(known[p['y'], p['x']] for p in points):
                 raise TableError(422, code='measure_out_of_sight')
         ident = str(command.measure_id)

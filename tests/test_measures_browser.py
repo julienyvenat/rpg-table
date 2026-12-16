@@ -228,6 +228,9 @@ def test_the_ruler_stops_where_the_characters_have_never_been(server, browser):
     page = browser.new_page(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True)
     snapshot = state('exploration') | {'fog': {'enabled': False, 'revealed': [], 'hidden': []}}
     snapshot['vision'] = {'cells': ('2' * 6 + '1' * 2 + '0' * 4) * 8}  # seen, explored, never seen
+    snapshot['tokens'] = snapshot['tokens'] + [{'id': 'token/00000000-0000-4000-8000-0000000000c9', 'source_ref': 'codex:npc/unknown',
+        'name': {'fr': 'Créature inconnue', 'en': 'Unknown creature'}, 'x': 10, 'y': 1, 'size': 1, 'visibility': 'public',
+        'asset_ref': None, 'identified': False, 'perception': 'spotted'}]  # a silhouette in the unexplored
     table = Table(page, 'player', ALICE, snapshot)
     calls = measures_api(page)
     page.goto(f'{server}/sessions/{SESSION}')
@@ -246,6 +249,30 @@ def test_the_ruler_stops_where_the_characters_have_never_been(server, browser):
     press(page, MAP, (7, 6))
     page.locator('.measure-value', has_text='12 m (8 cases)').wait_for()
     assert not page.get_by_text('On ne mesure que ce que vos personnages connaissent.').is_visible()
+    # The silhouette is on the screen already: the ruler reaches it.
+    press(page, MAP, (10, 1))
+    page.locator('.measure-value', has_text='19,5 m (13 cases)').wait_for()
     table.shot('ruler-out-of-sight')
+    # Closing the ruler takes its message away with it.
+    press(page, MAP, (11, 1))
+    page.get_by_text('On ne mesure que ce que vos personnages connaissent.').wait_for()
+    page.get_by_role('button', name='Fermer la règle').click()
+    page.wait_for_function(f'''!document.querySelector('{MAP}').shadowRoot.querySelector('.status').textContent''')
+    assert not table.errors, table.errors
+    page.close()
+
+
+def test_a_refusal_of_the_table_says_why(server, browser):
+    """MD-10 : si la table refuse un point (vue de l'écran en retard sur le brouillard du MJ), la barre dit pourquoi."""
+    page = browser.new_page(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True)
+    table = Table(page, 'player', ALICE, seen())
+    page.route('**/measures**', lambda route: route.fulfill(status=422, content_type='application/json', body=json.dumps(
+        {'error': {'code': 'measure_out_of_sight', 'message': 'Unprocessable'}}))
+        if route.request.method == 'POST' else route.fulfill(status=200, content_type='application/json', body='{"items": []}'))
+    page.goto(f'{server}/sessions/{SESSION}')
+    page.get_by_role('button', name='🗺 Voir la carte').click()
+    page.get_by_role('button', name='📏 Mesurer').click()
+    press(page, MAP, (2, 3), (8, 3))
+    page.get_by_role('alert').filter(has_text='On ne mesure que ce que vos personnages connaissent.').wait_for()
     assert not table.errors, table.errors
     page.close()
