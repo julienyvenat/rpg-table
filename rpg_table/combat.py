@@ -135,8 +135,9 @@ def remove_combatant(state, token_id):
         combat.get('spent', {}).pop(combat['active_token_id'], None)
 
 
-def move_in_combat(state, token, command, role, cells=None):
-    """`cells`: length of the path around the walls (lot 6, MV-26); the straight distance without walls."""
+def move_in_combat(state, token, command, role, cells=None, climb=None):
+    """`cells`: length of the path around the walls (lot 6, MV-26); the straight distance without walls. `climb`: a
+    move in height (HA-3), `(cost in feet, speed of its mode in feet)` as rpg-rules measured them."""
     combat = state.get('combat')
     if not combat:
         raise TableError(409)
@@ -150,9 +151,13 @@ def move_in_combat(state, token, command, role, cells=None):
     cost = Decimal(cells) * Decimal(str(state['map']['distance_per_cell']))
     if state['map']['unit'] == 'm':
         cost /= Decimal('0.3')  # 1,5 m pour 5 pieds, comme rpg-rules (`zones.meters_per_foot`) et la règle « Mesurer »
+    speed = Decimal(str(entry['walk_speed_ft']))
+    if climb is not None:
+        # Flying uses its own speed; a creature whose conditions stop it (speed 0) does not fly either.
+        cost, speed = Decimal(str(climb[0])), Decimal(str(climb[1])) if entry['walk_speed_ft'] else Decimal(0)
     moved = Decimal(str(combat['moved_ft'])) + cost
-    if cost > 0 and entry['walk_speed_ft'] == 0:
+    if cost > 0 and speed == 0:
         raise TableError(409, code='movement_exceeded')
-    if moved > Decimal(str(entry['walk_speed_ft'])) + Decimal('0.000000001'):
+    if moved > speed + Decimal('0.000000001'):
         raise TableError(409, code='movement_exceeded')
     combat['moved_ft'] = float(moved)

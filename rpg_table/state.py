@@ -3,7 +3,7 @@ from copy import deepcopy
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import Field, StrictBool, StrictInt, StringConstraints, field_validator, model_serializer, model_validator
+from pydantic import Field, StrictBool, StrictFloat, StrictInt, StringConstraints, field_validator, model_serializer, model_validator
 from rpg_table.schemas import Strict
 
 REF = r'[a-z0-9]+(?:[_-][a-z0-9]+)*'
@@ -146,6 +146,8 @@ class Token(Strict):
     senses: Senses | None = None
     # MV-25: the GM lets this creature move through walls (passe-muraille, forme gazeuse); GM data.
     through_walls: StrictBool = False
+    # HA-1: altitude in metres above the map (0, omitted, by default); its rules (climbing, flying, falling) are rpg-rules'.
+    altitude_m: StrictInt | StrictFloat | None = Field(default=None, ge=-10000, le=10000)
 
     @model_serializer(mode='wrap')
     def omit_empty_rules(self, handler):
@@ -159,6 +161,8 @@ class Token(Strict):
             value.pop('spotted_by', None)
         if not value.get('through_walls'):
             value.pop('through_walls', None)
+        if not value.get('altitude_m'):
+            value.pop('altitude_m', None)
         for key in ('light', 'senses'):
             if value.get(key) is None:
                 value.pop(key, None)
@@ -439,7 +443,8 @@ def project_vision(result: dict, view: dict):
             # clear view, nothing that names or shows the creature.
             tokens.append({'id': token['id'], 'source_ref': UNKNOWN_REF, 'name': dict(UNKNOWN), 'x': token['x'],
                            'y': token['y'], 'size': size, 'visibility': 'public', 'asset_ref': None,
-                           'identified': False, 'perception': 'spotted'})
+                           'identified': False, 'perception': 'spotted'}
+                          | ({'altitude_m': token['altitude_m']} if token.get('altitude_m') else {}))
     hidden = {t['id'] for t in result['tokens']} - {t['id'] for t in tokens}
     for token in tokens:
         if token.get('rules') and hidden:

@@ -107,6 +107,15 @@ def stand_in(room):
     return min(players, key=lambda sub: room.arrivals.get(sub, float('inf')), default=None)
 
 
+def corners(cells):
+    """The cells where a path turns, its ends included: the same path in fewer points for rpg-rules."""
+    kept = [cells[0]]
+    for a, b, c in zip(cells, cells[1:], cells[2:]):
+        if (b[0] - a[0], b[1] - a[1]) != (c[0] - b[0], c[1] - b[1]):
+            kept.append(b)
+    return kept + [cells[-1]]
+
+
 class Rooms:
     def __init__(self, identity, hub, store, sources=None):
         self.identity, self.hub, self.store = identity, hub, store
@@ -382,7 +391,7 @@ class Rooms:
                         for entry in current['combat']['order']:
                             if entry['token_id'] == token_id:
                                 entry['walk_speed_ft'] = speed
-                    cells = None
+                    cells = climb = None
                     if action == 'move' and not (context['role'] == 'gm' and command.override_speed):
                         # Lot 6 (MV-24, MV-26): walls block the move; in combat it costs its path around them. The GM's
                         # free placement (`override_speed`) and a token let through walls (MV-25) go straight.
@@ -391,8 +400,11 @@ class Rooms:
                         route = await self.route(session_id, context['campaign_ref'], token_id, command.x, command.y,
                                                  None if context['role'] == 'gm' else actor['sub'], multiplier)
                         cells = route[1] if route else None
+                        token = next((t for t in current['tokens'] if t['id'] == token_id), None)
+                        if token is not None and (token.get('altitude_m') or command.altitude_m):
+                            climb = await self.climb(context, current, token, route, command, rid)
                     candidate = change_state(current, action, command, token_id, actor=actor, role=context['role'], owners=owners,
-                                             cells=cells)
+                                             cells=cells, climb=climb)
                     target = candidate.tokens[-1] if action == 'create' else next(
                         (t for t in candidate.tokens if t.id == token_id), None) if action == 'patch' and \
                         'senses' in command.model_fields_set and command.senses is None else None
@@ -426,6 +438,43 @@ class Rooms:
             with suppress(Exception):
                 await zones.after_move(actor, session_id, current, token_id, str(command.operation_id), rid)
         return receipt
+
+    async def climb(self, context, state, token, route, command, rid):
+        """HA-3: a move that changes altitude, or in the air, as rpg-rules allows it: flying if the creature can, otherwise
+        climbing (each cell up or down costs more). Its path is the one around the walls; the altitude changes from the
+        first step on. Too long for its speed: `409 movement_exceeded`; rpg-rules unreachable: `503 rules_unavailable`
+        (the GM's free placement still works). In combat, returns `(cost in feet, speed of its mode)` for the budget."""
+        resolver = getattr(self, 'resolver', None)
+        if resolver is None:
+            raise TableError(503, code='rules_unavailable')
+        start = token.get('altitude_m') or 0
+        target = start if command.altitude_m is None else command.altitude_m
+        cells = route[0] if route else [[token['x'], token['y']], [command.x, command.y]]
+        kept = corners(cells)
+        if len(kept) > 200:
+            kept = [kept[0], kept[-1]]
+        points = [{'x': kept[0][0], 'y': kept[0][1], 'altitude_m': start}] + [
+            {'x': x, 'y': y, 'altitude_m': target} for x, y in kept[1:]]
+        grid = state['map']
+        cell_ft = grid['distance_per_cell'] / (0.3 if grid['unit'] == 'm' else 1)
+        # Difficult terrain as the table counts it on the ground (MD-16), on top of what the engine measured.
+        mud_ft = (route[1] - (len(route[0]) - 1)) * cell_ft if route else 0
+        combat = state.get('combat')
+        entry = next((e for e in combat['order'] if e['token_id'] == token['id']), None) if combat else None
+        left = max(0, entry['walk_speed_ft'] - combat['moved_ft']) if entry else None
+        for mode in ('fly', 'walk'):
+            effect = await resolver.ascent(state, context, token, points, mode, left if mode == 'walk' else None, rid)
+            if effect is None:
+                raise TableError(503, code='rules_unavailable')
+            if not (mode == 'fly' and effect.get('refusal') == 'no_fly_speed'):
+                break
+        if effect.get('allowed') is False:
+            raise TableError(409, code='movement_exceeded')
+        cost = effect['movement_feet'] + (mud_ft if mode == 'walk' else 0)
+        speed = entry['walk_speed_ft'] if entry and mode == 'walk' else effect.get('movement_left_feet')
+        if entry is None and type(speed) in (int, float) and cost > speed + 1e-9:
+            raise TableError(409, code='movement_exceeded')
+        return (cost, speed if type(speed) in (int, float) else 0) if entry else None
 
     async def terrain_multiplier(self, context, state, rid):
         """MD-16: what a step into difficult terrain costs: the universe's house rule
