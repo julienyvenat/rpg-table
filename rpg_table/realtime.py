@@ -401,8 +401,9 @@ class Rooms:
                                                  None if context['role'] == 'gm' else actor['sub'], multiplier)
                         cells = route[1] if route else None
                         token = next((t for t in current['tokens'] if t['id'] == token_id), None)
-                        if context['role'] != 'gm' and (command.altitude_m or 0) < 0:
-                            raise TableError(422)  # below the ground: the GM's call (a pit), never a player's climb
+                        if context['role'] != 'gm' and token is not None and (command.altitude_m or 0) < min(
+                                0, token.get('altitude_m') or 0):
+                            raise TableError(422)  # deeper underground: the GM's call (a pit), never a player's climb
                         if token is not None and (token.get('altitude_m') or command.altitude_m):
                             climb = await self.climb(context, current, token, route, command, rid, owners)
                     candidate = change_state(current, action, command, token_id, actor=actor, role=context['role'], owners=owners,
@@ -468,12 +469,17 @@ class Rooms:
         combat = state.get('combat')
         entry = next((e for e in combat['order'] if e['token_id'] == token['id']), None) if combat else None
         left = max(0, entry['walk_speed_ft'] - combat['moved_ft']) if entry else None
-        if entry is None and self.sources:
+        stopped = False
+        if self.sources:
             try:
                 walk = (await self.sources.combat_mechanics(token, context, rid, owners=owners))['walk_speed_ft']
-                left = await resolver.speed(state, context, token, walk, rid)
+                effective = entry['walk_speed_ft'] if entry else await resolver.speed(state, context, token, walk, rid)
+                # A condition that stops the creature (grappled, restrained) stops its flight too; a creature that never
+                # walks (speed 0, a will-o'-wisp) still flies.
+                stopped = walk > 0 and effective == 0
+                left = left if entry else effective
             except TableError:
-                left = None  # no speed known: rpg-rules uses the stat block's (an NPC), a character asks the GM
+                pass  # no speed known: rpg-rules uses the stat block's (an NPC), a character asks the GM
         for mode in ('fly', 'walk'):
             effect = await resolver.ascent(state, context, token, points, mode, left if mode == 'walk' else None, rid)
             if effect is None:
@@ -484,8 +490,8 @@ class Rooms:
             raise TableError(409, code='altitude_out_of_reach')
         cost = effect['movement_feet'] + (mud_ft if mode == 'walk' else 0)
         speed = (entry['walk_speed_ft'] if entry else left) if mode == 'walk' and left is not None else effect.get('movement_left_feet')
-        if mode == 'fly' and left == 0:
-            speed = 0  # a condition that stops the creature (grappled, restrained) stops its flight too
+        if mode == 'fly' and stopped:
+            speed = 0
         if type(speed) not in (int, float) and token['source_ref'].startswith('characters:'):
             raise TableError(409, code='insufficient_data')  # the sheet gives no speed: the GM places the character
         if entry is None and type(speed) in (int, float) and cost > speed + 1e-9:

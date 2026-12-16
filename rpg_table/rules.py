@@ -1121,14 +1121,17 @@ class Resolver:
             operation = str(command.operation_id)
             previous = self.recorded(session_id, actor['sub'], operation, command_hash)
             if previous is not None:
-                if falls is not None and previous.get('outcome') == 'effects':
+                if falls is not None and command.apply and previous.get('outcome') == 'effects':
                     # A fall cut short (rules unreachable, crash) is finished by the replay; a done one is not redone.
                     falls += fallers(previous.get('rules') or {}, self.store.snapshot(session_id, context['campaign_ref'], role='gm'))
                 return previous
             self.store.assert_running(session_id)
             current = self.store.snapshot(session_id, context['campaign_ref'], role='gm')
-            if current['version'] != command.expected_version and not system:
-                raise TableError(409)  # a fall follows its cause at the version it finds
+            if system:
+                # A fall follows its cause at the version it finds (the fingerprint ignores the version).
+                command = command.model_copy(update={'expected_version': current['version']})
+            elif current['version'] != command.expected_version:
+                raise TableError(409)
             owners = await rooms.hub.owners(context, session_id, rid)
             visible = None
             if not gm and not system:
@@ -1160,8 +1163,9 @@ class Resolver:
             data, request, roll_events, server_rolls = await self.run(state, context, request, command, actor, session_id, rid,
                 visibility_of=lambda roll: 'gm' if command.visibility == 'gm' or roll.get('creature') in hidden
                 or secret_keys.roll(roll) else 'public', trace=trace)
-            if system and data['outcome'] != 'effects':
+            if system and (data.get('referral') or {}).get('reason') == 'rules_unavailable':
                 # Not recorded: the next replay of its cause tries the fall again (its dice keep their operation ids).
+                # Any other referral goes to the GM's queue, as for any resolution.
                 raise TableError(503)
             names = {}
             if trace['specs'] or any(isinstance(e, dict) and e.get('brick') == 'outcome.d20_test' for e in data.get('effects') or []):

@@ -153,8 +153,8 @@ def move_in_combat(state, token, command, role, cells=None, climb=None):
         cost /= Decimal('0.3')  # 1,5 m pour 5 pieds, comme rpg-rules (`zones.meters_per_foot`) et la règle « Mesurer »
     speed = Decimal(str(entry['walk_speed_ft']))
     if climb is not None:
-        # Flying uses its own speed; a creature whose conditions stop it (speed 0) does not fly either.
-        cost, speed = Decimal(str(climb[0])), Decimal(str(climb[1])) if entry['walk_speed_ft'] else Decimal(0)
+        # Flying uses its own speed; the table already set it to 0 for a creature its conditions stop.
+        cost, speed = Decimal(str(climb[0])), Decimal(str(climb[1]))
     moved = Decimal(str(combat['moved_ft'])) + cost
     if cost > 0 and speed == 0:
         raise TableError(409, code='movement_exceeded')

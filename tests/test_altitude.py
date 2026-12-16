@@ -231,6 +231,7 @@ def test_a_fall_cut_short_is_finished_by_the_replay_never_twice(table):
     first = live.client.post(path(live, 'resolve'), headers=auth(live), json=command).json()
     assert first['outcome'] == 'effects' and token_of(live, dragon)['altitude_m'] == 9
     rules.fall_down = False
+    patch(live, hero, {'name': {'en': 'Lyra'}})  # the table moved on since: the fall takes the version it finds
     replay = live.client.post(path(live, 'resolve'), headers=auth(live), json=command).json()
     assert 'altitude_m' not in token_of(live, dragon) and replay['falls'][0]['creature'] == dragon
     count = live.client.get(path(live, 'rolls'), headers=auth(live)).json()['total']
@@ -238,10 +239,36 @@ def test_a_fall_cut_short_is_finished_by_the_replay_never_twice(table):
     assert live.client.get(path(live, 'rolls'), headers=auth(live)).json()['total'] == count
 
 
-def test_a_player_never_digs_below_the_ground(table):
+def test_a_dry_run_replayed_never_makes_a_creature_fall(table):
+    live, rules, (hero, dragon) = table
+    patch(live, dragon, {'altitude_m': 9, 'visibility': 'public'})
+    command = operation(state(live)['version']) | {'apply': False, 'action': {
+        'kind': 'apply_condition', 'condition': 'condition/prone', 'target': dragon}}
+    for _ in range(2):
+        assert live.client.post(path(live, 'resolve'), headers=auth(live), json=command).status_code == 200
+    assert token_of(live, dragon)['altitude_m'] == 9 and not [r for r in rules.requests if r['action']['kind'] == 'fall']
+
+
+def test_a_player_never_digs_below_the_ground_but_climbs_out_of_a_pit(table):
     live, rules, (hero, _) = table
     move(live, hero, 2, 3, altitude_m=-1.5, status=422)
     assert rules.requests == []
+    patch(live, hero, {'altitude_m': -6})  # the GM puts the character at the bottom of a pit
+    move(live, hero, 2, 3, altitude_m=-4.5)
+    assert token_of(live, hero)['altitude_m'] == -4.5
+    move(live, hero, 2, 3, altitude_m=-7.5, status=422)
+
+
+def test_in_combat_a_flyer_flies_after_walking_within_its_fly_speed(table):
+    live, rules, (_, dragon) = table
+    rules.flyers.add(dragon)
+    started = live.client.post(path(live, 'combat/start'), headers=auth(live),
+                               json=operation(state(live)['version']) | {'token_ids': [dragon]})
+    assert started.status_code == 200, started.text
+    move(live, dragon, 10, 5, who='gm')  # 6 cells on foot: its 30 ft of walking spent, no rules asked
+    assert state(live)['combat']['moved_ft'] == 30 and rules.requests == []
+    move(live, dragon, 10, 5, who='gm', altitude_m=3)  # 2 cells up in flight: 40 ft of its 60
+    assert state(live)['combat']['moved_ft'] == 40 and token_of(live, dragon)['altitude_m'] == 3
 
 
 def test_the_gm_drops_a_creature_and_a_hidden_fall_stays_hidden(table):
