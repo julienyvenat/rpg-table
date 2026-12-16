@@ -462,20 +462,26 @@ def project_vision(result: dict, view: dict):
             result['vision']['doors'] = doors
 
 
+def known_cells(result: dict):
+    """MD-10: (height, width) booleans, the cells a projected audience knows: in view or explored on a map with walls,
+    out of the GM's fog everywhere."""
+    import numpy as np
+    from rpg_table.vision import manual
+    grid = result['map']
+    if 'vision' in result:
+        cells = np.frombuffer(result['vision']['cells'].encode('ascii'), dtype=np.uint8)
+        return cells.reshape(grid['height'], grid['width']) != ord('0')
+    return manual(result['fog'], grid['width'], grid['height'])
+
+
 def project_terrain(result: dict, cells):
     """MD-10, MD-15: the difficult cells the audience knows (in view or explored on a map with walls, out of the GM's
     fog everywhere); nothing when it knows none, so not even the existence of mud leaks."""
-    import numpy as np
-    from rpg_table.vision import manual
     from rpg_table.vision_store import mask_text
     grid = result['map']
     if cells.shape != (grid['height'], grid['width']):
         return
-    if 'vision' in result:
-        known = np.frombuffer(result['vision']['cells'].encode('ascii'), dtype=np.uint8).reshape(cells.shape) != ord('0')
-    else:
-        known = manual(result['fog'], grid['width'], grid['height'])
-    shown = cells & known
+    shown = cells & known_cells(result)
     if shown.any():
         result['difficult_terrain'] = {'cells': mask_text(shown)}
 

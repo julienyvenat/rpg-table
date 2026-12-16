@@ -40,8 +40,7 @@ système, note `house_rules_unavailable`.
   au redémarrage. La fin de la partie les efface toutes (`measure.cleared` pour les partagées) et une autre carte
   efface celles de l'ancienne : rien n'est conservé après la partie. On ne mesure que pendant la partie (409 en pause
   ou terminée).
-- Limite du lot 1 : on peut poser la règle sur n'importe quelle case. « On ne mesure que ce qu'on voit » (MD-10) est le
-  lot 3, avec la vision.
+- On ne mesure que ce qu'on voit (MD-10, lot 3, ci-dessous).
 
 ## API
 
@@ -131,3 +130,33 @@ désavantage, refus sans appel au moteur, demande acceptée → jet parti et jou
 séance, tour du MJ IA et décision par MCP), `tests/test_ranges_browser.py` (390 px : « 3 m / reste 3 m », refus
 au-delà, cible grisée, demande, acceptation qui lance le jet, boutons du MJ), `tests/test_combat.py` (conversion
 0,3 m/ft). Côté rpg-gm-agents : `tests/test_range_requests.py`.
+
+## Lot 3 : trajet qui contourne les murs, mesure limitée à ce qu'on voit
+
+Exigences MD-5, MD-10 et MD-16 côté trajet.
+
+**On ne mesure que ce qu'on voit (MD-10).** Un joueur ne pose la règle (départ et points de passage) que sur les cases
+que connaissent ses personnages : vues ou explorées sur une carte avec murs (`vision.cells` différent de `0`), hors du
+brouillard du MJ partout (zones révélées, zones toujours cachées). C'est la même source que sa projection de l'état
+(`state.known_cells`) : la table ne lui interdit que ce qu'il sait déjà ne pas connaître.
+- Sur la carte, la règle s'arrête sur la dernière case connue ; un appui dans l'inexploré ne pose rien. La barre d'état
+  de la carte le dit : « On ne mesure que ce que vos personnages connaissent. »
+- La table vérifie de nouveau : `POST /measures` avec un point sur une case inconnue répond `422`
+  `measure_out_of_sight`, avant tout appel au moteur. Le refus est le même devant un ennemi caché, une porte secrète ou
+  une case vide : il ne dit rien de ce qu'il y a là.
+- Sur une case connue, une mesure ne trahit rien non plus : le moteur ne reçoit que les points, ni créature, ni mur,
+  ni porte (lot 1).
+- Le MJ (humain ou IA) mesure toute la carte (MD-11).
+
+**Trajet qui contourne les murs (MD-5, MD-16).** Le trajet proposé pendant qu'on glisse un jeton est celui du lot 6
+des murs (`GET /tokens/{uuid}/path`, [vision](vision.md), « Déplacements ») : le plus court chemin (A*) autour des murs,
+fenêtres et portes fermées, qui compte le terrain difficile (lot 4) ; le déplacement restant du lot 2 en reprend le
+coût. Pour un joueur, il ne passe que par les cases que connaissent ses personnages ; depuis le lot 3, une zone que le
+brouillard du MJ cache de nouveau en est retirée aussi, comme de sa projection : ni le tracé, ni son coût, ni un refus ne
+disent ce qu'elle contient. Seule la case d'arrivée peut être inconnue (un pas dans le noir).
+
+Vérification du lot 3 : `tests/test_measures_vision.py` (tests par rôle : règle refusée sur l'inexploré pour le joueur,
+acceptée pour le MJ ; même refus devant l'orc caché, derrière la porte secrète et sur une case vide ; brouillard du MJ
+sans murs ; trajet du joueur par la porte ouverte, aussi long que celui du MJ ; trajet qui évite une zone cachée de
+nouveau), `tests/test_measures_browser.py` (390 px : la règle s'arrête au bord de l'inexploré et le dit). Démo de
+recette : étape `vision-mesure` du passage « vision » (rpg-platform).

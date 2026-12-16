@@ -652,6 +652,8 @@ export class BattleMap extends HTMLElement {
       // MD-2: the first touch starts the ruler, each new touch adds a waypoint; sliding moves the last point.
       e.preventDefault(); this.viewport.setPointerCapture(e.pointerId);
       const cell = this.cellAt(e), ruler = this.measures.get(this.rulerSpec.measure_id);
+      if (!this.knownCell(cell)) { this.outOfSight(true); return; }
+      this.outOfSight(false);
       const points = ruler?.local && ruler.points.length && ruler.points.length < 50 ? [...ruler.points, cell] : [cell, cell];
       this.drag = {ruler:true};
       this.rulerAt(points);
@@ -689,7 +691,11 @@ export class BattleMap extends HTMLElement {
     if (!this.drag) return;
     if (this.drag.ruler) {
       const ruler = this.measures.get(this.rulerSpec?.measure_id), cell = this.cellAt(e), last = ruler?.points.at(-1);
-      if (ruler && (cell.x !== last.x || cell.y !== last.y)) { this.rulerAt([...ruler.points.slice(0, -1), cell]); this.scheduleRulerStop(); }
+      if (!ruler || cell.x === last.x && cell.y === last.y) return;
+      // MD-10: the ruler stays on the last cell the player knows; it never reaches into what is hidden.
+      if (!this.knownCell(cell)) { this.outOfSight(true); return; }
+      this.outOfSight(false);
+      this.rulerAt([...ruler.points.slice(0, -1), cell]); this.scheduleRulerStop();
       return;
     }
     if (this.drag.placing) { this.place(this.pointAt(e), false); return; }
@@ -850,6 +856,21 @@ export class BattleMap extends HTMLElement {
     if (previous && (!spec || spec.measure_id !== previous.measure_id)) { clearTimeout(this.rulerTimer); this.measures.delete(previous.measure_id); this.renderMeasures(); }
   }
   get ruler() { return this.rulerSpec; }
+  /** MD-10: a player measures only the cells their characters know (`vision.cells` with walls, the GM's fog without:
+   *  what the table sent this screen); the GM measures everything. The table checks it again. */
+  knownCell(cell) {
+    if (this.role === 'gm') return true;
+    const map = this.state.map, cells = this.state.vision?.cells, inside = r => cell.x >= r.x && cell.x < r.x + r.w && cell.y >= r.y && cell.y < r.y + r.h;
+    if (cells) return cells[cell.y * map.width + cell.x] !== '0';
+    const fog = this.state.fog;
+    if (this.hiddenFog().some(inside)) return false;
+    return !(fog && !Array.isArray(fog) && fog.enabled) || (fog.revealed || []).some(inside);
+  }
+  outOfSight(on) {
+    if (on === Boolean(this.rulerHidden)) return;
+    this.rulerHidden = on;
+    this.confirm(!on ? '' : this.lang === 'en' ? 'You can only measure what your characters know.' : 'On ne mesure que ce que vos personnages connaissent.');
+  }
   /** The ruler follows the finger at once, with its flat length; the rules engine is asked only when it stops. */
   rulerAt(points) {
     const id = this.rulerSpec.measure_id, current = this.measures.get(id);

@@ -14,6 +14,13 @@ from tests.test_zones_browser import cell_point
 MAP = '.map-screen rpg-battlemap'
 
 
+def seen():
+    """The exploration scene with the whole map revealed: Lyra knows every cell, so the ruler may go anywhere (MD-10)."""
+    value = state('exploration')
+    value['fog']['revealed'] = [{'x': 0, 'y': 0, 'w': 12, 'h': 8}]
+    return value
+
+
 def measures_api(page, *, down=False):
     """Scripted `POST /measures`: one cell per step, 1.5 m per cell, or the table's approximate answer."""
     calls = []
@@ -53,7 +60,7 @@ def press(page, host, start, *moves, release=True):
 
 def test_player_measures_from_the_token_to_the_door_and_shares_it(server, browser):
     page = browser.new_page(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True)
-    table = Table(page, 'player', ALICE, state('exploration'))
+    table = Table(page, 'player', ALICE, seen())
     calls = measures_api(page)
     page.goto(f'{server}/sessions/{SESSION}')
     page.get_by_role('button', name='🗺 Voir la carte').click()
@@ -101,7 +108,7 @@ def test_player_measures_from_the_token_to_the_door_and_shares_it(server, browse
 
 def test_engine_down_the_distance_is_marked_approximate(server, browser):
     page = browser.new_page(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True)
-    table = Table(page, 'player', ALICE, state('exploration'))
+    table = Table(page, 'player', ALICE, seen())
     measures_api(page, down=True)
     page.goto(f'{server}/sessions/{SESSION}')
     page.get_by_role('button', name='🗺 Voir la carte').click()
@@ -139,7 +146,7 @@ def test_back_on_the_same_cell_the_answer_shows_again(server, browser):
     """Le doigt se repose (réponse du moteur), part vers une autre case, revient, se lève : même trajet, la réponse déjà
     reçue s'affiche et « Partager » reste possible, sans nouvel appel."""
     page = browser.new_page(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True)
-    table = Table(page, 'player', ALICE, state('exploration'))
+    table = Table(page, 'player', ALICE, seen())
     calls = measures_api(page)
     page.goto(f'{server}/sessions/{SESSION}')
     page.get_by_role('button', name='🗺 Voir la carte').click()
@@ -164,7 +171,7 @@ def test_closed_while_the_engine_answers_the_ruler_does_not_stay_on_the_tv(serve
     """« Fermer la règle » pendant que le moteur répond : la réponse arrivée après coup (qui a remis la mesure partagée
     sur la télé) est retirée aussitôt par son auteur."""
     page = browser.new_page(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True)
-    table = Table(page, 'player', ALICE, state('exploration'))
+    table = Table(page, 'player', ALICE, seen())
     calls = measures_api(page)
     page.goto(f'{server}/sessions/{SESSION}')
     page.get_by_role('button', name='🗺 Voir la carte').click()
@@ -195,7 +202,7 @@ def test_the_gm_takes_a_shared_ruler_off_the_tv_and_the_author_sees_it_private(s
     """MD-11 : le MJ retire de la télé la mesure partagée d'un joueur ; la règle du joueur redevient privée et ne
     revient pas sur la télé au prochain arrêt du doigt."""
     page = browser.new_page(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True)
-    table = Table(page, 'player', ALICE, state('exploration'))
+    table = Table(page, 'player', ALICE, seen())
     calls = measures_api(page)
     page.goto(f'{server}/sessions/{SESSION}')
     page.get_by_role('button', name='🗺 Voir la carte').click()
@@ -211,5 +218,34 @@ def test_the_gm_takes_a_shared_ruler_off_the_tv_and_the_author_sees_it_private(s
     page.wait_for_function(f'() => document.querySelector(".measure-value").textContent.endsWith("cases)")')
     assert len(calls) > sent and calls[-1]['shared'] is False, calls
     page.get_by_text('Visible par vous seul.').wait_for()
+    assert not table.errors, table.errors
+    page.close()
+
+
+def test_the_ruler_stops_where_the_characters_have_never_been(server, browser):
+    """MD-10 (lot 3) : sur une carte avec murs, la règle du joueur reste sur les cases que ses personnages connaissent
+    (`vision.cells`) ; un appui ou un glissement vers l'inexploré ne pose rien et le dit. La table refuse de même."""
+    page = browser.new_page(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True)
+    snapshot = state('exploration') | {'fog': {'enabled': False, 'revealed': [], 'hidden': []}}
+    snapshot['vision'] = {'cells': ('2' * 6 + '1' * 2 + '0' * 4) * 8}  # seen, explored, never seen
+    table = Table(page, 'player', ALICE, snapshot)
+    calls = measures_api(page)
+    page.goto(f'{server}/sessions/{SESSION}')
+    page.get_by_role('button', name='🗺 Voir la carte').click()
+    page.get_by_role('button', name='📏 Mesurer').click()
+    press(page, MAP, (2, 3), (5, 3), (7, 3), (10, 3), release=False)
+    page.get_by_text('On ne mesure que ce que vos personnages connaissent.').wait_for()
+    assert labels(page, MAP) == ['7,5 m (5 cases)']  # held on the last explored cell
+    page.mouse.up()
+    page.locator('.measure-value', has_text='7,5 m (5 cases)').wait_for()
+    assert calls[-1]['points'] == [{'x': 2, 'y': 3}, {'x': 7, 'y': 3}]
+    # A new touch in the unexplored adds no waypoint; back on a known cell, the message goes.
+    press(page, MAP, (10, 5))
+    page.wait_for_timeout(500)
+    assert labels(page, MAP) == ['7,5 m (5 cases)'] and len(calls) == 1
+    press(page, MAP, (7, 6))
+    page.locator('.measure-value', has_text='12 m (8 cases)').wait_for()
+    assert not page.get_by_text('On ne mesure que ce que vos personnages connaissent.').is_visible()
+    table.shot('ruler-out-of-sight')
     assert not table.errors, table.errors
     page.close()
