@@ -198,7 +198,7 @@ def create_mcp(app_getter=None, *, transport='http') -> MCPServer:
                          expected_version: Annotated[int, Field(ge=1, strict=True)],
                          x: Annotated[int, Field(ge=0, strict=True)], y: Annotated[int, Field(ge=0, strict=True)],
                          ctx: Context, override_speed: Annotated[bool, Field(strict=True)] = False,
-                         altitude_m: Annotated[float | None, Field(ge=-10000, le=10000)] = None) -> CallToolResult:
+                         altitude_m: Annotated[float | None, Field(ge=-10000, le=10000, strict=True)] = None) -> CallToolResult:
         body = {'operation_id': str(operation_id), 'expected_version': expected_version, 'x': x, 'y': y,
                 'override_speed': override_speed}
         if altitude_m is not None:
@@ -211,7 +211,7 @@ def create_mcp(app_getter=None, *, transport='http') -> MCPServer:
         'dégâts du moteur. MJ courant + table:write ; operation_id stable.'))
     async def set_token_altitude(session_id: UUID, token_id: UUID, operation_id: UUID,
                                  expected_version: Annotated[int, Field(ge=1, strict=True)],
-                                 altitude_m: Annotated[float, Field(ge=-10000, le=10000)], ctx: Context) -> CallToolResult:
+                                 altitude_m: Annotated[float, Field(ge=-10000, le=10000, strict=True)], ctx: Context) -> CallToolResult:
         return await call(ctx, 'PATCH', f'/api/v1/sessions/{session_id}/tokens/{token_id}', body={
             'operation_id': str(operation_id), 'expected_version': expected_version, 'altitude_m': altitude_m})
 

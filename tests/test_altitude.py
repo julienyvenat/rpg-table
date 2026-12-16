@@ -25,7 +25,7 @@ class Heights(Rules):
 
     def __init__(self):
         super().__init__()
-        self.flyers = set()
+        self.flyers, self.fall_down = set(), False
 
     def __call__(self, request):
         if self.down:
@@ -55,12 +55,15 @@ class Heights(Rules):
             data = {'outcome': 'effects', 'effects': [effect]}
         elif action['kind'] == 'fall':
             self.requests.append(payload)
+            if self.fall_down:
+                raise httpx.ConnectError('down')
             creature = creatures[action['user']]
             meters = creature['position'].get('altitude_m', 0) - action.get('landing_altitude_m', 0)
             dice = int(meters // 3)
             rolls = {r['id']: r for r in payload.get('rolls', [])}
             if dice and 'damage:fall' not in rolls:
-                data = {'outcome': 'roll_required', 'rolls': [{'id': 'damage:fall', 'creature': creature['id'],
+                # As rpg-rules 1.9.0: the damage roll of a fall names no creature.
+                data = {'outcome': 'roll_required', 'rolls': [{'id': 'damage:fall', 'creature': None,
                         'dice': {'count': dice, 'faces': 6, 'keep': 'sum'}}]}
             else:
                 total = sum(rolls['damage:fall']['dice']) if dice else 0
@@ -206,7 +209,39 @@ def test_a_flyer_knocked_prone_falls_and_takes_the_engine_damage(table):
     assert [c['id'] for c in after['rules']['conditions']] == ['condition/prone']
     # The fall dice are table rolls, in the journal.
     assert live.client.get(path(live, 'rolls'), headers=auth(live)).json()['total'] == rolls + 1
-    assert result['outcome'] == 'effects'
+    assert result['outcome'] == 'effects' and result['falls'][0]['creature'] == dragon
+
+
+def test_a_hidden_flyer_knocked_down_in_public_falls_for_the_gm_only(table):
+    live, rules, (hero, dragon) = table
+    patch(live, dragon, {'altitude_m': 9})
+    result = resolve(live, {'kind': 'apply_condition', 'condition': 'condition/prone', 'target': dragon})
+    assert 'altitude_m' not in token_of(live, dragon) and 'falls' not in result  # its fall is not in a public receipt
+    # Its dice would give its altitude away (1d6 per 3 m): GM rolls only, nothing public about it.
+    assert live.client.get(path(live, 'rolls'), headers=auth(live, 'alice')).json()['total'] == 0
+    assert live.client.get(path(live, 'rolls'), headers=auth(live)).json()['total'] == 1
+
+
+def test_a_fall_cut_short_is_finished_by_the_replay_never_twice(table):
+    live, rules, (hero, dragon) = table
+    patch(live, dragon, {'altitude_m': 9, 'visibility': 'public'})
+    command = operation(state(live)['version']) | {'action': {'kind': 'apply_condition', 'condition': 'condition/prone',
+                                                              'target': dragon}}
+    rules.fall_down = True
+    first = live.client.post(path(live, 'resolve'), headers=auth(live), json=command).json()
+    assert first['outcome'] == 'effects' and token_of(live, dragon)['altitude_m'] == 9
+    rules.fall_down = False
+    replay = live.client.post(path(live, 'resolve'), headers=auth(live), json=command).json()
+    assert 'altitude_m' not in token_of(live, dragon) and replay['falls'][0]['creature'] == dragon
+    count = live.client.get(path(live, 'rolls'), headers=auth(live)).json()['total']
+    live.client.post(path(live, 'resolve'), headers=auth(live), json=command)
+    assert live.client.get(path(live, 'rolls'), headers=auth(live)).json()['total'] == count
+
+
+def test_a_player_never_digs_below_the_ground(table):
+    live, rules, (hero, _) = table
+    move(live, hero, 2, 3, altitude_m=-1.5, status=422)
+    assert rules.requests == []
 
 
 def test_the_gm_drops_a_creature_and_a_hidden_fall_stays_hidden(table):
@@ -236,6 +271,8 @@ def test_mcp_gm_sets_altitude_and_moves_with_it(table):
     result = call('move_token', base | operation(state(live)['version']) | {'x': 5, 'y': 5, 'altitude_m': 6})
     assert not result.get('isError'), result
     assert token_of(live, dragon)['altitude_m'] == 6
+    strict = call('set_token_altitude', base | operation(state(live)['version']) | {'altitude_m': '9'})
+    assert strict['isError'] and strict['structuredContent']['error']['code'] == 'validation_error'
     refused = call('set_token_altitude', {'session_id': live.session_id, 'token_id': hero[6:]}
                    | operation(state(live)['version']) | {'altitude_m': 3}, who='alice')
     assert refused['isError']

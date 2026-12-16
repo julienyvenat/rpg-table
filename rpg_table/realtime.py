@@ -401,6 +401,8 @@ class Rooms:
                                                  None if context['role'] == 'gm' else actor['sub'], multiplier)
                         cells = route[1] if route else None
                         token = next((t for t in current['tokens'] if t['id'] == token_id), None)
+                        if context['role'] != 'gm' and (command.altitude_m or 0) < 0:
+                            raise TableError(422)  # below the ground: the GM's call (a pit), never a player's climb
                         if token is not None and (token.get('altitude_m') or command.altitude_m):
                             climb = await self.climb(context, current, token, route, command, rid, owners)
                     candidate = change_state(current, action, command, token_id, actor=actor, role=context['role'], owners=owners,
@@ -482,6 +484,8 @@ class Rooms:
             raise TableError(409, code='altitude_out_of_reach')
         cost = effect['movement_feet'] + (mud_ft if mode == 'walk' else 0)
         speed = (entry['walk_speed_ft'] if entry else left) if mode == 'walk' and left is not None else effect.get('movement_left_feet')
+        if mode == 'fly' and left == 0:
+            speed = 0  # a condition that stops the creature (grappled, restrained) stops its flight too
         if type(speed) not in (int, float) and token['source_ref'].startswith('characters:'):
             raise TableError(409, code='insufficient_data')  # the sheet gives no speed: the GM places the character
         if entry is None and type(speed) in (int, float) and cost > speed + 1e-9:

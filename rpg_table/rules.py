@@ -773,6 +773,16 @@ def unseen(result, visible):
     return result
 
 
+def fallers(data, state):
+    """HA-10: the creatures a response makes fall (`effect.falls`), each with whether players do not see it."""
+    from rpg_table.state import project_state
+    shown = {t['id'] for t in project_state(state, 'player')['tokens']}
+    tokens = {t['id'] for t in state['tokens']}
+    found = [e['creature'] for e in data.get('effects') or [] if isinstance(e, dict) and e.get('brick') == 'effect.falls'
+             and e.get('creature') in tokens]
+    return [(creature, creature not in shown) for creature in dict.fromkeys(found)][:20]
+
+
 def required_dice(rolls):
     """Expression for the table's own dice, from the contract's dice description."""
     expressions = []
@@ -1073,21 +1083,27 @@ class Resolver:
         """`whole`: rpg-rules sees every creature even for a player (an event that ends conditions anywhere).
 
         A creature in flight that a condition stops (`effect.falls`, HA-10) falls right after: the `fall` action is
-        resolved in its own operation (`uuid5(operation, 'fall:<token>')`), its dice rolled by the table, so a replay
-        never makes it fall twice."""
+        resolved in its own operation (`uuid5(operation, 'fall:<token>')`) at the table's current version, its dice
+        rolled by the table, so a replay finishes a fall left undone and never makes it fall twice. The fall of a
+        creature players do not see stays the GM's (rolls, event, receipt)."""
         from rpg_table.logging_utils import log_event
         falls = []
         result = await self.resolve_once(actor, session_id, command, rid, whole=whole, falls=falls)
-        for creature in falls:
+        done_falls = []
+        for creature, hidden in falls:
             follow = RulesCommand(operation_id=uuid5(command.operation_id, 'fall:' + creature),
-                                  expected_version=result['version'], visibility=command.visibility, lang=command.lang,
-                                  action={'kind': 'fall', 'user': creature, 'landing_altitude_m': 0})
+                                  expected_version=result['version'], visibility='gm' if hidden else command.visibility,
+                                  lang=command.lang, action={'kind': 'fall', 'user': creature, 'landing_altitude_m': 0})
             try:
                 done = await self.resolve_once(actor, session_id, follow, rid, system=True)
-                result = dict(result, version=done['version'])
             except TableError as error:
                 log_event('fall_failed', 'Fall not resolved', 'WARNING', status=error.status)
-        return result
+                continue
+            result = dict(result, version=max(result['version'], done['version']))
+            if not hidden or command.visibility == 'gm':
+                done_falls.append({'creature': creature, 'resolution_id': done.get('resolution_id'), 'outcome': done['outcome'],
+                                   'applied': done.get('applied', [])})
+        return dict(result, falls=done_falls) if done_falls else result
 
     async def resolve_once(self, actor, session_id, command, rid, *, whole=False, system=False, falls=None):
         """`system`: an action the table resolves itself after another one (a fall), for any creature."""
@@ -1105,11 +1121,14 @@ class Resolver:
             operation = str(command.operation_id)
             previous = self.recorded(session_id, actor['sub'], operation, command_hash)
             if previous is not None:
+                if falls is not None and previous.get('outcome') == 'effects':
+                    # A fall cut short (rules unreachable, crash) is finished by the replay; a done one is not redone.
+                    falls += fallers(previous.get('rules') or {}, self.store.snapshot(session_id, context['campaign_ref'], role='gm'))
                 return previous
             self.store.assert_running(session_id)
             current = self.store.snapshot(session_id, context['campaign_ref'], role='gm')
-            if current['version'] != command.expected_version:
-                raise TableError(409)
+            if current['version'] != command.expected_version and not system:
+                raise TableError(409)  # a fall follows its cause at the version it finds
             owners = await rooms.hub.owners(context, session_id, rid)
             visible = None
             if not gm and not system:
@@ -1141,6 +1160,9 @@ class Resolver:
             data, request, roll_events, server_rolls = await self.run(state, context, request, command, actor, session_id, rid,
                 visibility_of=lambda roll: 'gm' if command.visibility == 'gm' or roll.get('creature') in hidden
                 or secret_keys.roll(roll) else 'public', trace=trace)
+            if system and data['outcome'] != 'effects':
+                # Not recorded: the next replay of its cause tries the fall again (its dice keep their operation ids).
+                raise TableError(503)
             names = {}
             if trace['specs'] or any(isinstance(e, dict) and e.get('brick') == 'outcome.d20_test' for e in data.get('effects') or []):
                 catalog = await self.gateway.conditions(context['edition_id'], command.lang, rid)
@@ -1168,9 +1190,7 @@ class Resolver:
                         applied.append({'brick': 'concentration_ended', 'creature': caster['id']})
                 result.update(applied=applied, unapplied=unapplied)
                 if falls is not None:
-                    tokens = {t['id'] for t in candidate['tokens']}
-                    falls += [e['creature'] for e in data.get('effects') or [] if isinstance(e, dict)
-                              and e.get('brick') == 'effect.falls' and e.get('creature') in tokens][:20]
+                    falls += fallers(data, current)
                 confirmed = bool(command.action.get('confirm_consumption'))
                 for ref, effects in to_sheets.items():
                     sheet = sheets[ref]
