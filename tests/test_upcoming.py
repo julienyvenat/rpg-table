@@ -34,7 +34,8 @@ def upcoming(table, monkeypatch):
             if getattr(self, 'down', False):
                 return httpx.Response(503, json={})
             scenes = []
-            for distance, scene in enumerate(('scene/dock', 'scene/cliff')):
+            follows = {'scene/dock': ('scene/dock', 'scene/cliff'), 'scene/cliff': ('scene/cliff',)}
+            for distance, scene in enumerate(follows.get(request.url.params['scene_id'], ())):
                 scenes.append({'id': scene, 'distance': distance, 'secret': distance > 0, 'prepared': [
                     {'id': e['id'], 'kind': e['kind'], 'key': e['key'], 'npc_id': e.get('npc_id'), 'status': e['status'],
                      'ready': True, 'media': (e.get('media') or {}).get('assets', []), 'corrected': bool(e.get('corrected')),
@@ -123,13 +124,23 @@ def test_an_unknown_or_uncorrectable_element_is_refused_and_a_stale_correction_d
 
 def test_elements_not_played_when_the_group_moves_on_become_unused_and_stay_in_the_list(upcoming):
     live = upcoming.live
-    listing(live)
-    assert post(live, '/play', {'element_id': 'prepared/dock-line'}).status_code == 200
+    listing(live)  # le panneau a vu le quai : ce qui n'y sera pas joué devient « non utilisé » au départ
     assert post(live, '/cliff/launch').status_code == 200
     body = listing(live).json()
     assert body['scene_id'] == 'scene/cliff'
-    gone = {i['id']: i['status'] for i in body['items'] if i['scene_id'] == 'scene/dock'}
-    assert gone.get('prepared/dock-narration') in ('appeared', None) and gone.get('prepared/dock-line') == 'appeared'
+    assert not any(i['scene_id'] == 'scene/dock' for i in body['items'])
+    unused = {h['id']: h['status'] for h in body['history']}
+    assert unused.get('prepared/dock-line') == 'unused'
+    assert act(live, 'validate', {'element_id': 'prepared/dock-line'}).status_code == 404
+    assert act(live, 'correct', {'element_id': 'prepared/dock-line', 'text': 'x', 'lang': 'fr'}).status_code == 404
+
+
+def test_what_was_played_before_the_group_moves_on_is_not_marked_unused(upcoming):
+    live = upcoming.live
+    listing(live)
+    assert post(live, '/play', {'element_id': 'prepared/dock-line'}).status_code == 200
+    assert post(live, '/cliff/launch').status_code == 200
+    assert 'prepared/dock-line' not in {h['id'] for h in listing(live).json()['history']}
 
 
 def test_the_panel_is_never_sent_to_a_player(upcoming):
@@ -161,6 +172,22 @@ def test_the_ai_gm_proposes_through_the_panel_when_a_human_gm_is_present(upcomin
     assert act(live, 'propose', {'element_id': NEXT_LINE, 'note': 'x'}).status_code == 403  # le MJ humain valide, il ne propose pas
     assert act(live, 'validate', {'element_id': NEXT_LINE}).status_code == 200
     assert item(live, NEXT_LINE)['status'] == 'validated' and item(live, NEXT_LINE)['proposed_by'] == 'ai_gm'
+
+
+def test_the_ai_gm_cannot_propose_when_it_leads_the_table_itself(upcoming):
+    from tests.test_voice_private import gm_agents_token
+    from rpg_hub.core.campaigns import Campaign
+    from sqlmodel import Session
+    live = upcoming.live
+    with Session(live.accounts.engine) as db:
+        campaign = db.get(Campaign, live.campaign.id)
+        campaign.gm_type = 'ai'
+        db.add(campaign)
+        db.commit()
+    live.tokens['ai'] = gm_agents_token(live)
+    refused = act(live, 'propose', {'element_id': NEXT_LINE, 'note': 'x'}, 'ai')
+    assert refused.status_code == 409 and 'no_human_gm' in refused.text
+    assert item(live, NEXT_LINE).get('proposed_by') is None
 
 
 def test_a_codex_outage_never_blocks_the_table(upcoming):
