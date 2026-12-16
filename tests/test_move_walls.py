@@ -126,7 +126,7 @@ def test_without_walls_nothing_changes(live):
     cleared = live.client.put(path(live, 'walls'), headers=auth(live), json=operation(version(live)) | {'walls': []})
     assert cleared.status_code == 200, cleared.text
     planned = plan(live, 'alice', ids['alice'], 14, 5)
-    assert planned.json() == {'token_id': ids['alice'], 'path': [[8, 5], [14, 5]], 'cells': 6}
+    assert planned.json() == {'token_id': ids['alice'], 'path': [[8, 5], [14, 5]], 'cells': 6, 'movement_cells': 6}
     assert move(live, 'alice', ids['alice'], 14, 5).status_code == 200
 
 

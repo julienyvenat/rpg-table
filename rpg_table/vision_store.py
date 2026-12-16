@@ -2,7 +2,8 @@
 
 Walls are GM data, never part of the state sent to players: they live in their own table, per campaign and map image,
 so a door opened in one session is still open in the next. The exploration (MV-7) is kept per character and map, from
-one session to the next. Visibility itself is computed, never stored (`vision.py`).
+one session to the next. Visibility itself is computed, never stored (`vision.py`). Difficult terrain (CDC Mesure des
+distances, lot 4) lives beside the walls, per campaign and map: players only get the difficult cells they know.
 """
 from collections import OrderedDict
 from datetime import datetime, timezone
@@ -22,6 +23,8 @@ from rpg_table.vision import BRIGHT, DARK, AMBIANCES, Walls, ambiance_of, cell_s
 
 MAX_WALLS = 5000
 MAX_LIGHTS = 500
+MAX_TERRAIN = 500
+MAX_TERRAIN_POINTS = 100
 CHARACTER = Annotated[str, StringConstraints(pattern=r'^characters:character/' + REF + r'$', max_length=160)]
 
 
@@ -40,6 +43,14 @@ class MapLights(SQLModel, table=True):
     map_key: str = Db(primary_key=True)
     lights: list = Db(sa_column=Column(JSON, nullable=False))
     ambiance: str | None = None
+    revision: int = 1
+
+
+class MapTerrain(SQLModel, table=True):
+    """Difficult terrain of one map of a campaign (CDC Mesure des distances, lot 4, MD-15): zones as rpg-codex draws them."""
+    campaign_ref: str = Db(primary_key=True)
+    map_key: str = Db(primary_key=True)
+    zones: list = Db(sa_column=Column(JSON, nullable=False))
     revision: int = 1
 
 
@@ -113,6 +124,67 @@ class AmbianceSet(Versioned):
     """MV-17: the GM forces the ambiance of the current map, `clock` follows the game clock, null turns lighting off
     (the map is lit everywhere, as without lights)."""
     ambiance: AMBIANCE | None
+
+
+class DifficultTerrain(Strict):
+    """Same contract as rpg-codex: a closed contour `[x0, y0, x1, y1, x2, y2, ...]` in fractions of the map image."""
+    id: str = Field(pattern=r'^[a-z0-9][a-z0-9-]{0,39}$')
+    c: list[Annotated[float, Field(ge=0, le=1, strict=False, allow_inf_nan=False)]] = Field(
+        min_length=6, max_length=2 * MAX_TERRAIN_POINTS)
+
+    @model_validator(mode='after')
+    def surface(self):
+        points = list(zip(self.c[::2], self.c[1::2]))
+        if len(self.c) % 2 or abs(sum(x0 * y1 - x1 * y0 for (x0, y0), (x1, y1) in zip(points, points[1:] + points[:1]))) < 2e-6:
+            raise ValueError('A contour needs three points that are not aligned')
+        return self
+
+
+class TerrainUpdate(Versioned):
+    """MD-15: the GM replaces the difficult terrain of the current map in one block (an empty list removes it)."""
+    difficult_terrain: list[DifficultTerrain] = Field(max_length=MAX_TERRAIN)
+
+    @model_validator(mode='after')
+    def unique(self):
+        if len({zone.id for zone in self.difficult_terrain}) != len(self.difficult_terrain):
+            raise ValueError('Duplicate zone id')
+        return self
+
+
+def codex_terrain(items) -> list:
+    """Difficult terrain read from the codex, checked like the GM's own."""
+    from pydantic import TypeAdapter, ValidationError
+    from rpg_table.errors import TableError
+    try:
+        zones = TypeAdapter(list[DifficultTerrain]).validate_python(items)
+        if len(zones) > MAX_TERRAIN or len({zone.id for zone in zones}) != len(zones):
+            raise ValueError('Invalid terrain')
+    except (ValidationError, ValueError):
+        raise TableError(422) from None
+    return [zone.model_dump(mode='json') for zone in zones]
+
+
+def terrain_cells(zones, width: int, height: int):
+    """(height, width) booleans: the cells whose centre lies inside a zone (even-odd rule, the image stretched over the
+    grid like the walls)."""
+    xs, ys = np.meshgrid(np.arange(width) + .5, np.arange(height) + .5)
+    out = np.zeros((height, width), dtype=bool)
+    for zone in zones:
+        px, py = np.array(zone['c'][::2]) * width, np.array(zone['c'][1::2]) * height
+        inside = np.zeros((height, width), dtype=bool)
+        for i in range(len(px)):
+            x0, y0, x1, y1 = px[i - 1], py[i - 1], px[i], py[i]
+            if y0 == y1:
+                continue
+            crosses = (y0 > ys) != (y1 > ys)
+            inside ^= crosses & (xs < x0 + (ys - y0) * (x1 - x0) / (y1 - y0))
+        out |= inside
+    return out
+
+
+def mask_text(mask) -> str:
+    """One character per cell, row by row: `1` difficult, `0` not (like `vision.cells`)."""
+    return (mask.astype(np.uint8) + ord('0')).tobytes().decode('ascii')
 
 
 class WallsUpdate(Versioned):
@@ -214,6 +286,8 @@ class VisionStore:
         self.known = {}          # (campaign, map key) -> characters with a memory there
         self.vision_failed = set()
         self.light_cache = {}    # (campaign, map key) -> (revision, lights, ambiance) or None
+        self.terrain_cache = {}  # (campaign, map key) -> (revision, zones) or None
+        self.terrain_index = {}  # (campaign, map key, width, height) -> (revision, cells)
         self.lighting_cache = OrderedDict()
 
     def forget_vision(self):
@@ -226,6 +300,8 @@ class VisionStore:
             self.known.clear()
             self.last_view.clear()
             self.light_cache.clear()
+            self.terrain_cache.clear()
+            self.terrain_index.clear()
             self.lighting_cache.clear()
 
     # Walls -----------------------------------------------------------------------------------------------------
@@ -260,7 +336,7 @@ class VisionStore:
             self.wall_index[cache_key] = (revision, index)
         return index
 
-    def route(self, campaign, state, token, x, y, subject=None):
+    def route(self, campaign, state, token, x, y, subject=None, multiplier=2):
         """Lot 6 (MV-24 to MV-26): the shortest path of a token to (x, y) around the walls, `[[x, y], ...]`; None where
         nothing is checked: a map without walls, a token the GM lets through walls (MV-25), a destination off the map
         (refused by the move itself), a search too long. No way through: `409 move_blocked`.
@@ -268,37 +344,52 @@ class VisionStore:
         `subject`: a player. Their path only crosses the cells their characters know (explored or in view), the
         destination excepted (one step into the dark), and so does the verdict: neither a refusal nor a movement cost
         ever tells what lies beyond what they have seen (a room behind an undiscovered secret door). Vision failed with
-        nothing computed yet: nothing is checked, the move is never blocked."""
+        nothing computed yet: nothing is checked, the move is never blocked.
+
+        Difficult terrain (CDC Mesure des distances, lot 4, MD-16): a step into it costs `multiplier`; the path goes
+        around it when cheaper, on a map without walls too. A player only pays for the mud they know of. Returns
+        `(path, movement cells)`."""
         from rpg_table.errors import TableError
-        from rpg_table.pathing import Moves, TooLong
+        from rpg_table.pathing import Moves, TooLong, step_cost
+        from rpg_table.vision import manual
         key, grid = map_key(state), state['map']
         found = self.map_walls(campaign, key)
+        terrain = self.terrain_of(campaign, state)
         size = token.get('size', 1)
-        if found is None or token.get('through_walls') or not (
-                0 <= x <= grid['width'] - size and 0 <= y <= grid['height'] - size):
+        if found is not None and token.get('through_walls'):
+            found = None  # MV-25: through the walls, still slowed by the mud
+        if found is None and terrain is None or not (0 <= x <= grid['width'] - size and 0 <= y <= grid['height'] - size):
             return None
-        cache_key = (campaign, key, grid['width'], grid['height'])
+        cache_key = (campaign, key, grid['width'], grid['height'], found is None)
+        revision = found[0] if found else 0
         with self.vision_lock:
             cached = self.move_index.get(cache_key)
-        if cached and cached[0] == found[0]:
+        if cached and cached[0] == revision:
             moves = cached[1]
         else:
-            moves = Moves(found[1], grid['width'], grid['height'])
+            moves = Moves(found[1] if found else [], grid['width'], grid['height'])
             with self.vision_lock:
-                self.move_index[cache_key] = (found[0], moves)
-        known = None
-        if subject is not None:
+                self.move_index[cache_key] = (revision, moves)
+        known = difficult = None
+        if subject is not None and self.map_walls(campaign, key) is not None:
             view = self.vision_view(state, campaign, 'player', subject, remember=False)
             known = view['visible'] | view['explored']
             if not known.any():
                 return None
+        if terrain is not None:
+            difficult = terrain[1]
+            if subject is not None:
+                # The player pays only for the mud they know: in view or explored, out of the GM's fog.
+                fog = state.get('fog') or {}
+                seen = manual(fog if isinstance(fog, dict) else {'hidden': fog}, grid['width'], grid['height'])
+                difficult = difficult & seen & (known if known is not None else True)
         try:
-            path = moves.route((token['x'], token['y']), (x, y), size, known)
+            path = moves.route((token['x'], token['y']), (x, y), size, known if found else None, difficult, multiplier)
         except TooLong:
             return None
         if path is None:
             raise TableError(409, code='move_blocked')
-        return path
+        return path, step_cost(path, size, difficult, multiplier)
 
     def write_walls(self, db, campaign, state, walls):
         key = map_key(state)
@@ -316,8 +407,10 @@ class VisionStore:
         state = self.current_state(session_id)
         found = self.map_walls(campaign, map_key(state))
         lit = self.map_lights(campaign, map_key(state))
+        terrain = self.map_terrain(campaign, map_key(state))
         return {'map_key': map_key(state), 'revision': found[0] if found else 0, 'walls': found[1] if found else [],
-                'lights': lit[1] if lit else [], 'ambiance': lit[2] if lit else None}
+                'lights': lit[1] if lit else [], 'ambiance': lit[2] if lit else None,
+                'difficult_terrain': terrain[1] if terrain else []}
 
     def write_door(self, db, campaign, state, wall_id, **changes):
         """Lot 5: change one door of the current map (state, discovery); anything else than a door is refused."""
@@ -333,6 +426,42 @@ class VisionStore:
     def door_of(self, campaign, state, wall_id):
         found = self.map_walls(campaign, map_key(state))
         return next((wall for wall in (found[1] if found else []) if wall['id'] == wall_id), None)
+
+    # Difficult terrain (CDC Mesure des distances, lot 4) -----------------------------------------------------------
+    def map_terrain(self, campaign, key):
+        """(revision, zones) of a map, or None without difficult terrain."""
+        with self.vision_lock:
+            if (campaign, key) in self.terrain_cache:
+                return self.terrain_cache[(campaign, key)]
+        with Session(self.engine) as session:
+            row = session.get(MapTerrain, (campaign, key))
+        value = (row.revision, row.zones) if row and row.zones else None
+        with self.vision_lock:
+            self.terrain_cache[(campaign, key)] = value
+        return value
+
+    def write_terrain(self, db, campaign, state, zones):
+        key = map_key(state)
+        row = db.get(MapTerrain, (campaign, key)) or MapTerrain(campaign_ref=campaign, map_key=key, zones=[], revision=0)
+        row.zones, row.revision = zones, row.revision + 1
+        db.add(row)
+        with self.vision_lock:
+            self.terrain_cache.pop((campaign, key), None)
+
+    def terrain_of(self, campaign, state):
+        """(zones, difficult cells) of the current map, or None without difficult terrain."""
+        key, grid = map_key(state), state['map']
+        found = self.map_terrain(campaign, key)
+        if found is None:
+            return None
+        cache_key = (campaign, key, grid['width'], grid['height'])
+        with self.vision_lock:
+            cached = self.terrain_index.get(cache_key)
+        if not cached or cached[0] != found[0]:
+            cached = (found[0], terrain_cells(found[1], grid['width'], grid['height']))
+            with self.vision_lock:
+                self.terrain_index[cache_key] = cached
+        return found[1], cached[1]
 
     # Lights (lot 4) --------------------------------------------------------------------------------------------
     def map_lights(self, campaign, key, db=None):
@@ -586,12 +715,23 @@ class VisionStore:
         keep their last vision and the GM is told (`status: failed`); the turn goes on.
 
         `drawing`: a GM screen (lot 7), which also gets the party's cells and the light of every cell for its clouds;
-        every other GM reader (rules, REST, MCP, history) does without them."""
+        every other GM reader (rules, REST, MCP, history) does without them.
+
+        `terrain` (CDC Mesure des distances, lot 4): the difficult terrain of the map, its zones for the GM only; on a
+        map without walls, the view holds nothing else."""
         key = map_key(state)
+        try:
+            terrain = self.terrain_of(campaign, state)
+        except Exception as exc:
+            log_event('terrain_failed', 'Difficult terrain could not be read', 'ERROR', campaign_ref=campaign,
+                      error_type=type(exc).__name__)
+            terrain = None
+        if terrain is not None:
+            terrain = {'cells': terrain[1]} | ({'zones': terrain[0]} if role == 'gm' else {})
         try:
             index = self.walls_index(campaign, state)
             if index is None:
-                return None
+                return None if terrain is None else {'terrain': terrain}
             levels, ambiance = self.lighting_of(campaign, state, index)
             grid = state['map']
             if role == 'gm':
@@ -606,7 +746,7 @@ class VisionStore:
                         # Clouds the GM cannot draw: none, the map stays bare; the vision itself still works.
                         log_event('vision_drawing_failed', 'GM clouds could not be drawn', 'ERROR', campaign_ref=campaign,
                                   error_type=type(exc).__name__)
-                return view
+                return view | ({'terrain': terrain} if terrain else {})
             viewers = [t for t in party(state) if subject is None or t.get('owner_sub') == subject]
             visible = np.zeros((grid['height'], grid['width']), dtype=bool)
             light = np.zeros((grid['height'], grid['width']), dtype=np.int8)
@@ -622,7 +762,7 @@ class VisionStore:
             view = {'visible': visible, 'explored': explored, 'characters': characters, 'clear': clear,
                     'walls': self.map_walls(campaign, key)[1],
                     'light': light if levels is not None else None, 'ambiance': ambiance,
-                    'failed': lambda: self.vision_failed.add((campaign, key))}
+                    'failed': lambda: self.vision_failed.add((campaign, key))} | ({'terrain': terrain} if terrain else {})
             if remember:
                 with self.vision_lock:
                     self.last_view[(campaign, key, role, subject)] = view
@@ -674,7 +814,7 @@ class Audience:
         from rpg_table.state import project_state
         state = state if state is not None else self.store.current_state(self.session_id)
         view = self.view(state)
-        if view is None:
+        if view is None or 'visible' not in view:  # no walls (difficult terrain alone hides nothing)
             return set()
         shown = {t['id'] for t in project_state(state, self.role, view)['tokens']}
         return {t['id'] for t in state['tokens']} - shown

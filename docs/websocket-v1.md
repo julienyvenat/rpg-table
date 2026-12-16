@@ -61,6 +61,7 @@ aussi à l'auteur et dédupliqué. Un ack perdu ne justifie pas un nouvel effet.
 | effects.replay | MJ humain ; objet vide ; ack `{event_id}` et `fx.played` rejoué (`payload.replay: true`) |
 | fog.update / notes.update | opération/version, champs fournis ; state.updated |
 | walls.update / vision.explore | MJ ; murs de la carte (`walls` ou `source`) / mémoire d'exploration ; state.updated projeté par vision (voir [vision](vision.md)) |
+| terrain.update | MJ ; terrain difficile de la carte (`difficult_terrain`, liste complète) ; voir [vision](vision.md#terrain-difficile-mesure-des-distances-lot-4-md-15-md-16) |
 | element.create/update/delete | mêmes données REST, element_id pour update/delete ; state.updated |
 | action.submit/cancel | opération,text,character_ref / action_id ; action.queued/running/completed/failed/cancelled/uncertain |
 | narration.publish | opération,text ; narration.published |

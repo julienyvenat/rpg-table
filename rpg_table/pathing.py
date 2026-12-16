@@ -5,6 +5,10 @@ token moves from cell to cell (eight neighbours, a diagonal counts one cell as i
 free when the segment between the two cell centres crosses no blocking wall, with the same geometry as the line of
 sight (`vision.py`: fractions of the image stretched over the grid, wall ends closed). A large token needs every cell
 of its footprint to step freely and no wall inside its footprint. The proposed path is the shortest one (A*).
+
+Difficult terrain (CDC Mesure des distances, lot 4, MD-16): a step into a position whose footprint touches a cell of
+difficult terrain costs the rules' multiplier (twice in the SRD 5.2.1); the cheapest path goes around the mud when that
+is shorter, and a move costs what it spends.
 """
 import heapq
 
@@ -97,11 +101,12 @@ class Moves:
         self.sizes[size] = (w, steps)
         return self.sizes[size]
 
-    def route(self, start, goal, size: int = 1, known=None):
+    def route(self, start, goal, size: int = 1, known=None, difficult=None, multiplier=2):
         """MV-26: the shortest path from `start` to `goal` (top-left cells of the footprint), `[[x, y], ...]` both
         included, or None when walls close every way. `known` (cells, (height, width) booleans): a player plans only
         through the cells their characters know (explored or in view), so a path never shows what lies beyond; the
-        destination itself may be unknown (one step into the dark). Beyond `LIMIT` positions: `TooLong`."""
+        destination itself may be unknown (one step into the dark). `difficult` (cells, (height, width) booleans): a
+        step into it costs `multiplier`. Beyond `LIMIT` positions: `TooLong`."""
         w, steps = self._allowed(size)
         h = self.height - size + 1
         (sx, sy), (gx, gy) = start, goal
@@ -116,6 +121,8 @@ class Moves:
                 for j in range(size):
                     k &= known[j:j + h, i:i + w]
             passable = k.ravel().tobytes()
+        rough = footprints(difficult, size, w, h).ravel().tobytes() if difficult is not None and difficult.any() else None
+        floor = min(1, multiplier) if rough is not None else 1
         begin, end = sy * w + sx, gy * w + gx
         cost = {begin: 0.0}
         came = {}
@@ -139,9 +146,28 @@ class Moves:
                 nxt = node + dy * w + dx
                 if passable is not None and nxt != end and not passable[nxt]:
                     continue
-                value = here + (DIAGONAL if dx and dy else 1)
+                value = here + (DIAGONAL if dx and dy else 1) * (multiplier if rough is not None and rough[nxt] else 1)
                 if value < cost.get(nxt, float('inf')):
                     cost[nxt], came[nxt] = value, node
                     ax, ay = abs(gx - x - dx), abs(gy - y - dy)
-                    heapq.heappush(heap, (value + max(ax, ay) + (DIAGONAL - 1) * min(ax, ay), nxt))
+                    # A house rule may make difficult terrain cheaper than a step: the estimate stays below the true cost.
+                    heapq.heappush(heap, (value + floor * (max(ax, ay) + (DIAGONAL - 1) * min(ax, ay)), nxt))
         return None
+
+
+def footprints(cells, size, w, h):
+    """(h, w) booleans: the positions (top-left of a footprint of `size`) where the footprint touches a true cell."""
+    out = np.zeros((h, w), dtype=bool)
+    for i in range(size):
+        for j in range(size):
+            out |= cells[j:j + h, i:i + w]
+    return out
+
+
+def step_cost(path, size, difficult, multiplier):
+    """Cells of movement a path spends: one per step, `multiplier` for a step into difficult terrain (MD-16)."""
+    if difficult is None or not difficult.any():
+        return len(path) - 1
+    height, width = difficult.shape
+    rough = footprints(difficult, size, width - size + 1, height - size + 1)
+    return sum(multiplier if rough[y, x] else 1 for x, y in path[1:])

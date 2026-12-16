@@ -32,6 +32,7 @@ rpg_table/market.py:0: error: Parameter 1 of Literal[...] is invalid  [valid-typ
 rpg_table/vision_store.py:0: error: Unexpected keyword argument "table" for "__init_subclass__" of "object"  [call-arg]
 rpg_table/vision_store.py:0: error: Unexpected keyword argument "table" for "__init_subclass__" of "object"  [call-arg]
 rpg_table/vision_store.py:0: error: Unexpected keyword argument "table" for "__init_subclass__" of "object"  [call-arg]
+rpg_table/vision_store.py:0: error: Unexpected keyword argument "table" for "__init_subclass__" of "object"  [call-arg]
 rpg_table/scenes.py:0: error: Unexpected keyword argument "table" for "__init_subclass__" of "object"  [call-arg]
 rpg_table/media_recovery.py:0: error: Unexpected keyword argument "table" for "__init_subclass__" of "object"  [call-arg]
 rpg_table/ambiance.py:0: error: Parameter 1 of Literal[...] is invalid  [valid-type]

@@ -34,7 +34,7 @@ from rpg_table.state import Update
 from rpg_table.dice import RollCommand
 from rpg_table.battlemap import MapPatch, FogPatch, TokenCreate, TokenPatch, Versioned, Move
 from rpg_table.combat import Start, Spend
-from rpg_table.vision_store import AmbianceSet, LightToggle, WallsUpdate, ExplorationEdit
+from rpg_table.vision_store import AmbianceSet, LightToggle, TerrainUpdate, WallsUpdate, ExplorationEdit
 from rpg_table.doors import DoorUpdate, DoorUse
 from rpg_table.table_modes import ModeSet, FogUpdate, NotesUpdate, ElementCreate, ElementPatch, EffectsSet
 from rpg_table.actions import AgentSetup, ActionCommand, Operation, RosterSync
@@ -377,6 +377,11 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
     @app.put('/api/v1/sessions/{ident}/walls')
     async def walls_replace(ident: UUID, body: WallsUpdate, request: Request):
         return await vision_command(ident, body, request, 'walls.update')
+
+    # Mesure des distances, lot 4 (MD-15) : terrain difficile de la carte courante, dessiné par le MJ en partie.
+    @app.put('/api/v1/sessions/{ident}/terrain')
+    async def terrain_replace(ident: UUID, body: TerrainUpdate, request: Request):
+        return await vision_command(ident, body, request, 'terrain.update')
 
     @app.get('/api/v1/sessions/{ident}/walls')
     async def walls_read(ident: UUID, request: Request):

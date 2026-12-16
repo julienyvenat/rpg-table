@@ -423,21 +423,22 @@ class Zones:
 
     # Créatures touchées (ZE-6 à ZE-9) ---------------------------------------------------------------------
 
-    async def house_rules(self, context, rid):
-        """Règles maison validées de l'univers qui règlent les zones (seuil, ZE-7) ; [] si le codex ne répond pas."""
+    async def house_rules(self, context, rid, prefix=ZONE_PARAMETERS):
+        """Règles maison validées de l'univers qui règlent les zones (seuil, ZE-7), ou celles d'un autre paramètre
+        (`prefix`, ex. coût du terrain difficile) ; [] si le codex ne répond pas."""
         universe = context.get('universe_ref') or ''
         if not re.fullmatch('codex:universe/' + SLUG, universe):
             return [], 'house_rules_unavailable'
         cached = self.house.get(universe)
         if cached and monotonic() - cached[0] < HOUSE_RULES_TTL:
-            return deepcopy(cached[1]), None
+            return deepcopy([r for r in cached[1] if str(r.get('target', '')).startswith(prefix)][:20]), None
         try:
             body = await self.rooms.sources.read('codex', f'/api/v1/universes/{universe.split("/")[-1]}/house-rules/context',
                                                  rid, params={'campaign_ref': context['campaign_ref']})
             rules = body.get('house_rules')
             if not isinstance(rules, list) or body.get('edition_id') not in (None, context['edition_id']):
                 raise ValueError()
-            rules = [r for r in rules if isinstance(r, dict) and str(r.get('target', '')).startswith(ZONE_PARAMETERS)][:20]
+            rules = [r for r in rules if isinstance(r, dict) and str(r.get('target', '')).startswith('parameter/')][:100]
         except (TableError, ValueError, TypeError, AttributeError, KeyError) as error:
             if isinstance(error, TableError) and error.status == 401:
                 raise
@@ -445,7 +446,7 @@ class Zones:
         self.house[universe] = (monotonic(), rules)
         if len(self.house) > 256:
             self.house.pop(next(iter(self.house)))
-        return deepcopy(rules), None
+        return deepcopy([r for r in rules if str(r.get('target', '')).startswith(prefix)][:20]), None
 
     async def evaluate(self, context, current, session_id, command, rid, *, fixed=None):
         """Un seul appel à rpg-rules : le gabarit, toutes les créatures et leurs positions.

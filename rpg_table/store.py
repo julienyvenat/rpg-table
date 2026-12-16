@@ -22,7 +22,7 @@ from rpg_table.hidden_rolls import HiddenRoll, HiddenRollOperation, HiddenRollSt
 from rpg_table.console import ConsoleState, ConsoleReceipt
 from rpg_table.scenes import SceneRecord
 from rpg_table.claude_gm import ClaudeLink, ClaudeClaim, ClaudeAssistantLink
-from rpg_table.vision_store import Audience, VisionStore, MapWalls, MapLights, Exploration
+from rpg_table.vision_store import Audience, VisionStore, MapWalls, MapLights, MapTerrain, Exploration
 from rpg_table.loot import LootShare
 from rpg_table.market import MarketStall
 
@@ -204,7 +204,7 @@ class Store(ActionStore, HiddenRollStore, VisionStore):
             [HiddenRoll.__table__, HiddenRollOperation.__table__],
             [ConsoleState.__table__, ConsoleReceipt.__table__], [ZonePlacement.__table__], [SceneRecord.__table__, NpcSpeech.__table__, PendingImage.__table__],
             [ClaudeLink.__table__, ClaudeClaim.__table__, ClaudeAssistantLink.__table__],
-            [MapWalls.__table__, Exploration.__table__, MapLights.__table__], [LootShare.__table__, MarketStall.__table__])
+            [MapWalls.__table__, Exploration.__table__, MapLights.__table__, MapTerrain.__table__], [LootShare.__table__, MarketStall.__table__])
         self.init_vision()
 
     def transaction(self, db):

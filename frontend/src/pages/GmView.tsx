@@ -59,6 +59,7 @@ export function GmView({table}:{table:Table}){
   const move=useCallback((value:any)=>{game.send('token.move',value);},[game.send]);
   // NAS fog painter: hidden areas drawn on the map ({fog:[…]}), on top of the revealed areas below.
   const fogChange=useCallback((value:any)=>{game.send('fog.update',value);},[game.send]);
+  const terrainChange=useCallback((value:any)=>{game.send('terrain.update',value);},[game.send]);
   const choices=useChoices(table);
   const mapHandle=useRef<MapElement|null>(null);
   const staging=useStaging(table,choices.names,mapHandle);
@@ -81,7 +82,7 @@ export function GmView({table}:{table:Table}){
   const map=<section className="panel map-panel"><div className="section-title"><h2>Carte complète</h2><span className={'phase-tag '+(combat?'combat':'')}>{combat?'⚔ Combat · ':''}Vue MJ · tout est visible</span></div>
     {snapshot.combat&&<InitiativeBar snapshot={snapshot} subject={me!.subject} lang={table.lang} session={session} gm/>}
     <TurnEconomy snapshot={snapshot} token={snapshot.tokens.find(t=>t.id===snapshot.combat?.active_token_id)} lang={table.lang} editable={!host} titled send={send}/>
-    <BattleMap snapshot={snapshot} session={session} subject={me!.subject} role="gm" lang={table.lang} move={move} readonly={host} fog={host?undefined:fogChange} fx={staging.fx.visual&&!staging.reduced} handle={mapHandle} zones={game.zones}
+    <BattleMap snapshot={snapshot} session={session} subject={me!.subject} role="gm" lang={table.lang} move={move} readonly={host} fog={host?undefined:fogChange} terrain={host?undefined:terrainChange} fx={staging.fx.visual&&!staging.reduced} handle={mapHandle} zones={game.zones}
       conditions={catalog.byId} roundSeconds={catalog.roundSeconds} reveal={host?undefined:conditionActions.reveal} remove={host?undefined:conditionActions.remove} clouds={clouds}/>
     {fogged&&<label className="check"><input type="checkbox" checked={clouds} onChange={e=>setClouds(e.target.checked)}/>Nuages des joueurs (ce que voit le groupe)</label>}
     {!host&&<div className="controls"><button className="secondary" onClick={()=>setPlacing(true)}>Placer une zone</button>
@@ -224,6 +225,7 @@ function Elements({snapshot,send,readonly=false}:{snapshot:Snapshot;send:(type:s
   const [kind,setKind]=useState<Element['kind']>('clue'),[name,setName]=useState(''),[detail,setDetail]=useState(''),[x,setX]=useState(''),[y,setY]=useState('');
   const create=(e:React.FormEvent)=>{e.preventDefault();const placed=x!==''&&y!=='';if(send('element.create',{kind,label:{fr:name},detail,visibility:'gm',...(placed?{x:Number(x),y:Number(y)}:{})})){setName('');setDetail('');}};
   const zones=snapshot.fog.hidden||[];
+  const terrain=snapshot.difficult_terrain?.zones||[];
   const order=[...snapshot.elements].sort((a,b)=>Number(b.kind==='trap')-Number(a.kind==='trap'));
   return <section className="panel"><h2>Éléments cachés</h2>
     {order.length?<ul className="list">{order.map(e=><li key={e.id} className={e.visibility==='gm'?'hidden':''}><span>{label(e.label)} <small>{KINDS.find(k=>k[0]===e.kind)?.[1]}{e.x!=null?` · ${e.x},${e.y}`:''}{e.visibility==='gm'?' · caché':' · révélé'}</small></span>
@@ -236,6 +238,10 @@ function Elements({snapshot,send,readonly=false}:{snapshot:Snapshot;send:(type:s
     {zones.length?<ul className="list">{zones.map((r,i)=><li key={i} className="hidden"><span>Zone cachée <small>{r.x},{r.y} · {r.w}×{r.h}</small></span>
       {!readonly&&<button className="secondary small" onClick={()=>send('fog.update',{fog:zones.filter((_,j)=>j!==i)})}>Révéler</button>}</li>)}</ul>
       :<p className="muted small">Aucune zone cachée. Sur la carte, « Cacher une zone » en trace une.</p>}
+    <h3>Terrain difficile</h3>
+    {terrain.length?<ul className="list">{terrain.map((z,i)=><li key={z.id}><span>Terrain difficile {i+1} <small>compte double, ou selon la règle maison</small></span>
+      {!readonly&&<button className="secondary small" onClick={()=>send('terrain.update',{difficult_terrain:terrain.filter(o=>o.id!==z.id)})}>Retirer</button>}</li>)}</ul>
+      :<p className="muted small">Aucun terrain difficile. Sur la carte, « Terrain difficile » trace une zone de boue ou d’éboulis.</p>}
   </section>;
 }
 
