@@ -149,7 +149,7 @@ def move_in_combat(state, token, command, role, cells=None):
         cells = max(abs(command.x - token['x']), abs(command.y - token['y']))
     cost = Decimal(cells) * Decimal(str(state['map']['distance_per_cell']))
     if state['map']['unit'] == 'm':
-        cost /= Decimal('0.3048')
+        cost /= Decimal('0.3')  # 1,5 m pour 5 pieds, comme rpg-rules (`zones.meters_per_foot`) et la règle « Mesurer »
     moved = Decimal(str(combat['moved_ft'])) + cost
     if cost > 0 and entry['walk_speed_ft'] == 0:
         raise TableError(409, code='movement_exceeded')

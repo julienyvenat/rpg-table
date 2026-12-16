@@ -31,9 +31,12 @@ PUT /state ne peut ni forger ni remplacer le combat : utiliser ces commandes.
 
 Déplacement narratif libre dans la grille. En combat, joueur seulement son PJ
 public actuellement assigné et actif. Coût Chebyshev de chaque segment, cumulé
-par tour ; distance_per_cell en ft, ou mètres convertis par 0.3048m/ft. Vitesse
+par tour ; distance_per_cell en ft, ou mètres convertis à 1,5 m pour 5 ft (0,3 m/ft, comme
+rpg-rules et l'outil « Mesurer »). Vitesse
 relue depuis la vraie source avant chaque déplacement ; zéro interdit tout pas.
-Budget dépassé :409 movement_exceeded ; hors tour :409. Aucun pathfinding,
+Budget dépassé :409 movement_exceeded ; hors tour :409. Pendant le glissement,
+la carte affiche la distance parcourue et le déplacement restant (MD-4, MD-6, voir
+measures.md). Aucun pathfinding,
 collision, diagonale alternée, Dash ou réaction automatique. Le MJ peut envoyer
 explicitement override_speed=true : placement libre, sans budget consommé, marqué
 state.updated.payload.change={type:token.move,placement_gm:true}. Ce flag est

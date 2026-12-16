@@ -34,6 +34,13 @@ class HiddenRollTurn(ActionCommand):
     trigger: Literal['hidden_roll'] = 'hidden_roll'
 
 
+class RangeRequestTurn(ActionCommand):
+    """Server-made AI GM turn: a player asks for a range exception, the AI GM decides it by the rules (CDC Mesure des
+    distances, MD-14) with the MCP tool `decide_range_request`. Never accepted from a client."""
+    trigger: Literal['range_request'] = 'range_request'
+    range_request_id: str = InputField(pattern=r'^range-request/[0-9a-f-]{36}$')
+
+
 class AgentLink(SQLModel, table=True):
     session_id: str = Field(primary_key=True)
     actor_sub: str

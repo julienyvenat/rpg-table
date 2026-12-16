@@ -25,6 +25,7 @@ from sqlalchemy import Column, JSON, UniqueConstraint, func
 from sqlmodel import Field as SQLField, SQLModel, Session, select
 
 from rpg_table.errors import TableError
+from rpg_table.ranges import RangeSource
 from rpg_table.schemas import Strict
 
 MAX_STEPS = 4
@@ -54,6 +55,10 @@ class RulesCommand(Strict):
     visibility: Literal['public', 'gm'] = 'public'
     catalog_version: str | None = Field(default=None, pattern=r'^\d+\.\d+\.\d+$')
     lang: Literal['en', 'fr'] = 'en'
+    # Jet d'attaque avec son arme ou son sort (CDC Mesure des distances, MD-7) : la table vérifie la portée ; une
+    # exception accordée par le MJ (MD-13) laisse partir un jet hors de portée.
+    range: RangeSource | None = None
+    range_exception: str | None = Field(default=None, pattern=r'^range-request/[0-9a-f-]{36}$')
 
     @model_validator(mode='after')
     def bounded(self):
@@ -1098,6 +1103,9 @@ class Resolver:
                        'rolls': deepcopy(command.rolls)}
             if command.catalog_version:
                 request['catalog_version'] = command.catalog_version
+            ranges = getattr(rooms, 'ranges', None)
+            exception = None if ranges is None else await ranges.guard(command, request, rules_context, context, state,
+                                                                        session_id, actor, gm, rid)
             hidden = {t['id'] for t in state['tokens'] if t['visibility'] == 'gm'}
             secret_keys, _ = secrets(current)
             trace = {}
@@ -1166,6 +1174,8 @@ class Resolver:
                     result = unseen(result, {t['id'] for t in project_state(current, 'player', sight)['tokens']})
             result, referral = self.record(session_id, actor['sub'], operation, command_hash, result, data, command.action,
                                            queue=command.apply)
+            if exception and data['outcome'] != 'roll_required':
+                ranges.use(exception)  # l'exception de portée a servi à ce jet (MD-13)
             for event in roll_events:
                 await rooms.broadcast(room, event)
             if state_event is not None:

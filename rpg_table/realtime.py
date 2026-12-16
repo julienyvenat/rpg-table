@@ -21,7 +21,7 @@ from rpg_table.timings import Timing, Timings
 TERRAIN_MULTIPLIER = 'parameter/distances-difficult-terrain-multiplier'
 
 
-DISPLAY_FIELDS = ('mode', 'fog', 'elements', 'notes', 'scene', 'clock', 'effects')
+DISPLAY_FIELDS = ('mode', 'fog', 'elements', 'notes', 'scene', 'clock', 'effects', 'range_requests')
 PREVIEW_RECHECK = 2
 X_CARD_RECHECK = 60
 

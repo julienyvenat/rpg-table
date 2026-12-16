@@ -365,6 +365,9 @@ class Agents:
         trigger = action.payload.get('trigger')
         if trigger in ('hidden_roll', 'correction', 'correction_forced'):
             body['trigger'] = trigger  # gm-agents narrates a hidden roll's outcome, or rewrites its last narration
+        elif trigger == 'range_request':
+            # « Demander au MJ » (MD-14) : gm-agents tranche la demande d'exception de portée selon les règles.
+            body.update(trigger=trigger, range_request_id=action.payload['range_request_id'])
         guard = getattr(self.rooms, 'guard', None)
         if guard is not None and action.kind == 'action' and trigger not in ('correction', 'correction_forced'):
             # Garde-fous (GF-9, GF-14) : instantané d'avant le tour, et carte X jouée depuis le tour précédent.
