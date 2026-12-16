@@ -22,6 +22,7 @@ import {TurnEconomy} from '../components/TurnEconomy';
 import {PresentationView} from '../components/PresentationView';
 import {PresentationConsole} from '../components/PresentationConsole';
 import {Prepared} from '../components/PreparedScenes';
+import {Upcoming} from '../components/Upcoming';
 import {GameClock,RulesPanel,TimePanel} from '../components/RulesPanel';
 import {DueConditions,PoseCondition,useConditionActions,useConditionCatalog} from '../components/Conditions';
 import {RulesRoll} from '../components/RulesRolls';
@@ -129,7 +130,7 @@ export function GmView({table}:{table:Table}){
       <DueConditions table={table} catalog={catalog} remove={host?undefined:conditionActions.remove}/>
       <RecapPanel table={table} events={game.events} canRead={context!.gm_type==='human'}/>
       {mode==='narration'&&<div className="columns">
-        <div className="column"><Notes snapshot={snapshot} send={send} readonly={host}/><Prepared table={table} readonly={host} offScript={Boolean(snapshot.notes?.off_script)}/>
+        <div className="column"><Notes snapshot={snapshot} send={send} readonly={host}/><Prepared table={table} readonly={host} offScript={Boolean(snapshot.notes?.off_script)}/><Upcoming table={table} readonly={host}/>
           <StoryStage events={game.events} scenes={table.publications.filter(item=>item.media?.kind==='scene').map(item=>({...item,payload:item.media}))} base={table.base} visual={staging.fx.visual} card={staging.sceneCard} gm pending={table.pending}/>
           <PendingImages table={table}/>
           {!host&&<Storyteller table={table} takenOver={aiTable}/>}

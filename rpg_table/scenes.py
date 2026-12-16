@@ -42,6 +42,11 @@ PLAYABLE = ('narration', 'npc_line', 'image', 'music')  # le reste (textes d'att
 CACHE_SECONDS = 300
 
 
+def leave(data, scene_id):
+    from rpg_table.upcoming import leave as left
+    return left(data, scene_id)
+
+
 class SceneRecord(SQLModel, table=True):
     """Scène en cours, éléments diffusés, textes d'attente déjà lus et début du hors scénario, par session."""
     session_id: str = Column_(primary_key=True)
@@ -191,6 +196,8 @@ class Scenes:
         self.files = OrderedDict()  # (universe, element, n) -> (bytes, mime), 32 fichiers au plus
         self.stops = {}  # session -> arrêt des textes d'attente du tour du MJ IA en cours
         self.lock = asyncio.Lock()
+        from rpg_table.upcoming import Upcoming
+        self.upcoming = Upcoming(self)  # panneau « À venir » du MJ (accès rapide aux tables, lot 6)
 
     # ---- état persistant ----
     def read(self, session):
@@ -492,6 +499,7 @@ class Scenes:
         diffused = [item['id'] for item in (narration, image, music) if item]
 
         def change(data):
+            data = leave(data, scene_id)  # ce qui était « à venir » ailleurs et n'a pas servi devient « non utilisé »
             data['scene_id'], data['title'] = scene_id, title
             data['played'] = list(dict.fromkeys([*data['played'], *diffused]))[-MAX_USED:]
             if narration and assets(narration):
@@ -886,6 +894,9 @@ def attach_scenes(app, rooms, actor, query, scenes):
     async def scene_off_script(ident: UUID, body: OffScript, request: Request):
         query(request, set())
         return await write(request, scenes.set_off_script, str(ident), body)
+
+    from rpg_table.upcoming import attach_upcoming
+    attach_upcoming(app, rooms, actor, query, scenes.upcoming)  # avant `/{scene}` : « upcoming » n'est pas une scène
 
     @app.get(path('/{scene}'))
     async def scene_content(ident: UUID, scene: str, request: Request, lang: Literal['en', 'fr'] = 'fr'):
