@@ -59,7 +59,7 @@ hub pose sur la campagne. Le Studio montre ces éléments avec le badge « Impro
 ## Outils MCP
 
 `get_prepared_scenes`, `get_prepared_scene`, `launch_prepared_scene`, `play_prepared_element`, `add_live_content`,
-`improvise_element`, `improvise_loot`, `set_off_script`, `get_unused_elements` : voir [api-mcp.md](api-mcp.md).
+`improvise_element`, `improvise_loot`, `set_off_script`, `get_unused_elements`, `propose_upcoming_element` : voir [api-mcp.md](api-mcp.md).
 
 ## Butin (CDC Butin, lot 2 : BU-8, BU-9)
 
@@ -70,3 +70,25 @@ hub pose sur la campagne. Le Studio montre ces éléments avec le badge « Impro
   dans la scène en cours (409 sans scène), écrit dans la version de la campagne du codex avec la session et l'auteur
   (`human_gm` / `ai_gm`). La clé du codex dérive de l'`operation_id` : un renvoi rend la même réponse sans deuxième
   écriture. Rien n'est diffusé. Le MJ IA, qui n'a que la lecture sur le codex, passe par cette route.
+
+## Panneau « À venir » (CDC Accès rapide aux tables, lot 6 : ART-16, ART-17, ART-18)
+
+Code : `rpg_table/upcoming.py`, `frontend/src/components/Upcoming.tsx`. Tests : `tests/test_upcoming.py`,
+`tests/test_upcoming_browser.py`. Matière : le codex `GET /universes/{slug}/upcoming` (lot 5) pour la scène en cours et ses
+suites directes ; la table y ajoute l'état du panneau dans l'enregistrement de la scène (`upcoming`).
+
+| Route (`/api/v1/sessions/{id}/scenes/upcoming…`) | Qui | Effet |
+|---|---|---|
+| `GET ?lang=` | MJ (humain ou MJ IA) | `{scene_id, items, history, unavailable}` : narrations, répliques, images, musiques de la scène en cours et de ses suites (ni textes d'attente, ni butin) |
+| `POST /validate` `{operation_id, element_id}` | MJ | l'élément est « validé » ; sans validation il apparaît tel que préparé |
+| `POST /correct` `{operation_id, element_id, text, lang}` | MJ | corrige le texte d'une narration ou d'une réplique dans le codex (`PATCH …/prepared/{id}`, élément « corrigé à la main », jamais regénéré) ; il apparaît corrigé |
+| `POST /propose` `{operation_id, element_id, note?}` | MJ IA seulement | l'élément est signalé au MJ humain (`proposed_by: ai_gm`, note) ; rien n'est joué ni validé ; 409 `no_human_gm` sans MJ humain |
+
+- **Statuts** : `prepared` (préparé), `validated` (validé), `corrected` (corrigé : drapeau du codex), `appeared` (apparu :
+  joué ou lancé), `unused` (non utilisé : la scène a changé sans qu'il serve ; il reste dans l'univers pour une séance suivante,
+  ART-18, et dans `history`).
+- Seul un élément déjà listé se valide, se corrige ou se propose (404 sinon) ; l'image et la musique ne se corrigent pas ici (422,
+  Studio du codex).
+- **MJ seul** (ART-17) : la liste, les corrections et la notification `upcoming.changed` (visibilité `gm`) ne sortent jamais
+  vers un joueur ni la TV (403 par rôle) ; un élément n'arrive aux écrans que par `play` ou `launch`.
+- Un codex indisponible rend `unavailable: true` : le panneau le dit, la partie continue.

@@ -92,6 +92,7 @@ source, langues et informations légales sont conservées dans les sorties autor
 | `move_zone`, `end_zone` | `session_id`, `zone_id`, `operation_id`, `template` (déplacement) | lanceur ou MJ |
 | `reveal_zone` | `session_id`, `zone_id`, `operation_id`, `reason?` revealed/discovered | write MJ |
 | `get_prepared_scenes`, `get_prepared_scene`, `get_unused_elements` | `session_id`, `scene_id` (`scene/<slug>`), `lang?` | read MJ ; contenu préparé MJ seul, voir [scenes.md](scenes.md) |
+| `propose_upcoming_element` | `session_id`, `operation_id`, `element_id` (`prepared/<slug>`), `note?` | MJ IA + `table:write` ; propose au MJ humain un élément préparé de la scène en cours ou de ses suites (panneau « À venir », voir [scenes.md](scenes.md)) ; 409 `no_human_gm` sans MJ humain |
 | `launch_prepared_scene`, `play_prepared_element` | `session_id`, `operation_id`, `scene_id` / `element_id` (`prepared/<slug>`), `lang?` | write MJ (service gm-agents accepté) |
 | `add_live_content`, `improvise_element` | `session_id`, `operation_id`, `kind` narration/npc_line + `text` + `npc_id?` / `type` npc/location/scene + `name` + `description?` | write MJ ; réintégré dans le codex, marqué « improvisé » |
 | `improvise_loot` | `session_id`, `operation_id`, `title`, `discovery?`, `items?` (`name`, `description`, `quantity`, `weight_lb`, `price`, `ref`, `identified`, `properties`), `coins?`, `lang` | write MJ ; butin improvisé (BU-9) écrit dans la version de la campagne, jamais diffusé ; rend `element_id` |

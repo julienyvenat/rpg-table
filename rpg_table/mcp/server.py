@@ -663,6 +663,14 @@ def create_mcp(app_getter=None, *, transport='http') -> MCPServer:
         return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/scenes/off-script',
                           body={'operation_id': str(operation_id), 'off_script': off_script})
 
+    @server.tool(description=('Proposer au MJ humain un élément préparé de la scène en cours ou de ses suites (ART-16) : '
+        'il apparaît dans son panneau « À venir » avec ta note, rien n\u2019est joué ni validé. Refusé (409 no_human_gm) '
+        'sans MJ humain : joue alors toi-même. MJ IA + table:write ; operation_id stable.'))
+    async def propose_upcoming_element(session_id: UUID, operation_id: UUID, element_id: str, ctx: Context,
+                                       note: str = '') -> CallToolResult:
+        return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/scenes/upcoming/propose',
+                          body={'operation_id': str(operation_id), 'element_id': element_id, 'note': note})
+
     @server.tool(description=('Éléments de l’univers inutilisés dans le scénario (PNJ, lieux, scènes ; ceux du scénario d’abord), '
         'pour improviser hors scénario (PS-15). MJ courant ; lecture.'))
     async def get_unused_elements(session_id: UUID, ctx: Context, lang: Literal['en', 'fr'] = 'fr') -> CallToolResult:
