@@ -2,17 +2,23 @@
 import {createElement,useEffect,useMemo,useRef} from 'react';
 import type {MutableRefObject} from 'react';
 import type {Snapshot} from '../types';
-import type {ZoneFeed} from '../hooks/useGameWebSocket';
+import type {MeasureFeed,ZoneFeed} from '../hooks/useGameWebSocket';
 import {useFog} from '../effects/useFog';
 import {partyCells} from '../effects/cells';
 export type MapElement=HTMLElement&{snapshot:Snapshot;role:string;subject:string;sessionId:string;lang:string;view:string;fx:boolean;placement:any;conditions:Record<string,unknown>;roundSeconds:number|null;confirm:(message:string)=>void;flash:(tokenId:string,text:string,tone?:string)=>boolean;
   fxHost:()=>import('../effects/engine').Host|null;
-  zonePreview:(payload:any)=>void;zoneStatus:(status:any)=>void;clearZones:()=>void;clearArrows:()=>void;finishPlacement:()=>void};
-export function BattleMap({snapshot,session,subject,role,lang,move,view='default',readonly=false,fog,terrain,fx=false,handle,zones,placement,onDraft,onStop,conditions,roundSeconds=null,reveal,remove,door,clouds=true}:{snapshot:Snapshot;session:string;subject:string;role:string;lang:'en'|'fr';move:(value:any)=>void;view?:'default'|'tv';readonly?:boolean;fog?:(value:any)=>void;terrain?:(value:any)=>void;fx?:boolean;handle?:MutableRefObject<MapElement|null>;
-  zones?:ZoneFeed;placement?:any;onDraft?:(value:any)=>void;onStop?:(value:any)=>void;conditions?:Record<string,unknown>;roundSeconds?:number|null;reveal?:(value:any)=>void;remove?:(value:any)=>void;door?:(wall:string)=>void;clouds?:boolean}){
+  zonePreview:(payload:any)=>void;ruler:{measure_id:string}|null;measureShow:(measure:any)=>void;measureClear:(id:string)=>void;clearRuler:()=>void;zoneStatus:(status:any)=>void;clearZones:()=>void;clearArrows:()=>void;finishPlacement:()=>void};
+export function BattleMap({snapshot,session,subject,role,lang,move,view='default',readonly=false,fog,terrain,fx=false,handle,zones,placement,onDraft,onStop,conditions,roundSeconds=null,reveal,remove,door,clouds=true,measures,ruler,onMeasure}:{snapshot:Snapshot;session:string;subject:string;role:string;lang:'en'|'fr';move:(value:any)=>void;view?:'default'|'tv';readonly?:boolean;fog?:(value:any)=>void;terrain?:(value:any)=>void;fx?:boolean;handle?:MutableRefObject<MapElement|null>;
+  zones?:ZoneFeed;placement?:any;onDraft?:(value:any)=>void;onStop?:(value:any)=>void;conditions?:Record<string,unknown>;roundSeconds?:number|null;reveal?:(value:any)=>void;remove?:(value:any)=>void;door?:(wall:string)=>void;clouds?:boolean;
+  measures?:MeasureFeed;ruler?:{measure_id:string;result?:unknown}|null;onMeasure?:(value:{measure_id:string;points:{x:number;y:number}[];stop:boolean})=>void}){
   const element=useRef<MapElement|null>(null);
   // Zones d'effet: live frames of the room (ZE-4), and this device's own template while placing (ZE-2).
   useEffect(()=>{const map=element.current;if(!map||!zones)return;return zones.subscribe(frame=>{if(frame.state==='reset')map.clearZones();else map.zonePreview(frame);});},[zones]);
+  // CDC Mesure des distances, lot 1: rulers shared by the room (MD-9), and this device's own ruler (MD-1, MD-2).
+  useEffect(()=>{const map=element.current;if(!map||!measures)return;const stop=measures.subscribe(change=>{if(change.kind==='shared')map.measureShow(change.measure);else map.measureClear(change.id);});return()=>{stop();map.measureClear('*');};},[measures]);
+  useEffect(()=>{const map=element.current;if(!map)return;map.ruler=ruler?{measure_id:ruler.measure_id}:null;if(ruler?.result)map.measureShow(ruler.result);},[ruler]);
+  useEffect(()=>{const map=element.current;if(!map||!onMeasure)return;const draft=(event:any)=>onMeasure({...event.detail,stop:false}),stop=(event:any)=>onMeasure({...event.detail,stop:true});
+    map.addEventListener('measure-draft',draft);map.addEventListener('measure-stop',stop);return()=>{map.removeEventListener('measure-draft',draft);map.removeEventListener('measure-stop',stop);};},[onMeasure]);
   useEffect(()=>{const map=element.current;if(!map||!onDraft)return;const listener=(event:any)=>onDraft(event.detail);map.addEventListener('zone-draft',listener);return()=>map.removeEventListener('zone-draft',listener);},[onDraft]);
   useEffect(()=>{const map=element.current;if(!map||!onStop)return;const listener=(event:any)=>onStop(event.detail);map.addEventListener('zone-stop',listener);return()=>map.removeEventListener('zone-stop',listener);},[onStop]);
   useEffect(()=>{const map=element.current;if(!map)return;map.role=role;map.subject=subject;map.sessionId=session;map.lang=lang;map.view=view;map.snapshot=snapshot;map.confirm(readonly?'':'État confirmé par la table');},[snapshot,role,subject,session,lang,view,readonly]);

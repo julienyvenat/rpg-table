@@ -29,6 +29,7 @@ import {TurnPause} from '../components/TurnPause';
 import {GuidedMessage} from '../components/GuidedMessage';
 import {RecapPanel} from '../components/Recap';
 import {ActiveZones,GmZones,ZonePad,useActiveZones} from '../components/Zones';
+import {useMeasureTool,useSharedMeasures} from '../components/Measure';
 import type {Zone} from '../components/Zones';
 import {Staging,FxSettings,SessionEffects,useStaging} from '../components/Staging';
 import {useChoices} from '../hooks/useChoices';
@@ -71,6 +72,9 @@ export function GmView({table}:{table:Table}){
   const setClouds=(value:boolean)=>{try{localStorage.setItem(cloudsKey,value?'1':'0');}catch{}setCloudsState(value);};
   const fogged=useMemo(()=>partyCells(snapshot)!==null,[snapshot]);
   const active=useActiveZones(table);
+  // CDC Mesure des distances, lot 1 (MD-11): the GM measures anything and may show a measure on the TV.
+  useSharedMeasures(table);
+  const measure=useMeasureTool(table);
   const players=context!.participants.filter(p=>p.role!=='gm').map((p,i)=>({subject:p.subject,label:table.party?.characters.find(c=>c.owner_sub===p.subject)?.name||choices.names[p.character_ref||'']||`Joueur ${i+1}`}));
   const members=[...context!.participants.filter(p=>p.role==='gm').map((p,i)=>({subject:p.subject,role:'gm',label:p.subject===me!.subject?'vous (hôte)':`MJ ${i+1}`})),...players.map(p=>({...p,role:'player'}))];
   const rolls=useHiddenRolls(table);
@@ -83,7 +87,9 @@ export function GmView({table}:{table:Table}){
     {snapshot.combat&&<InitiativeBar snapshot={snapshot} subject={me!.subject} lang={table.lang} session={session} gm/>}
     <TurnEconomy snapshot={snapshot} token={snapshot.tokens.find(t=>t.id===snapshot.combat?.active_token_id)} lang={table.lang} editable={!host} titled send={send}/>
     <BattleMap snapshot={snapshot} session={session} subject={me!.subject} role="gm" lang={table.lang} move={move} readonly={host} fog={host?undefined:fogChange} terrain={host?undefined:terrainChange} fx={staging.fx.visual&&!staging.reduced} handle={mapHandle} zones={game.zones}
-      conditions={catalog.byId} roundSeconds={catalog.roundSeconds} reveal={host?undefined:conditionActions.reveal} remove={host?undefined:conditionActions.remove} clouds={clouds}/>
+      conditions={catalog.byId} roundSeconds={catalog.roundSeconds} reveal={host?undefined:conditionActions.reveal} remove={host?undefined:conditionActions.remove} clouds={clouds}
+      measures={game.measures} ruler={measure.ruler} onMeasure={measure.onMeasure}/>
+    {measure.toolbar}
     {fogged&&<label className="check"><input type="checkbox" checked={clouds} onChange={e=>setClouds(e.target.checked)}/>Nuages des joueurs (ce que voit le groupe)</label>}
     {!host&&<div className="controls"><button className="secondary" onClick={()=>setPlacing(true)}>Placer une zone</button>
       <label className="check"><input type="checkbox" checked={snapshot.map.grid!==false} onChange={e=>send('map.update',{map:{...snapshot.map,grid:e.target.checked}})}/>Carte quadrillée (gabarits aimantés)</label></div>}</section>;

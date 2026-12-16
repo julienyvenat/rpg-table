@@ -6,6 +6,23 @@ const SVG = 'http://www.w3.org/2000/svg';
 const ZONE_TTL = {drag: 45000, idle: 45000, checked: 600000, submitted: 1800000, active: Infinity};
 const STOP_DELAY = 350;
 
+/** Flat length of a ruler, one cell per step, diagonals included: what the ruler shows while the finger moves, and
+ *  what the table falls back to without the rules engine (CDC Mesure des distances, lot 1). */
+export function flatDistance(points, map) {
+  let cells = 0;
+  for (let i = 1; i < points.length; i++)
+    cells += Math.max(Math.abs(points[i].x - points[i - 1].x), Math.abs(points[i].y - points[i - 1].y));
+  const feet = Math.round(cells * cellFeet(map) * 100) / 100;
+  return {cells, feet, meters: Math.round(feet * 0.3 * 100) / 100};
+}
+
+/** « 9 m (6 cases) » / « 9 m (6 squares) »: metres and cells, in both languages (MD-1). */
+export function distanceLabel(distance, lang = 'fr', approximate = false) {
+  const meters = (Math.round(distance.meters * 10) / 10).toLocaleString(lang === 'en' ? 'en' : 'fr');
+  const cells = lang === 'en' ? `${distance.cells} ${distance.cells === 1 ? 'square' : 'squares'}` : `${distance.cells} ${distance.cells === 1 ? 'case' : 'cases'}`;
+  return `${approximate ? '≈ ' : ''}${meters} m (${cells})`;
+}
+
 // A hooded figure drawn in the browser: a silhouette never needs the creature's portrait (CB-DA-4).
 const SHADE = '<svg class="shade" viewBox="0 0 40 40" aria-hidden="true"><path d="M20 5c-5.5 0-9 4.6-9 10.2 0 3.4 1.4 6.2 3.4 8-4.9 1.6-8.4 5.9-8.4 11.8h28c0-5.9-3.5-10.2-8.4-11.8 2-1.8 3.4-4.6 3.4-8C29 9.6 25.5 5 20 5z"/></svg>';
 
@@ -179,6 +196,13 @@ export class BattleMap extends HTMLElement {
       .path-layer { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; overflow:visible; z-index:3; }
       .path-layer polyline { fill:none; stroke:#e7d2a8; stroke-width:.14; stroke-dasharray:.3 .18; stroke-linecap:round; stroke-linejoin:round; }
       .door-layer g:focus-visible .door { stroke:#fff3c4; }
+      .measure-layer { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; overflow:visible; z-index:4; }
+      .measure-layer polyline { fill:none; stroke:#8fd0ff; stroke-width:.12; stroke-linecap:round; stroke-linejoin:round; }
+      .measure-layer .shared polyline { stroke:#ffd36b; }
+      .measure-layer circle { fill:#8fd0ff; }
+      .measure-layer .shared circle { fill:#ffd36b; }
+      .measure-layer text { font:700 .55px system-ui,sans-serif; fill:#fff; stroke:#000; stroke-width:.12; paint-order:stroke; }
+      .viewport.measuring { cursor:crosshair; touch-action:none; }
     </style><nav aria-label="Map controls">
       <button type="button" data-action="out" aria-label="Zoom out">−</button>
       <output aria-label="Zoom">100%</output>
@@ -195,7 +219,7 @@ export class BattleMap extends HTMLElement {
         <button type="button" data-action="fog-clear">Tout révéler</button>
         <button type="button" data-action="terrain-draw" aria-pressed="false">Terrain difficile</button>
       </span>
-    </nav><div class="viewport" role="group" aria-label="Battle map"><div class="board"><div class="grid"></div><svg class="terrain-layer" preserveAspectRatio="none" aria-hidden="true"><defs><pattern id="terrain-hatch" width=".5" height=".5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width=".5" height=".5" fill="#8b5e3440"/><line x1="0" y1="0" x2="0" y2=".5" stroke="#c08a52" stroke-width=".12"/></pattern></defs><path/></svg><svg class="zone-layer" aria-hidden="true"><defs><marker id="zone-arrowhead" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="4" markerHeight="4" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z"/></marker></defs><g class="zones"></g></svg><div class="fog-layer"></div><svg class="door-layer" preserveAspectRatio="none"></svg><svg class="path-layer" preserveAspectRatio="none" aria-hidden="true"></svg></div><div class="zone-hint" role="status" aria-live="polite"></div></div>
+    </nav><div class="viewport" role="group" aria-label="Battle map"><div class="board"><div class="grid"></div><svg class="terrain-layer" preserveAspectRatio="none" aria-hidden="true"><defs><pattern id="terrain-hatch" width=".5" height=".5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width=".5" height=".5" fill="#8b5e3440"/><line x1="0" y1="0" x2="0" y2=".5" stroke="#c08a52" stroke-width=".12"/></pattern></defs><path/></svg><svg class="zone-layer" aria-hidden="true"><defs><marker id="zone-arrowhead" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="4" markerHeight="4" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z"/></marker></defs><g class="zones"></g></svg><div class="fog-layer"></div><svg class="door-layer" preserveAspectRatio="none"></svg><svg class="path-layer" preserveAspectRatio="none" aria-hidden="true"></svg><svg class="measure-layer" preserveAspectRatio="none" aria-hidden="true"></svg></div><div class="zone-hint" role="status" aria-live="polite"></div></div>
       <div class="status" role="status" aria-live="polite"></div>`;
     this.viewport = this.shadowRoot.querySelector('.viewport');
     this.board = this.shadowRoot.querySelector('.board');
@@ -205,6 +229,11 @@ export class BattleMap extends HTMLElement {
     this.zoneHint = this.shadowRoot.querySelector('.zone-hint');
     this.doorLayer = this.shadowRoot.querySelector('.door-layer');
     this.pathLayer = this.shadowRoot.querySelector('.path-layer');
+    this.measureLayer = this.shadowRoot.querySelector('.measure-layer');
+    // Rulers (CDC Mesure des distances): measure_id -> {points, distance, approximate, shared, local}. This device's
+    // own ruler is local and never replaced by the table's echo of it.
+    this.measures = new Map();
+    this.rulerSpec = null;
     // Lot 5: a click on a door never starts a drag of the map; it asks the table to open or close it.
     this.doorLayer.addEventListener('pointerdown', e => { if (e.target.closest('g[data-door]')) e.stopPropagation(); });
     this.doorLayer.addEventListener('click', e => this.useDoor(e.target.closest('g[data-door]')));
@@ -344,6 +373,7 @@ export class BattleMap extends HTMLElement {
     this.renderFog();
     this.renderTerrain();
     this.renderZones();
+    this.renderMeasures();
     this.renderDoors();
     // Under tokens: a player's own character stays visible even when standing in the fog.
     const fog = this.state.fog;
@@ -595,6 +625,15 @@ export class BattleMap extends HTMLElement {
   }
   pointerDown(e) {
     if (e.button !== 0 || !this.state) return;
+    if (this.rulerSpec) {
+      // MD-2: the first touch starts the ruler, each new touch adds a waypoint; sliding moves the last point.
+      e.preventDefault(); this.viewport.setPointerCapture(e.pointerId);
+      const cell = this.cellAt(e), ruler = this.measures.get(this.rulerSpec.measure_id);
+      const points = ruler?.local && ruler.points.length && ruler.points.length < 50 ? [...ruler.points, cell] : [cell, cell];
+      this.drag = {ruler:true};
+      this.rulerAt(points);
+      return;
+    }
     if (this.placementSpec && !this.hasAttribute('readonly')) {
       e.preventDefault(); this.viewport.setPointerCapture(e.pointerId);
       this.drag = {placing:true};
@@ -625,6 +664,11 @@ export class BattleMap extends HTMLElement {
   }
   pointerMove(e) {
     if (!this.drag) return;
+    if (this.drag.ruler) {
+      const ruler = this.measures.get(this.rulerSpec?.measure_id), cell = this.cellAt(e), last = ruler?.points.at(-1);
+      if (ruler && (cell.x !== last.x || cell.y !== last.y)) { this.rulerAt([...ruler.points.slice(0, -1), cell]); this.scheduleRulerStop(); }
+      return;
+    }
     if (this.drag.placing) { this.place(this.pointAt(e), false); return; }
     if (this.drag.fog) { this.drawDraft(this.cellAt(e)); return; }
     if (this.drag.id) {
@@ -688,6 +732,7 @@ export class BattleMap extends HTMLElement {
   pointerUp(e) {
     const drag = this.cancelDrag();
     if (!drag || !this.state) return;
+    if (drag.ruler) { this.finishRuler(); return; }
     if (drag.placing) { this.finishPlacement(); return; }
     if (drag.fog) {
       const rect = this.draftRect(drag.start, this.cellAt(e));
@@ -743,6 +788,84 @@ export class BattleMap extends HTMLElement {
       detail:{difficult_terrain:[...zones, zone], expected_version:this.state.version, operation_id:crypto.randomUUID()}}));
   }
   confirm(message = '') { this.shadowRoot.querySelector('.status').textContent = message; }
+
+  // Mesure des distances (CDC Mesure des distances, lot 1) ------------------------------------------------
+
+  /** Ruler of this device: {measure_id}, or null to leave the tool (its last measure stays until cleared). */
+  set ruler(spec) {
+    const previous = this.rulerSpec;
+    this.rulerSpec = spec || null;
+    this.viewport.classList.toggle('measuring', Boolean(spec));
+    if (previous && (!spec || spec.measure_id !== previous.measure_id)) { clearTimeout(this.rulerTimer); this.measures.delete(previous.measure_id); this.renderMeasures(); }
+  }
+  get ruler() { return this.rulerSpec; }
+  /** The ruler follows the finger at once, with its flat length; the rules engine is asked only when it stops. */
+  rulerAt(points) {
+    const id = this.rulerSpec.measure_id, current = this.measures.get(id);
+    this.measures.set(id, {...(current || {}), points, distance: flatDistance(points, this.state.map), approximate: false, local: true, live: true});
+    this.renderMeasures();
+    this.dispatchEvent(new CustomEvent('measure-draft', {bubbles:true, composed:true, detail:{measure_id: id, points}}));
+  }
+  scheduleRulerStop() {
+    clearTimeout(this.rulerTimer);
+    this.rulerTimer = setTimeout(() => { if (this.drag?.ruler) this.finishRuler(); }, STOP_DELAY);
+  }
+  finishRuler() {
+    clearTimeout(this.rulerTimer);
+    const ruler = this.rulerSpec && this.measures.get(this.rulerSpec.measure_id);
+    if (!ruler) return;
+    this.dispatchEvent(new CustomEvent('measure-stop', {bubbles:true, composed:true, detail:{measure_id: this.rulerSpec.measure_id, points: ruler.points}}));
+  }
+  /** The table's answer for this device's ruler, or a measure shared by someone else (WebSocket `measure.shared`). */
+  measureShow(measure) {
+    if (!measure || typeof measure.measure_id !== 'string' || !Array.isArray(measure.points)) return;
+    const current = this.measures.get(measure.measure_id);
+    if (current?.local) {
+      // The answer belongs to the points it was asked for: a finger that moved on keeps its live ruler.
+      if (JSON.stringify(current.points) !== JSON.stringify(measure.points)) return;
+      this.measures.set(measure.measure_id, {...current, distance: measure.distance, approximate: measure.approximate, shared: measure.shared, live: false});
+    } else this.measures.set(measure.measure_id, {...measure, local: false});
+    this.renderMeasures();
+  }
+  measureClear(id) {
+    if (id === '*') { for (const [key, m] of this.measures) if (!m.local) this.measures.delete(key); }
+    else if (!this.measures.get(id)?.local) this.measures.delete(id);
+    this.renderMeasures();
+  }
+  clearRuler() {
+    if (!this.rulerSpec) return;
+    clearTimeout(this.rulerTimer);
+    this.measures.delete(this.rulerSpec.measure_id);
+    this.renderMeasures();
+  }
+  renderMeasures() {
+    if (!this.state || !this.measureLayer) return;
+    const map = this.state.map, parts = [];
+    this.measureLayer.setAttribute('viewBox', `0 0 ${map.width} ${map.height}`);
+    for (const [id, m] of this.measures) {
+      if (!Array.isArray(m.points) || m.points.length < 2) continue;
+      const group = document.createElementNS(SVG, 'g'), centre = p => [p.x + .5, p.y + .5];
+      group.dataset.measure = id;
+      group.setAttribute('class', 'measure' + (m.shared ? ' shared' : '') + (m.local ? ' mine' : ''));
+      const line = document.createElementNS(SVG, 'polyline');
+      line.setAttribute('points', m.points.map(p => centre(p).join(',')).join(' '));
+      group.append(line);
+      for (const p of m.points) {
+        const dot = document.createElementNS(SVG, 'circle');
+        const [cx, cy] = centre(p);
+        Object.entries({cx, cy, r: .14}).forEach(([k, v]) => dot.setAttribute(k, v));
+        group.append(dot);
+      }
+      if (m.distance) {
+        const text = document.createElementNS(SVG, 'text'), [x, y] = centre(m.points.at(-1));
+        Object.entries({x: x + .35, y: y - .35}).forEach(([k, v]) => text.setAttribute(k, v));
+        text.textContent = distanceLabel(m.distance, this.lang, m.approximate);
+        group.append(text);
+      }
+      parts.push(group);
+    }
+    this.measureLayer.replaceChildren(...parts);
+  }
 
   // Zones d'effet (CDC Zones d'effet, ZE-2 à ZE-8) ----------------------------------------------------------
 

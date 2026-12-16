@@ -637,6 +637,9 @@ def audience_event(event: dict, role: str, subject: str | None = None, vision=No
     if str(event.get('type', '')).startswith('zone.'):
         from rpg_table.zones import project_zone_event
         return project_zone_event(deepcopy(event), role)
+    if str(event.get('type', '')).startswith('measure.'):
+        # Mesure des distances (MD-8, MD-9) : seules les mesures partagées sont diffusées, les mêmes pour tous.
+        return {key: deepcopy(value) for key, value in event.items() if key != 'transient'}
     if event.get('type') == 'chat.message' and not chat_visible(event['payload'], role, subject):
         return None
     if event.get('type') == 'roll.result' and event['payload']['visibility'] == 'gm' and role != 'gm':

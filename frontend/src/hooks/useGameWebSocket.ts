@@ -27,6 +27,34 @@ export class ZoneFeed{
   }
   reset(){this.frames.clear();this.target.dispatchEvent(new CustomEvent('frame',{detail:{placement_id:'*',state:'reset'}}));}
 }
+/** Rulers shown to the room (CDC Mesure des distances, MD-9): `measure.shared` / `measure.cleared`, out of the event
+ *  list. `replace` takes the table's list again after a reconnection (a ruler may have gone meanwhile). */
+export type MeasureChange={kind:'shared';measure:any}|{kind:'cleared';id:string};
+export class MeasureFeed{
+  items=new Map<string,any>();
+  target=new EventTarget();
+  emit(change:MeasureChange){this.target.dispatchEvent(new CustomEvent('change',{detail:change}));}
+  show(measure:any){
+    if(!measure||typeof measure.measure_id!=='string')return;
+    this.items.delete(measure.measure_id);this.items.set(measure.measure_id,measure);
+    this.emit({kind:'shared',measure});
+    if(this.items.size>50)this.clear(this.items.keys().next().value!);  // an evicted ruler leaves the maps too
+  }
+  clear(id:unknown){if(typeof id!=='string')return;this.items.delete(id);this.emit({kind:'cleared',id});}
+  /** `known`: the rulers held when the list was asked for; one shared meanwhile is newer than the list and stays. */
+  replace(measures:any[],known:Set<string>=new Set(this.items.keys())){
+    const ids=new Set(measures.map(m=>m?.measure_id));
+    for(const id of [...this.items.keys()])if(!ids.has(id)&&known.has(id))this.clear(id);
+    for(const measure of measures)this.show(measure);
+  }
+  subscribe(listener:(change:MeasureChange)=>void){
+    for(const measure of this.items.values())listener({kind:'shared',measure});
+    const handler=(event:globalThis.Event)=>listener((event as CustomEvent).detail);
+    this.target.addEventListener('change',handler);
+    return()=>this.target.removeEventListener('change',handler);
+  }
+  reset(){this.replace([]);}
+}
 /** onExpire (1008 close, or 4401 when the host detaches a TV) resolves whether the socket may reconnect: a transient outage keeps the presence. */
 export function useGameWebSocket(session:string,enabled:boolean,onExpire:()=>boolean|void|Promise<boolean|void>,lang:'en'|'fr'='fr',view:'default'|'tv'='default',subject?:string){
   const [online,setOnline]=useState<string[]>([]);
@@ -36,11 +64,12 @@ export function useGameWebSocket(session:string,enabled:boolean,onExpire:()=>boo
   const identity=useRef('');
   const [connected,setConnected]=useState(false),[snapshot,setSnapshot]=useState<Snapshot|null>(null),[events,setEvents]=useState<Event[]>([]),[error,setError]=useState('');
   const zones=useRef(new ZoneFeed());
+  const measures=useRef(new MeasureFeed());
   const socket=useRef<WebSocket|null>(null),sequence=useRef(0),pending=useRef(new Map<string,any>()),seen=useRef(new Set<string>()),expire=useRef(onExpire);
   expire.current=onExpire;
   useEffect(()=>{
     const key=session+':'+(subject||'');
-    if(identity.current!==key){identity.current=key;sequence.current=0;pending.current.clear();seen.current.clear();setEvents([]);setSnapshot(null);setOnline([]);setStandIn(null);setHealth(null);setError('');zones.current.reset();}
+    if(identity.current!==key){identity.current=key;sequence.current=0;pending.current.clear();seen.current.clear();setEvents([]);setSnapshot(null);setOnline([]);setStandIn(null);setHealth(null);setError('');zones.current.reset();measures.current.reset();}
     if(!enabled)return;
     let stopped=false,retry:ReturnType<typeof setTimeout>|undefined,heartbeat:ReturnType<typeof setInterval>|undefined;
     let backoff=1000;
@@ -62,6 +91,8 @@ export function useGameWebSocket(session:string,enabled:boolean,onExpire:()=>boo
           if(event.type==='presence.updated'){setOnline(Array.isArray(event.payload.subjects)?event.payload.subjects.filter((v:unknown)=>typeof v==='string'):[]);setStandIn(typeof event.payload.stand_in==='string'?event.payload.stand_in:null);return;}
           if(event.type==='pong'){if(event.request_id&&event.request_id===ping.id){latency=Math.min(60000,Math.round(performance.now()-ping.at));ping.id='';}return;}
           if(event.type==='zone.preview'){zones.current.push(event.payload);return;}
+          if(event.type==='measure.shared'){measures.current.show(event.payload);return;}
+          if(event.type==='measure.cleared'){measures.current.clear(event.payload?.measure_id);return;}
           if(event.type==='health.status'){setHealth(event.payload);return;}
           if(event.event_id){if(seen.current.has(event.event_id))return;seen.current.add(event.event_id);if(seen.current.size>2000)seen.current.delete(seen.current.values().next().value!);}
           sequence.current=Math.max(sequence.current,event.seq||0);
@@ -87,5 +118,5 @@ export function useGameWebSocket(session:string,enabled:boolean,onExpire:()=>boo
   const send=useCallback((type:string,payload:Record<string,unknown>)=>{const ws=socket.current;if(!ws||ws.readyState!==WebSocket.OPEN){setError('connection_required');return false;}if(pending.current.size>=100){setError('connection_required');return false;}const command={v:1,type,request_id:crypto.randomUUID(),payload};pending.current.set(command.request_id,command);ws.send(JSON.stringify(command));return true;},[]);
   // Fire-and-forget frames (live zone templates): never queued for replay, never acknowledged by the table.
   const transient=useCallback((type:string,payload:Record<string,unknown>)=>{const ws=socket.current;if(!ws||ws.readyState!==WebSocket.OPEN||ws.bufferedAmount>65536)return false;ws.send(JSON.stringify({v:1,type,request_id:crypto.randomUUID(),payload}));return true;},[]);
-  return {connected,snapshot,events,online,standIn,error,setError,send,setSnapshot,transient,zones:zones.current,health};
+  return {connected,snapshot,events,online,standIn,error,setError,send,setSnapshot,transient,zones:zones.current,measures:measures.current,health};
 }
