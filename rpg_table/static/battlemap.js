@@ -23,6 +23,23 @@ export function distanceLabel(distance, lang = 'fr', approximate = false) {
   return `${approximate ? '≈ ' : ''}${meters} m (${cells})`;
 }
 
+/** MD-4, MD-6: distance moved and movement left while a token is dragged (« 6 m / reste 3 m »), in the map unit.
+ *  `cells`: what the move costs in cells (one per step, or the path the table proposes around walls and mud). The
+ *  budget is the active combatant's (`walk_speed_ft` less `moved_ft`); out of combat or for another token, the distance
+ *  alone. `over`: beyond the movement left, refused by the table unless the GM places the token himself. */
+export function moveBudget(token, cells, state, lang = 'fr') {
+  const map = state.map, unit = map.unit === 'm' ? 'm' : 'ft', perFoot = unit === 'm' ? 0.3 : 1;
+  const round = value => Math.round(value * 10) / 10, show = value => round(value).toLocaleString(lang === 'en' ? 'en' : 'fr');
+  const spent = cells * map.distance_per_cell;
+  const combat = state.combat, entry = combat?.active_token_id === token.id ? combat.order?.find(e => e.token_id === token.id) : null;
+  if (!entry) return {text: `${show(spent)} ${unit}`, over: false, spent: round(spent), left: null};
+  const left = round((Number(entry.walk_speed_ft) || 0) * perFoot - (Number(combat.moved_ft) || 0) * perFoot);
+  const over = round(spent) > left;
+  const rest = lang === 'en' ? `${show(Math.max(0, left - spent))} ${unit} left` : `reste ${show(Math.max(0, left - spent))} ${unit}`;
+  const beyond = over ? (lang === 'en' ? ` — beyond your movement (${show(left)} ${unit})` : ` — au-delà du déplacement (${show(left)} ${unit})`) : '';
+  return {text: `${show(spent)} ${unit} / ${rest}${beyond}`, over, spent: round(spent), left};
+}
+
 // A hooded figure drawn in the browser: a silhouette never needs the creature's portrait (CB-DA-4).
 const SHADE = '<svg class="shade" viewBox="0 0 40 40" aria-hidden="true"><path d="M20 5c-5.5 0-9 4.6-9 10.2 0 3.4 1.4 6.2 3.4 8-4.9 1.6-8.4 5.9-8.4 11.8h28c0-5.9-3.5-10.2-8.4-11.8 2-1.8 3.4-4.6 3.4-8C29 9.6 25.5 5 20 5z"/></svg>';
 
@@ -194,6 +211,9 @@ export class BattleMap extends HTMLElement {
       .door-layer .hit { stroke:transparent; stroke-width:.8; stroke-linecap:round; }
       :host([doors]) .door-layer .hit { pointer-events:stroke; cursor:pointer; }
       .path-layer { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; overflow:visible; z-index:3; }
+      .move-label { position:absolute; z-index:7; pointer-events:none; transform:translate(-50%, calc(-100% - 4px)); white-space:nowrap;
+        background:#1d1a16ee; color:#f4ead7; font:600 14px/1.25 system-ui, sans-serif; padding:4px 8px; border-radius:6px; }
+      .move-label.over { background:#8c2a1eee; color:#fff; }
       .path-layer polyline { fill:none; stroke:#e7d2a8; stroke-width:.14; stroke-dasharray:.3 .18; stroke-linecap:round; stroke-linejoin:round; }
       .door-layer g:focus-visible .door { stroke:#fff3c4; }
       .measure-layer { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; overflow:visible; z-index:4; }
@@ -219,7 +239,7 @@ export class BattleMap extends HTMLElement {
         <button type="button" data-action="fog-clear">Tout révéler</button>
         <button type="button" data-action="terrain-draw" aria-pressed="false">Terrain difficile</button>
       </span>
-    </nav><div class="viewport" role="group" aria-label="Battle map"><div class="board"><div class="grid"></div><svg class="terrain-layer" preserveAspectRatio="none" aria-hidden="true"><defs><pattern id="terrain-hatch" width=".5" height=".5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width=".5" height=".5" fill="#8b5e3440"/><line x1="0" y1="0" x2="0" y2=".5" stroke="#c08a52" stroke-width=".12"/></pattern></defs><path/></svg><svg class="zone-layer" aria-hidden="true"><defs><marker id="zone-arrowhead" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="4" markerHeight="4" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z"/></marker></defs><g class="zones"></g></svg><div class="fog-layer"></div><svg class="door-layer" preserveAspectRatio="none"></svg><svg class="path-layer" preserveAspectRatio="none" aria-hidden="true"></svg><svg class="measure-layer" preserveAspectRatio="none" aria-hidden="true"></svg></div><div class="zone-hint" role="status" aria-live="polite"></div></div>
+    </nav><div class="viewport" role="group" aria-label="Battle map"><div class="board"><div class="grid"></div><svg class="terrain-layer" preserveAspectRatio="none" aria-hidden="true"><defs><pattern id="terrain-hatch" width=".5" height=".5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width=".5" height=".5" fill="#8b5e3440"/><line x1="0" y1="0" x2="0" y2=".5" stroke="#c08a52" stroke-width=".12"/></pattern></defs><path/></svg><svg class="zone-layer" aria-hidden="true"><defs><marker id="zone-arrowhead" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="4" markerHeight="4" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z"/></marker></defs><g class="zones"></g></svg><div class="fog-layer"></div><svg class="door-layer" preserveAspectRatio="none"></svg><svg class="path-layer" preserveAspectRatio="none" aria-hidden="true"></svg><div class="move-label" role="status" aria-live="polite" hidden></div><svg class="measure-layer" preserveAspectRatio="none" aria-hidden="true"></svg></div><div class="zone-hint" role="status" aria-live="polite"></div></div>
       <div class="status" role="status" aria-live="polite"></div>`;
     this.viewport = this.shadowRoot.querySelector('.viewport');
     this.board = this.shadowRoot.querySelector('.board');
@@ -229,6 +249,7 @@ export class BattleMap extends HTMLElement {
     this.zoneHint = this.shadowRoot.querySelector('.zone-hint');
     this.doorLayer = this.shadowRoot.querySelector('.door-layer');
     this.pathLayer = this.shadowRoot.querySelector('.path-layer');
+    this.moveLabel = this.shadowRoot.querySelector('.move-label');
     this.measureLayer = this.shadowRoot.querySelector('.measure-layer');
     // Rulers (CDC Mesure des distances): measure_id -> {points, distance, approximate, shared, local}. This device's
     // own ruler is local and never replaced by the table's echo of it.
@@ -676,7 +697,11 @@ export class BattleMap extends HTMLElement {
       this.drag.node.classList.add('dragging');
       this.drag.node.style.transform = `translate(${(e.clientX-this.drag.x)/this.zoom}px,${(e.clientY-this.drag.y)/this.zoom}px)`;
       const token = this.state?.tokens.find(t => t.id === this.drag.id), cell = this.state?.map.cell_size * this.zoom;
-      if (token && !this.drag.free) this.previewPath(token, token.x + Math.round((e.clientX-this.drag.x)/cell), token.y + Math.round((e.clientY-this.drag.y)/cell));
+      if (token && !this.drag.free) {
+        const x = token.x + Math.round((e.clientX-this.drag.x)/cell), y = token.y + Math.round((e.clientY-this.drag.y)/cell);
+        this.showBudget(token, x, y, Math.max(Math.abs(x - token.x), Math.abs(y - token.y)));
+        this.previewPath(token, x, y);
+      }
       return;
     }
     this.pan = {x:this.drag.pan.x+e.clientX-this.drag.x, y:this.drag.pan.y+e.clientY-this.drag.y}; this.transform();
@@ -699,6 +724,8 @@ export class BattleMap extends HTMLElement {
           path = found.path;
           // MD-16: the cost of the move when difficult terrain makes it dearer than its length.
           if (found.movement_cells > found.cells) spent = Math.round(found.movement_cells * this.state.map.distance_per_cell * 10) / 10;
+          // MD-4: the movement left counts the path the table proposes (around walls, mud counting double).
+          if (this.drag?.id === token.id && Number.isFinite(found.movement_cells)) this.showBudget(token, x, y, found.movement_cells);
         }
         else refused = (await response.json().catch(() => ({})))?.error?.code === 'move_blocked';
       } catch { /* no preview: the move itself is still checked by the table */ }
@@ -712,6 +739,16 @@ export class BattleMap extends HTMLElement {
         : (gm ? 'Aucun passage : un mur ou une porte fermée bloque le chemin (Maj : placement libre).' : 'Aucun passage connu : un mur ou une porte fermée bloque le chemin, ou il passe par où votre personnage n’est pas encore allé (avancez pas à pas).'));
     }, 120);
   }
+  /** MD-4: « 6 m / reste 3 m » above the cell where the dragged token would land; red beyond the movement left (MD-6). */
+  showBudget(token, x, y, cells) {
+    if (!this.moveLabel || !this.state || !this.drag) return;
+    this.drag.cells = cells;
+    const budget = moveBudget(token, cells, this.state, this.lang), size = this.state.map.cell_size;
+    this.moveLabel.textContent = budget.text;
+    this.moveLabel.classList.toggle('over', budget.over);
+    Object.assign(this.moveLabel.style, {left: `${(x + (token.size || 1) / 2) * size}px`, top: `${y * size}px`});
+    this.moveLabel.hidden = cells === 0;
+  }
   drawPath(path, size = 1) {
     if (!this.pathLayer || !this.state) return;
     const map = this.state.map;
@@ -724,6 +761,7 @@ export class BattleMap extends HTMLElement {
   }
   cancelDrag() {
     clearTimeout(this.pathTimer); this.pathKey = null; this.drawPath(null);
+    if (this.moveLabel) this.moveLabel.hidden = true;
     const drag = this.drag; this.drag = null;
     drag?.draft?.remove();
     if (drag?.node) { drag.node.classList.remove('dragging'); drag.node.style.transform = ''; }
@@ -745,7 +783,16 @@ export class BattleMap extends HTMLElement {
     const token = this.state.tokens.find(t => t.id === drag.id);
     if (!token) return;
     const cell = this.state.map.cell_size * this.zoom;
-    this.intent(token, token.x + Math.round((e.clientX-drag.x)/cell), token.y + Math.round((e.clientY-drag.y)/cell), drag.free);
+    const x = token.x + Math.round((e.clientX-drag.x)/cell), y = token.y + Math.round((e.clientY-drag.y)/cell);
+    // MD-6: beyond the movement left, said and not sent; the GM may still place the token freely (Shift).
+    const budget = moveBudget(token, drag.cells ?? Math.max(Math.abs(x - token.x), Math.abs(y - token.y)), this.state, this.lang);
+    if (budget.over && !drag.free && this.role !== 'gm') {
+      const unit = this.state.map.unit === 'm' ? 'm' : 'ft';
+      this.confirm(this.lang === 'en' ? `Beyond your movement: ${budget.left.toLocaleString('en')} ${unit} left. Only the GM can move you further.`
+        : `Au-delà de votre déplacement : il vous reste ${budget.left.toLocaleString('fr')} ${unit}. Seul le MJ peut vous déplacer plus loin.`);
+      return;
+    }
+    this.intent(token, x, y, drag.free);
   }
   keyMove(e) {
     const delta = {ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[e.key];

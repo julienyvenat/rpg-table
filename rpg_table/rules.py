@@ -1175,7 +1175,7 @@ class Resolver:
             result, referral = self.record(session_id, actor['sub'], operation, command_hash, result, data, command.action,
                                            queue=command.apply)
             if exception and data['outcome'] != 'roll_required':
-                ranges.use(exception)  # l'exception de portée a servi à ce jet (MD-13)
+                await ranges.use(exception, room)  # l'exception de portée a servi à ce jet (MD-13)
             for event in roll_events:
                 await rooms.broadcast(room, event)
             if state_event is not None:

@@ -231,15 +231,19 @@ class Ranges:
                 return None
             return row.id
 
-    def use(self, ident):
-        """L'exception a servi : un jet résolu (pas seulement des dés demandés)."""
+    async def use(self, ident, room):
+        """L'exception a servi : un jet résolu (pas seulement des dés demandés) ; l'écran du joueur le sait."""
         with self.rooms.store.lock, Session(self.rooms.store.engine) as db:
             self.rooms.store.transaction(db)
             row = db.get(RangeRequest, ident)
-            if row is not None and row.status == 'accepted':
-                row.status = 'used'
-                db.add(row)
-                db.commit()
+            if row is None or row.status != 'accepted':
+                return
+            row.status = 'used'
+            db.add(row)
+            db.commit()
+            db.refresh(row)
+            item = view(row)
+        await self.announce(room, item)
 
     # Demandes d'exception (MD-12 à MD-14) --------------------------------------------------------------------
 

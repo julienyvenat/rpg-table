@@ -45,6 +45,9 @@ button.small{min-height:44px;padding:.3rem .7rem}
 .turn-state.active{border-color:var(--gold);box-shadow:0 0 0 2px var(--gold)}.turn-state.active h2{color:var(--gold)}
 .targets{border:0;padding:0;margin:0;display:grid;gap:.4rem}.targets legend{font-size:.9rem;color:#a3a2ad;margin-bottom:.4rem}
 .target{display:flex;align-items:center;gap:.6rem;min-height:48px;margin:0;padding:.4rem .7rem;border:1px solid #4a4955;border-radius:8px}.target.chosen{border-color:var(--gold);color:var(--gold)}.target input{width:22px;min-height:22px;margin:0}
+/* Mesure des distances, lot 2 (MD-7, MD-12): out of range is greyed but stays selectable. */
+.target{flex-wrap:wrap}.target .range-note{flex-basis:100%;margin-left:calc(22px + .6rem);color:#a3a2ad}.target.out-of-range{opacity:.55;border-style:dashed}.target.out-of-range.chosen{opacity:.8}
+.range-line{margin:.2rem 0 .6rem}.range-ask{display:grid;gap:.4rem;margin-top:.5rem}.range-ask.granted{color:var(--gold)}.range-requests li{display:grid;gap:.4rem}
 .end-turn{background:var(--gold);color:var(--da-on-gold)}
 /* Hit points */
 .party{display:grid;gap:.6rem}.hp-head{display:flex;justify-content:space-between;gap:.5rem;font-size:.9rem}.hp-track{height:10px;border-radius:5px;background:#29292f;overflow:hidden;margin-top:.25rem}
