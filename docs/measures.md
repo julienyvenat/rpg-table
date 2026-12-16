@@ -68,3 +68,56 @@ mêmes points renvoyés avec `shared` changé ne rappellent pas le moteur. La t�
   maison `alternate`.
 - `tests/test_measures_browser.py` : téléphone de 390 px (règle sous le doigt en moins de 150 ms, un appel à l'arrêt,
   point de passage, partage, distance approximative) et télé.
+
+## Lot 2 : déplacement restant, portée et « Demander au MJ »
+
+Exigences MD-4, MD-6, MD-7, MD-12 à MD-14 (module `rpg_table/ranges.py`, composant `frontend/src/components/Ranges.tsx`).
+
+**Déplacement restant (MD-4, MD-6).** Le joueur glisse son propre jeton sur l'écran « Carte ». Au-dessus de la case
+visée, la carte affiche la distance parcourue et, pour le combattant actif, le déplacement restant
+(« 3 m / reste 3 m ») : `walk_speed_ft − moved_ft`, converti à 1,5 m pour 5 pieds comme le moteur. Le compte est d'une
+case par pas ; sur une carte avec murs ou terrain difficile, il reprend le coût du trajet que la table propose
+(`movement_cells`). Au-delà du restant, l'étiquette passe au rouge (« au-delà du déplacement ») et le déplacement n'est
+pas envoyé ; la table le refuse de toute façon (409 `movement_exceeded`). Le MJ peut toujours placer le jeton plus loin
+(placement libre, `override_speed`). Le budget serveur convertit désormais les mètres à 0,3 m/ft (au lieu de 0,3048) :
+le « reste 3 m » affiché est exact.
+
+**Portée quand on vise (MD-7).** Dans « Attaques et sorts », le joueur choisit une arme équipée ou un sort de sa fiche.
+La table demande à rpg-rules `check_range` pour chaque créature **que ce joueur voit** (projection par rôle et vision) :
+une créature cachée n'est ni envoyée au moteur ni listée. Chaque cible porte sa distance et sa bande : à portée, portée
+longue (désavantage) ou hors de portée, grisée mais **sélectionnable** (MD-12). Un jet d'attaque envoyé avec sa source
+(`range` dans `POST /resolve`) est vérifié au serveur : portée longue, la table ajoute la source de désavantage
+« portée longue » ; hors de portée, le jet d'un joueur est refusé (409 `out_of_range`) et rien ne part vers le moteur,
+sauf exception accordée. Le MJ n'est jamais bloqué. Moteur indisponible : distance à plat signalée approximative, rien
+n'est grisé, rien n'est refusé.
+
+**« Demander au MJ » (MD-12 à MD-14).** Sur une cible hors de portée, le bouton remplace « Lancer ». La demande va au MJ
+et à son auteur seulement (`range_request.updated`), jamais aux autres joueurs ni à la télé.
+- MJ humain (MD-13) : le panneau « Demandes d'exception de portée » (mode combat) accepte ou refuse d'un clic, avec une
+  raison facultative. Accordée, l'exception est notée au journal de la partie (entrée publique `message`, `data.kind: "range_exception"` :
+  qui vise quoi, à quelle distance, avec quoi, et la portée) et le jet du joueur part aussitôt, comme s'il avait appuyé
+  sur « Lancer ». Elle sert une fois, pour ce personnage, cette cible et cette arme ou ce sort.
+- MJ IA (MD-14) : la table lui envoie un tour `range_request` (la demande en clair et son identifiant). Il lit la fiche,
+  accepte si une capacité ou la situation le justifie, sinon refuse en expliquant pourquoi, par l'outil MCP
+  `decide_range_request`. Tant qu'il n'a pas tranché, l'hôte ne décide pas à sa place (409 `ai_gm_decides`), sauf s'il
+  a repris la main. Avec Claude MJ, la demande attend dans `list_range_requests`.
+- Le MJ peut couper les demandes pour la séance (`PATCH /range-requests {enabled}`, état `range_requests`) : la cible
+  reste grisée et l'écran du joueur le dit.
+
+| Route | Rôle |
+|---|---|
+| `POST /api/v1/sessions/{id}/ranges` | `{user, source: {item}|{spell}, lang?}` → `{user, source, approximate, notes, targets: [{target, band, disadvantage, distance_feet, distance_meters, normal_feet, normal_meters, long_feet, long_meters}]}` ; un joueur vise avec son personnage seulement (403) |
+| `POST /api/v1/sessions/{id}/range-requests` | `{operation_id, user, target, source, label?, lang?}` → la demande (`pending`) ; 404 pour une cible que le joueur ne voit pas, 409 `range_requests_disabled` |
+| `GET /api/v1/sessions/{id}/range-requests?status=` | Toutes pour le MJ, les siennes pour un joueur |
+| `POST /api/v1/sessions/{id}/range-requests/{uuid}/decision` | MJ : `{operation_id, accepted, reason?}` ; une seule décision (409 ensuite) |
+| `PATCH /api/v1/sessions/{id}/range-requests` | MJ : `{operation_id, expected_version, enabled}` |
+
+Outils MCP équivalents : `list_range_requests`, `decide_range_request` (le MJ IA, `table:write`).
+
+Statuts d'une demande : `pending`, `accepted`, `refused`, `used` (l'exception a servi à un jet résolu).
+
+Vérification du lot 2 : `tests/test_ranges.py` (bandes par rôle, créature cachée jamais envoyée, repli approximatif,
+désavantage, refus sans appel au moteur, demande acceptée → jet parti et journal, refusée → rien ne part, coupure pour la
+séance, tour du MJ IA et décision par MCP), `tests/test_ranges_browser.py` (390 px : « 3 m / reste 3 m », refus
+au-delà, cible grisée, demande, acceptation qui lance le jet, boutons du MJ), `tests/test_combat.py` (conversion
+0,3 m/ft). Côté rpg-gm-agents : `tests/test_range_requests.py`.

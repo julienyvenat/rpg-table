@@ -5,6 +5,7 @@ par case ; fronde 30/120 pieds, Poigne électrique au contact (5 pieds). Le parc
 test_ranges_real.py.
 """
 import json
+from time import time
 from uuid import uuid4
 
 import httpx
@@ -199,9 +200,19 @@ def test_ask_the_gm_accepted_the_spell_goes_and_the_exception_is_in_the_journal(
         accepted = decide(live, asked['id'], True)
         assert accepted['status'] == 'accepted' and accepted['decided_by'] == 'gm'
         assert [e['payload']['status'] for e in updates(alice)] == ['accepted']
-    entry = next(e for e in journal(live) if e['type'] == 'range_exception')
+    entry = next(e for e in journal(live) if e['data'].get('kind') == 'range_exception')
     assert entry['visibility'] == 'public' and 'Gobelin' in entry['text'] and '12 m' in entry['text'] and 'Poigne électrique' in entry['text']
     assert entry['data']['range_request_id'] == asked['id']
+    # The real hub accepts the entry: the exception is in the game's journal (MD-13).
+    from rpg_hub.core.journal import LogEntry
+
+    async def deliver():
+        for row in live.app.state.store.pending(time()):
+            await live.app.state.hub.append(row.session_id, row.entry, str(uuid4()))
+            live.app.state.store.delivery(row.event_id, sent=True)
+    live.client.portal.call(deliver)
+    with Session(live.accounts.engine) as db:
+        assert [row.text for row in db.exec(select(LogEntry)).all()] == [entry['text']]
     attack(live, t['hero'], t['goblin'], range={'spell': 'spell/shocking-grasp'}, range_exception=asked['id'])
     assert [r for r in rules.requests if r['action']['kind'] == 'attack_roll'][-1]['action']['target'] == t['goblin']
     again = attack(live, t['hero'], t['goblin'], status=409, range={'spell': 'spell/shocking-grasp'}, range_exception=asked['id'])
@@ -219,7 +230,7 @@ def test_refused_nothing_goes_and_another_target_needs_its_own_request(table):
     count = len(rules.requests)
     attack(live, t['hero'], t['goblin'], status=409, range={'spell': 'spell/shocking-grasp'}, range_exception=asked['id'])
     assert all(r['action']['kind'] != 'attack_roll' for r in rules.requests[count:])
-    assert not [e for e in journal(live) if e['type'] == 'range_exception']
+    assert not [e for e in journal(live) if e['data'].get('kind') == 'range_exception']
     other = ask(live, t['hero'], t['goblin'], spell='spell/shocking-grasp')
     decide(live, other['id'], True)
     attack(live, t['hero'], t['rat'], status=409, range={'spell': 'spell/shocking-grasp'}, range_exception=other['id'])

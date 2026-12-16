@@ -329,15 +329,16 @@ class Ranges:
                 row.decided_at, row.decision_operation_id = now(), str(command.operation_id)
                 db.add(row)
                 if command.accepted:
-                    # MD-13 : l'exception est notée dans le journal de la partie.
+                    # MD-13 : l'exception est notée dans le journal de la partie (un message : le hub n'a pas d'autre type
+                    # pour une décision du MJ ; `data.kind` la distingue).
                     event = str(uuid4())
                     words = {'fr': 'Exception de portée accordée par le MJ', 'en': 'Range exception granted by the GM'}
                     user, target = tokens.get(row.user, {}), tokens.get(row.target, {})
                     said = ask_text(row, user, target, row.lang).split(':', 1)[-1].strip()
-                    db.add(JournalDelivery(event_id=event, session_id=session_id, entry={'event_id': event, 'type': 'range_exception',
+                    db.add(JournalDelivery(event_id=event, session_id=session_id, entry={'event_id': event, 'type': 'message',
                         'visibility': 'public', 'text': f"{words.get(row.lang, words['en'])} : {said}"
                         + (f" {command.reason}" if command.reason else ''),
-                        'data': {'source_ref': 'table:table/' + session_id, 'range_request_id': 'range-request/' + row.id,
+                        'data': {'kind': 'range_exception', 'source_ref': 'table:table/' + session_id, 'range_request_id': 'range-request/' + row.id,
                                  'actor_sub': row.actor_sub, 'decided_by': row.decided_by, 'target': row.target,
                                  'range': deepcopy(row.range)}}))
                 db.commit()
