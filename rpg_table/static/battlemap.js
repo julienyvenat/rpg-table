@@ -142,7 +142,7 @@ export class BattleMap extends HTMLElement {
       .token .alt { position:absolute; top:-9px; right:-12px; z-index:2; padding:1px 5px; border-radius:9px; border:2px solid #8fd0ff; background:#0b2340; color:#fff; font:700 12px/1.2 system-ui, sans-serif; white-space:nowrap; pointer-events:none; box-shadow:0 1px 4px #000c; scale:max(1, var(--unzoom, 1)); transform-origin:100% 0; }
       .ground { position:absolute; pointer-events:none; box-sizing:border-box; border-radius:50%; border:2px dashed #ecebf1b3; background:radial-gradient(ellipse at center, #000e 0, #000b 60%, #0008 100%); box-shadow:0 0 0 1px #000a; }
       .lift { position:absolute; z-index:6; display:flex; flex-direction:column; gap:4px; transform-origin:0 0; }
-      .lift[hidden] { display:none; }
+      .lift[hidden], .viewport.placing .lift, .viewport.measuring .lift { display:none; }
       .lift button { width:44px; height:44px; padding:0; border-radius:50%; border:2px solid #8fd0ff; background:#0b2340; color:#fff; font:700 18px/1 system-ui, sans-serif; box-shadow:0 2px 6px #000c; }
       .lift button:disabled { opacity:.4; }
       .token .hp.low i { background:var(--foe); }
