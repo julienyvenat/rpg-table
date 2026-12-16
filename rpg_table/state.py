@@ -312,6 +312,8 @@ class State(Strict):
     scene: Scene = Field(default_factory=Scene)
     clock: Clock = Field(default_factory=Clock)
     effects: Effects = Field(default_factory=Effects)
+    # « Demander au MJ » (CDC Mesure des distances, MD-12) : le MJ peut couper les demandes d'exception pour la séance.
+    range_requests: StrictBool = True
     ambiance: Ambiance = Field(default_factory=Ambiance)
 
     @model_validator(mode='after')
@@ -349,7 +351,7 @@ class Update(Strict):
 
 DEFAULTS = {'mode': 'narration', 'fog': {'enabled': False, 'revealed': [], 'hidden': []}, 'elements': [],
     'notes': {'scenario': '', 'next_step': '', 'goal': ''}, 'scene': {'title': ''},
-    'clock': {'seconds': 0, 'visible': True}, 'effects': {'enabled': True, 'reduced': False},
+    'clock': {'seconds': 0, 'visible': True}, 'effects': {'enabled': True, 'reduced': False}, 'range_requests': True,
     'ambiance': Ambiance().model_dump(mode='json')}
 
 
@@ -640,6 +642,8 @@ def audience_event(event: dict, role: str, subject: str | None = None, vision=No
     if str(event.get('type', '')).startswith('measure.'):
         # Mesure des distances (MD-8, MD-9) : seules les mesures partagées sont diffusées, les mêmes pour tous.
         return {key: deepcopy(value) for key, value in event.items() if key != 'transient'}
+    if event.get('type') == 'range_request.updated' and role != 'gm' and event['payload'].get('actor_sub') != subject:
+        return None  # « Demander au MJ » (MD-12) : le MJ et l'auteur de la demande, personne d'autre
     if event.get('type') == 'chat.message' and not chat_visible(event['payload'], role, subject):
         return None
     if event.get('type') == 'roll.result' and event['payload']['visibility'] == 'gm' and role != 'gm':

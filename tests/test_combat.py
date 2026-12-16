@@ -100,9 +100,9 @@ def test_movement_budget_diagonal_conversion_reset_and_explicit_gm(live,monkeypa
     assert move(2,2,override_speed=True).status_code==403
     next_turn(live)
     assert move(3,3).status_code==200
-    assert snapshot(live)['combat']['moved_ft']==pytest.approx(3/0.3048)
+    assert snapshot(live)['combat']['moved_ft']==pytest.approx(10)  # 1,5 m = 5 pieds (MD-4 : « reste 3 m » exact)
     assert move(4,4).status_code==200
-    assert snapshot(live)['combat']['moved_ft']==pytest.approx(4.5/0.3048)
+    assert snapshot(live)['combat']['moved_ft']==pytest.approx(15)
     before=snapshot(live)
     assert move(10,4).status_code==409
     assert snapshot(live)==before

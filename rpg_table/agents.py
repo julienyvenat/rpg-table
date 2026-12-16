@@ -200,7 +200,8 @@ class Agents:
             raise TableError(422)
         return current, name[:60]
 
-    async def enqueue(self, actor, session, command, rid):
+    async def enqueue(self, actor, session, command, rid, *, visibility='public'):
+        """`visibility='gm'` : un tour que les autres joueurs et la télé ne voient pas passer (exception de portée, MD-12)."""
         if not command.text.strip():
             raise TableError(422)
         async with self.room(session).lock:
@@ -213,7 +214,7 @@ class Agents:
             if control['controller'] == 'human':
                 # L'hôte a repris la main en MJ humain (H-5) : les joueurs s'adressent à lui, plus au MJ IA.
                 raise TableError(409, code='human_gm_control')
-            action, event = self.store.enqueue_action(session, context['campaign_ref'], actor, command)
+            action, event = self.store.enqueue_action(session, context['campaign_ref'], actor, command, visibility=visibility)
             self.origins[action.id] = rid
             while len(self.origins) > 1000:
                 self.origins.pop(next(iter(self.origins)))
@@ -365,6 +366,9 @@ class Agents:
         trigger = action.payload.get('trigger')
         if trigger in ('hidden_roll', 'correction', 'correction_forced'):
             body['trigger'] = trigger  # gm-agents narrates a hidden roll's outcome, or rewrites its last narration
+        elif trigger == 'range_request':
+            # « Demander au MJ » (MD-14) : gm-agents tranche la demande d'exception de portée selon les règles.
+            body.update(trigger=trigger, range_request_id=action.payload['range_request_id'])
         guard = getattr(self.rooms, 'guard', None)
         if guard is not None and action.kind == 'action' and trigger not in ('correction', 'correction_forced'):
             # Garde-fous (GF-9, GF-14) : instantané d'avant le tour, et carte X jouée depuis le tour précédent.

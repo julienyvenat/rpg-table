@@ -411,6 +411,22 @@ def create_mcp(app_getter=None, *, transport='http') -> MCPServer:
         return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/referrals/{referral_id}/decision', body={
             'operation_id': str(operation_id), 'decision': decision, 'status': status})
 
+    @server.tool(description=('Lister les demandes d’exception de portée des joueurs (« Demander au MJ ») : cible, distance, '
+        'portée normale et longue, status pending/accepted/refused/used. MJ courant : toutes ; joueur : les siennes.'))
+    async def list_range_requests(session_id: UUID, ctx: Context,
+                                  status: Literal['pending', 'accepted', 'refused', 'used'] | None = None) -> CallToolResult:
+        return await call(ctx, 'GET', f'/api/v1/sessions/{session_id}/range-requests', params={'status': status} if status else None)
+
+    @server.tool(description=('Trancher une demande d’exception de portée selon les règles : accepted=true si une capacité ou '
+        'la situation le justifie (le jet du joueur part alors normalement et l’exception est notée au journal), sinon '
+        'accepted=false avec reason, l’explication montrée au joueur. MJ courant + table:write ; operation_id stable.'))
+    async def decide_range_request(session_id: UUID, range_request_id: Annotated[str, Field(pattern=r'^(range-request/)?[0-9a-f-]{36}$')],
+                                   operation_id: UUID, accepted: bool, ctx: Context,
+                                   reason: Annotated[str, Field(min_length=1, max_length=500)] | None = None) -> CallToolResult:
+        ident = range_request_id.removeprefix('range-request/')
+        return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/range-requests/{ident}/decision', body={
+            'operation_id': str(operation_id), 'accepted': accepted, **({'reason': reason} if reason else {})})
+
     @server.tool(description=('Avancer l’horloge de jeu (secondes) : seconds, ou duration {amount, unit} convertie par rpg-rules, '
         'ou activity {type, …} estimée par rpg-rules (voyage, fouille…). Les états expirés sont retirés et listés ; '
         'ask_rest=true propose un repos après une ellipse. rest short/long seul est un repos qui avance l’horloge de sa durée '

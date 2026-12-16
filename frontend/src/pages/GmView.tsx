@@ -26,6 +26,7 @@ import {Upcoming} from '../components/Upcoming';
 import {GameClock,RulesPanel,TimePanel} from '../components/RulesPanel';
 import {DueConditions,PoseCondition,useConditionActions,useConditionCatalog} from '../components/Conditions';
 import {RulesRoll} from '../components/RulesRolls';
+import {GmRangeRequests} from '../components/Ranges';
 import {VisionControls} from '../components/Vision';
 import {StoryStage} from '../components/StoryStage';
 import {TurnPause} from '../components/TurnPause';
@@ -127,6 +128,7 @@ export function GmView({table}:{table:Table}){
       <LootPanel table={table} loot={loot} gm nameOf={ref=>table.party?.characters.find(c=>c.ref===ref)?.name||choices.names[ref]||ref.slice(-8)}/>
       <MarketPanel table={table} market={market} gm nameOf={ref=>table.party?.characters.find(c=>c.ref===ref)?.name||choices.names[ref]||ref.slice(-8)}/>
       <RulesPanel table={table} readonly={host} steps={mode!=='narration'}/>
+      {mode==='combat'&&<GmRangeRequests table={table} readonly={host}/>}
       <DueConditions table={table} catalog={catalog} remove={host?undefined:conditionActions.remove}/>
       <RecapPanel table={table} events={game.events} canRead={context!.gm_type==='human'}/>
       {mode==='narration'&&<div className="columns">

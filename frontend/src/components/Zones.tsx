@@ -62,12 +62,15 @@ export function MapScreen({table,onClose,token,handle,fx=false}:{table:Table;onC
   const door=useCallback((wall:string)=>{doors.use(wall);},[doors.use]);
   // CDC Mesure des distances, lot 1: « Mesurer » on this screen, private until shared on the TV (MD-1, MD-8, MD-9).
   const measure=useMeasureTool(table);
+  // CDC Mesure des distances, lot 2 (MD-4, MD-6): the player drags their own token; the map shows the distance moved and
+  // the movement left, and the table refuses a move beyond it.
+  const move=useCallback((value:any)=>{table.game.send('token.move',value);},[table.game.send]);
   return <div className="map-screen" role="dialog" aria-modal="true" aria-label="Carte de la table">
     <header className="bar"><h2>Carte de la table</h2><span className="muted small">{own?'Ce que voit votre personnage':'Même vue que la télé'}</span>{own&&<MyLight table={table} token={token}/>}<button className="quiet" onClick={onClose}>Fermer la carte</button></header>
     {snapshot.mode==='exploration'&&<Breadcrumb map={snapshot.map}/>}
     {own&&<DoorDialog doors={doors}/>}
     <div className="measure-tool">{measure.toolbar}</div>
-    <BattleMap snapshot={snapshot} session={table.session} subject="" role="player" view={own?'default':'tv'} readonly lang={table.lang} move={()=>{}} zones={table.game.zones} handle={handle} fx={fx} door={own&&token?door:undefined}
+    <BattleMap snapshot={snapshot} session={table.session} subject={token?table.me!.subject:''} role="player" view={own?'default':'tv'} readonly lang={table.lang} move={move} zones={table.game.zones} handle={handle} fx={fx} door={own&&token?door:undefined}
       measures={table.game.measures} ruler={measure.ruler} onMeasure={measure.onMeasure}/>
   </div>;
 }

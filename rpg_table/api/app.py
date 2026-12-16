@@ -43,6 +43,8 @@ from rpg_table.preparation import Preparation, PrepareCommand
 from rpg_table.health_light import ReportCommand, report
 from rpg_table.rules import RulesCommand, ReferralDecision, ClockCommand, ConditionCommand, ConditionChange, ConcentrationEnd
 from rpg_table.measures import Measure
+from rpg_table.ranges import RangeAsk, RangeCheck, RangeDecision
+from rpg_table.table_modes import RangeRequestsSet
 from rpg_table.zones import Apply, Cancel, MoveZone, Placement, Reveal, Submit, TemplateQuery
 
 def create_app(settings: Settings | None = None, *, hub_transport=None, identity_transport=None, sources=None, bridge_transport=None) -> FastAPI:
@@ -77,6 +79,9 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
     from rpg_table.measures import Measures
     measures = Measures(rooms, zones)
     rooms.measures = measures
+    from rpg_table.ranges import Ranges
+    ranges = Ranges(rooms)
+    rooms.ranges = ranges
     from rpg_table.console import Console
     console = Console(rooms)
     rooms.console = preparation.console = console
@@ -596,6 +601,41 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
         rooms.rate(principal['sub'])
         await measures.remove(principal, str(ident), str(measure), request.state.request_id)
         return Response(status_code=204)
+
+    @app.post('/api/v1/sessions/{ident}/ranges')
+    async def ranges_check(ident: UUID, body: RangeCheck, request: Request):
+        """Portée quand on vise (CDC Mesure des distances, MD-7) : bande de chaque créature que l'appelant voit."""
+        query(request, set())
+        principal = await actor(request)
+        rooms.rate(principal['sub'])
+        return await ranges.check(principal, str(ident), body, request.state.request_id)
+
+    @app.post('/api/v1/sessions/{ident}/range-requests')
+    async def range_request_ask(ident: UUID, body: RangeAsk, request: Request):
+        """« Demander au MJ » (MD-12) : exception de portée pour une cible grisée."""
+        query(request, set())
+        principal = await actor(request)
+        rooms.rate(principal['sub'])
+        return await ranges.ask(principal, str(ident), body, request.state.request_id)
+
+    @app.get('/api/v1/sessions/{ident}/range-requests')
+    async def range_request_list(ident: UUID, request: Request,
+                                 status: Literal['pending', 'accepted', 'refused', 'used'] | None = None):
+        query(request, {'status'})
+        return {'items': await ranges.list(await actor(request), str(ident), status, request.state.request_id)}
+
+    @app.post('/api/v1/sessions/{ident}/range-requests/{item}/decision')
+    async def range_request_decide(ident: UUID, item: UUID, body: RangeDecision, request: Request):
+        """MD-13, MD-14 : le MJ accepte ou refuse d'un clic ; accordée, l'exception est notée au journal."""
+        query(request, set())
+        principal = await actor(request)
+        rooms.rate(principal['sub'])
+        return await ranges.decide(principal, str(ident), str(item), body, request.state.request_id)
+
+    @app.patch('/api/v1/sessions/{ident}/range-requests')
+    async def range_requests_set(ident: UUID, body: RangeRequestsSet, request: Request):
+        """Le MJ ouvre ou coupe les demandes d'exception de portée pour la séance."""
+        return await display_command(ident, body, request, 'range_requests.set')
 
     @app.post('/api/v1/sessions/{ident}/zones/{zone}/apply')
     async def zones_apply(ident: UUID, zone: UUID, body: Apply, request: Request):
