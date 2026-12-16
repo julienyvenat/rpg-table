@@ -278,9 +278,13 @@ function Tokens({table,choices}:{table:Table;choices:ReturnType<typeof useChoice
   return <section className="panel"><h2>Pions</h2>
     <ul className="list">{snapshot.tokens.map(t=>{const update=(change:Record<string,unknown>)=>table.game.send('token.update',{operation_id:op(),expected_version:snapshot.version,token_id:t.id.slice(6),...change});
       const unknown=t.identified===false&&!t.source_ref.startsWith('characters:');
-      return <li key={t.id} className={t.visibility==='gm'?'hidden':''}><span>{label(t.name)} <small>{t.x},{t.y}{t.visibility==='gm'?' · caché':''}{unknown?' · silhouette (non identifié)':''}</small></span>
+      return <li key={t.id} className={t.visibility==='gm'?'hidden':''}><span>{label(t.name)} <small>{t.x},{t.y}{t.altitude_m?` · ${t.altitude_m.toLocaleString('fr')} m`:''}{t.visibility==='gm'?' · caché':''}{unknown?' · silhouette (non identifié)':''}</small></span>
         <button className="secondary small" onClick={()=>update({visibility:t.visibility==='gm'?'public':'gm'})}>{t.visibility==='gm'?'Révéler':'Cacher'}</button>
         {!t.source_ref.startsWith('characters:')&&<button className="secondary small" aria-pressed={!unknown} onClick={()=>update({identified:unknown})}>{unknown?'Identifier':'Masquer l’identité'}</button>}
+        <label className="small">Altitude (m)<input key={`${t.id}:${t.altitude_m||0}`} type="number" step={1.5} min={-10000} max={10000} defaultValue={t.altitude_m||0}
+          title="Corriger l’altitude du pion, sans règle de déplacement (0 = au sol)"
+          onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();e.currentTarget.blur();}}}
+          onBlur={e=>{const value=Number(e.currentTarget.value);if(e.currentTarget.value!==''&&Number.isFinite(value)&&value!==(t.altitude_m||0))update({altitude_m:value});}}/></label>
         {snapshot.vision&&<button className="secondary small" aria-pressed={Boolean(t.through_walls)} title="Laisser ce pion traverser les murs (passe-muraille, forme gazeuse)" onClick={()=>update({through_walls:!t.through_walls})}>Passe-muraille</button>}</li>;})}</ul>
     <form onSubmit={async e=>{e.preventDefault();await table.mutate('/tokens',{expected_version:snapshot.version,source_ref:source||choices.choices[0]?.ref||context.participants.find(p=>p.character_ref)?.character_ref,name:{fr:name||choices.choices.find(c=>c.ref===source)?.label||choices.choices[0]?.label||''},x,y,visibility:secret?'gm':'public',...(known?{identified:true}:{})});}}>
       <label>Personnage ou créature<select value={choices.choices.some(c=>c.ref===source)?source:''} onChange={e=>pick(e.target.value)}><option value="">Choisir…</option>{choices.choices.map(c=><option key={c.ref} value={c.ref}>{c.label}{c.kind==='npc'?' · PNJ':''}</option>)}</select></label>

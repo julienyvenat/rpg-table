@@ -30,6 +30,8 @@ la table produit un **renvoi au MJ** (`rules_unavailable`, `invalid_request`) : 
 | `resource.spend`, `item.consume` | Transmis à la fiche (emplacement de sort ou de pacte, objet consommé) |
 | `usage.consume`, `usage.recharge` | Compteur d'usages limités du jeton (`token.rules.usages`, RM-19) |
 | `spell.cast` (concentration), `effect.breaks_concentration` | Concentration du lanceur |
+| `outcome.fall` | Le jeton descend de `fall_meters` (altitude retirée au sol) ; dégâts et état à terre arrivent dans leurs briques |
+| `effect.falls` | Une créature en vol tombe : la table résout aussitôt l'action `fall` (voir [battlemap.md](battlemap.md)) |
 | `gm_referral` avec `referral.cast.effects` | La ressource du sort est quand même dépensée ; l'effet est tranché par le MJ |
 
 Les autres briques sont informatives (jets, zone, aperçu) ou listées dans `unapplied` pour le MJ.

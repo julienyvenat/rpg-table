@@ -144,11 +144,11 @@ def test_player_climbs_within_the_rules_without_flying(table):
     sent = [r['action'] for r in rules.requests]
     assert [a['movement_mode'] for a in sent] == ['fly', 'walk'] and all(a['user'] == hero for a in sent)
     assert sent[-1]['path'] == [{'x': 2, 'y': 3, 'altitude_m': 0}, {'x': 2, 'y': 3, 'altitude_m': 3}]
-    assert 'movement_left_feet' not in sent[-1]  # out of combat: the speed of the mode, from the engine
+    assert sent[-1]['movement_left_feet'] == 30  # out of combat too: the walking speed of the sheet, read by the table
     # 9 m more on foot costs more than its speed: refused, nothing changes.
     version = state(live)['version']
     refused = move(live, hero, 3, 3, altitude_m=12, status=409)
-    assert refused['error']['code'] == 'movement_exceeded'
+    assert refused['error']['code'] == 'altitude_out_of_reach'
     assert state(live)['version'] == version and token_of(live, hero)['altitude_m'] == 3
     # A move that keeps its altitude in the air is checked too; one on the ground never asks the engine.
     count = len(rules.requests)
@@ -166,7 +166,7 @@ def test_flyer_flies_and_the_gm_places_freely(table):
     move(live, dragon, 4, 5, who='gm', altitude_m=9)
     assert token_of(live, dragon)['altitude_m'] == 9
     assert [r['action']['movement_mode'] for r in rules.requests] == ['fly']
-    move(live, dragon, 4, 5, who='gm', altitude_m=99, status=409)
+    assert move(live, dragon, 4, 5, who='gm', altitude_m=99, status=409)['error']['code'] == 'altitude_out_of_reach'
     count = len(rules.requests)
     move(live, dragon, 4, 5, who='gm', altitude_m=99, override_speed=True)
     assert token_of(live, dragon)['altitude_m'] == 99 and len(rules.requests) == count
@@ -188,7 +188,7 @@ def test_climbing_in_combat_spends_the_engine_cost(table):
 def test_rules_unreachable_refuse_a_player_climb_but_not_a_flat_move(table):
     live, rules, (hero, _) = table
     rules.down = True
-    assert move(live, hero, 2, 3, altitude_m=3, status=503)['error']['code'] == 'rules_unavailable'
+    assert move(live, hero, 2, 3, altitude_m=3, status=503)['error']['code'] == 'service_unavailable'
     move(live, hero, 3, 3)
 
 

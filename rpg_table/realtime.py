@@ -402,7 +402,7 @@ class Rooms:
                         cells = route[1] if route else None
                         token = next((t for t in current['tokens'] if t['id'] == token_id), None)
                         if token is not None and (token.get('altitude_m') or command.altitude_m):
-                            climb = await self.climb(context, current, token, route, command, rid)
+                            climb = await self.climb(context, current, token, route, command, rid, owners)
                     candidate = change_state(current, action, command, token_id, actor=actor, role=context['role'], owners=owners,
                                              cells=cells, climb=climb)
                     target = candidate.tokens[-1] if action == 'create' else next(
@@ -439,14 +439,18 @@ class Rooms:
                 await zones.after_move(actor, session_id, current, token_id, str(command.operation_id), rid)
         return receipt
 
-    async def climb(self, context, state, token, route, command, rid):
+    async def climb(self, context, state, token, route, command, rid, owners):
         """HA-3: a move that changes altitude, or in the air, as rpg-rules allows it: flying if the creature can, otherwise
         climbing (each cell up or down costs more). Its path is the one around the walls; the altitude changes from the
-        first step on. Too long for its speed: `409 movement_exceeded`; rpg-rules unreachable: `503 rules_unavailable`
-        (the GM's free placement still works). In combat, returns `(cost in feet, speed of its mode)` for the budget."""
+        first step on. Beyond what its speed allows: `409 altitude_out_of_reach` (`movement_exceeded` in combat, past
+        the turn's budget); a character without a known speed: `409 insufficient_data`; rpg-rules unreachable: `503`
+        (the GM's free placement still works). In combat, returns `(cost in feet, speed of its mode)` for the budget.
+
+        On foot, the movement left is the table's (`walk_speed_ft` of the sheet or stat block, conditions applied; less
+        what the turn already spent): a character sheet gives rpg-rules no speed of its own."""
         resolver = getattr(self, 'resolver', None)
         if resolver is None:
-            raise TableError(503, code='rules_unavailable')
+            raise TableError(503)
         start = token.get('altitude_m') or 0
         target = start if command.altitude_m is None else command.altitude_m
         cells = route[0] if route else [[token['x'], token['y']], [command.x, command.y]]
@@ -462,18 +466,26 @@ class Rooms:
         combat = state.get('combat')
         entry = next((e for e in combat['order'] if e['token_id'] == token['id']), None) if combat else None
         left = max(0, entry['walk_speed_ft'] - combat['moved_ft']) if entry else None
+        if entry is None and self.sources:
+            try:
+                walk = (await self.sources.combat_mechanics(token, context, rid, owners=owners))['walk_speed_ft']
+                left = await resolver.speed(state, context, token, walk, rid)
+            except TableError:
+                left = None  # no speed known: rpg-rules uses the stat block's (an NPC), a character asks the GM
         for mode in ('fly', 'walk'):
             effect = await resolver.ascent(state, context, token, points, mode, left if mode == 'walk' else None, rid)
             if effect is None:
-                raise TableError(503, code='rules_unavailable')
+                raise TableError(503)
             if not (mode == 'fly' and effect.get('refusal') == 'no_fly_speed'):
                 break
         if effect.get('allowed') is False:
-            raise TableError(409, code='movement_exceeded')
+            raise TableError(409, code='altitude_out_of_reach')
         cost = effect['movement_feet'] + (mud_ft if mode == 'walk' else 0)
-        speed = entry['walk_speed_ft'] if entry and mode == 'walk' else effect.get('movement_left_feet')
+        speed = (entry['walk_speed_ft'] if entry else left) if mode == 'walk' and left is not None else effect.get('movement_left_feet')
+        if type(speed) not in (int, float) and token['source_ref'].startswith('characters:'):
+            raise TableError(409, code='insufficient_data')  # the sheet gives no speed: the GM places the character
         if entry is None and type(speed) in (int, float) and cost > speed + 1e-9:
-            raise TableError(409, code='movement_exceeded')
+            raise TableError(409, code='altitude_out_of_reach')
         return (cost, speed if type(speed) in (int, float) else 0) if entry else None
 
     async def terrain_multiplier(self, context, state, rid):

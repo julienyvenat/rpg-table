@@ -42,6 +42,15 @@ export function moveBudget(token, cells, state, lang = 'fr') {
   return {text: `${moved} / ${rest}${beyond}`, over, spent: round(spent), left};
 }
 
+/** HA-1: altitude of a token, in metres with its equivalent in cells (1 cell = 1,5 m on a 5-foot grid): `short` for
+ *  the badge (« 9 m »), `long` for screen readers and the tooltip (« 9 m (6 cases) »). */
+export function altitudeLabel(meters, map, lang = 'fr') {
+  const locale = lang === 'en' ? 'en' : 'fr', cell = map.unit === 'm' ? map.distance_per_cell : map.distance_per_cell * 0.3;
+  const short = `${(Math.round(meters * 10) / 10).toLocaleString(locale)} m`;
+  const cells = Math.round(meters / cell * 10) / 10, count = cells.toLocaleString(locale), one = Math.abs(cells) === 1;
+  return {short, long: `${short} (${count} ${lang === 'en' ? (one ? 'square' : 'squares') : (one ? 'case' : 'cases')})`, step: cell};
+}
+
 // A hooded figure drawn in the browser: a silhouette never needs the creature's portrait (CB-DA-4).
 const SHADE = '<svg class="shade" viewBox="0 0 40 40" aria-hidden="true"><path d="M20 5c-5.5 0-9 4.6-9 10.2 0 3.4 1.4 6.2 3.4 8-4.9 1.6-8.4 5.9-8.4 11.8h28c0-5.9-3.5-10.2-8.4-11.8 2-1.8 3.4-4.6 3.4-8C29 9.6 25.5 5 20 5z"/></svg>';
 
@@ -129,6 +138,13 @@ export class BattleMap extends HTMLElement {
       .token.portrait .initials { display:none; }
       .token .hp { position:absolute; left:12%; right:12%; bottom:-7px; height:5px; border-radius:3px; background:#000c; box-shadow:0 0 0 1px var(--ink); overflow:hidden; pointer-events:none; }
       .token .hp i { display:block; height:100%; background:var(--hp); }
+      /* HA-1, HA-2: a token in the air rises above its cell, its shadow stays on the ground, its badge gives the height. */
+      .token .alt { position:absolute; top:-9px; right:-12px; z-index:2; padding:1px 5px; border-radius:9px; border:2px solid #8fd0ff; background:#0b2340; color:#fff; font:700 12px/1.2 system-ui, sans-serif; white-space:nowrap; pointer-events:none; box-shadow:0 1px 4px #000c; scale:max(1, var(--unzoom, 1)); transform-origin:100% 0; }
+      .ground { position:absolute; pointer-events:none; box-sizing:border-box; border-radius:50%; border:2px dashed #ecebf1b3; background:radial-gradient(ellipse at center, #000e 0, #000b 60%, #0008 100%); box-shadow:0 0 0 1px #000a; }
+      .lift { position:absolute; z-index:6; display:flex; flex-direction:column; gap:4px; transform-origin:0 0; }
+      .lift[hidden] { display:none; }
+      .lift button { width:44px; height:44px; padding:0; border-radius:50%; border:2px solid #8fd0ff; background:#0b2340; color:#fff; font:700 18px/1 system-ui, sans-serif; box-shadow:0 2px 6px #000c; }
+      .lift button:disabled { opacity:.4; }
       .token .hp.low i { background:var(--foe); }
       /* CB-DA-4: a spotted creature nobody identified is a dark nameless silhouette (players get no name nor portrait). */
       .token .shade { display:none; position:absolute; inset:8%; fill:#0b0b0e; stroke:#ecebf140; stroke-width:1.2; }
@@ -241,7 +257,7 @@ export class BattleMap extends HTMLElement {
         <button type="button" data-action="fog-clear">Tout révéler</button>
         <button type="button" data-action="terrain-draw" aria-pressed="false">Terrain difficile</button>
       </span>
-    </nav><div class="viewport" role="group" aria-label="Battle map"><div class="board"><div class="grid"></div><svg class="terrain-layer" preserveAspectRatio="none" aria-hidden="true"><defs><pattern id="terrain-hatch" width=".5" height=".5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width=".5" height=".5" fill="#8b5e3440"/><line x1="0" y1="0" x2="0" y2=".5" stroke="#c08a52" stroke-width=".12"/></pattern></defs><path/></svg><svg class="zone-layer" aria-hidden="true"><defs><marker id="zone-arrowhead" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="4" markerHeight="4" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z"/></marker></defs><g class="zones"></g></svg><div class="fog-layer"></div><svg class="door-layer" preserveAspectRatio="none"></svg><svg class="path-layer" preserveAspectRatio="none" aria-hidden="true"></svg><div class="move-label" role="status" aria-live="polite" hidden></div><svg class="measure-layer" preserveAspectRatio="none" aria-hidden="true"></svg></div><div class="zone-hint" role="status" aria-live="polite"></div></div>
+    </nav><div class="viewport" role="group" aria-label="Battle map"><div class="board"><div class="grid"></div><svg class="terrain-layer" preserveAspectRatio="none" aria-hidden="true"><defs><pattern id="terrain-hatch" width=".5" height=".5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width=".5" height=".5" fill="#8b5e3440"/><line x1="0" y1="0" x2="0" y2=".5" stroke="#c08a52" stroke-width=".12"/></pattern></defs><path/></svg><svg class="zone-layer" aria-hidden="true"><defs><marker id="zone-arrowhead" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="4" markerHeight="4" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z"/></marker></defs><g class="zones"></g></svg><div class="fog-layer"></div><svg class="door-layer" preserveAspectRatio="none"></svg><svg class="path-layer" preserveAspectRatio="none" aria-hidden="true"></svg><div class="move-label" role="status" aria-live="polite" hidden></div><div class="lift" role="group" hidden><button type="button" data-lift="1">▲</button><button type="button" data-lift="-1">▼</button></div><svg class="measure-layer" preserveAspectRatio="none" aria-hidden="true"></svg></div><div class="zone-hint" role="status" aria-live="polite"></div></div>
       <div class="status" role="status" aria-live="polite"></div>`;
     this.viewport = this.shadowRoot.querySelector('.viewport');
     this.board = this.shadowRoot.querySelector('.board');
@@ -253,6 +269,12 @@ export class BattleMap extends HTMLElement {
     this.pathLayer = this.shadowRoot.querySelector('.path-layer');
     this.moveLabel = this.shadowRoot.querySelector('.move-label');
     this.measureLayer = this.shadowRoot.querySelector('.measure-layer');
+    // HA-3: two arrows next to the selected token to climb or fly up and down, one cell at a time.
+    this.liftControl = this.shadowRoot.querySelector('.lift');
+    this.liftControl.addEventListener('pointerdown', e => e.stopPropagation());
+    this.liftControl.addEventListener('click', e => { const b = e.target.closest('button'); if (b) this.liftIntent(Number(b.dataset.lift), e.shiftKey); });
+    this.grounds = new Map();
+    this.selected = null;
     // Rulers (CDC Mesure des distances): measure_id -> {points, distance, approximate, shared, local}. This device's
     // own ruler is local and never replaced by the table's echo of it.
     this.measures = new Map();
@@ -353,6 +375,7 @@ export class BattleMap extends HTMLElement {
         const initials = document.createElement('span'); initials.className = 'initials'; initials.setAttribute('aria-hidden', 'true'); node.append(initials);
         const label = document.createElement('span'); label.className = 'label'; node.append(label);
         const hp = document.createElement('span'); hp.className = 'hp'; hp.setAttribute('aria-hidden', 'true'); hp.append(document.createElement('i')); node.append(hp);
+        const alt = document.createElement('span'); alt.className = 'alt'; alt.setAttribute('aria-hidden', 'true'); node.append(alt);
         this.nodes.set(token.id, node); this.board.append(node);
       }
       const name = this.name(token);
@@ -363,7 +386,9 @@ export class BattleMap extends HTMLElement {
       const hp = token.rules?.hit_points, max = hp?.max || 0, health = max > 0 ? Math.max(0, Math.min(1, hp.current / max)) : null;
       // The party's own characters are always shown to it; other creatures under its clouds are not (MJ-7).
       const unseen = this.role === 'gm' && !ally && token.visibility === 'public' && this.unseen(token);
-      const status = (unknown && this.role === 'gm' ? ', non identifié' : '') + (unseen ? ', caché aux joueurs' : '') + (health === null ? '' : `, ${hp.current} PV sur ${max}`);
+      const altitude = Number(token.altitude_m) || 0, height = altitude ? altitudeLabel(altitude, map, this.lang) : null;
+      const status = (unknown && this.role === 'gm' ? ', non identifié' : '') + (unseen ? ', caché aux joueurs' : '') + (health === null ? '' : `, ${hp.current} PV sur ${max}`)
+        + (height ? (this.lang === 'en' ? `, altitude ${height.long}` : `, à ${height.long} d'altitude`) : '');
       node.setAttribute('aria-label', `${name}, ${token.x}, ${token.y}${status}${turn}`);
       node.title = unknown && this.role !== 'gm' ? '' : name;
       node.disabled = !this.editable(token);
@@ -389,8 +414,22 @@ export class BattleMap extends HTMLElement {
       bar.hidden = health === null;
       bar.classList.toggle('low', health !== null && health <= .25);
       bar.firstChild.style.width = `${Math.round((health || 0) * 100)}%`;
+      const badge = node.querySelector('.alt');
+      badge.hidden = !height; badge.textContent = height ? height.short : '';
+      node.classList.toggle('aloft', altitude > 0);
+      const lift = altitude > 0 ? Math.max(6, Math.round(size * .35)) : 0;
+      node.style.translate = lift ? `0 -${lift}px` : '';
+      let ground = this.grounds.get(token.id);
+      if (lift && !ground) { ground = document.createElement('div'); ground.className = 'ground'; this.grounds.set(token.id, ground); }
+      if (ground && !lift) { ground.remove(); this.grounds.delete(token.id); ground = null; }
+      if (ground) {
+        Object.assign(ground.style, {left:`${token.x * cell + size * .12}px`, top:`${token.y * cell + size * .62}px`, width:`${size * .76}px`, height:`${size * .4}px`});
+        if (ground.nextSibling !== node) node.before(ground);
+      }
     }
     for (const [id, node] of this.nodes) if (!seen.has(id)) { node.remove(); this.nodes.delete(id); }
+    for (const [id, ground] of this.grounds) if (!seen.has(id)) { ground.remove(); this.grounds.delete(id); }
+    this.renderLift(cell);
     if (this.state.mode === 'exploration') this.renderPartyPin(cell);
     this.renderConditions(cell, seen);
     this.renderFog();
@@ -596,6 +635,9 @@ export class BattleMap extends HTMLElement {
   }
   transform() {
     this.board.style.transform = `translate(${this.pan.x}px,${this.pan.y}px) scale(${this.zoom})`;
+    // The altitude arrows keep a 44 px touch target whatever the zoom (HA-3, 390 px phones).
+    this.liftControl.style.scale = String(1 / this.zoom);
+    this.board.style.setProperty('--unzoom', String(1 / this.zoom));
     this.shadowRoot.querySelector('output').textContent = `${Math.round(this.zoom * 100)}%`;
   }
   setZoom(value) {
@@ -678,6 +720,7 @@ export class BattleMap extends HTMLElement {
     if (this.detail) this.closeDetail();
     const node = e.target.closest('.token');
     if (node && node.disabled) return;
+    if (node) { this.selected = node.dataset.id; this.renderLift(this.state.map.cell_size); }
     e.preventDefault(); this.viewport.setPointerCapture(e.pointerId);
     // Lot 6 (MV-25): the GM holds Shift to place a token freely, through walls (as `override_speed`).
     this.drag = {id:node?.dataset.id, node, x:e.clientX, y:e.clientY, pan:{...this.pan}, free:e.shiftKey && this.role === 'gm'};
@@ -827,6 +870,35 @@ export class BattleMap extends HTMLElement {
     this.shadowRoot.querySelector('.status').textContent = 'Waiting for table confirmation…';
     this.dispatchEvent(new CustomEvent('token-move', {bubbles:true, composed:true,
       detail:{token_id:token.id.slice(6),x,y,expected_version:this.state.version,operation_id:crypto.randomUUID(),...(free ? {override_speed:true} : {})}}));
+  }
+  /** HA-3: the arrows sit next to the selected token this device may move (a player's own character by default), as
+   *  dragging does: never on the TV, which moves nothing. */
+  renderLift(cell) {
+    let token = this.state.tokens.find(t => t.id === this.selected && this.editable(t));
+    if (!token && this.role !== 'gm') token = this.state.tokens.find(t => this.editable(t));
+    this.liftControl.hidden = !token;
+    if (!token) return;
+    const altitude = Number(token.altitude_m) || 0, step = altitudeLabel(0, this.state.map, this.lang).step;
+    const [up, down] = this.liftControl.querySelectorAll('button'), amount = altitudeLabel(step, this.state.map, this.lang).short;
+    up.setAttribute('aria-label', this.lang === 'en' ? `Go up ${amount}` : `Monter de ${amount}`);
+    down.setAttribute('aria-label', this.lang === 'en' ? `Go down ${amount}` : `Descendre de ${amount}`);
+    up.title = up.getAttribute('aria-label'); down.title = down.getAttribute('aria-label');
+    down.disabled = altitude <= 0;
+    this.liftControl.dataset.id = token.id;
+    this.liftControl.setAttribute('aria-label', `${this.name(token)} : altitude`);
+    Object.assign(this.liftControl.style, {left:`${(token.x + token.size) * cell + 6}px`, top:`${token.y * cell}px`});
+  }
+  /** One cell up or down at the token's place; the table asks the rules (climbing, flying) and refuses the impossible. */
+  liftIntent(direction, free = false) {
+    const token = this.state?.tokens.find(t => t.id === this.liftControl.dataset.id);
+    if (!token || !this.editable(token)) return;
+    const step = altitudeLabel(0, this.state.map, this.lang).step;
+    const altitude = Math.max(0, Math.round(((Number(token.altitude_m) || 0) + direction * step) * 100) / 100);
+    if (altitude === (Number(token.altitude_m) || 0)) return;
+    this.shadowRoot.querySelector('.status').textContent = this.lang === 'en' ? 'Waiting for table confirmation…' : 'En attente de la table…';
+    this.dispatchEvent(new CustomEvent('token-move', {bubbles:true, composed:true,
+      detail:{token_id:token.id.slice(6), x:token.x, y:token.y, altitude_m:altitude, expected_version:this.state.version,
+              operation_id:crypto.randomUUID(), ...(free && this.role === 'gm' ? {override_speed:true} : {})}}));
   }
   fogIntent(fog) {
     if (fog.length > 100) { this.confirm('Trop de zones : révélez ou cachez une zone plus large.'); return; }

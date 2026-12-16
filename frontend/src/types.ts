@@ -10,6 +10,8 @@ export type Name={en?:string|null;fr?:string|null};
 export type Token={id:string;source_ref:string;name:Name;x:number;y:number;size:number;visibility:'public'|'gm';asset_ref:string|null;owner_sub?:string|null;through_walls?:boolean;
   // CB-DA-4: false for a spotted creature not identified yet; players then receive « Créature inconnue » and no portrait.
   identified?:boolean;
+  // HA-1: metres above the map, absent on the ground; never sent for a creature the audience does not see.
+  altitude_m?:number;
   // MV-12 (CDC Murs, portes, vision) on a map with walls: seen clearly, or only spotted (silhouette, nothing else).
   perception?:'seen'|'spotted';
   // MV-14: a light carried by the token (the GM gives it; its player switches it on or off).
