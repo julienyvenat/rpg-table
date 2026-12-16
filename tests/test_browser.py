@@ -260,3 +260,15 @@ def test_browser_context_says_whether_the_reader_already_has_a_seat(browser_app,
     assert response.status_code==200 and body['presence_ready'] is False and body['seated'] is seated
     assert 'characters:character/bob' not in response.text and 'characters:character/hero' not in response.text
     assert (calls==[]) is (role=='gm')
+
+
+def test_static_bundle_is_cacheable_so_a_prefetch_from_the_hub_is_reused(browser_app):
+    """ART-4 : le bundle public (aucun secret) est gardé par le navigateur ; la page de jeu et l'API restent en no-store."""
+    app,origin,tokens=browser_app
+    with TestClient(app,base_url=origin) as client:
+        bundle=client.get('/static/play/app.js')
+        assert bundle.status_code==200
+        assert bundle.headers['cache-control']=='public, max-age=300'
+        assert client.get('/static/play/app.css').headers['cache-control']=='public, max-age=300'
+        assert client.get('/sessions/11111111-1111-4111-8111-111111111111',follow_redirects=False).headers['cache-control']=='no-store'
+        assert client.get('/api/v1/sessions/11111111-1111-4111-8111-111111111111/browser-context').headers['cache-control']=='no-store'

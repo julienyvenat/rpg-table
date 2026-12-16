@@ -4,6 +4,7 @@ import {useCallback,useEffect,useRef,useState} from 'react';
 import {api} from '../api';
 import type {Event} from '../types';
 import type {Table} from '../hooks/useTable';
+import {useSettled} from '../hooks/useSettled';
 
 type Media={element_id:string;url:string;license?:{source?:string;license?:string;attribution?:string;url?:string}|null}|null;
 export type Stage={version:number;scene:{id:string;title:string}|null;image:Media;music:Media};
@@ -47,9 +48,9 @@ export function WaitingLine({events,className='waiting'}:{events:Event[];classNa
 
 /** Musique de la scène, en boucle, quand le son est activé (TV). */
 export function SceneMusic({src,enabled}:{src:string;enabled:boolean}){
-  const audio=useRef<HTMLAudioElement|null>(null);
-  useEffect(()=>{const node=audio.current;if(!node)return;if(enabled&&src)node.play().catch(()=>{});else node.pause();},[enabled,src]);
-  return src?<audio ref={audio} src={src} loop preload="auto" className="scene-music"/>:null;
+  const audio=useRef<HTMLAudioElement|null>(null),settled=useSettled();
+  useEffect(()=>{const node=audio.current;if(!node)return;if(enabled&&src)node.play().catch(()=>{});else node.pause();},[enabled,src,settled]);
+  return src&&settled?<audio ref={audio} src={src} loop preload="auto" className="scene-music"/>:null;
 }
 
 export function Credit({music}:{music:Media}){
