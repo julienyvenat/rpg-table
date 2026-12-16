@@ -39,7 +39,7 @@ def test_player_drags_their_token_and_sees_the_movement_left(server, browser):
     page.get_by_role('button', name='🗺 Voir la carte').click()
     page.locator(MAP).wait_for()
     # MD-4: two cells of 1,5 m from (2, 3): 3 m moved, 3 m left of the 6 m Lyra still has.
-    assert drag(page, (2, 3), (4, 3), release=False) == '3 m / reste 3 m'
+    assert drag(page, (2, 3), (4, 3), release=False) == '3 m (2 cases) / reste 3 m'
     table.shot('ranges-move-390')
     page.mouse.up()
     sent = table.command('token.move')['payload']
@@ -48,7 +48,7 @@ def test_player_drags_their_token_and_sees_the_movement_left(server, browser):
     page.wait_for_timeout(300)  # a new touch, as a finger does: the first gesture has ended
     count = len(table.sent)
     label = drag(page, (2, 3), (8, 3), release=False)
-    assert label == '9 m / reste 0 m — au-delà du déplacement (6 m)'
+    assert label == '9 m (6 cases) / reste 0 m — au-delà du déplacement (6 m)'
     assert page.evaluate('host => document.querySelector(host).shadowRoot.querySelector(".move-label").classList.contains("over")', MAP)
     page.mouse.up()
     page.wait_for_timeout(200)
@@ -68,7 +68,7 @@ def test_out_of_range_target_is_greyed_and_the_gm_grants_an_exception(server, br
     def ranges(route):
         body = route.request.post_data_json
         calls.append(('ranges', body))
-        band = {'target': GOBLIN['id'], 'band': 'out_of_range', 'disadvantage': False, 'distance_feet': 20, 'distance_meters': 6,
+        band = {'target': GOBLIN['id'], 'band': 'out_of_range', 'disadvantage': False, 'distance_feet': 20, 'distance_meters': 6, 'distance_cells': 4,
                 'normal_feet': 5, 'normal_meters': 1.5, 'long_feet': None, 'long_meters': None}
         route.fulfill(status=200, content_type='application/json', body=json.dumps(
             {'user': body['user'], 'source': body['source'], 'approximate': False, 'targets': [band], 'notes': []}))
@@ -92,7 +92,7 @@ def test_out_of_range_target_is_greyed_and_the_gm_grants_an_exception(server, br
     # MD-7: with Fire Bolt (as Lyra's sheet says), the goblin is greyed, out of range, still selectable (MD-12).
     page.locator('select', has=page.locator('option', has_text='fire bolt')).select_option('fire bolt')
     page.locator('.target.out-of-range', has_text='Gobelin').wait_for()
-    assert '6 m · hors de portée (1,5 m)' in page.locator('.target', has_text='Gobelin').inner_text()
+    assert '6 m (4 cases) · hors de portée (1,5 m)' in page.locator('.target', has_text='Gobelin').inner_text()
     assert calls[0] == ('ranges', {'user': HERO_TOKEN['id'], 'source': {'spell': 'spell/fire-bolt'}, 'lang': 'fr'})
     roll = page.get_by_role('region', name='Jet d’attaque')
     roll.get_by_label('Cible').select_option(GOBLIN['id'])
@@ -121,6 +121,37 @@ def test_out_of_range_target_is_greyed_and_the_gm_grants_an_exception(server, br
     page.close()
 
 
+def test_an_exception_found_after_a_reload_waits_for_the_player(server, browser):
+    """Une exception accordée avant le rechargement ne lance rien toute seule : « Lancer » revient, le joueur décide."""
+    page = browser.new_page(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True)
+    table = Table(page, 'player', ALICE, metric(state('combat', combat=COMBAT)))
+    sent = []
+    band = {'target': GOBLIN['id'], 'band': 'out_of_range', 'disadvantage': False, 'distance_meters': 6, 'distance_cells': 4,
+            'normal_meters': 1.5, 'long_meters': None}
+    page.route('**/ranges', lambda route: route.fulfill(status=200, content_type='application/json', body=json.dumps(
+        {'approximate': False, 'targets': [band], 'notes': []})))
+    page.route('**/range-requests**', lambda route: route.fulfill(status=200, content_type='application/json', body=json.dumps(
+        {'items': [pending() | {'status': 'accepted', 'decided_by': 'gm'}]})))
+    page.route('**/resolve', lambda route: (sent.append(route.request.post_data_json), route.fulfill(
+        status=200, content_type='application/json', body=json.dumps({'outcome': 'effects', 'rules': {'effects': []}, 'notices': []}))))
+    page.goto(f'{server}/sessions/{SESSION}')
+    page.get_by_text('C’est votre tour').wait_for()
+    page.locator('select', has=page.locator('option', has_text='fire bolt')).select_option('fire bolt')
+    roll = page.get_by_role('region', name='Jet d’attaque')
+    roll.get_by_label('Cible').select_option(GOBLIN['id'])
+    roll.get_by_role('button', name='Lancer').wait_for()
+    page.wait_for_timeout(500)
+    assert sent == []
+    roll.get_by_role('button', name='Lancer').click()
+    for _ in range(40):
+        if sent:
+            break
+        page.wait_for_timeout(50)
+    assert sent[0]['range_exception'] == REQUEST
+    assert not table.errors, table.errors
+    page.close()
+
+
 def test_gm_accepts_or_refuses_in_one_click(server, browser):
     page = browser.new_page(viewport={'width': 1280, 'height': 900})
     table = Table(page, 'gm', GM, state('combat', gm=True, combat=COMBAT))
@@ -137,7 +168,7 @@ def test_gm_accepts_or_refuses_in_one_click(server, browser):
     page.route('**/range-requests**', requests)
     page.goto(f'{server}/sessions/{SESSION}')
     panel = page.get_by_role('region', name='Demandes d’exception de portée')
-    panel.get_by_text('Lyra → Gobelin : fire bolt, 6 m · hors de portée (1,5 m)').wait_for()
+    panel.get_by_text('Lyra → Gobelin : fire bolt, 6 m (4 cases) · hors de portée (1,5 m)').wait_for()
     panel.get_by_label('Raison (facultatif)').fill('Trop loin pour ce sort.')
     panel.get_by_role('button', name='Refuser').click()
     page.wait_for_function('true')
@@ -160,5 +191,5 @@ def test_gm_accepts_or_refuses_in_one_click(server, browser):
 def pending():
     return {'id': REQUEST, 'seq': 1, 'status': 'pending', 'actor_sub': ALICE, 'user': HERO_TOKEN['id'], 'target': GOBLIN['id'],
             'source': {'spell': 'spell/fire-bolt'}, 'label': 'fire bolt', 'decided_by': None, 'reason': None,
-            'range': {'target': GOBLIN['id'], 'band': 'out_of_range', 'disadvantage': False, 'distance_meters': 6,
+            'range': {'target': GOBLIN['id'], 'band': 'out_of_range', 'disadvantage': False, 'distance_meters': 6, 'distance_cells': 4,
                       'normal_meters': 1.5, 'long_meters': None, 'approximate': False}}

@@ -200,7 +200,8 @@ class Agents:
             raise TableError(422)
         return current, name[:60]
 
-    async def enqueue(self, actor, session, command, rid):
+    async def enqueue(self, actor, session, command, rid, *, visibility='public'):
+        """`visibility='gm'` : un tour que les autres joueurs et la télé ne voient pas passer (exception de portée, MD-12)."""
         if not command.text.strip():
             raise TableError(422)
         async with self.room(session).lock:
@@ -213,7 +214,7 @@ class Agents:
             if control['controller'] == 'human':
                 # L'hôte a repris la main en MJ humain (H-5) : les joueurs s'adressent à lui, plus au MJ IA.
                 raise TableError(409, code='human_gm_control')
-            action, event = self.store.enqueue_action(session, context['campaign_ref'], actor, command)
+            action, event = self.store.enqueue_action(session, context['campaign_ref'], actor, command, visibility=visibility)
             self.origins[action.id] = rid
             while len(self.origins) > 1000:
                 self.origins.pop(next(iter(self.origins)))

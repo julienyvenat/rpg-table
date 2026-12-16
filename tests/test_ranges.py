@@ -21,7 +21,7 @@ from tests.test_rooms import auth, live, path  # noqa: F401 (fixture)
 from tests.test_state import body
 from tests.test_zones import socket
 
-RANGES = {'equipment/sling': (30, 120), 'spell/shocking-grasp': (5, None)}
+RANGES = {'equipment/sling': (30, 120), 'spell/shocking-grasp': (5, None), 'spell/chill-touch': (5, None)}
 
 
 class Rules:
@@ -142,7 +142,7 @@ def test_range_bands_for_what_the_player_sees(table):
     assert bands[t['rat']]['band'] == 'normal' and bands[t['rat']]['disadvantage'] is False
     assert bands[t['rat']]['distance_meters'] == 3.0 and bands[t['rat']]['normal_meters'] == 9.0
     assert bands[t['goblin']]['band'] == 'long' and bands[t['goblin']]['disadvantage'] is True
-    assert bands[t['goblin']]['long_meters'] == 36.0
+    assert bands[t['goblin']]['long_meters'] == 36.0 and bands[t['goblin']]['distance_cells'] == 8
     sent = checks(rules)[-1]
     assert sent['action'] == {'kind': 'check_range', 'user': t['hero'], 'targets': [t['rat'], t['goblin']], 'item': 'equipment/sling'}
     assert t['dragon'] not in json.dumps(sent) and 'GM_SECRET' not in json.dumps(seen)
@@ -162,7 +162,8 @@ def test_rules_down_flat_distance_approximate_and_never_blocking(table):
     rules.down = True
     seen = ranges(live, t['hero'], spell='spell/shocking-grasp')
     assert seen['approximate'] is True
-    assert {r['target']: (r['band'], r['distance_meters']) for r in seen['targets']} == {t['rat']: (None, 3.0), t['goblin']: (None, 12.0)}
+    assert {r['target']: (r['band'], r['distance_meters'], r['distance_cells']) for r in seen['targets']} == {
+        t['rat']: (None, 3.0, 2), t['goblin']: (None, 12.0, 8)}
     # The attack is not refused by the table: it goes on to the engine (here unreachable, so the GM decides).
     assert attack(live, t['hero'], t['goblin'], range={'spell': 'spell/shocking-grasp'})['outcome'] == 'gm_referral'
 
@@ -234,6 +235,8 @@ def test_refused_nothing_goes_and_another_target_needs_its_own_request(table):
     other = ask(live, t['hero'], t['goblin'], spell='spell/shocking-grasp')
     decide(live, other['id'], True)
     attack(live, t['hero'], t['rat'], status=409, range={'spell': 'spell/shocking-grasp'}, range_exception=other['id'])
+    # …and for its spell only: another touch spell on the same goblin needs its own request.
+    attack(live, t['hero'], t['goblin'], status=409, range={'spell': 'spell/chill-touch'}, range_exception=other['id'])
     # A player cannot ask about a creature they do not see, nor for a character that is not theirs.
     ask(live, t['hero'], t['dragon'], status=404, spell='spell/shocking-grasp')
     ask(live, t['hero'], t['goblin'], who='bob', status=403, spell='spell/shocking-grasp')
@@ -259,11 +262,13 @@ def test_ai_gm_gets_a_turn_and_decides_through_mcp(table):
     ai_gm(live)
     turns = []
 
-    async def enqueue(actor, session_id, command, rid):
-        turns.append(command)
+    async def enqueue(actor, session_id, command, rid, visibility='public'):
+        turns.append((command, visibility))
     live.app.state.rooms.agents.enqueue = enqueue
     asked = ask(live, t['hero'], t['goblin'], spell='spell/shocking-grasp')
-    [turn] = turns
+    [(turn, visibility)] = turns
+    # The turn names the target and its distance: never a public `action.queued` (MD-12, nothing reaches the others).
+    assert visibility == 'gm'
     assert turn.trigger == 'range_request' and turn.range_request_id == asked['id'] and turn.character_ref == owned(live)
     assert 'Gobelin' in turn.text and '12 m' in turn.text and '1,5 m' in turn.text and turn.lang == 'fr'
     decide(live, asked['id'], True, status=409)

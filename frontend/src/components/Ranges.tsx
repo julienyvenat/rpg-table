@@ -9,7 +9,7 @@ import type {Character,Snapshot} from '../types';
 
 export type RangeSource={item?:string;spell?:string};
 export type Weapon={label:string;source?:RangeSource};
-export type Band={target:string;band:'normal'|'long'|'out_of_range'|null;disadvantage:boolean;distance_meters:number|null;
+export type Band={target:string;band:'normal'|'long'|'out_of_range'|null;disadvantage:boolean;distance_meters:number|null;distance_cells?:number|null;
   normal_meters:number|null;long_meters:number|null};
 export type Ranges={bands:Record<string,Band>;approximate:boolean};
 export type RangeRequest={id:string;status:'pending'|'accepted'|'refused'|'used';actor_sub:string;user:string;target:string;
@@ -48,7 +48,8 @@ export function useRanges(table:Table,user:string|undefined,source:RangeSource|u
 /** « 12 m · hors de portée (1,5 m) » : ce que la ligne d'une cible dit de sa portée. */
 export function rangeNote(band:Band|undefined,approximate=false){
   if(!band)return '';
-  const distance=(approximate?'≈ ':'')+metres(band.distance_meters);
+  const cells=band.distance_cells,squares=cells==null?'':` (${cells} ${cells===1?'case':'cases'})`;
+  const distance=(approximate?'≈ ':'')+metres(band.distance_meters)+squares;
   if(band.band==='normal')return `${distance} · à portée`;
   if(band.band==='long')return `${distance} · portée longue : désavantage`;
   if(band.band==='out_of_range')return `${distance} · hors de portée (${metres(band.normal_meters)}${band.long_meters!=null?` / ${metres(band.long_meters)}`:''})`;

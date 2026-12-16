@@ -96,7 +96,8 @@ et à son auteur seulement (`range_request.updated`), jamais aux autres joueurs 
 - MJ humain (MD-13) : le panneau « Demandes d'exception de portée » (mode combat) accepte ou refuse d'un clic, avec une
   raison facultative. Accordée, l'exception est notée au journal de la partie (entrée publique `message`, `data.kind: "range_exception"` :
   qui vise quoi, à quelle distance, avec quoi, et la portée) et le jet du joueur part aussitôt, comme s'il avait appuyé
-  sur « Lancer ». Elle sert une fois, pour ce personnage, cette cible et cette arme ou ce sort.
+  sur « Lancer ». Elle sert une fois, pour ce personnage, cette cible et cette arme ou ce sort ; le tour envoyé au MJ IA (qui nomme la
+  cible) reste visible du MJ seul.
 - MJ IA (MD-14) : la table lui envoie un tour `range_request` (la demande en clair et son identifiant). Il lit la fiche,
   accepte si une capacité ou la situation le justifie, sinon refuse en expliquant pourquoi, par l'outil MCP
   `decide_range_request`. Tant qu'il n'a pas tranché, l'hôte ne décide pas à sa place (409 `ai_gm_decides`), sauf s'il
@@ -113,6 +114,15 @@ et à son auteur seulement (`range_request.updated`), jamais aux autres joueurs 
 | `PATCH /api/v1/sessions/{id}/range-requests` | MJ : `{operation_id, expected_version, enabled}` |
 
 Outils MCP équivalents : `list_range_requests`, `decide_range_request` (le MJ IA, `table:write`).
+
+Limites connues du lot 2 :
+- La vérification de portée au serveur suit la source que l'écran envoie (`range`) : un jet d'attaque sans `range`
+  (appel direct de l'API) n'est ni refusé ni mis en désavantage. `attack_roll` ne porte pas l'arme, et la table fait déjà
+  confiance au client pour le modificateur.
+- Une exception accordée n'expire pas : elle reste utilisable une fois, pour ce personnage, cette cible et cette arme ou
+  ce sort. Le jet part tout seul seulement si l'acceptation arrive pendant que le joueur attend ; après un
+  rechargement, « Lancer » revient et le joueur décide.
+- Avec Claude MJ, la demande attend dans `list_range_requests`.
 
 Statuts d'une demande : `pending`, `accepted`, `refused`, `used` (l'exception a servi à un jet résolu).
 

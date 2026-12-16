@@ -79,9 +79,11 @@ export function RulesRoll({table,catalog,rollers,targets,kinds=KINDS.map(k=>k[0]
     if(answer)setResult(answer);
   };
   const ready=Boolean(roller)&&(kind==='attack_roll'?Boolean(target):Boolean(ability));
-  // MD-13: granted by the GM, the roll goes at once, as if the player had just pressed « Lancer ».
-  const launched=useRef('');
-  useEffect(()=>{if(request?.status==='accepted'&&launched.current!==request.id&&ready){launched.current=request.id;setResult(null);send();}},[request?.status,request?.id]);// eslint-disable-line react-hooks/exhaustive-deps
+  // MD-13: granted by the GM while the player waits, the roll goes at once, as if they had just pressed « Lancer ».
+  // Only that live change: an exception already granted (after a reload) waits for « Lancer ».
+  const seen=useRef<{id?:string;status?:string}>({});
+  useEffect(()=>{const before=seen.current;seen.current={id:request?.id,status:request?.status};
+    if(request?.status==='accepted'&&before.id===request.id&&before.status==='pending'&&ready){setResult(null);send();}},[request?.status,request?.id]);// eslint-disable-line react-hooks/exhaustive-deps
   if(!rollers.length)return null;
   const asked=result?.outcome==='roll_required'&&mode==='manual'?(result.rules?.rolls||[]) as Required[]:[];
   return <section className="panel rules-roll" aria-label={title}>

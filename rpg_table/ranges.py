@@ -112,11 +112,12 @@ def flat(user, target, map_):
     """Repli sans moteur : une case par pas entre les deux jetons, diagonales comprises, sans taille ni hauteur."""
     cells = max(abs(target['x'] - user['x']), abs(target['y'] - user['y']))
     per_cell = map_['distance_per_cell'] / METERS_PER_FOOT if map_.get('unit') == 'm' else map_['distance_per_cell']
-    return round(cells * per_cell, 2)
+    return round(cells * per_cell, 2), cells
 
 
-def band_view(target, feet, band=None, normal=None, long=None, disadvantage=False):
-    return {'target': target, 'band': band, 'disadvantage': disadvantage, 'distance_feet': feet, 'distance_meters': meters(feet),
+def band_view(target, feet, band=None, normal=None, long=None, disadvantage=False, cells=None):
+    return {'target': target, 'band': band, 'disadvantage': disadvantage, 'distance_cells': cells, 'distance_feet': feet,
+            'distance_meters': meters(feet),
             'normal_feet': normal, 'normal_meters': meters(normal), 'long_feet': long, 'long_meters': meters(long)}
 
 
@@ -157,13 +158,14 @@ class Ranges:
             try:
                 return {'approximate': False, 'notes': [note] if note else [], 'targets': [band_view(
                     t, float(found[t]['distance_feet']), str(found[t]['band']), found[t].get('normal_feet'),
-                    found[t].get('long_feet'), found[t].get('disadvantage') is True) for t in targets]}
+                    found[t].get('long_feet'), found[t].get('disadvantage') is True, found[t].get('distance_cells')) for t in targets]}
             except (KeyError, TypeError, ValueError):
                 pass
         reason = (data.get('referral') or {}).get('reason') or 'rules_unavailable'
         tokens = {t['id']: t for t in state['tokens']}
         return {'approximate': True, 'notes': [str(reason)[:100]],
-                'targets': [band_view(t, flat(tokens[user], tokens[t], state['map'])) for t in targets]}
+                'targets': [band_view(t, feet, cells=cells) for t in targets
+                            for feet, cells in [flat(tokens[user], tokens[t], state['map'])]]}
 
     async def sight(self, actor, session_id, rid, *, permission='state'):
         """Contexte, état et créatures que l'appelant voit (toutes pour le MJ) ; la télé ne vise pas."""
@@ -218,16 +220,18 @@ class Ranges:
             request['action']['disadvantage'] = [*(request['action'].get('disadvantage') or []), LONG_RANGE[command.lang]]
         if band['band'] != 'out_of_range' or gm:
             return None
-        granted = command.range_exception and self.granted(session_id, actor['sub'], command.range_exception, user, target)
+        granted = command.range_exception and self.granted(session_id, actor['sub'], command.range_exception, user, target,
+                                                           command.range.model_dump(exclude_none=True))
         if not granted:
             raise TableError(409, code='out_of_range')
         return granted
 
-    def granted(self, session_id, actor_sub, ident, user, target):
+    def granted(self, session_id, actor_sub, ident, user, target, source):
+        """L'exception accordée à ce joueur, pour ce personnage, cette cible et cette arme ou ce sort seulement."""
         with Session(self.rooms.store.engine) as db:
             row = db.get(RangeRequest, ident.removeprefix('range-request/'))
             if (row is None or row.session_id != session_id or row.actor_sub != actor_sub or row.status != 'accepted'
-                    or row.user != user or row.target != target):
+                    or row.user != user or row.target != target or row.source != source):
                 return None
             return row.id
 
@@ -298,7 +302,8 @@ class Ranges:
             text=(text + words[command.lang])[:2000], character_ref=user['source_ref'], lang=command.lang,
             range_request_id=item['id'])
         try:
-            await agents.enqueue(actor, session_id, turn, rid)
+            # Le texte nomme la cible et sa distance : le tour reste au MJ (jamais `action.queued` public, MD-12).
+            await agents.enqueue(actor, session_id, turn, rid, visibility='gm')
         except Exception:  # noqa: BLE001 - la demande est enregistrée : jamais d'échec côté joueur
             pass
 

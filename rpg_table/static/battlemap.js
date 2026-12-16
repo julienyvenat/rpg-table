@@ -32,12 +32,14 @@ export function moveBudget(token, cells, state, lang = 'fr') {
   const round = value => Math.round(value * 10) / 10, show = value => round(value).toLocaleString(lang === 'en' ? 'en' : 'fr');
   const spent = cells * map.distance_per_cell;
   const combat = state.combat, entry = combat?.active_token_id === token.id ? combat.order?.find(e => e.token_id === token.id) : null;
-  if (!entry) return {text: `${show(spent)} ${unit}`, over: false, spent: round(spent), left: null};
+  const squares = lang === 'en' ? `${cells} ${cells === 1 ? 'square' : 'squares'}` : `${cells} ${cells === 1 ? 'case' : 'cases'}`;
+  const moved = `${show(spent)} ${unit} (${squares})`;
+  if (!entry) return {text: moved, over: false, spent: round(spent), left: null};
   const left = round((Number(entry.walk_speed_ft) || 0) * perFoot - (Number(combat.moved_ft) || 0) * perFoot);
   const over = round(spent) > left;
   const rest = lang === 'en' ? `${show(Math.max(0, left - spent))} ${unit} left` : `reste ${show(Math.max(0, left - spent))} ${unit}`;
   const beyond = over ? (lang === 'en' ? ` — beyond your movement (${show(left)} ${unit})` : ` — au-delà du déplacement (${show(left)} ${unit})`) : '';
-  return {text: `${show(spent)} ${unit} / ${rest}${beyond}`, over, spent: round(spent), left};
+  return {text: `${moved} / ${rest}${beyond}`, over, spent: round(spent), left};
 }
 
 // A hooded figure drawn in the browser: a silhouette never needs the creature's portrait (CB-DA-4).
@@ -716,7 +718,7 @@ export class BattleMap extends HTMLElement {
     this.pathKey = key;
     clearTimeout(this.pathTimer);
     this.pathTimer = setTimeout(async () => {
-      let path = null, refused = false, spent = null;
+      let path = null, refused = false, spent = null, cost = null;
       try {
         const response = await fetch(`/api/v1/sessions/${this.sessionId}/tokens/${token.id.slice(6)}/path?x=${x}&y=${y}`, {credentials:'same-origin'});
         if (response.ok) {
@@ -724,12 +726,14 @@ export class BattleMap extends HTMLElement {
           path = found.path;
           // MD-16: the cost of the move when difficult terrain makes it dearer than its length.
           if (found.movement_cells > found.cells) spent = Math.round(found.movement_cells * this.state.map.distance_per_cell * 10) / 10;
-          // MD-4: the movement left counts the path the table proposes (around walls, mud counting double).
-          if (this.drag?.id === token.id && Number.isFinite(found.movement_cells)) this.showBudget(token, x, y, found.movement_cells);
+          if (Number.isFinite(found.movement_cells)) cost = found.movement_cells;
         }
         else refused = (await response.json().catch(() => ({})))?.error?.code === 'move_blocked';
       } catch { /* no preview: the move itself is still checked by the table */ }
       if (this.pathKey !== key) return;
+      // MD-4: the movement left counts the path the table proposes (around walls, mud counting double), for the cell
+      // still under the finger only: an older answer never overwrites it.
+      if (cost != null && this.drag?.id === token.id) this.showBudget(token, x, y, cost);
       this.drawPath(path, token.size || 1);
       const gm = this.role === 'gm';
       const unit = this.state.map.unit === 'm' ? 'm' : 'ft';
