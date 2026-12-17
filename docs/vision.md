@@ -213,7 +213,8 @@ Code : `rpg_table/vision.py` (`Walls.above`), `rpg_table/vision_store.py` (table
   le codex). Un mur sans hauteur (posé par le MJ sans `height`, ou copié avant ce lot) cache à toute altitude, comme
   avant ; sa forme stockée ne change pas. `GET /walls` rend `height` (MJ seul, comme tout mur).
 - **Vue par-dessus (HA-12)** : la hauteur d'un mur compte depuis le sol où il est posé (la case la plus haute sous
-  lui : un mur de 3 m sur un plateau de 4,5 m monte à 7,5 m). Un observateur plus haut que le haut d'un mur voit
+  lui, des deux côtés d'une ligne de la grille : un mur de 3 m sur un plateau de 4,5 m, ou le long de son bord, monte
+  à 7,5 m ; il cache plutôt plus que moins). Un observateur plus haut que le haut d'un mur voit
   par-dessus ; à hauteur égale ou plus bas, le mur cache. L'altitude de l'observateur est celle de son jeton (`altitude_m`). La ligne de vue est calculée comme avant,
   sur les seuls murs au moins aussi hauts que l'observateur : un jeu de murs par hauteur atteinte, indexé une fois. La
   lumière ne passe pas par-dessus les murs (une source n'a pas d'altitude). Une créature en l'air derrière un mur reste
