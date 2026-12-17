@@ -370,18 +370,20 @@ class VisionStore:
             moves = Moves(found[1] if found else [], grid['width'], grid['height'])
             with self.vision_lock:
                 self.move_index[cache_key] = (revision, moves)
-        known = difficult = None
+        known = difficult = seen = None
+        if subject is not None:
+            fog = state.get('fog') or {}
+            seen = manual(fog if isinstance(fog, dict) else {'hidden': fog}, grid['width'], grid['height'])
         if subject is not None and self.map_walls(campaign, key) is not None:
             view = self.vision_view(state, campaign, 'player', subject, remember=False)
-            known = view['visible'] | view['explored']
-            if not known.any():
+            if not (view['visible'] | view['explored']).any():
                 return None
+            # MD-10: what the GM's fog hides again is unknown to the player too, as in their projection.
+            known = (view['visible'] | view['explored']) & seen
         if terrain is not None:
             difficult = terrain[1]
             if subject is not None:
                 # The player pays only for the mud they know: in view or explored, out of the GM's fog.
-                fog = state.get('fog') or {}
-                seen = manual(fog if isinstance(fog, dict) else {'hidden': fog}, grid['width'], grid['height'])
                 difficult = difficult & seen & (known if known is not None else True)
         try:
             path = moves.route((token['x'], token['y']), (x, y), size, known if found else None, difficult, multiplier)

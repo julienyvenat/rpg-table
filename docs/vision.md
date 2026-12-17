@@ -158,7 +158,7 @@ Code : `rpg_table/pathing.py`. Sur une carte avec murs :
   ou `409 move_blocked`, le même verdict que le déplacement. La carte le trace pendant qu'on glisse un jeton et
   affiche le refus.
 - Pour un **joueur**, le chemin (aperçu comme déplacement) ne passe que par les cases que connaissent ses personnages
-  (explorées ou en vue) ; seule la case d'arrivée peut être inconnue : dans le noir ou l'inexploré, on avance pas à
+  (explorées ou en vue, hors du brouillard du MJ : Mesure des distances, lot 3) ; seule la case d'arrivée peut être inconnue : dans le noir ou l'inexploré, on avance pas à
   pas. Ni un refus ni un coût de déplacement ne disent donc ce qui se trouve au-delà de ce qu'ils ont vu (une salle
   derrière une porte secrète non découverte répond comme une salle ouverte). Message : « Aucun passage connu : un mur
   ou une porte fermée bloque le chemin, ou il passe par où votre personnage n'est pas encore allé (avancez pas à
