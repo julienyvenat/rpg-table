@@ -370,6 +370,17 @@ def test_emanation_starts_from_its_caster(table):
     assert result['template']['origin_creature'] == hero and 'origin' not in rules.requests[-1]['action']['area']
 
 
+def test_the_rules_get_the_altitude_of_each_creature(table):
+    """HA-9 : la sphère touche une créature en l'air dans son rayon, pas au-delà ; le moteur en a besoin de l'altitude."""
+    live, rules, _, (hero, dragon, ally) = table
+    response = live.client.patch(path(live, f"tokens/{dragon.split('/', 1)[1]}"), headers=auth(live),
+                                 json=operation(version(live)) | {'altitude_m': 9})
+    assert response.status_code == 200, response.text
+    post(live, 'zones/check', {'placement_id': str(uuid4()), 'template': sphere(4, 4, 15)})
+    positions = {c['id']: c['position'] for c in rules.requests[-1]['context']['creatures']}
+    assert positions == {hero: {'x': 2, 'y': 3}, dragon: {'x': 4, 'y': 5, 'altitude_m': 9}, ally: {'x': 3, 'y': 3}}
+
+
 def test_a_zone_from_a_hidden_token_never_locates_it_for_players(table):
     """Bloquant de la revue : appliquée, une émanation du dragon caché ne donne aux joueurs ni jeton, ni origine, ni cases."""
     live, rules, _, (hero, dragon, ally) = table
