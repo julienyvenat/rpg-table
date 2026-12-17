@@ -9,6 +9,7 @@ import httpx
 import pytest
 from sqlmodel import Session, select
 
+from rpg_table.errors import TableError
 from rpg_table.store import JournalDelivery
 from tests.test_rooms import auth, live, path, resume, until  # noqa: F401 - fixture partagée (vrai hub)
 from tests.test_scenes import FakeCodex, table  # noqa: F401 - fixture partagée (codex simulé)
@@ -21,6 +22,11 @@ BASE = {
         {'id': 'wolves', 'label': '3 loups affamés', 'ref': 'monster/wolf', 'levels': {'min': 1, 'max': 4}},
         {'id': 'owlbear', 'label': 'Un ours-hibou', 'ref': 'monster/owlbear', 'levels': {'min': 3, 'max': 20}},
         {'id': 'troll', 'label': 'Un troll', 'ref': 'monster/troll', 'levels': {'min': 10, 'max': 20}}]},
+    'random_table/encounters-underdark': {'name': 'Rencontres dans l’Outreterre', 'category': 'encounter', 'status': 'proposed', 'rows': [
+        {'id': 'giant-spider', 'label': 'Une araignée géante', 'themes': ['spiders-insects']},
+        {'id': 'drow', 'label': 'Une patrouille drow'}]},
+    'random_table/spiders': {'name': 'Araignées', 'category': 'encounter', 'status': 'proposed', 'rows': [
+        {'id': 'giant-spider', 'label': 'Une araignée géante', 'themes': ['spiders-insects']}]},
     'random_table/empty': {'name': 'Table vide', 'category': 'other', 'status': 'proposed', 'rows': []},
     'random_table/high': {'name': 'Rencontres mortelles', 'category': 'encounter', 'status': 'proposed', 'rows': [
         {'id': 'dragon', 'label': 'Un dragon', 'levels': {'min': 15, 'max': 20}}]},
@@ -51,7 +57,8 @@ class FakeRules:
         if context.get('phase') not in ('combat', 'out_of_combat') or not context.get('creatures') or party.get('size', 1) > 12 \
                 or len(body['action'].get('choose') or '') > 60:
             return httpx.Response(422, json={'detail': 'invalid request'})
-        return httpx.Response(200, json={'data': self.resolve(body, lang)})
+        data = self.resolve(body, lang)
+        return httpx.Response(200, json={'data': data}) if data else httpx.Response(422, json={'detail': 'invalid request'})
 
     @staticmethod
     def resolve(body, lang):
@@ -63,11 +70,14 @@ class FakeRules:
         if not table['rows']:
             return {'outcome': 'gm_referral', 'referral': {'reason': 'table_empty', 'table': table['id']}}
         rows = [r for r in table['rows'] if not party or 'levels' not in r or r['levels']['min'] <= party['level'] <= r['levels']['max']]
+        rows = [r for r in rows if not set(r.get('themes') or ()) & set(action.get('lines') or ())]  # lignes des joueurs (TA-9)
         if not rows:
             return {'outcome': 'gm_referral', 'referral': {'reason': 'table_filtered', 'table': table['id']}}
         die = None
         if action.get('choose'):
-            row = next(r for r in rows if r['id'] == action['choose'])
+            row = next((r for r in rows if r['id'] == action['choose']), None)
+            if row is None:  # rpg-rules : 422, une ligne écartée ne se choisit pas
+                return None
         elif 'table_roll:0' in rolls:
             value = rolls['table_roll:0'][0]
             assert 1 <= value <= len(rows)
@@ -94,6 +104,7 @@ def tables(table):
     live, codex, scenes = table.live, table.codex, table.scenes
     rules = FakeRules()
     codex.tables = [RUMORS]
+    codex.themes = []
     handle = FakeCodex.__call__
 
     def route(request):
@@ -105,6 +116,8 @@ def tables(table):
             return httpx.Response(200, json={'items': codex.tables, 'total': len(codex.tables)})
         if url == '/random-tables/port-rumors':
             return httpx.Response(200, json=RUMORS)
+        if url == '/entities/scenario/light':  # thèmes sensibles déclarés par le créateur (garde-fous, GF-5)
+            return httpx.Response(200, json={'id': 'scenario/light', 'type': 'scenario', 'data': {'sensitive_themes': codex.themes}})
         if url == '/random-tables/port-rumors/rules-context':
             return httpx.Response(200, json={'universe_id': 'aria', 'table': dict(RUMORS, id='codex:' + RUMORS['id']), 'tables': []})
         return handle(codex, request)
@@ -263,3 +276,47 @@ def test_the_tables_stay_usable_when_a_source_is_down(tables):
     tables.scenes.sources.transport = httpx.MockTransport(down)
     body = listing(live).json()
     assert body['unavailable'] == ['rules', 'codex'] and body['tables'] == []
+
+
+def limits(live, who, items):
+    """Limites d'un joueur pour la campagne, gardées par le vrai hub (« Mes limites », GF-1)."""
+    user = getattr(live, who)
+    live.hub.state.limits.save({'sub': user.id, 'token_use': 'user'}, items, live.campaign.id)
+
+
+def test_a_row_on_a_player_line_or_removed_from_the_scenario_is_never_drawn(tables):
+    """Tables aléatoires, lot 5 (TA-9) : comme pour le MJ IA, le tirage du MJ humain écarte avant le tirage les lignes
+    dont un thème est sur la ligne d'un joueur ou retiré du scénario par le créateur ; seuls les identifiants partent."""
+    live = tables.live
+    limits(live, 'alice', [{'type': 'line', 'theme': 'spiders-insects'}, {'type': 'line', 'text': 'TEXTE_LIBRE'},
+                           {'type': 'veil', 'theme': 'gore'}])
+    tables.codex.themes = [{'theme': 'torture', 'treatment': 'removed'}, {'theme': 'gore', 'treatment': 'veil'}]
+    for _ in range(5):
+        done = draw(live, {'table': 'rules:random_table/encounters-underdark'}).json()
+        assert done['draw'] and done['draw']['result']['row'] == 'drow', done
+    sent = tables.rules.requests[0]['action']
+    assert sent['lines'] == ['spiders-insects', 'torture'] and 'TEXTE_LIBRE' not in json.dumps(tables.rules.requests)
+    # Choisir soi-même une ligne écartée ne la tire pas non plus.
+    assert draw(live, {'table': 'rules:random_table/encounters-underdark', 'choose': 'giant-spider'}).json()['draw'] is None
+    # Toutes les lignes écartées : le MJ est prévenu, rien n'est tiré, rien au journal en plus.
+    before = len(journal(live))
+    done = draw(live, {'table': 'rules:random_table/spiders'}).json()
+    assert done == {'draw': None, 'referral': {'reason': 'table_filtered', 'table': 'rules:random_table/spiders', 'missing': None}}
+    assert len(journal(live)) == before
+    # Ni le journal ni les tirages ne gardent les thèmes écartés.
+    assert 'spiders-insects' not in json.dumps(journal(live)) and 'spiders-insects' not in json.dumps(listing(live).json()['draws'])
+
+
+def test_nothing_is_drawn_when_the_players_limits_cannot_be_read(tables):
+    live = tables.live
+    original = live.app.state.hub.request
+
+    async def no_limits(method, path_, rid, **kwargs):
+        if path_.endswith('/limits/lines'):
+            raise TableError(503)
+        return await original(method, path_, rid, **kwargs)
+    live.app.state.hub.request = no_limits
+    done = draw(live, {'table': 'rules:random_table/encounters-forest'}).json()
+    assert done == {'draw': None, 'referral': {'reason': 'limits_unavailable', 'table': 'rules:random_table/encounters-forest',
+                                               'missing': None}}
+    assert tables.rules.requests == [] and journal(live) == []

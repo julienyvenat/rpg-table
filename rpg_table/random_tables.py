@@ -3,7 +3,9 @@
 Le MJ lance une table d'un clic : une table de base de rpg-rules (`rules:random_table/<slug>`) ou une table de l'univers
 gardée par le codex (`codex:random-table/<slug>`). La table ne tire rien elle-même : rpg-rules tire (action `roll_table`)
 et demande son dé, que la table lance comme tout jet du MJ (dé secret, au journal). Le niveau du groupe vient des fiches
-des personnages présents (TA-9). Une table vide ou entièrement filtrée revient au MJ : rien n'est tiré.
+des personnages présents (TA-9). Les lignes dont un thème est sur la ligne d'un joueur (hub) ou retiré du scénario par le
+créateur (codex) sont écartées avant le tirage (lot 5, TA-9) ; limites illisibles : rien n'est tiré. Une table vide ou
+entièrement filtrée revient au MJ : rien n'est tiré.
 
 MJ seul (TA-11, CDC §7) : la liste, les lignes, les tirages et leurs événements (`random_table.drawn`, visibilité `gm`)
 ne sortent jamais vers un joueur ni la TV. Un tirage n'arrive aux écrans que si le MJ le montre (TA-12) : l'événement
@@ -26,7 +28,7 @@ DRAW = r'^draw/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
 KEPT = 30  # tirages gardés par partie, les plus récents
 RECENT = 10  # tirages relus par le panneau du MJ
 MAX_STEPS = 7  # une table et 5 renvois au plus (rpg-rules), plus la réponse finale
-REFERRALS = ('table_empty', 'table_filtered', 'insufficient_context')
+REFERRALS = ('table_empty', 'table_filtered', 'insufficient_context', 'limits_unavailable')
 TEXT = {
     'fr': {'drawn': 'Table « {name} » : {label}', 'shown': 'Le MJ montre un tirage · {name} : {label}',
            'used': 'Tirage utilisé · {name} : {label}'},
@@ -117,6 +119,22 @@ class RandomTables:
             return None
         return {'level': max(1, min(20, round(sum(levels) / len(levels)))), 'size': min(12, len(owners))}  # Party.size ≤ 12
 
+    async def lines(self, context, rid):
+        """Thèmes jamais tirés (TA-9), comme pour le MJ IA (rpg-gm-agents `safety.line_themes`) : ceux sur la ligne d'un
+        joueur, plus ceux que le créateur a retirés du scénario. Une limite illisible lève ; un scénario illisible
+        n'écarte rien de plus. Les thèmes ne sont ni gardés, ni journalisés."""
+        lines = await self.scenes.hub.lines(context['campaign_ref'], rid)
+        scenario = self.scenes.scenario(context)
+        if scenario:
+            try:
+                found = await self.scenes.codex('/entities/' + scenario, context, rid)
+            except TableError:
+                found = {}
+            declared = (found.get('data') or {}).get('sensitive_themes') if isinstance(found, dict) else None
+            lines += [t['theme'] for t in declared or [] if isinstance(t, dict) and t.get('treatment') == 'removed'
+                      and isinstance(t.get('theme'), str) and 0 < len(t['theme']) <= 64]
+        return list(dict.fromkeys(lines))[:30]
+
     def draws(self, session):
         return self.scenes.read(session).get('random_draws') or []
 
@@ -178,8 +196,11 @@ class RandomTables:
             entered = []
             for roll in data.get('rolls') or []:
                 faces = (roll.get('dice') or {}).get('faces') if isinstance(roll, dict) else None
-                if type(faces) is not int or not 2 <= faces <= 1000 or not isinstance(roll.get('id'), str):
+                if type(faces) is not int or not 1 <= faces <= 1000 or not isinstance(roll.get('id'), str):
                     return {'outcome': 'gm_referral', 'referral': {'reason': 'dice_not_supported'}}
+                if faces == 1:  # une seule ligne reste après les filtres : rien à lancer
+                    entered.append({'id': roll['id'], 'dice': [1]})
+                    continue
                 receipt = RollCommand(operation_id=uuid5(command.operation_id, f'{step}:{roll["id"]}'),
                                       expression=f'1d{faces}', visibility='gm', lang=command.lang,
                                       reason=('Table · ' + roll['id'])[:200])
@@ -203,7 +224,13 @@ class RandomTables:
             if reroll is None:
                 raise TableError(404)
             table = reroll['table']
+        try:
+            lines = await self.lines(context, rid)
+        except TableError:
+            return {'draw': None, 'referral': {'reason': 'limits_unavailable', 'table': table, 'missing': None}}
         action = await self.action(context, table, rid)
+        if lines:
+            action['lines'] = lines
         try:
             party = await self.party(context, session, rid)
         except TableError:
