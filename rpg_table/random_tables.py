@@ -38,7 +38,7 @@ TEXT = {
 class Draw(Operation):
     """Tirer une table (`table`), relancer un tirage (`reroll_of`), ou prendre soi-même une ligne (`table` et `choose`)."""
     table: str | None = Field(default=None, pattern=TABLE, max_length=200)
-    choose: str | None = Field(default=None, min_length=1, max_length=100, strict=True)
+    choose: str | None = Field(default=None, min_length=1, max_length=60, strict=True)
     reroll_of: str | None = Field(default=None, pattern=DRAW)
     lang: Literal['en', 'fr'] = 'fr'
 
@@ -115,7 +115,7 @@ class RandomTables:
         levels = [c['level'] for c in found if type(c.get('level')) is int and 1 <= c['level'] <= 20]
         if not levels:
             return None
-        return {'level': max(1, min(20, round(sum(levels) / len(levels)))), 'size': len(owners)}
+        return {'level': max(1, min(20, round(sum(levels) / len(levels)))), 'size': min(12, len(owners))}  # Party.size ≤ 12
 
     def draws(self, session):
         return self.scenes.read(session).get('random_draws') or []
@@ -190,29 +190,35 @@ class RandomTables:
 
     async def draw(self, actor, session, command, rid):
         context = await self.scenes.gm(actor, session, rid, write=True)
+        operation = str(command.operation_id)
+
+        def replayed():
+            return next((old for old in self.draws(session) if old['operation_id'] == operation and old['actor_sub'] == actor['sub']), None)
+        if old := replayed():
+            return {'draw': old, 'referral': None}
+        # Lectures du codex, du hub et des fiches hors du verrou de la partie : une source lente ne fige pas la table.
+        table, reroll = command.table, None
+        if command.reroll_of:
+            reroll = next((d for d in self.draws(session) if d['id'] == command.reroll_of), None)
+            if reroll is None:
+                raise TableError(404)
+            table = reroll['table']
+        action = await self.action(context, table, rid)
+        try:
+            party = await self.party(context, session, rid)
+        except TableError:
+            party = None  # sans niveau, rpg-rules demande le contexte au MJ s'il en a besoin
+        if party:
+            action['party'] = party
+        if command.choose:
+            action['choose'] = command.choose
+        if reroll and reroll.get('request_digest'):
+            action['reroll_of'] = reroll['request_digest']
+        request = {'context': {'phase': 'out_of_combat', 'creatures': [{'id': 'table'}]}, 'action': action}
         async with self.room(session).lock:
-            operation = str(command.operation_id)
-            for old in self.draws(session):
-                if old['operation_id'] == operation and old['actor_sub'] == actor['sub']:
-                    return {'draw': old, 'referral': None}
-            table, reroll = command.table, None
-            if command.reroll_of:
-                reroll = next((d for d in self.draws(session) if d['id'] == command.reroll_of), None)
-                if reroll is None:
-                    raise TableError(404)
-                table = reroll['table']
-            action = await self.action(context, table, rid)
-            try:
-                party = await self.party(context, session, rid)
-            except TableError:
-                party = None  # sans niveau, rpg-rules demande le contexte au MJ s'il en a besoin
-            if party:
-                action['party'] = party
-            if command.choose:
-                action['choose'] = command.choose
-            if reroll and reroll.get('request_digest'):
-                action['reroll_of'] = reroll['request_digest']
-            data = await self.resolve(context, actor, session, command, {'action': action}, rid)
+            if old := replayed():
+                return {'draw': old, 'referral': None}
+            data = await self.resolve(context, actor, session, command, request, rid)
             if data.get('outcome') != 'effects':
                 referral = data.get('referral') or {}
                 reason = referral.get('reason') if isinstance(referral.get('reason'), str) else 'rules_unavailable'
@@ -277,9 +283,10 @@ class RandomTables:
         from rpg_table.store import JournalDelivery
         words = TEXT.get(draw['lang'], TEXT['fr'])
         ident = str(uuid4())
-        entry = {'event_id': ident, 'type': 'random_table', 'visibility': visibility,
+        entry = {'event_id': ident, 'type': 'effect', 'visibility': visibility,  # types du journal du hub : message, narration, roll, effect
                  'text': words[kind].format(name=draw['name'], label=draw['result']['label'])[:2000],
-                 'data': (data if data is not None else draw) | {'action': kind, 'source_ref': 'table:table/' + session}}
+                 'data': (data if data is not None else draw) | {'kind': 'random_table', 'action': kind,
+                                                                 'source_ref': 'table:table/' + session}}
         with self.store.lock, Session(self.store.engine) as db:
             db.add(JournalDelivery(event_id=ident, session_id=session, entry=entry))
             db.commit()

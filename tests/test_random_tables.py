@@ -46,6 +46,11 @@ class FakeRules:
         assert url == '/resolve', url
         body = json.loads(request.content)
         self.requests.append(body)
+        # Contrat de `/resolve` (ResolveRequest) : un contexte avec au moins une créature, un groupe de 12 au plus.
+        context, party = body.get('context') or {}, body['action'].get('party') or {}
+        if context.get('phase') not in ('combat', 'out_of_combat') or not context.get('creatures') or party.get('size', 1) > 12 \
+                or len(body['action'].get('choose') or '') > 60:
+            return httpx.Response(422, json={'detail': 'invalid request'})
         return httpx.Response(200, json={'data': self.resolve(body, lang)})
 
     @staticmethod
@@ -128,7 +133,9 @@ def mark(live, action, draw_id, who='gm'):
 
 def journal(live):
     with Session(live.app.state.rooms.store.engine) as db:
-        return [row.entry for row in db.exec(select(JournalDelivery)).all() if row.entry['type'] == 'random_table']
+        entries = [row.entry for row in db.exec(select(JournalDelivery)).all() if row.entry['data'].get('kind') == 'random_table']
+    assert all(e['type'] == 'effect' for e in entries)  # types acceptés par le journal du hub : message, narration, roll, effect
+    return entries
 
 
 def test_the_gm_lists_base_and_universe_tables_and_the_party_level(tables):
