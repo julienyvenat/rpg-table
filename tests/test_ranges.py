@@ -47,7 +47,9 @@ class Rules:
             effects = []
             for target in action['targets']:
                 where = creatures[target]['position']
-                feet = max(abs(where['x'] - user['x']), abs(where['y'] - user['y'])) * 5
+                # Height is one more direction of the grid (paquet 1.9.0): 1.5 m = 1 cell.
+                up = round(abs(where.get('altitude_m', 0) - user.get('altitude_m', 0)) / 1.5)
+                feet = max(abs(where['x'] - user['x']), abs(where['y'] - user['y']), up) * 5
                 band = 'normal' if feet <= normal else 'long' if long and feet <= long else 'out_of_range'
                 effects.append({'brick': 'outcome.range', 'user': action['user'], 'target': target, 'distance_cells': feet // 5,
                                 'distance_feet': feet, 'normal_feet': normal, 'long_feet': long, 'band': band,
@@ -154,6 +156,21 @@ def test_range_bands_for_what_the_player_sees(table):
     ranges(live, t['hero'], item='equipment/sling', spell='spell/shocking-grasp', status=422)
     ranges(live, t['hero'], item='../sling', status=422)
     assert len(rules.requests) == calls
+
+
+def test_range_counts_the_height_of_each_token(table):
+    """MD-3, MD-7, HA-11 : la portée tient compte de l'altitude des jetons (le moteur la reçoit dans `position`) ; une
+    créature cachée n'est jamais envoyée, son altitude non plus."""
+    live, rules, t = table
+    from tests.test_altitude import patch
+    patch(live, t['rat'], {'altitude_m': 15})  # 10 cells up: 50 feet, long range for the sling
+    patch(live, t['dragon'], {'altitude_m': 30})
+    bands = {r['target']: r for r in ranges(live, t['hero'], item='equipment/sling')['targets']}
+    assert bands[t['rat']]['band'] == 'long' and bands[t['rat']]['distance_meters'] == 15.0
+    sent = {c['id']: c for c in checks(rules)[-1]['context']['creatures']}
+    assert sent[t['rat']]['position'] == {'x': 4, 'y': 3, 'altitude_m': 15} and t['dragon'] not in sent
+    # The flying rat is out of reach of a touch spell: refused before the engine rolls anything.
+    attack(live, t['hero'], t['rat'], range={'spell': 'spell/shocking-grasp'}, status=409)
 
 
 def test_rules_down_flat_distance_approximate_and_never_blocking(table):

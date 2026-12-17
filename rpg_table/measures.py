@@ -7,8 +7,12 @@
 - Une mesure est privée par défaut : elle ne quitte pas son auteur (MD-8). Partagée d'un geste, elle va à la télé et à
   tous les écrans de la salle (`measure.shared`), et « ne plus partager » l'en retire (`measure.cleared`, MD-9). Le MJ
   mesure et montre comme un joueur (MD-11) ; il peut retirer de la télé une mesure partagée.
+- Hauteur (lot 5, MD-3, HA-11) : un point posé sur un jeton que l'auteur perçoit prend l'altitude de ce jeton, et le
+  moteur (paquet 1.9.0) compte la hauteur entre deux jetons. Un jeton que l'auteur ne perçoit pas ne prête rien : la
+  mesure est celle d'une case vide.
 - Rien n'est enregistré : les mesures vivent en mémoire de la table, jamais dans le journal (non conservées après la
-  partie). Le moteur ne reçoit que les points de la règle, aucune créature : une mesure ne révèle rien de caché.
+  partie). Le moteur ne reçoit que les points de la règle (et leur altitude), aucune créature : une mesure ne révèle
+  rien de caché.
 - Moteur indisponible : distance à plat calculée par la table (une case par pas, diagonales comprises), signalée
   approximative ; jamais de blocage.
 """
@@ -53,6 +57,16 @@ def cells_of(points):
     return sum(max(abs(b['x'] - a['x']), abs(b['y'] - a['y'])) for a, b in zip(points, points[1:]))
 
 
+def altitudes(points, tokens):
+    """HA-11: the altitude of the token under each point, among those the author perceives (the one drawn on top when
+    several share a cell); 0 elsewhere."""
+    found = []
+    for p in points:
+        under = [t for t in tokens if t['x'] <= p['x'] < t['x'] + t.get('size', 1) and t['y'] <= p['y'] < t['y'] + t.get('size', 1)]
+        found.append(under[-1].get('altitude_m') or 0 if under else 0)
+    return found
+
+
 def flat(points, map_):
     """Repli sans moteur : une case par pas, diagonales comprises (diagonales du SRD), sans hauteur."""
     cells = cells_of(points)
@@ -94,11 +108,13 @@ class Measures:
         points = [p.model_dump() for p in command.points]
         if any(p['x'] >= map_['width'] or p['y'] >= map_['height'] for p in points) or cells_of(points) > MAX_CELLS:
             raise TableError(422)
+        perceived = current['tokens']
         if context['role'] != 'gm':
             # MD-10: a player measures only what their characters know; the refusal reads the player's own view, so it
             # says the same before a hidden enemy, a secret door or an empty unexplored cell.
             from rpg_table.state import known_cells
             mine = self.rooms.store.snapshot(session_id, context['campaign_ref'], subject=actor['sub'])
+            perceived = mine['tokens']
             known = known_cells(mine)
             for token in mine['tokens']:
                 # A creature the player perceives (a silhouette in the dark) is already on their screen: measurable.
@@ -106,12 +122,15 @@ class Measures:
                 known[token['y']:token['y'] + size, token['x']:token['x'] + size] = True
             if not all(known[p['y'], p['x']] for p in points):
                 raise TableError(422, code='measure_out_of_sight')
+        heights = altitudes(points, perceived)
         ident = str(command.measure_id)
         previous = self.mine(session_id, ident, actor)
-        if previous is not None and previous['points'] == points:
+        if previous is not None and previous['points'] == points and previous.get('altitudes_m', [0] * len(points)) == heights:
             result = {key: deepcopy(previous[key]) for key in ('distance', 'approximate', 'diagonal_method', 'notes')}
         else:
-            result = await self.engine(context, current, points, command.lang, rid)
+            result = await self.engine(context, current, points, heights, command.lang, rid)
+        if any(heights):
+            result['altitudes_m'] = heights
         item = {'measure_id': ident, 'actor_sub': actor['sub'], 'points': points, 'shared': command.shared, **result}
         if session_id not in self.sessions and len(self.sessions) > 256:
             self.sessions.pop(next(iter(self.sessions)))  # bounded memory: the oldest games lose their rulers
@@ -128,7 +147,7 @@ class Measures:
             await self.announce(session_id, 'measure.cleared', {'measure_id': ident})
         return self.view(item)
 
-    async def engine(self, context, current, points, lang, rid):
+    async def engine(self, context, current, points, heights, lang, rid):
         """Un appel à rpg-rules ; à défaut, la distance à plat de la table, signalée approximative."""
         from rpg_table.rules import context_of
         # No creature at all: the ruler's points are the whole question, so a hidden token cannot weigh on the answer.
@@ -136,7 +155,8 @@ class Measures:
         house, note = await self.zones.house_rules(context, rid, prefix=DISTANCE_PARAMETERS)
         rules_context['house_rules'] = house
         data = await self.rooms.resolver.gateway.resolve(context['edition_id'], {
-            'contract_version': '1', 'context': rules_context, 'action': {'kind': 'measure_path', 'path': points}}, lang, rid)
+            'contract_version': '1', 'context': rules_context, 'action': {'kind': 'measure_path', 'path': [
+                p | {'altitude_m': h} if h else p for p, h in zip(points, heights)]}}, lang, rid)
         effect = next((e for e in data.get('effects') or [] if e.get('brick') == 'outcome.distance'), None)
         notes = [note] if note else []
         if data.get('outcome') != 'effects' or effect is None:
