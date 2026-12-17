@@ -47,13 +47,18 @@ class Walls:
         segments = np.array([w['c'] for w in kept], dtype=float).reshape(-1, 4) * [width, height, width, height]
         tops = np.array([w.get('height') or np.inf for w in kept], dtype=float)
         if ground is not None and len(kept):
-            # Ground under each wall: the highest cell under its ends, its middle and the points between.
+            # Ground under each wall: the highest cell under its ends, its middle and the points between, on both sides
+            # of a grid line (a wall drawn along a zone's edge stands on it, whichever side the zone lies).
             t = np.linspace(0, 1, 9)[None, :]
             xs = segments[:, :1] + t * (segments[:, 2:3] - segments[:, :1])
             ys = segments[:, 1:2] + t * (segments[:, 3:4] - segments[:, 1:2])
-            cx = np.clip(np.floor(xs).astype(int), 0, width - 1)
-            cy = np.clip(np.floor(ys).astype(int), 0, height - 1)
-            tops = tops + ground[cy, cx].max(axis=1)
+            under = np.zeros(len(kept))
+            for dx in (0, NUDGE):
+                for dy in (0, NUDGE):
+                    cx = np.clip(np.floor(xs - dx).astype(int), 0, width - 1)
+                    cy = np.clip(np.floor(ys - dy).astype(int), 0, height - 1)
+                    under = np.maximum(under, ground[cy, cx].max(axis=1))
+            tops = tops + under
         self._setup(segments, tops, width, height)
 
     def _setup(self, segments, heights, width, height):

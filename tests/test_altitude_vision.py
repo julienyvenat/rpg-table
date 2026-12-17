@@ -52,6 +52,10 @@ def test_a_wall_standing_on_a_zone_rises_from_its_ground():
     assert (8, 4) not in cells(sight(Walls(house, 10, 10, plateau), viewer(1, 4, 4.5)).tolist())
     assert (8, 4) not in cells(sight(Walls(house, 10, 10, plateau), viewer(1, 4, 7.5)).tolist())
     assert (8, 4) in cells(sight(Walls(house, 10, 10, plateau), viewer(1, 4, 9)).tolist())
+    # On the edge of a zone, the wall stands on it whichever side the zone lies (a rampart along a hill's east side).
+    for hill in ([0, 0, .5, 0, .5, 1, 0, 1], [.5, 0, 1, 0, 1, 1, .5, 1]):
+        ground = ground_cells([{'id': 'hill', 'c': hill, 'height': 4.5}], 10, 10)
+        assert list(Walls(house, 10, 10, ground).heights) == [7.5], hill
 
 
 def test_ground_of_the_cells_is_the_highest_zone_over_them():

@@ -857,7 +857,8 @@ class Rooms:
                                              {'action': command.action} if action == 'vision.explore' else
                                              {'ambiance': command.ambiance} if action == 'ambiance.set' else {})
                 def standing(state):
-                    """HA-6: with the altitude zones of a copied map, the tokens on the ground stand on them."""
+                    """HA-6: with the altitude zones of a copied map, the tokens on the ground, or under a zone's floor (never
+                    in a pit), stand on them."""
                     from rpg_table.vision_store import ground_cells
                     if not elevation:
                         return {}
@@ -865,7 +866,7 @@ class Rooms:
                     found = {}
                     for t in state['tokens']:
                         under = ground[t['y']:t['y'] + t.get('size', 1), t['x']:t['x'] + t.get('size', 1)]
-                        if not t.get('altitude_m') and under.size and under.max() > 0:
+                        if under.size and 0 <= (t.get('altitude_m') or 0) < under.max():
                             found[t['id']] = float(under.max())
                     return found
                 def transform(state):

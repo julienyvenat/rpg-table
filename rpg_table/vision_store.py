@@ -392,8 +392,7 @@ class VisionStore:
             cached = self.wall_index.get(cache_key)
             if cached and cached[0] == revision:
                 return cached[1]
-        ground = ground_cells(elevation[1], grid['width'], grid['height']) if elevation else None
-        index = Walls(walls, grid['width'], grid['height'], ground)
+        index = Walls(walls, grid['width'], grid['height'], self.ground_index(campaign, state, elevation))
         with self.vision_lock:
             self.wall_index[cache_key] = (revision, index)
         return index
@@ -549,20 +548,27 @@ class VisionStore:
         with self.vision_lock:
             self.elevation_cache.pop((campaign, key), None)
 
-    def ground(self, campaign, state, x, y, size=1) -> float:
-        """HA-6: altitude of the ground under a footprint at (x, y), in metres: its highest cell, 0 without zones."""
-        key, grid = map_key(state), state['map']
-        found = self.map_elevation(campaign, key)
+    def ground_index(self, campaign, state, found):
+        """Altitude of the ground of every cell for these zones `(revision, zones)`, computed once per revision; None
+        without zones."""
         if found is None:
-            return 0
-        cache_key = (campaign, key, grid['width'], grid['height'])
+            return None
+        grid = state['map']
+        cache_key = (campaign, map_key(state), grid['width'], grid['height'])
         with self.vision_lock:
             cached = self.elevation_index.get(cache_key)
         if not cached or cached[0] != found[0]:
             cached = (found[0], ground_cells(found[1], grid['width'], grid['height']))
             with self.vision_lock:
                 self.elevation_index[cache_key] = cached
-        cells = cached[1][max(0, y):y + size, max(0, x):x + size]
+        return cached[1]
+
+    def ground(self, campaign, state, x, y, size=1) -> float:
+        """HA-6: altitude of the ground under a footprint at (x, y), in metres: its highest cell, 0 without zones."""
+        ground = self.ground_index(campaign, state, self.map_elevation(campaign, map_key(state)))
+        if ground is None:
+            return 0
+        cells = ground[max(0, y):y + size, max(0, x):x + size]
         return float(cells.max()) if cells.size else 0
 
     # Lights (lot 4) --------------------------------------------------------------------------------------------
