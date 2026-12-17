@@ -52,7 +52,7 @@ def roll_ref(value):
 Operator = Annotated[str, Field(min_length=1, max_length=200, strict=True)]
 
 STRICT_TOOLS = ('roll', 'get_table_state', 'move_token', 'start_combat', 'next_turn', 'end_combat',
-    'set_mode', 'get_party', 'reveal_element', 'identify_token', 'spend_action')
+    'set_mode', 'get_party', 'reveal_element', 'identify_token', 'spend_action', 'set_token_altitude')
 
 
 async def normalize_errors(ctx, call_next):
@@ -60,7 +60,7 @@ async def normalize_errors(ctx, call_next):
         arguments = (ctx.params or {}).get('arguments', {})
         allowed = {'session_id', 'operation_id', 'expression', 'visibility', 'reason', 'lang'}
         if (ctx.params or {}).get('name') == 'move_token':
-            allowed = {'session_id', 'token_id', 'x', 'y', 'operation_id', 'expected_version', 'override_speed'}
+            allowed = {'session_id', 'token_id', 'x', 'y', 'operation_id', 'expected_version', 'override_speed', 'altitude_m'}
         if (ctx.params or {}).get('name') in ('start_combat', 'next_turn', 'end_combat'):
             allowed = {'session_id', 'operation_id', 'expected_version'}
             if (ctx.params or {}).get('name') == 'start_combat':
@@ -75,6 +75,8 @@ async def normalize_errors(ctx, call_next):
             allowed = {'session_id', 'element_id', 'operation_id', 'expected_version', 'visibility'}
         if (ctx.params or {}).get('name') == 'identify_token':
             allowed = {'session_id', 'token_id', 'operation_id', 'expected_version', 'identified'}
+        if (ctx.params or {}).get('name') == 'set_token_altitude':
+            allowed = {'session_id', 'token_id', 'operation_id', 'expected_version', 'altitude_m'}
         if (ctx.params or {}).get('name') == 'spend_action':
             allowed = {'session_id', 'token_id', 'operation_id', 'expected_version', 'resource', 'used'}
         if not isinstance(arguments, dict) or set(arguments) - allowed:
@@ -191,13 +193,27 @@ def create_mcp(app_getter=None, *, transport='http') -> MCPServer:
     async def get_table_state(session_id: UUID, ctx: Context, lang: Literal['en', 'fr'] = 'en') -> CallToolResult:
         return await call(ctx, 'GET', f'/api/v1/sessions/{session_id}/state', params={'lang': lang})
 
-    @server.tool(description='Déplacer un jeton par intention serveur : case x/y, expected_version et operation_id stable. table:state et PJ révélé actuellement assigné, ou table:write et MJ. Le serveur valide empreinte et version ; le client ne donne jamais de propriétaire. Murs, fenêtres et portes fermées bloquent : 409 move_blocked (voir find_path) ; override_speed=true (placement libre du MJ) passe outre.')
+    @server.tool(description='Déplacer un jeton par intention serveur : case x/y, expected_version et operation_id stable. table:state et PJ révélé actuellement assigné, ou table:write et MJ. Le serveur valide empreinte et version ; le client ne donne jamais de propriétaire. Murs, fenêtres et portes fermées bloquent : 409 move_blocked (voir find_path) ; override_speed=true (placement libre du MJ) passe outre. altitude_m (mètres, facultatif) : monter ou descendre en volant si la créature vole, sinon en escaladant, dans la limite de sa vitesse selon rpg-rules (409 movement_exceeded).')
     async def move_token(session_id: UUID, token_id: UUID, operation_id: UUID,
                          expected_version: Annotated[int, Field(ge=1, strict=True)],
                          x: Annotated[int, Field(ge=0, strict=True)], y: Annotated[int, Field(ge=0, strict=True)],
-                         ctx: Context, override_speed: Annotated[bool, Field(strict=True)] = False) -> CallToolResult:
-        return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/tokens/{token_id}/move', body={
-            'operation_id': str(operation_id), 'expected_version': expected_version, 'x': x, 'y': y, 'override_speed': override_speed})
+                         ctx: Context, override_speed: Annotated[bool, Field(strict=True)] = False,
+                         altitude_m: Annotated[float | None, Field(ge=-10000, le=10000, strict=True)] = None) -> CallToolResult:
+        body = {'operation_id': str(operation_id), 'expected_version': expected_version, 'x': x, 'y': y,
+                'override_speed': override_speed}
+        if altitude_m is not None:
+            body['altitude_m'] = altitude_m
+        return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/tokens/{token_id}/move', body=body)
+
+    @server.tool(description=('Corriger l’altitude d’un jeton (HA-4), en mètres au-dessus du sol (0 = au sol), sans règle de '
+        'déplacement : un ennemi ailé qui s’envole, une erreur à rattraper. Les joueurs et la TV voient la pastille « 9 m » et '
+        'l’ombre au sol des seuls jetons qu’ils voient. Pour une chute, résoudre plutôt l’action fall (resolve_rules) : '
+        'dégâts du moteur. MJ courant + table:write ; operation_id stable.'))
+    async def set_token_altitude(session_id: UUID, token_id: UUID, operation_id: UUID,
+                                 expected_version: Annotated[int, Field(ge=1, strict=True)],
+                                 altitude_m: Annotated[float, Field(ge=-10000, le=10000, strict=True)], ctx: Context) -> CallToolResult:
+        return await call(ctx, 'PATCH', f'/api/v1/sessions/{session_id}/tokens/{token_id}', body={
+            'operation_id': str(operation_id), 'expected_version': expected_version, 'altitude_m': altitude_m})
 
     @server.tool(description=('Trajet proposé (lot 6) : le plus court chemin du jeton jusqu’à la case x/y en contournant murs, '
         'fenêtres et portes fermées ; path = cases successives, cells = longueur (une diagonale compte une case). '

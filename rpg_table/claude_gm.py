@@ -756,7 +756,8 @@ class ClaudeGm:
             # identified=false: players and the TV only see a nameless silhouette (CB-DA-4) until identify_token.
             tokens.append({k: token.get(k) for k in ('id', 'name', 'source_ref', 'visibility', 'x', 'y')}
                           | {'identified': token.get('identified', True), 'hit_points': rules.get('hit_points'),
-                             'conditions': [c.get('condition') if isinstance(c, dict) else c for c in rules.get('conditions', [])][:10]})
+                             'conditions': [c.get('condition') if isinstance(c, dict) else c for c in rules.get('conditions', [])][:10]}
+                          | ({'altitude_m': token['altitude_m']} if token.get('altitude_m') else {}))
         notes = snapshot.get('notes') or {}
         return {'campaign_ref': context['campaign_ref'], 'session_state': lifecycle, 'status': self.status(data, role),
                 'role': role, 'assistants': [a['operator_sub'] for a in data['ai'].get('assistants', [])],

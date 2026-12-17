@@ -74,7 +74,8 @@ source, langues et informations légales sont conservées dans les sorties autor
 |---|---|---|
 | `service_info` | Aucun | Public |
 | `get_table_state` | `session_id`, `lang?` | read ; état projeté selon rôle courant |
-| `move_token` | `session_id`, `token_id` UUID, `operation_id`, `expected_version`, `x`, `y`, `override_speed?` | state PJ assigné révélé ou write MJ |
+| `move_token` | `session_id`, `token_id` UUID, `operation_id`, `expected_version`, `x`, `y`, `override_speed?`, `altitude_m?` | state PJ assigné révélé ou write MJ ; altitude selon rpg-rules, voir [battlemap.md](battlemap.md) |
+| `set_token_altitude` | `session_id`, `token_id` UUID, `operation_id`, `expected_version`, `altitude_m` | write MJ ; correction sans règle (HA-4) |
 | `roll` | `session_id`, `operation_id`, `expression`, `visibility?`, `reason?`, `lang?` | state pour public ; write MJ pour secret |
 | `start_combat` | `session_id`, `operation_id`, `expected_version`, `token_ids` refs `token/UUID` | write MJ |
 | `next_turn` | `session_id`, `operation_id`, `expected_version` | write MJ |

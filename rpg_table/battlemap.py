@@ -2,7 +2,7 @@
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
-from pydantic import Field, StrictInt, StrictBool, StringConstraints, model_validator
+from pydantic import Field, StrictFloat, StrictInt, StrictBool, StringConstraints, model_validator
 
 from rpg_table.schemas import Strict
 from rpg_table.state import Map, Token, Name, State, FogRect, CarriedLight, Senses, clip_fog, normalize_fog
@@ -46,12 +46,15 @@ class TokenPatch(Versioned):
     senses: Senses | None = None
     # MV-25: the GM lets the creature through walls, or stops it again.
     through_walls: StrictBool | None = None
+    # HA-4: the GM corrects the altitude of any token (metres; 0 puts it back on the ground).
+    altitude_m: StrictInt | StrictFloat | None = Field(default=None, ge=-10000, le=10000)
 
     @model_validator(mode='after')
     def valid_patch(self):
         if not self.model_fields_set - {'operation_id', 'expected_version'}:
             raise ValueError('Empty patch')
-        if any(getattr(self, k) is None for k in self.model_fields_set & {'name', 'size', 'visibility', 'identified', 'spotted_by', 'through_walls'}):
+        if any(getattr(self, k) is None for k in self.model_fields_set & {'name', 'size', 'visibility', 'identified', 'spotted_by', 'through_walls',
+                                                                    'altitude_m'}):
             raise ValueError('Null value')
         return self
 
@@ -65,9 +68,17 @@ class Move(Versioned):
     override_speed: StrictBool = False
     x: StrictInt = Field(ge=0)
     y: StrictInt = Field(ge=0)
+    # HA-3: the altitude reached (metres); omitted, the token keeps its own. rpg-rules says what climbing and flying allow.
+    altitude_m: StrictInt | StrictFloat | None = Field(default=None, ge=-10000, le=10000)
+
+    @model_validator(mode='after')
+    def no_null_altitude(self):
+        if 'altitude_m' in self.model_fields_set and self.altitude_m is None:
+            raise ValueError('Null value')
+        return self
 
 
-def change_state(state, action, command, token_id, *, actor, role, owners, cells=None):
+def change_state(state, action, command, token_id, *, actor, role, owners, cells=None, climb=None):
     """Apply only after operation lookup/version check in the write transaction."""
     # owner_sub is derived afresh; never accepted as an input field.
     state = {k: v for k, v in state.items() if k in State.model_fields}
@@ -102,7 +113,7 @@ def change_state(state, action, command, token_id, *, actor, role, owners, cells
             payload.pop('override_speed', None)
             if state['phase'] == 'combat':
                 from rpg_table.combat import move_in_combat
-                move_in_combat(state, token, command, role, cells)
+                move_in_combat(state, token, command, role, cells, climb)
             token.update(payload)
         elif action == 'patch':
             token.update(payload)

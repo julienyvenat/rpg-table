@@ -12,9 +12,9 @@ Routes sous `/api/v1/sessions/{uuid}` :
 |---|---|
 | PATCH `/map` | map : asset_ref nullable, width/height1..200, cell_size16..256, distance_per_cell>0, unit ft/m, kind world/region/place facultatif, path (fil d'Ariane, 3 noms de 80 caractères au plus) |
 | POST `/tokens` | source_ref, name{en,fr}, x,y, size1..4, visibility public/gm, asset_ref nullable |
-| PATCH `/tokens/{uuid}` | name, size, visibility ou asset_ref ; seuls les champs fournis sont modifiés |
+| PATCH `/tokens/{uuid}` | name, size, visibility, asset_ref ou altitude_m ; seuls les champs fournis sont modifiés |
 | DELETE `/tokens/{uuid}` | aucun |
-| POST `/tokens/{uuid}/move` | x,y entiers |
+| POST `/tokens/{uuid}/move` | x,y entiers ; altitude_m facultatif (voir « Altitude des jetons ») |
 
 Carte : objet complet, avec valeurs par défaut du schéma pour les champs omis.
 Création de jeton : identifiant généré par le serveur et conservé dans snapshot ;
@@ -56,6 +56,37 @@ statut utilisateur. Zoom, pan et fit restent locaux. Déplacement à la souris,
 au pointeur tactile et avec flèches au clavier ; boutons accessibles, labels
 texte échappés et largeur390px. Le branchement dans le front de jeu authentifié
 et le SSO restent au10 ; aucun JWT navigateur provisoire n'est ajouté.
+
+## Altitude des jetons (CDC Hauteur et altitude, lot 1)
+
+Chaque jeton a une altitude `altitude_m` (mètres, de −10 000 à 10 000), absente au sol (HA-1) : un état sans altitude
+garde exactement sa forme. Elle suit la projection du jeton : un joueur et la TV ne la reçoivent que pour les jetons
+qu'ils voient, silhouettes comprises ; celle d'un ennemi caché ne quitte jamais le serveur.
+
+- **Monter et descendre (HA-3)** : `token.move` avec `altitude_m`. Dès que l'altitude change, ou que le jeton est en
+  l'air, la table demande à rpg-rules (`measure_path`, paquet 1.9.0) le trajet autour des murs avec l'altitude prise dès
+  le premier pas : en vol d'abord, en escalade si la créature ne vole pas (`no_fly_speed`). Le déplacement disponible à
+  pied est celui de la table (vitesse de marche de la fiche ou du stat block, états compris, moins ce que le tour a
+  déjà dépensé) ; en vol, la vitesse de vol du stat block. Au-delà : `409 altitude_out_of_reach` (en combat,
+  `movement_exceeded` quand le budget du tour est dépassé ; le coût compté est celui du moteur, plus le terrain
+  difficile au sol). Un personnage dont la fiche ne donne pas de vitesse : `409 insufficient_data`. rpg-rules
+  injoignable : `503` ; un déplacement au sol ne lui demande rien et passe comme avant. Sous le sol (altitude
+  négative) : le MJ seul (`422` pour un joueur). rpg-characters ne donne encore aucune vitesse de vol ni d'escalade :
+  un personnage grimpe toujours au coût de l'escalade et ne vole pas ; le MJ le place s'il vole (sort, ailes).
+- **Correction du MJ (HA-4)** : PATCH `altitude_m` (0 remet au sol), ou placement libre (`override_speed`) avec
+  `altitude_m`, sans règle. MCP : `set_token_altitude`, et `altitude_m` dans `move_token`.
+- **Chute (HA-10)** : une créature en l'air est envoyée à rpg-rules avec `position.altitude_m` et `flying: true`
+  (sans zones d'altitude, rien ne la porte). Quand une résolution lui pose un état qui la fait tomber
+  (`effect.falls`), la table résout aussitôt l'action `fall` (atterrissage à 0 m) dans sa propre opération
+  (`uuid5(operation, 'fall:<jeton>')`) à la version qu'elle trouve : dés tirés par la table et notés au journal,
+  dégâts et état à terre du moteur, altitude remise à 0 ; le reçu liste les chutes (`falls`). La chute d'une
+  créature que les joueurs ne voient pas reste au MJ (jets, événement, reçu), même posée en public. Moteur injoignable
+  pendant la chute : rien n'est enregistré, rejouer la cause la termine (jamais deux fois). Le MJ peut aussi résoudre `fall` lui-même
+  (`/resolve`, `resolve_rules`) : `outcome.fall` fait descendre le jeton de la hauteur de la chute.
+- **Affichage (HA-1, HA-2)** : `<rpg-battlemap>` soulève le jeton en l'air, laisse une ombre cerclée sur sa case et
+  ajoute une pastille « 9 m » (12 px au moins quel que soit le zoom) ; le libellé lu donne aussi les cases
+  (« à 9 m (6 cases) d'altitude »). Deux flèches de 44 px à côté du jeton sélectionné (celui du joueur par défaut)
+  montent ou descendent d'une case (1,5 m) ; jamais sur la TV. Le MJ corrige la valeur dans la liste des pions.
 
 Vérifications : tests/test_battlemap.py (transactions/politiques),
 tests/test_sources_contracts.py (façades bornées et audience),

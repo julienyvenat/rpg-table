@@ -51,6 +51,8 @@
       "text": {"fr": "Le résultat du tour doit être vérifié avant de continuer. Vérifie-le, puis reprends.", "en": "The outcome of the turn must be checked before going on. Check it, then carry on."}},
     "move_too_far": {"register": "clear", "codes": ["movement_exceeded"],
       "text": {"fr": "Déplacement trop long pour ce tour. Choisis une case plus proche.", "en": "That move is too long for this turn. Pick a closer square."}},
+    "altitude_out_of_reach": {"register": "clear", "codes": ["altitude_out_of_reach"],
+      "text": {"fr": "Ton personnage ne peut pas monter ou descendre jusque-là : ni sa vitesse d’escalade ni son vol ne le permettent. Choisis une hauteur plus proche.", "en": "Your character cannot go up or down that far: neither their climbing nor their flying allows it. Pick a closer height."}},
     "move_blocked": {"register": "clear", "codes": ["move_blocked"],
       "text": {"fr": "Aucun passage connu : un mur ou une porte fermée bloque le chemin, ou il traverse un lieu inexploré. Avance pas à pas.", "en": "No known way through: a wall or a closed door blocks the path, or it crosses unexplored ground. Move step by step."}},
     "gm_paused": {"register": "clear", "codes": ["ai_gm_suspended"],

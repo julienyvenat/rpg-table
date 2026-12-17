@@ -379,6 +379,11 @@ def creature_of(token, state, lang, sheet=None, monster=None, overrides=None):
         'kind': 'character' if token['source_ref'].startswith('characters:') else 'npc',
         'position': {'x': token['x'], 'y': token['y']}, 'size_cells': token.get('size', 1),
         'conditions': deepcopy(rules.get('conditions', []))})
+    if token.get('altitude_m'):
+        # HA-10: a creature in the air flies (no ground under it before the altitude zones of lot 3): it falls when a
+        # condition stops it, unless it hovers (rpg-rules decides).
+        creature['position']['altitude_m'] = token['altitude_m']
+        creature['flying'] = token['altitude_m'] > 0
     if monster:
         creature['stat_block'] = monster['id']
     if rules.get('concentrating_on'):
@@ -472,8 +477,8 @@ def apply_response(state, data, sheets, pose=None):
         token = tokens.get(creature)
         if brick in ('effect.apply_condition', 'effect.remove_condition', 'effect.condition_immunity',
                      'outcome.d20_test', 'outcome.group_check', 'outcome.zone', 'spell.preview', 'spell.confirmation',
-                     'spell.refusal', 'time.duration', 'time.estimate', 'effect.drop_held'):
-            continue  # recorded in `conditions`, or informative for the table and the GM
+                     'spell.refusal', 'time.duration', 'time.estimate', 'effect.drop_held', 'effect.falls'):
+            continue  # recorded in `conditions`, informative for the table and the GM, or resolved next (`falls`)
         if brick in ('outcome.damage', 'outcome.healing') and token:
             after = (effect.get('hit_points') or {}).get('after')
             if sheet_ref(creature):
@@ -498,6 +503,10 @@ def apply_response(state, data, sheets, pose=None):
             if effect.get('concentration'):
                 rules_of(token)['concentrating_on'] = effect.get('spell')
             applied.append({'brick': brick, 'creature': creature, 'spell': effect.get('spell')})
+        elif brick == 'outcome.fall' and token and type(effect.get('fall_meters')) in (int, float):
+            # HA-10: the creature lands; the damage and prone come in their own bricks.
+            token['altitude_m'] = max(-10000, round((token.get('altitude_m') or 0) - effect['fall_meters'], 2)) or None
+            applied.append({'brick': brick, 'creature': creature, 'fall_meters': effect['fall_meters']})
         elif brick == 'effect.breaks_concentration' and token:
             rules_of(token)['concentrating_on'] = None
             applied.append({'brick': brick, 'creature': creature})
@@ -762,6 +771,16 @@ def unseen(result, visible):
         if isinstance(holder.get(key), list):
             holder[key] = [e for e in holder[key] if not isinstance(e, dict) or e.get('creature') in (None, *visible)]
     return result
+
+
+def fallers(data, state):
+    """HA-10: the creatures a response makes fall (`effect.falls`), each with whether players do not see it."""
+    from rpg_table.state import project_state
+    shown = {t['id'] for t in project_state(state, 'player')['tokens']}
+    tokens = {t['id'] for t in state['tokens']}
+    found = [e['creature'] for e in data.get('effects') or [] if isinstance(e, dict) and e.get('brick') == 'effect.falls'
+             and e.get('creature') in tokens]
+    return [(creature, creature not in shown) for creature in dict.fromkeys(found)][:20]
 
 
 def required_dice(rolls):
@@ -1061,7 +1080,33 @@ class Resolver:
         return result, referral
 
     async def resolve(self, actor, session_id, command, rid, *, whole=False):
-        """`whole`: rpg-rules sees every creature even for a player (an event that ends conditions anywhere)."""
+        """`whole`: rpg-rules sees every creature even for a player (an event that ends conditions anywhere).
+
+        A creature in flight that a condition stops (`effect.falls`, HA-10) falls right after: the `fall` action is
+        resolved in its own operation (`uuid5(operation, 'fall:<token>')`) at the table's current version, its dice
+        rolled by the table, so a replay finishes a fall left undone and never makes it fall twice. The fall of a
+        creature players do not see stays the GM's (rolls, event, receipt)."""
+        from rpg_table.logging_utils import log_event
+        falls = []
+        result = await self.resolve_once(actor, session_id, command, rid, whole=whole, falls=falls)
+        done_falls = []
+        for creature, hidden in falls:
+            follow = RulesCommand(operation_id=uuid5(command.operation_id, 'fall:' + creature),
+                                  expected_version=result['version'], visibility='gm' if hidden else command.visibility,
+                                  lang=command.lang, action={'kind': 'fall', 'user': creature, 'landing_altitude_m': 0})
+            try:
+                done = await self.resolve_once(actor, session_id, follow, rid, system=True)
+            except TableError as error:
+                log_event('fall_failed', 'Fall not resolved', 'WARNING', status=error.status)
+                continue
+            result = dict(result, version=max(result['version'], done['version']))
+            if not hidden or command.visibility == 'gm':
+                done_falls.append({'creature': creature, 'resolution_id': done.get('resolution_id'), 'outcome': done['outcome'],
+                                   'applied': done.get('applied', [])})
+        return dict(result, falls=done_falls) if done_falls else result
+
+    async def resolve_once(self, actor, session_id, command, rid, *, whole=False, system=False, falls=None):
+        """`system`: an action the table resolves itself after another one (a fall), for any creature."""
         from rpg_table.auth import scope
         from rpg_table.realtime import Room
         from rpg_table.state import State, project_state
@@ -1076,14 +1121,20 @@ class Resolver:
             operation = str(command.operation_id)
             previous = self.recorded(session_id, actor['sub'], operation, command_hash)
             if previous is not None:
+                if falls is not None and command.apply and previous.get('outcome') == 'effects':
+                    # A fall cut short (rules unreachable, crash) is finished by the replay; a done one is not redone.
+                    falls += fallers(previous.get('rules') or {}, self.store.snapshot(session_id, context['campaign_ref'], role='gm'))
                 return previous
             self.store.assert_running(session_id)
             current = self.store.snapshot(session_id, context['campaign_ref'], role='gm')
-            if current['version'] != command.expected_version:
+            if system:
+                # A fall follows its cause at the version it finds (the fingerprint ignores the version).
+                command = command.model_copy(update={'expected_version': current['version']})
+            elif current['version'] != command.expected_version:
                 raise TableError(409)
             owners = await rooms.hub.owners(context, session_id, rid)
             visible = None
-            if not gm:
+            if not gm and not system:
                 # A player resolves only an action of a character they own, with what players can see.
                 # Posing a condition (ET-1): the character is the source of the condition.
                 user = command.action.get('source' if command.action['kind'] == 'apply_condition' else 'user')
@@ -1112,6 +1163,10 @@ class Resolver:
             data, request, roll_events, server_rolls = await self.run(state, context, request, command, actor, session_id, rid,
                 visibility_of=lambda roll: 'gm' if command.visibility == 'gm' or roll.get('creature') in hidden
                 or secret_keys.roll(roll) else 'public', trace=trace)
+            if system and (data.get('referral') or {}).get('reason') == 'rules_unavailable':
+                # Not recorded: the next replay of its cause tries the fall again (its dice keep their operation ids).
+                # Any other referral goes to the GM's queue, as for any resolution.
+                raise TableError(503)
             names = {}
             if trace['specs'] or any(isinstance(e, dict) and e.get('brick') == 'outcome.d20_test' for e in data.get('effects') or []):
                 catalog = await self.gateway.conditions(context['edition_id'], command.lang, rid)
@@ -1138,6 +1193,8 @@ class Resolver:
                         caster['rules']['concentrating_on'] = None
                         applied.append({'brick': 'concentration_ended', 'creature': caster['id']})
                 result.update(applied=applied, unapplied=unapplied)
+                if falls is not None:
+                    falls += fallers(data, current)
                 confirmed = bool(command.action.get('confirm_consumption'))
                 for ref, effects in to_sheets.items():
                     sheet = sheets[ref]
@@ -1288,6 +1345,25 @@ class Resolver:
         if data.get('outcome') != 'effects':
             return base
         return effective_speed(base, [e for e in data.get('effects') or [] if isinstance(e, dict) and e.get('creature') == token['id']])
+
+    async def ascent(self, state, context, token, points, mode, left_feet, rid):
+        """HA-3: the `outcome.distance` of a move in height (`measure_path`, paquet 1.9.0) in `mode` (`walk` or `fly`):
+        climbing and flying as rpg-rules allows them. None when rpg-rules is unreachable, unsure, or ignores heights."""
+        from rpg_table.measures import DISTANCE_PARAMETERS
+        rules_context, _ = await self.context(dict(state, tokens=[token]), context, rid, 'en')
+        zones = getattr(self.rooms, 'zones', None)
+        if zones is not None:
+            rules_context['house_rules'], _ = await zones.house_rules(context, rid, prefix=DISTANCE_PARAMETERS)
+        action = {'kind': 'measure_path', 'user': token['id'], 'path': points, 'movement_mode': mode}
+        if left_feet is not None:
+            action['movement_left_feet'] = left_feet
+        data = await self.gateway.resolve(context['edition_id'], {'contract_version': '1', 'context': rules_context,
+                                                                  'action': action}, 'en', rid)
+        effect = next((e for e in data.get('effects') or [] if isinstance(e, dict) and e.get('brick') == 'outcome.distance'), None)
+        if data.get('outcome') != 'effects' or effect is None or effect.get('movement_mode') != mode \
+                or type(effect.get('movement_feet')) not in (int, float):
+            return None
+        return effect
 
     async def due(self, actor, session_id, rid):
         """Conditions whose duration of an hour or more ran out (ET-9), still active until the GM removes them."""
