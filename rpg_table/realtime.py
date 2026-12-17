@@ -46,6 +46,8 @@ class Chat(Strict):
     text: str = Field(min_length=1, max_length=2000, strict=True)
     # Private recipient: 'gm' for every current GM, or a participant subject or character ref (GM only).
     to: str | None = Field(default=None, min_length=1, max_length=200, strict=True)
+    # Carnet du joueur (CJ-4): the human GM hands this private message over as a document, kept in the recipient's notebook.
+    document_title: str | None = Field(default=None, min_length=1, max_length=200, strict=True)
 
 
 @dataclass(eq=False)
@@ -129,6 +131,7 @@ class Rooms:
         self.preparation = None
         self.light = None
         self.measures = None  # Mesure des distances (rpg_table.measures), branchée par l'application
+        self.notebook = None  # Carnet du joueur (rpg_table.notebook), branché par l'application
         self.ranges = None  # Mesure des distances, lot 2 (rpg_table.ranges) : portées et exceptions de portée
 
     async def resume_preparation(self, actor, session_id, context):
@@ -302,11 +305,26 @@ class Rooms:
                     to = (await self.hub.owners(context, session_id, rid)).get(to)
                 if to not in {p.get('user_id') for p in context.get('participants', [])}:
                     raise TableError(422)
+            entry = None
+            if body.document_title is not None:
+                # The text becomes the document, written for the recipient in the GM's name before anything is stored: a
+                # failed deposit leaves no message, and the same operation sent again never doubles it.
+                if service or context['role'] != 'gm' or to in (None, 'gm'):
+                    raise TableError(403)
+                owners = await self.hub.owners(context, session_id, rid)
+                character = next((ref for ref, subject in sorted(owners.items()) if subject == to), None)
+                if character is None:
+                    raise TableError(422)
+                entry = await self.notebook.document(actor, character, body.operation_id, body.document_title.strip(), body.text, rid)
             participant = next((p for p in context.get('participants', []) if p.get('user_id') == actor['sub']), {})
             event, created = self.store.chat(session_id, context['campaign_ref'], actor['sub'], str(body.operation_id), body.text, to=to,
                 channel=body.channel, author_role=context['role'], character_ref=participant.get('character_ref'))
             if created:
                 await self.broadcast(room, event)
+                if entry is not None:
+                    # Only the recipient's screens are told (title and id, never the text): the book is read over REST.
+                    await self.broadcast(room, {'v': 1, 'type': 'notebook.document', 'transient': True,
+                        'payload': {'entry_id': entry, 'title': body.document_title.strip(), 'recipient_sub': to}})
         return {'operation_id': str(body.operation_id), 'event_id': event['event_id'], 'seq': event['seq'], 'journal_status': self.store.delivery_status(event['event_id'])}
 
     async def replace_state(self, actor, session_id, command, rid):

@@ -236,6 +236,9 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
     from rpg_table.market import attach_market
     attach_market(app, rooms, actor, query)  # étal du marchand (CDC Butin, lot 4)
 
+    from rpg_table.notebook import attach_notebook
+    attach_notebook(app, rooms, actor, query)  # carnet du joueur (CDC Carnet du joueur, lot 1)
+
     from rpg_table.recap import attach_recap
     attach_recap(app, rooms, actor, query)
 
