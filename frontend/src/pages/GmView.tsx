@@ -23,6 +23,7 @@ import {PresentationView} from '../components/PresentationView';
 import {PresentationConsole} from '../components/PresentationConsole';
 import {Prepared} from '../components/PreparedScenes';
 import {Upcoming} from '../components/Upcoming';
+import {RandomTablesPanel} from '../components/RandomTables';
 import {GameClock,RulesPanel,TimePanel} from '../components/RulesPanel';
 import {DueConditions,PoseCondition,useConditionActions,useConditionCatalog} from '../components/Conditions';
 import {RulesRoll} from '../components/RulesRolls';
@@ -125,6 +126,7 @@ export function GmView({table}:{table:Table}){
       {!host&&<QuickBar table={table} players={players} send={send} audio={audio}/>}
       <AmbianceConsole table={table}/>
       <GmHiddenRolls table={table} rolls={rolls} players={players} host={host}/>
+      {!host&&<RandomTablesPanel table={table}/>}
       <LootPanel table={table} loot={loot} gm nameOf={ref=>table.party?.characters.find(c=>c.ref===ref)?.name||choices.names[ref]||ref.slice(-8)}/>
       <MarketPanel table={table} market={market} gm nameOf={ref=>table.party?.characters.find(c=>c.ref===ref)?.name||choices.names[ref]||ref.slice(-8)}/>
       <RulesPanel table={table} readonly={host} steps={mode!=='narration'}/>
