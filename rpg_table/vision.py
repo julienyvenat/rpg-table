@@ -36,15 +36,54 @@ def blocks_sight(wall: dict) -> bool:
 
 
 class Walls:
-    """Sight-blocking segments of one map in cell units, with their sweep events computed once."""
+    """Sight-blocking segments of one map in cell units, with their sweep events computed once.
 
-    def __init__(self, walls, width: int, height: int):
+    MV-30, MV-31 (CDC Hauteur et altitude, HA-12): each wall has a height in metres (`height`, from the codex map),
+    counted from the ground it stands on (`ground`: altitude of each cell, the highest along the wall); an observer
+    higher than its top looks over it. A wall without height hides at any altitude, as before."""
+
+    def __init__(self, walls, width: int, height: int, ground=None):
+        kept = [w for w in walls if blocks_sight(w)]
+        segments = np.array([w['c'] for w in kept], dtype=float).reshape(-1, 4) * [width, height, width, height]
+        tops = np.array([w.get('height') or np.inf for w in kept], dtype=float)
+        if ground is not None and len(kept):
+            # Ground under each wall: the highest cell under its ends, its middle and the points between, on both sides
+            # of a grid line (a wall drawn along a zone's edge stands on it, whichever side the zone lies).
+            t = np.linspace(0, 1, 9)[None, :]
+            xs = segments[:, :1] + t * (segments[:, 2:3] - segments[:, :1])
+            ys = segments[:, 1:2] + t * (segments[:, 3:4] - segments[:, 1:2])
+            under = np.zeros(len(kept))
+            for dx in (0, NUDGE):
+                for dy in (0, NUDGE):
+                    cx = np.clip(np.floor(xs - dx).astype(int), 0, width - 1)
+                    cy = np.clip(np.floor(ys - dy).astype(int), 0, height - 1)
+                    under = np.maximum(under, ground[cy, cx].max(axis=1))
+            tops = tops + under
+        self._setup(segments, tops, width, height)
+
+    def _setup(self, segments, heights, width, height):
         self.width, self.height = width, height
-        rows = [w['c'] for w in walls if blocks_sight(w)]
-        self.segments = np.array(rows, dtype=float).reshape(-1, 4) * [width, height, width, height]
+        self.segments, self.heights = segments, heights
         self.events = self._events()
         self.cache = OrderedDict()
         self.lock = Lock()
+        self.lower = {}  # highest wall looked over -> index of the walls left
+
+    def above(self, altitude) -> 'Walls':
+        """The walls an observer at this altitude (metres) cannot look over: those whose top is at least as high. Each set is
+        indexed once; on the ground, or without a wall lower than the observer, the full index."""
+        keep = self.heights >= altitude if altitude and altitude > 0 else None
+        if keep is None or keep.all():
+            return self
+        key = float(self.heights[~keep].max())
+        with self.lock:
+            index = self.lower.get(key)
+        if index is None:
+            index = Walls.__new__(Walls)
+            index._setup(self.segments[keep], self.heights[keep], self.width, self.height)
+            with self.lock:
+                self.lower[key] = index
+        return index
 
     def _events(self):
         """Wall endpoints and crossings, where the nearest wall seen along a ray may change."""
@@ -139,8 +178,9 @@ def origin(token: dict):
 def sight(walls: Walls, token: dict) -> np.ndarray:
     """Cells a token sees: line of sight from the centre of its footprint, plus the footprint itself.
 
-    Lot 4 (light, darkvision) narrows this mask; until then the view is limited by walls only."""
-    mask = walls.los(*origin(token)).copy()
+    Lot 4 (light, darkvision) narrows this mask; until then the view is limited by walls only. From its altitude
+    (HA-12), it looks over the walls lower than it."""
+    mask = walls.above(token.get('altitude_m') or 0).los(*origin(token)).copy()
     size = token.get('size', 1)
     mask[token['y']:token['y'] + size, token['x']:token['x'] + size] = True
     return mask

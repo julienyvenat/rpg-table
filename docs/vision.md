@@ -6,7 +6,7 @@ que voit son personnage, calculé par la table ; la télé reçoit la vision du 
 `rpg_table/vision.py` (lignes de vue), `rpg_table/vision_store.py` (murs, mémoire, audiences), `state.project_state`.
 Tests : `tests/test_vision.py`, `tests/test_vision_roles.py`, `tests/test_vision_browser.py`,
 `tests/test_light_vision.py`, `tests/test_light_roles.py`, `tests/test_door_roles.py`, `tests/test_vision_mcp.py`,
-`tests/test_pathing.py`, `tests/test_move_walls.py`, `tests/test_move_walls_browser.py`.
+`tests/test_pathing.py`, `tests/test_move_walls.py`, `tests/test_move_walls_browser.py`, `tests/test_altitude_vision.py`.
 
 ## Murs de la carte
 
@@ -46,6 +46,7 @@ Rejeu idempotent comme les autres commandes de carte.
   murs ; chaque case n'est comparée qu'aux murs des intervalles voisins. Résultat mis en cache par position ; un
   déplacement ne recalcule que le jeton déplacé.
 - Lumière et vision dans le noir (lot 4) restreignent cette ligne de vue, voir « Éclairage ».
+- Hauteur (MV-30, MV-31, CDC Hauteur et altitude, lot 3, HA-12) : voir « Hauteur des murs et zones d'altitude ».
 
 ## Audiences
 
@@ -202,6 +203,41 @@ Code : `rpg_table/vision_store.py` (table `mapterrain`, `terrain_cells`), `rpg_t
   ces cases au moteur (`measure_path`, `difficult_cells`).
 - L'historique projette les états passés avec le terrain **actuel** de la carte, comme les murs.
 
+## Hauteur des murs et zones d'altitude (CDC Hauteur et altitude, lot 3, HA-6, HA-7, HA-12 ; MV-30, MV-31)
+
+Code : `rpg_table/vision.py` (`Walls.above`), `rpg_table/vision_store.py` (table `mapelevation`, `ground_cells`,
+`ground`), `Rooms.altitude_on_ground`. Tests : `tests/test_altitude_vision.py`.
+
+- **Hauteur des murs (HA-7)** : un mur porte une `height` facultative en mètres (`0 < height ≤ 1000`). Copiée du codex
+  (`PUT /walls` avec `source`), la hauteur absente d'un mur prend celle de la carte, `wall_height` (3 m par défaut dans
+  le codex). Un mur sans hauteur (posé par le MJ sans `height`, ou copié avant ce lot) cache à toute altitude, comme
+  avant ; sa forme stockée ne change pas. `GET /walls` rend `height` (MJ seul, comme tout mur).
+- **Vue par-dessus (HA-12)** : la hauteur d'un mur compte depuis le sol où il est posé (la case la plus haute sous
+  lui, des deux côtés d'une ligne de la grille : un mur de 3 m sur un plateau de 4,5 m, ou le long de son bord, monte
+  à 7,5 m ; il cache plutôt plus que moins). Un observateur plus haut que le haut d'un mur voit
+  par-dessus ; à hauteur égale ou plus bas, le mur cache. L'altitude de l'observateur est celle de son jeton (`altitude_m`). La ligne de vue est calculée comme avant,
+  sur les seuls murs au moins aussi hauts que l'observateur : un jeu de murs par hauteur atteinte, indexé une fois. La
+  lumière ne passe pas par-dessus les murs (une source n'a pas d'altitude). Une créature en l'air derrière un mur reste
+  vue par case, comme au sol.
+- **Zones d'altitude (HA-5, HA-6)** : zones `{id, c, height}` du codex (contour comme le terrain difficile, `height`
+  en mètres, 1 000 au plus ; 500 zones au plus), copiées avec les murs par `PUT /walls` `source`, gardées hors de l'état par campagne et
+  image de carte. Le sol d'une case est la zone la plus haute dont le contour contient son centre, 0 ailleurs ; sous
+  une emprise, sa case la plus haute. `GET /walls` rend `elevation_zones` (MJ) ; un joueur et la télé ne reçoivent ni
+  zone ni sol.
+- **Altitude prise (HA-6)** : un jeton déplacé ou créé sur une zone prend son altitude. Un jeton au sol suit le sol
+  (monter sur l'estrade, en redescendre) ; un jeton en l'air garde son altitude, jamais sous la zone survolée ; un
+  jeton au fond d'une fosse garde sa profondeur (lot 1). L'altitude demandée (flèches, MJ) est gardée, relevée au sol
+  d'une zone si elle est plus basse. Un changement d'altitude d'un joueur ou du MJ sans placement libre passe par
+  rpg-rules comme au lot 1 (escalade, vol) ; le placement libre du MJ et la création ne demandent rien au moteur. Les
+  jetons au sol déjà posés sur une zone quand la carte du codex est copiée en prennent l'altitude. Limite : seuls le
+  départ et l'arrivée comptent ; un trajet qui passe par-dessus une zone plus haute sans s'y arrêter ne paie pas
+  l'escalade.
+- **Chute (HA-10)** : une créature n'est `flying` que plus haut que le sol sous elle ; debout sur une estrade, elle ne
+  tombe pas. L'action `fall` sans `landing_altitude_m` (chute qui suit un état, ou posée par le MJ) atterrit sur ce
+  sol, jamais plus haut que la créature.
+- Sans zone d'altitude ni hauteur de mur, tout fonctionne comme avant (sol à 0 partout, murs qui cachent à toute
+  altitude).
+
 ## Rendu (lot 7, MV-11, MV-13, MV-28 ; DA lot 4, EX-DA-3, EX-DA-3b, EX-DA-5, CB-DA-1)
 
 Code : `frontend/src/effects/fog.ts` (dans le bundle des effets `static/play/effects.js`, un seul PixiJS),
@@ -283,9 +319,14 @@ torches des quatre héros, de nuit), le coût de la vision après un déplacemen
 mémoire, vues de quatre joueurs et de la télé, comparé au même déplacement sans murs : quelques millisecondes de plus,
 sous les 100 ms du CDC. L'éclairage est mis en cache par carte, ambiance et position des lumières.
 
+Avec la hauteur (`tests/test_altitude_vision.py`) : sur la même carte, murs de 1 à 3 m ou sans hauteur, la première
+vue depuis une nouvelle altitude (index des murs qu'elle ne survole pas) prend une vingtaine de millisecondes au plus ;
+le déplacement d'un héros qui monte sur une estrade et en descend, recalculé pour quatre joueurs et la télé, avec des
+jetons à plusieurs altitudes, reste sous les 100 ms (environ 50 ms mesurées sur le NAS).
+
 ## Migration
 
-Tables additives `mapwalls`, `exploration` et `maplights` (lot 4), créées si absentes au démarrage (même règle que
+Tables additives `mapwalls`, `exploration`, `maplights` (lot 4) et `mapelevation` (hauteur, lot 3), créées si absentes au démarrage (même règle que
 les zones) ; aucune donnée existante n'est modifiée. Champs de jeton `light`, `senses` et `through_walls` (lot 6)
 facultatifs. Dépendance
 `numpy`.

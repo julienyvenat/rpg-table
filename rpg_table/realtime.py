@@ -391,7 +391,9 @@ class Rooms:
                         for entry in current['combat']['order']:
                             if entry['token_id'] == token_id:
                                 entry['walk_speed_ft'] = speed
-                    cells = climb = None
+                    cells = climb = altitude = None
+                    if action in ('move', 'create'):
+                        altitude = self.altitude_on_ground(context, current, token_id, command)
                     if action == 'move' and not (context['role'] == 'gm' and command.override_speed):
                         # Lot 6 (MV-24, MV-26): walls block the move; in combat it costs its path around them. The GM's
                         # free placement (`override_speed`) and a token let through walls (MV-25) go straight.
@@ -404,10 +406,10 @@ class Rooms:
                         if context['role'] != 'gm' and token is not None and (command.altitude_m or 0) < min(
                                 0, token.get('altitude_m') or 0):
                             raise TableError(422)  # deeper underground: the GM's call (a pit), never a player's climb
-                        if token is not None and (token.get('altitude_m') or command.altitude_m):
-                            climb = await self.climb(context, current, token, route, command, rid, owners)
+                        if token is not None and (altitude[0] != (token.get('altitude_m') or 0) or altitude[1]):
+                            climb = await self.climb(context, current, token, route, command, rid, owners, altitude[0])
                     candidate = change_state(current, action, command, token_id, actor=actor, role=context['role'], owners=owners,
-                                             cells=cells, climb=climb)
+                                             cells=cells, climb=climb, altitude=altitude and altitude[0])
                     target = candidate.tokens[-1] if action == 'create' else next(
                         (t for t in candidate.tokens if t.id == token_id), None) if action == 'patch' and \
                         'senses' in command.model_fields_set and command.senses is None else None
@@ -442,7 +444,31 @@ class Rooms:
                 await zones.after_move(actor, session_id, current, token_id, str(command.operation_id), rid)
         return receipt
 
-    async def climb(self, context, state, token, route, command, rid, owners):
+    def altitude_on_ground(self, context, state, token_id, command):
+        """HA-6: `(altitude, aloft)` of a token after a move or creation. On an altitude zone it takes the zone's altitude:
+        a token on the ground follows the ground; one in the air keeps its altitude, never below the zone it flies over;
+        the altitude asked (arrows, the GM) is kept, but never under the floor of a zone. `aloft`: off the ground before
+        the move (lot 1: flying, in a pit). Without altitude zones the ground is 0 everywhere, as in lot 1."""
+        campaign = context['campaign_ref']
+        if token_id is None:
+            ground = self.store.ground(campaign, state, command.x, command.y, command.size)
+            return ground, False
+        token = next((t for t in state['tokens'] if t['id'] == token_id), None)
+        if token is None:
+            return 0, False
+        start = token.get('altitude_m') or 0
+        before = self.store.ground(campaign, state, token['x'], token['y'], token.get('size', 1))
+        ground = self.store.ground(campaign, state, command.x, command.y, token.get('size', 1))
+        aloft = start != before
+        if command.altitude_m is not None:
+            target = command.altitude_m
+        elif not aloft:
+            target = ground
+        else:
+            target = max(start, ground) if start > before else start  # a pit keeps its depth, as in lot 1
+        return (max(target, ground) if ground > 0 else target), aloft
+
+    async def climb(self, context, state, token, route, command, rid, owners, target):
         """HA-3: a move that changes altitude, or in the air, as rpg-rules allows it: flying if the creature can, otherwise
         climbing (each cell up or down costs more). Its path is the one around the walls; the altitude changes from the
         first step on. Beyond what its speed allows: `409 altitude_out_of_reach` (`movement_exceeded` in combat, past
@@ -455,7 +481,6 @@ class Rooms:
         if resolver is None:
             raise TableError(503)
         start = token.get('altitude_m') or 0
-        target = start if command.altitude_m is None else command.altitude_m
         cells = route[0] if route else [[token['x'], token['y']], [command.x, command.y]]
         kept = corners(cells)
         if len(kept) > 200:
@@ -784,19 +809,21 @@ class Rooms:
             if old:
                 event, created = old, False
             else:
-                walls = lights = terrain = None
+                walls = lights = terrain = elevation = None
                 senses = {}
                 if action == 'terrain.update':
                     terrain = [zone.model_dump(mode='json') for zone in command.difficult_terrain]
                 if action == 'walls.update':
-                    from rpg_table.vision_store import codex_lights, codex_terrain, codex_walls
+                    from rpg_table.vision_store import codex_elevation, codex_lights, codex_terrain, codex_walls, wall_json
                     if command.source:
                         layout = await self.sources.map_layout(command.source, context, rid)
-                        walls, lights = codex_walls(layout['walls']), codex_lights(layout['lights'])
+                        walls, lights = codex_walls(layout['walls'], layout.get('wall_height')), codex_lights(layout['lights'])
                         # Lot 4 of the distances (MD-15): the mud drawn in the Studio comes with the walls.
                         terrain = codex_terrain(layout.get('difficult_terrain', []))
+                        # Heights, lot 3 (HA-6): so do the altitude zones.
+                        elevation = codex_elevation(layout.get('elevation_zones', []))
                     else:
-                        walls = [wall.model_dump(mode='json') for wall in command.walls]
+                        walls = [wall_json(wall) for wall in command.walls]
                         lights = None if command.lights is None else [light.model_dump(mode='json') for light in command.lights]
                     # MV-15, MV-23: the vision now applies; the creatures without senses get them from their sources.
                     resolver = getattr(self, 'resolver', None)
@@ -814,6 +841,8 @@ class Rooms:
                             self.store.write_lights(db, campaign, state, lights=lights)
                         if terrain is not None:
                             self.store.write_terrain(db, campaign, state, terrain)
+                        if elevation is not None:
+                            self.store.write_elevation(db, campaign, state, elevation)
                     elif action == 'terrain.update':
                         self.store.write_terrain(db, campaign, state, terrain)
                     elif action == 'ambiance.set':
@@ -827,11 +856,28 @@ class Rooms:
                                              {'zones': len(terrain)} if action == 'terrain.update' else
                                              {'action': command.action} if action == 'vision.explore' else
                                              {'ambiance': command.ambiance} if action == 'ambiance.set' else {})
-                event, created = self.store.update_state(session_id, campaign, actor['sub'], command, owners, action=action,
-                    transform=lambda state: State.model_validate({k: v for k, v in state.items() if k in State.model_fields}
+                def standing(state):
+                    """HA-6: with the altitude zones of a copied map, the tokens on the ground, or under a zone's floor (never
+                    in a pit), stand on them."""
+                    from rpg_table.vision_store import ground_cells
+                    if not elevation:
+                        return {}
+                    ground = ground_cells(elevation, state['map']['width'], state['map']['height'])
+                    found = {}
+                    for t in state['tokens']:
+                        under = ground[t['y']:t['y'] + t.get('size', 1), t['x']:t['x'] + t.get('size', 1)]
+                        if under.size and 0 <= (t.get('altitude_m') or 0) < under.max():
+                            found[t['id']] = float(under.max())
+                    return found
+                def transform(state):
+                    lifted = standing(state)
+                    return State.model_validate({k: v for k, v in state.items() if k in State.model_fields}
                         | {'tokens': [{k: v for k, v in t.items() if k != 'owner_sub'}
                                       | ({'senses': senses[t['id']]} if senses.get(t['id']) and not t.get('senses') else {})
-                                      for t in state['tokens']]}),
+                                      | ({'altitude_m': lifted[t['id']]} if t['id'] in lifted else {})
+                                      for t in state['tokens']]})
+                event, created = self.store.update_state(session_id, campaign, actor['sub'], command, owners, action=action,
+                    transform=transform,
                     finish=finish, change=change)
             if created:
                 await self.broadcast(room, event)

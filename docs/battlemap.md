@@ -76,13 +76,16 @@ qu'ils voient, silhouettes comprises ; celle d'un ennemi caché ne quitte jamais
 - **Correction du MJ (HA-4)** : PATCH `altitude_m` (0 remet au sol), ou placement libre (`override_speed`) avec
   `altitude_m`, sans règle. MCP : `set_token_altitude`, et `altitude_m` dans `move_token`.
 - **Chute (HA-10)** : une créature en l'air est envoyée à rpg-rules avec `position.altitude_m` et `flying: true`
-  (sans zones d'altitude, rien ne la porte). Quand une résolution lui pose un état qui la fait tomber
-  (`effect.falls`), la table résout aussitôt l'action `fall` (atterrissage à 0 m) dans sa propre opération
+  (plus haut que le sol sous elle : 0, ou une zone d'altitude du lot 3, voir `docs/vision.md`). Quand une résolution lui pose un état qui la fait tomber
+  (`effect.falls`), la table résout aussitôt l'action `fall` (atterrissage au sol sous la créature) dans sa propre opération
   (`uuid5(operation, 'fall:<jeton>')`) à la version qu'elle trouve : dés tirés par la table et notés au journal,
-  dégâts et état à terre du moteur, altitude remise à 0 ; le reçu liste les chutes (`falls`). La chute d'une
+  dégâts et état à terre du moteur, altitude ramenée au sol ; le reçu liste les chutes (`falls`). La chute d'une
   créature que les joueurs ne voient pas reste au MJ (jets, événement, reçu), même posée en public. Moteur injoignable
   pendant la chute : rien n'est enregistré, rejouer la cause la termine (jamais deux fois). Le MJ peut aussi résoudre `fall` lui-même
   (`/resolve`, `resolve_rules`) : `outcome.fall` fait descendre le jeton de la hauteur de la chute.
+- **Terrain en hauteur (lot 3, HA-6)** : posé ou déplacé sur une zone d'altitude du codex, un jeton prend son altitude ;
+  voir « Hauteur des murs et zones d'altitude » dans `docs/vision.md`. La pastille montre alors l'altitude de la zone
+  et l'ombre apparaît comme pour un jeton en l'air (le navigateur ne connaît pas les zones).
 - **Affichage (HA-1, HA-2)** : `<rpg-battlemap>` soulève le jeton en l'air, laisse une ombre cerclée sur sa case et
   ajoute une pastille « 9 m » (12 px au moins quel que soit le zoom) ; le libellé lu donne aussi les cases
   (« à 9 m (6 cases) d'altitude »). Deux flèches de 44 px à côté du jeton sélectionné (celui du joueur par défaut)

@@ -369,8 +369,9 @@ def name_of(token, lang):
     return token['name'].get(lang) or token['name'].get('en') or token['name'].get('fr')
 
 
-def creature_of(token, state, lang, sheet=None, monster=None, overrides=None):
-    """One contract creature per token; sheet data comes from rpg-characters, play data from the table."""
+def creature_of(token, state, lang, sheet=None, monster=None, overrides=None, ground=0):
+    """One contract creature per token; sheet data comes from rpg-characters, play data from the table. `ground`: the
+    altitude of the ground under it (an altitude zone, HA-6)."""
     rules = token.get('rules') or {}
     creature = {}
     if sheet:
@@ -380,10 +381,10 @@ def creature_of(token, state, lang, sheet=None, monster=None, overrides=None):
         'position': {'x': token['x'], 'y': token['y']}, 'size_cells': token.get('size', 1),
         'conditions': deepcopy(rules.get('conditions', []))})
     if token.get('altitude_m'):
-        # HA-10: a creature in the air flies (no ground under it before the altitude zones of lot 3): it falls when a
-        # condition stops it, unless it hovers (rpg-rules decides).
+        # HA-10: a creature above the ground flies (on an altitude zone, it stands on it): it falls when a condition
+        # stops it, unless it hovers (rpg-rules decides).
         creature['position']['altitude_m'] = token['altitude_m']
-        creature['flying'] = token['altitude_m'] > 0
+        creature['flying'] = token['altitude_m'] > ground
     if monster:
         creature['stat_block'] = monster['id']
     if rules.get('concentrating_on'):
@@ -897,7 +898,8 @@ class Resolver:
                 slug, overrides = stat_block_ref(npc)
                 if slug:
                     monster = await self.gateway.monster(context['edition_id'], slug, rid)
-            creatures.append(creature_of(token, state, lang, sheet, monster, overrides))
+            ground = self.store.ground(context['campaign_ref'], state, token['x'], token['y'], token.get('size', 1))
+            creatures.append(creature_of(token, state, lang, sheet, monster, overrides, ground))
         self.lit(state, context, tokens, creatures)
         return context_of(state, creatures, lang), sheets
 
@@ -1093,7 +1095,7 @@ class Resolver:
         for creature, hidden in falls:
             follow = RulesCommand(operation_id=uuid5(command.operation_id, 'fall:' + creature),
                                   expected_version=result['version'], visibility='gm' if hidden else command.visibility,
-                                  lang=command.lang, action={'kind': 'fall', 'user': creature, 'landing_altitude_m': 0})
+                                  lang=command.lang, action={'kind': 'fall', 'user': creature})
             try:
                 done = await self.resolve_once(actor, session_id, follow, rid, system=True)
             except TableError as error:
@@ -1152,6 +1154,11 @@ class Resolver:
             rules_context, sheets = await self.context(state, context, rid, command.lang, visible=visible)
             request = {'contract_version': '1', 'context': rules_context, 'action': deepcopy(command.action),
                        'rolls': deepcopy(command.rolls)}
+            faller = next((t for t in state['tokens'] if t['id'] == request['action'].get('user')), None)
+            if request['action'].get('kind') == 'fall' and faller and 'landing_altitude_m' not in request['action']:
+                # HA-6, HA-10: a creature lands on the ground under it, an altitude zone or the map (never above itself).
+                ground = self.store.ground(context['campaign_ref'], state, faller['x'], faller['y'], faller.get('size', 1))
+                request['action']['landing_altitude_m'] = min(ground, faller.get('altitude_m') or 0)
             if command.catalog_version:
                 request['catalog_version'] = command.catalog_version
             ranges = getattr(rooms, 'ranges', None)
