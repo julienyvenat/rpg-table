@@ -8,7 +8,7 @@ import unicodedata
 
 import pytest
 
-from tests.test_modes_browser import ALICE, SESSION, Table, browser, server, state, touch_targets_ok  # noqa: F401
+from tests.test_modes_browser import ALICE, GM, SESSION, Table, browser, server, state, touch_targets_ok  # noqa: F401
 
 pytest.importorskip('playwright.sync_api')
 
@@ -161,4 +161,24 @@ def test_the_notebook_tab_is_one_tap_away_in_every_mode(server, browser):
         page.goto(f'{server}/sessions/{SESSION}')
         open_notebook(page).wait_for()
         assert not table.errors, table.errors
+    page.close()
+
+
+def test_the_human_gm_hands_a_private_message_over_as_a_document(server, browser):
+    page = browser.new_page(viewport={'width': 1180, 'height': 900})
+    table = Table(page, 'gm', GM, state(gm=True))
+    page.goto(f'{server}/sessions/{SESSION}')
+    form = page.get_by_role('region', name='Chat de la partie')
+    form.get_by_label('Destinataire').select_option(index=1)
+    assert form.get_by_label('Titre du document').count() == 0
+    form.get_by_label('Message privé').fill('Le coffre est sous le puits.')
+    form.get_by_label('Remettre comme document').check()
+    send = form.get_by_role('button', name='Envoyer en privé')
+    assert send.is_disabled()  # le titre est obligatoire
+    form.get_by_label('Titre du document').fill('  Carte du puits ')
+    send.click()
+    payload = table.command('chat.send')['payload']
+    assert payload['document_title'] == 'Carte du puits' and payload['text'] == 'Le coffre est sous le puits.' and payload['to'].startswith('user/')
+    form.get_by_label('Titre du document').wait_for(state='detached')
+    assert not table.errors, table.errors
     page.close()

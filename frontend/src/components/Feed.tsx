@@ -14,7 +14,7 @@ import type {Table} from '../hooks/useTable';
 import type {AiAction} from '../hooks/useAiAction';
 
 type Channel='adventure'|'ooc';
-type Body={operation_id:string;text:string;channel:Channel;to?:string};
+type Body={operation_id:string;text:string;channel:Channel;to?:string;document_title?:string};
 const merge=(events:Event[])=>[...new Map(events.filter(e=>e.event_id).map(e=>[e.event_id,e])).values()].sort((a,b)=>(a.seq||0)-(b.seq||0));
 const channelOf=(event:Event):Channel=>event.type==='chat.message'&&event.payload?.channel==='ooc'?'ooc':'adventure';
 
@@ -22,7 +22,7 @@ export function Feed({table,title='Le fil de l’aventure',recipients=[],readonl
   const {game,me,context,base,lang}=table;
   const gm=context?.role==='gm';
   // ART-8 : canal et brouillons gardés pour cette partie (retour d'une autre partie).
-  const [channel,setChannel]=useKept<Channel>(keptScope(table),'feed.channel','adventure',value=>value==='adventure'||value==='ooc'),[drafts,setDrafts]=useKept<Record<Channel,string>>(keptScope(table),'feed.drafts',{adventure:'',ooc:''},value=>typeof value==='object'&&value!==null),[to,setTo]=useState(''),[sending,setSending]=useState(false);
+  const [channel,setChannel]=useKept<Channel>(keptScope(table),'feed.channel','adventure',value=>value==='adventure'||value==='ooc'),[drafts,setDrafts]=useKept<Record<Channel,string>>(keptScope(table),'feed.drafts',{adventure:'',ooc:''},value=>typeof value==='object'&&value!==null),[to,setTo]=useState(''),[sending,setSending]=useState(false),[document,setDocument]=useState(false),[documentTitle,setDocumentTitle]=useState('');
   const [history,setHistory]=useState<Record<Channel,Event[]>>({adventure:[],ooc:[]});
   const [cursors,setCursors]=useState<Record<Channel,number|null>>({adventure:null,ooc:null}),[loading,setLoading]=useState(false),[historyError,setHistoryError]=useState(false);
   const [unread,setUnread]=useState<Record<Channel,number>>({adventure:0,ooc:0});
@@ -31,6 +31,8 @@ export function Feed({table,title='Le fil de l’aventure',recipients=[],readonl
   const edit=(value:string)=>setDrafts(old=>({...old,[channel]:value}));
   // Whispers live in the story channel only.
   const recipient=channel==='adventure'?to:'';
+  // Carnet du joueur (CJ-4): the human GM hands a private message over as a document, kept in the player's notebook.
+  const handing=gm&&document&&Boolean(recipient)&&recipient!=='gm';
   useEffect(()=>{let stopped=false;setLoading(true);setHistoryError(false);
     api(base+'/chat?channel='+channel).then(page=>{if(stopped)return;setHistory(old=>({...old,[channel]:merge([...(page?.items||[]),...old[channel]])}));setCursors(old=>({...old,[channel]:page?.next_before_seq??null}));}).catch(()=>{if(!stopped)setHistoryError(true);}).finally(()=>{if(!stopped)setLoading(false);});
     setUnread(old=>({...old,[channel]:0}));stick.current=true;
@@ -47,8 +49,8 @@ export function Feed({table,title='Le fil de l’aventure',recipients=[],readonl
   const older=async()=>{const before=cursors[channel];if(!before||loading)return;setLoading(true);setHistoryError(false);stick.current=false;try{const page=await api(base+'/chat?channel='+channel+'&before_seq='+before);setHistory(old=>({...old,[channel]:merge([...(page?.items||[]),...old[channel]])}));setCursors(old=>({...old,[channel]:page?.next_before_seq??null}));}catch{setHistoryError(true);}finally{setLoading(false);}};
   const send=async(event:React.FormEvent)=>{event.preventDefault();if(!me||inFlight.current||(!text.trim()&&!pending.current))return;
     // A lost HTTP response keeps the exact operation, text, channel and recipient for a safe retry.
-    const body=pending.current||(pending.current={operation_id:crypto.randomUUID(),text,channel,...(recipient?{to:recipient}:{})});inFlight.current=true;setSending(true);
-    try{await api(base+'/chat',{method:'POST',body:JSON.stringify(body)},me.csrf_token);pending.current=null;setDrafts(old=>old[body.channel]===body.text?{...old,[body.channel]:''}:old);
+    const body=pending.current||(pending.current={operation_id:crypto.randomUUID(),text,channel,...(recipient?{to:recipient}:{}),...(handing?{document_title:documentTitle.trim()}:{})});inFlight.current=true;setSending(true);
+    try{await api(base+'/chat',{method:'POST',body:JSON.stringify(body)},me.csrf_token);pending.current=null;setDrafts(old=>old[body.channel]===body.text?{...old,[body.channel]:''}:old);if(body.document_title){setDocument(false);setDocumentTitle('');}
       // Read the durable receipt's conversation even if WS delivery was interrupted.
       const page=await api(base+'/chat?channel='+body.channel);setHistory(old=>({...old,[body.channel]:merge([...old[body.channel],...(page?.items||[])])}));stick.current=true;
     }catch(error){const status=(error as {status?:number}).status;if(status&&status>=400&&status<500&&status!==429)pending.current=null;table.setError((error as Error).message);}finally{inFlight.current=false;setSending(false);}
@@ -75,7 +77,9 @@ export function Feed({table,title='Le fil de l’aventure',recipients=[],readonl
       <div className="controls">
         {channel==='adventure'&&(gm?<label className="inline">Destinataire<select value={to} onChange={e=>setTo(e.target.value)}><option value="">Toute la table</option>{recipients.map(r=><option key={r.subject} value={r.subject}>{r.label} (privé)</option>)}</select></label>
           :<label className="check private-toggle"><input type="checkbox" checked={to==='gm'} onChange={e=>setTo(e.target.checked?'gm':'')}/>Au MJ seulement</label>)}
-        <button disabled={!game.connected||sending||pendingElsewhere||(!text.trim()&&!pending.current)}>{pending.current&&!pendingElsewhere?'Réessayer ce message':recipient?'Envoyer en privé':'Envoyer le message'}</button>
+        {gm&&recipient&&recipient!=='gm'&&<><label className="check document-toggle"><input type="checkbox" checked={document} onChange={e=>setDocument(e.target.checked)}/>Remettre comme document</label>
+          {document&&<label className="inline">Titre du document<input value={documentTitle} maxLength={200} required onChange={e=>setDocumentTitle(e.target.value)}/></label>}</>}
+        <button disabled={!game.connected||sending||pendingElsewhere||(!text.trim()&&!pending.current)||(handing&&!documentTitle.trim()&&!pending.current)}>{pending.current&&!pendingElsewhere?'Réessayer ce message':recipient?'Envoyer en privé':'Envoyer le message'}</button>
         {action&&channel==='adventure'&&!recipient&&context?.gm_type==='ai'&&context.character_ref&&<button type="button" className="secondary" disabled={action.disabled||(!text.trim()&&!action.retry)||sending||Boolean(pending.current)} onClick={async()=>{if(await action.submit(text))setDrafts(old=>({...old,adventure:''}));}}>{action.retry?'Reprendre l’envoi de cette action':'Agir avec le MJ IA'}</button>}
       </div>
       {pendingElsewhere&&<p role="status">Un message attend sa confirmation dans l’autre salon. Revenez à ce salon pour réessayer.</p>}
