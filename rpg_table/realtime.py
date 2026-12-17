@@ -814,7 +814,7 @@ class Rooms:
                 if action == 'terrain.update':
                     terrain = [zone.model_dump(mode='json') for zone in command.difficult_terrain]
                 if action == 'walls.update':
-                    from rpg_table.vision_store import codex_elevation, codex_lights, codex_terrain, codex_walls
+                    from rpg_table.vision_store import codex_elevation, codex_lights, codex_terrain, codex_walls, wall_json
                     if command.source:
                         layout = await self.sources.map_layout(command.source, context, rid)
                         walls, lights = codex_walls(layout['walls'], layout.get('wall_height')), codex_lights(layout['lights'])
@@ -823,7 +823,7 @@ class Rooms:
                         # Heights, lot 3 (HA-6): so do the altitude zones.
                         elevation = codex_elevation(layout.get('elevation_zones', []))
                     else:
-                        walls = [wall.model_dump(mode='json') for wall in command.walls]
+                        walls = [wall_json(wall) for wall in command.walls]
                         lights = None if command.lights is None else [light.model_dump(mode='json') for light in command.lights]
                     # MV-15, MV-23: the vision now applies; the creatures without senses get them from their sources.
                     resolver = getattr(self, 'resolver', None)

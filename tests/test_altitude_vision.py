@@ -204,7 +204,7 @@ def test_a_map_without_zones_nor_wall_heights_sees_as_before(live):
     assert 'MID_GOBLIN' not in names(state(live, 'alice'))
     move(live, ids['bob'], 3, 8, who='bob')  # no estrade: a move on the ground never asks the engine
     assert 'altitude_m' not in token_of(live, ids['bob']) and rules.requests == []
-    assert all(w['height'] is None for w in live.client.get(path(live, 'walls'), headers=auth(live)).json()['walls'])
+    assert 'height' not in json.dumps(live.client.get(path(live, 'walls'), headers=auth(live)).json()['walls'])
 
 
 def test_the_gm_places_or_creates_a_token_on_the_estrade_without_rules(live):

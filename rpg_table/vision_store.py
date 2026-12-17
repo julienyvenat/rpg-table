@@ -251,6 +251,14 @@ class WallsUpdate(Versioned):
         return self
 
 
+def wall_json(wall: Wall) -> dict:
+    """A wall as stored: without height when it has none (a map without heights keeps its exact shape)."""
+    data = wall.model_dump(mode='json')
+    if data['height'] is None:
+        del data['height']
+    return data
+
+
 def check_walls(walls):
     if len({wall.id for wall in walls}) != len(walls):
         raise ValueError('Duplicate wall id')
@@ -284,7 +292,7 @@ def codex_walls(items, wall_height=None) -> list:
         check_walls(walls)
     except (ValidationError, ValueError):
         raise TableError(422) from None
-    return [wall.model_dump(mode='json') for wall in walls]
+    return [wall_json(wall) for wall in walls]
 
 
 class ExplorationEdit(Versioned):
