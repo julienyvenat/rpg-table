@@ -126,7 +126,9 @@ def tables(table):
     levels = {}
 
     async def character(ref, context, rid, *, owners=None):
-        return {'id': ref.removeprefix('characters:'), 'name': ref[-6:], 'owner_sub': owners[ref], 'level': levels.get(ref, 3)}
+        # Forme d'une fiche de rpg-characters : le niveau est `derived.total_level` (aucun `level` à la racine).
+        return {'id': ref.removeprefix('characters:'), 'name': ref[-6:], 'owner_sub': owners[ref],
+                'derived': {'total_level': levels.get(ref, 3)}}
     scenes.sources.character = character
     return type('Tables', (), {'live': live, 'rules': rules, 'codex': codex, 'levels': levels, 'scenes': scenes})
 
@@ -215,7 +217,7 @@ def test_an_empty_or_fully_filtered_table_warns_the_gm_and_draws_nothing(tables,
 
 
 async def no_level(ref, context, rid, *, owners=None):
-    return {'id': ref.removeprefix('characters:'), 'owner_sub': owners[ref], 'level': None}
+    return {'id': ref.removeprefix('characters:'), 'owner_sub': owners[ref], 'derived': {}}
 
 
 def test_without_any_known_level_the_rules_engine_asks_the_gm_for_the_party(tables):
