@@ -1,4 +1,3 @@
-rpg_table/vision.py:0: error: Need type annotation for "cache"  [var-annotated]
 rpg_table/pathing.py:0: error: Need type annotation for "sizes" (hint: "sizes: dict[<type>, <type>] = ...")  [var-annotated]
 rpg_table/pathing.py:0: error: Need type annotation for "came" (hint: "came: dict[<type>, <type>] = ...")  [var-annotated]
 rpg_table/dice.py:0: error: Need type annotation for "kept" (hint: "kept: list[<type>] = ...")  [var-annotated]
@@ -30,6 +29,7 @@ rpg_table/market.py:0: error: Unexpected keyword argument "table" for "__init_su
 rpg_table/market.py:0: error: Parameter 1 of Literal[...] is invalid  [valid-type]
 rpg_table/market.py:0: error: Parameter 1 of Literal[...] is invalid  [valid-type]
 rpg_table/market.py:0: error: Parameter 1 of Literal[...] is invalid  [valid-type]
+rpg_table/vision_store.py:0: error: Unexpected keyword argument "table" for "__init_subclass__" of "object"  [call-arg]
 rpg_table/vision_store.py:0: error: Unexpected keyword argument "table" for "__init_subclass__" of "object"  [call-arg]
 rpg_table/vision_store.py:0: error: Unexpected keyword argument "table" for "__init_subclass__" of "object"  [call-arg]
 rpg_table/vision_store.py:0: error: Unexpected keyword argument "table" for "__init_subclass__" of "object"  [call-arg]
