@@ -78,8 +78,9 @@ class Move(Versioned):
         return self
 
 
-def change_state(state, action, command, token_id, *, actor, role, owners, cells=None, climb=None):
-    """Apply only after operation lookup/version check in the write transaction."""
+def change_state(state, action, command, token_id, *, actor, role, owners, cells=None, climb=None, altitude=None):
+    """Apply only after operation lookup/version check in the write transaction. `altitude`: where a created or moved
+    token stands, the ground of an altitude zone included (HA-6); None leaves it as the command says."""
     # owner_sub is derived afresh; never accepted as an input field.
     state = {k: v for k, v in state.items() if k in State.model_fields}
     state = dict(state, tokens=[{k: v for k, v in t.items() if k != 'owner_sub'} for t in state['tokens']])
@@ -99,6 +100,8 @@ def change_state(state, action, command, token_id, *, actor, role, owners, cells
     elif action == 'create':
         if payload.get('identified') is None:
             payload['identified'] = command.source_ref.startswith('characters:')
+        if altitude:
+            payload['altitude_m'] = altitude
         state['tokens'].append(Token.model_validate(payload | {'id': 'token/' + str(uuid4())}).model_dump(mode='json'))
     else:
         token = next((t for t in state['tokens'] if t['id'] == token_id), None)
@@ -115,6 +118,8 @@ def change_state(state, action, command, token_id, *, actor, role, owners, cells
                 from rpg_table.combat import move_in_combat
                 move_in_combat(state, token, command, role, cells, climb)
             token.update(payload)
+            if altitude is not None:
+                token['altitude_m'] = altitude
         elif action == 'patch':
             token.update(payload)
         elif action == 'delete':

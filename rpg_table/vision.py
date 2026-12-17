@@ -36,15 +36,39 @@ def blocks_sight(wall: dict) -> bool:
 
 
 class Walls:
-    """Sight-blocking segments of one map in cell units, with their sweep events computed once."""
+    """Sight-blocking segments of one map in cell units, with their sweep events computed once.
+
+    MV-30, MV-31 (CDC Hauteur et altitude, HA-12): each wall has a height in metres (`height`, from the codex map);
+    an observer higher than a wall looks over it. A wall without height hides at any altitude, as before."""
 
     def __init__(self, walls, width: int, height: int):
+        kept = [w for w in walls if blocks_sight(w)]
+        segments = np.array([w['c'] for w in kept], dtype=float).reshape(-1, 4) * [width, height, width, height]
+        self._setup(segments, np.array([w.get('height') or np.inf for w in kept], dtype=float), width, height)
+
+    def _setup(self, segments, heights, width, height):
         self.width, self.height = width, height
-        rows = [w['c'] for w in walls if blocks_sight(w)]
-        self.segments = np.array(rows, dtype=float).reshape(-1, 4) * [width, height, width, height]
+        self.segments, self.heights = segments, heights
         self.events = self._events()
         self.cache = OrderedDict()
         self.lock = Lock()
+        self.lower = {}  # highest wall looked over -> index of the walls left
+
+    def above(self, altitude) -> 'Walls':
+        """The walls an observer at this altitude (metres) cannot look over: those at least as high as it. Each set is
+        indexed once; on the ground, or without a wall lower than the observer, the full index."""
+        keep = self.heights >= altitude if altitude and altitude > 0 else None
+        if keep is None or keep.all():
+            return self
+        key = float(self.heights[~keep].max())
+        with self.lock:
+            index = self.lower.get(key)
+        if index is None:
+            index = Walls.__new__(Walls)
+            index._setup(self.segments[keep], self.heights[keep], self.width, self.height)
+            with self.lock:
+                self.lower[key] = index
+        return index
 
     def _events(self):
         """Wall endpoints and crossings, where the nearest wall seen along a ray may change."""
@@ -139,8 +163,9 @@ def origin(token: dict):
 def sight(walls: Walls, token: dict) -> np.ndarray:
     """Cells a token sees: line of sight from the centre of its footprint, plus the footprint itself.
 
-    Lot 4 (light, darkvision) narrows this mask; until then the view is limited by walls only."""
-    mask = walls.los(*origin(token)).copy()
+    Lot 4 (light, darkvision) narrows this mask; until then the view is limited by walls only. From its altitude
+    (HA-12), it looks over the walls lower than it."""
+    mask = walls.above(token.get('altitude_m') or 0).los(*origin(token)).copy()
     size = token.get('size', 1)
     mask[token['y']:token['y'] + size, token['x']:token['x'] + size] = True
     return mask

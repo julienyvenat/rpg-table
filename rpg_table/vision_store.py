@@ -3,7 +3,8 @@
 Walls are GM data, never part of the state sent to players: they live in their own table, per campaign and map image,
 so a door opened in one session is still open in the next. The exploration (MV-7) is kept per character and map, from
 one session to the next. Visibility itself is computed, never stored (`vision.py`). Difficult terrain (CDC Mesure des
-distances, lot 4) lives beside the walls, per campaign and map: players only get the difficult cells they know.
+distances, lot 4) lives beside the walls, per campaign and map: players only get the difficult cells they know. So do
+the altitude zones (CDC Hauteur et altitude, lot 3, HA-6): the ground under a token, never sent to players.
 """
 from collections import OrderedDict
 from datetime import datetime, timezone
@@ -25,6 +26,7 @@ MAX_WALLS = 5000
 MAX_LIGHTS = 500
 MAX_TERRAIN = 500
 MAX_TERRAIN_POINTS = 100
+MAX_ELEVATION = 500
 CHARACTER = Annotated[str, StringConstraints(pattern=r'^characters:character/' + REF + r'$', max_length=160)]
 
 
@@ -54,6 +56,14 @@ class MapTerrain(SQLModel, table=True):
     revision: int = 1
 
 
+class MapElevation(SQLModel, table=True):
+    """Altitude zones of one map of a campaign (CDC Hauteur et altitude, HA-5, HA-6): zones as rpg-codex draws them."""
+    campaign_ref: str = Db(primary_key=True)
+    map_key: str = Db(primary_key=True)
+    zones: list = Db(sa_column=Column(JSON, nullable=False))
+    revision: int = 1
+
+
 class Exploration(SQLModel, table=True):
     """Cells a character has already seen on a map (MV-7), as a bitset of the map's grid."""
     campaign_ref: str = Db(primary_key=True)
@@ -74,6 +84,8 @@ class Wall(Strict):
     secret: StrictBool = False
     dc: StrictInt | None = Field(default=None, ge=1, le=40)
     discovered: StrictBool = False
+    # MV-30 (HA-7): height in metres; none, the wall hides at any altitude (a codex map gives its default, 3 m).
+    height: float | None = Field(default=None, gt=0, le=1000, strict=False, allow_inf_nan=False)
 
     @model_validator(mode='after')
     def consistent(self):
@@ -151,6 +163,24 @@ class TerrainUpdate(Versioned):
         return self
 
 
+class ElevationZone(DifficultTerrain):
+    """Same contract as rpg-codex: a closed contour and the altitude of its ground, in metres (HA-5)."""
+    height: float = Field(gt=0, le=1000, strict=False, allow_inf_nan=False)
+
+
+def codex_elevation(items) -> list:
+    """Altitude zones read from the codex, checked like its walls."""
+    from pydantic import TypeAdapter, ValidationError
+    from rpg_table.errors import TableError
+    try:
+        zones = TypeAdapter(list[ElevationZone]).validate_python(items)
+        if len(zones) > MAX_ELEVATION or len({zone.id for zone in zones}) != len(zones):
+            raise ValueError('Invalid altitude zones')
+    except (ValidationError, ValueError):
+        raise TableError(422) from None
+    return [zone.model_dump(mode='json') for zone in zones]
+
+
 def codex_terrain(items) -> list:
     """Difficult terrain read from the codex, checked like the GM's own."""
     from pydantic import TypeAdapter, ValidationError
@@ -164,21 +194,34 @@ def codex_terrain(items) -> list:
     return [zone.model_dump(mode='json') for zone in zones]
 
 
-def terrain_cells(zones, width: int, height: int):
-    """(height, width) booleans: the cells whose centre lies inside a zone (even-odd rule, the image stretched over the
-    grid like the walls)."""
+def zone_cells(zone, width: int, height: int):
+    """(height, width) booleans: the cells whose centre lies inside the zone (even-odd rule, the image stretched over
+    the grid like the walls)."""
     xs, ys = np.meshgrid(np.arange(width) + .5, np.arange(height) + .5)
+    px, py = np.array(zone['c'][::2]) * width, np.array(zone['c'][1::2]) * height
+    inside = np.zeros((height, width), dtype=bool)
+    for i in range(len(px)):
+        x0, y0, x1, y1 = px[i - 1], py[i - 1], px[i], py[i]
+        if y0 == y1:
+            continue
+        crosses = (y0 > ys) != (y1 > ys)
+        inside ^= crosses & (xs < x0 + (ys - y0) * (x1 - x0) / (y1 - y0))
+    return inside
+
+
+def terrain_cells(zones, width: int, height: int):
+    """(height, width) booleans: the cells inside a zone of difficult terrain."""
     out = np.zeros((height, width), dtype=bool)
     for zone in zones:
-        px, py = np.array(zone['c'][::2]) * width, np.array(zone['c'][1::2]) * height
-        inside = np.zeros((height, width), dtype=bool)
-        for i in range(len(px)):
-            x0, y0, x1, y1 = px[i - 1], py[i - 1], px[i], py[i]
-            if y0 == y1:
-                continue
-            crosses = (y0 > ys) != (y1 > ys)
-            inside ^= crosses & (xs < x0 + (ys - y0) * (x1 - x0) / (y1 - y0))
-        out |= inside
+        out |= zone_cells(zone, width, height)
+    return out
+
+
+def ground_cells(zones, width: int, height: int):
+    """HA-6: (height, width) altitude of the ground of each cell, in metres: the highest zone over it, 0 elsewhere."""
+    out = np.zeros((height, width))
+    for zone in zones:
+        out = np.where(zone_cells(zone, width, height), np.maximum(out, zone['height']), out)
     return out
 
 
@@ -226,11 +269,15 @@ def codex_lights(items) -> list:
     return [light.model_dump(mode='json') for light in lights]
 
 
-def codex_walls(items) -> list:
-    """Walls read from the codex, checked like the GM's own (a broken codex map is refused, never half applied)."""
+def codex_walls(items, wall_height=None) -> list:
+    """Walls read from the codex, checked like the GM's own (a broken codex map is refused, never half applied). A wall
+    without height takes the map's default, `wall_height` (MV-30)."""
     from pydantic import TypeAdapter, ValidationError
     from rpg_table.errors import TableError
     try:
+        if wall_height is not None:
+            items = [dict(item, height=item.get('height') or wall_height) if isinstance(item, dict) else item
+                     for item in items]
         walls = TypeAdapter(list[Wall]).validate_python(items)
         if len(walls) > MAX_WALLS:
             raise ValueError('Too many walls')
@@ -288,6 +335,8 @@ class VisionStore:
         self.light_cache = {}    # (campaign, map key) -> (revision, lights, ambiance) or None
         self.terrain_cache = {}  # (campaign, map key) -> (revision, zones) or None
         self.terrain_index = {}  # (campaign, map key, width, height) -> (revision, cells)
+        self.elevation_cache = {}  # (campaign, map key) -> (revision, zones) or None
+        self.elevation_index = {}  # (campaign, map key, width, height) -> (revision, ground)
         self.lighting_cache = OrderedDict()
 
     def forget_vision(self):
@@ -302,6 +351,8 @@ class VisionStore:
             self.light_cache.clear()
             self.terrain_cache.clear()
             self.terrain_index.clear()
+            self.elevation_cache.clear()
+            self.elevation_index.clear()
             self.lighting_cache.clear()
 
     # Walls -----------------------------------------------------------------------------------------------------
@@ -410,9 +461,10 @@ class VisionStore:
         found = self.map_walls(campaign, map_key(state))
         lit = self.map_lights(campaign, map_key(state))
         terrain = self.map_terrain(campaign, map_key(state))
+        elevation = self.map_elevation(campaign, map_key(state))
         return {'map_key': map_key(state), 'revision': found[0] if found else 0, 'walls': found[1] if found else [],
                 'lights': lit[1] if lit else [], 'ambiance': lit[2] if lit else None,
-                'difficult_terrain': terrain[1] if terrain else []}
+                'difficult_terrain': terrain[1] if terrain else [], 'elevation_zones': elevation[1] if elevation else []}
 
     def write_door(self, db, campaign, state, wall_id, **changes):
         """Lot 5: change one door of the current map (state, discovery); anything else than a door is refused."""
@@ -464,6 +516,43 @@ class VisionStore:
             with self.vision_lock:
                 self.terrain_index[cache_key] = cached
         return found[1], cached[1]
+
+    # Altitude zones (CDC Hauteur et altitude, lot 3) -------------------------------------------------------------
+    def map_elevation(self, campaign, key):
+        """(revision, zones) of a map, or None without altitude zones."""
+        with self.vision_lock:
+            if (campaign, key) in self.elevation_cache:
+                return self.elevation_cache[(campaign, key)]
+        with Session(self.engine) as session:
+            row = session.get(MapElevation, (campaign, key))
+        value = (row.revision, row.zones) if row and row.zones else None
+        with self.vision_lock:
+            self.elevation_cache[(campaign, key)] = value
+        return value
+
+    def write_elevation(self, db, campaign, state, zones):
+        key = map_key(state)
+        row = db.get(MapElevation, (campaign, key)) or MapElevation(campaign_ref=campaign, map_key=key, zones=[], revision=0)
+        row.zones, row.revision = zones, row.revision + 1
+        db.add(row)
+        with self.vision_lock:
+            self.elevation_cache.pop((campaign, key), None)
+
+    def ground(self, campaign, state, x, y, size=1) -> float:
+        """HA-6: altitude of the ground under a footprint at (x, y), in metres: its highest cell, 0 without zones."""
+        key, grid = map_key(state), state['map']
+        found = self.map_elevation(campaign, key)
+        if found is None:
+            return 0
+        cache_key = (campaign, key, grid['width'], grid['height'])
+        with self.vision_lock:
+            cached = self.elevation_index.get(cache_key)
+        if not cached or cached[0] != found[0]:
+            cached = (found[0], ground_cells(found[1], grid['width'], grid['height']))
+            with self.vision_lock:
+                self.elevation_index[cache_key] = cached
+        cells = cached[1][max(0, y):y + size, max(0, x):x + size]
+        return float(cells.max()) if cells.size else 0
 
     # Lights (lot 4) --------------------------------------------------------------------------------------------
     def map_lights(self, campaign, key, db=None):

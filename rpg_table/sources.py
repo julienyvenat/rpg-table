@@ -191,7 +191,7 @@ class Sources:
         return (await self.map_layout(ref, context, rid))['walls']
 
     async def map_layout(self, ref, context, rid):
-        """Walls, lights (lot 4) and difficult terrain (distances, lot 4) of a codex map of the campaign's universe: the
+        """Walls, lights (lot 4), difficult terrain (distances, lot 4) and altitude zones (heights, lot 2) of a codex map of the campaign's universe: the
         table reads them in full with its
         delegated service token; players never get them from the codex either."""
         if not re.fullmatch('codex:map/' + SLUG, ref):
@@ -206,7 +206,9 @@ class Sources:
             raise TableError(422)
         if not isinstance(body.get('walls'), list) or not isinstance(body.get('lights', []), list):
             raise TableError(503)  # the codex did not give the full map: the table is not delegated on it
-        return {'walls': body['walls'], 'lights': body.get('lights', []), 'difficult_terrain': body.get('difficult_terrain', [])}
+        # CDC Hauteur et altitude (lot 2 of the codex): altitude zones and the map's default wall height.
+        return {'walls': body['walls'], 'lights': body.get('lights', []), 'difficult_terrain': body.get('difficult_terrain', []),
+                'elevation_zones': body.get('elevation_zones', []), 'wall_height': body.get('wall_height')}
 
     async def combat_mechanics(self, token, context, rid, *, owners=None):
         from rpg_table.combat import mechanics
