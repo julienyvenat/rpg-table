@@ -856,11 +856,27 @@ class Rooms:
                                              {'zones': len(terrain)} if action == 'terrain.update' else
                                              {'action': command.action} if action == 'vision.explore' else
                                              {'ambiance': command.ambiance} if action == 'ambiance.set' else {})
-                event, created = self.store.update_state(session_id, campaign, actor['sub'], command, owners, action=action,
-                    transform=lambda state: State.model_validate({k: v for k, v in state.items() if k in State.model_fields}
+                def standing(state):
+                    """HA-6: with the altitude zones of a copied map, the tokens on the ground stand on them."""
+                    from rpg_table.vision_store import ground_cells
+                    if not elevation:
+                        return {}
+                    ground = ground_cells(elevation, state['map']['width'], state['map']['height'])
+                    found = {}
+                    for t in state['tokens']:
+                        under = ground[t['y']:t['y'] + t.get('size', 1), t['x']:t['x'] + t.get('size', 1)]
+                        if not t.get('altitude_m') and under.size and under.max() > 0:
+                            found[t['id']] = float(under.max())
+                    return found
+                def transform(state):
+                    lifted = standing(state)
+                    return State.model_validate({k: v for k, v in state.items() if k in State.model_fields}
                         | {'tokens': [{k: v for k, v in t.items() if k != 'owner_sub'}
                                       | ({'senses': senses[t['id']]} if senses.get(t['id']) and not t.get('senses') else {})
-                                      for t in state['tokens']]}),
+                                      | ({'altitude_m': lifted[t['id']]} if t['id'] in lifted else {})
+                                      for t in state['tokens']]})
+                event, created = self.store.update_state(session_id, campaign, actor['sub'], command, owners, action=action,
+                    transform=transform,
                     finish=finish, change=change)
             if created:
                 await self.broadcast(room, event)

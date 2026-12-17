@@ -384,13 +384,16 @@ class VisionStore:
         found = self.map_walls(campaign, key, db)
         if found is None:
             return None
-        revision, walls = found
+        # A wall's height counts from the ground under it (HA-7): the index follows the altitude zones too.
+        elevation = self.map_elevation(campaign, key, db)
+        revision, walls = (found[0], elevation[0] if elevation else 0), found[1]
         cache_key = (campaign, key, grid['width'], grid['height'])
         with self.vision_lock:
             cached = self.wall_index.get(cache_key)
             if cached and cached[0] == revision:
                 return cached[1]
-        index = Walls(walls, grid['width'], grid['height'])
+        ground = ground_cells(elevation[1], grid['width'], grid['height']) if elevation else None
+        index = Walls(walls, grid['width'], grid['height'], ground)
         with self.vision_lock:
             self.wall_index[cache_key] = (revision, index)
         return index
@@ -526,12 +529,12 @@ class VisionStore:
         return found[1], cached[1]
 
     # Altitude zones (CDC Hauteur et altitude, lot 3) -------------------------------------------------------------
-    def map_elevation(self, campaign, key):
-        """(revision, zones) of a map, or None without altitude zones."""
+    def map_elevation(self, campaign, key, db=None):
+        """(revision, zones) of a map, or None without altitude zones; `db`: read inside that write (as `map_walls`)."""
         with self.vision_lock:
             if (campaign, key) in self.elevation_cache:
                 return self.elevation_cache[(campaign, key)]
-        with Session(self.engine) as session:
+        with Session(self.engine) if db is None else _same(db) as session:
             row = session.get(MapElevation, (campaign, key))
         value = (row.revision, row.zones) if row and row.zones else None
         with self.vision_lock:

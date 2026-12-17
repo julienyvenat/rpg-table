@@ -38,13 +38,23 @@ def blocks_sight(wall: dict) -> bool:
 class Walls:
     """Sight-blocking segments of one map in cell units, with their sweep events computed once.
 
-    MV-30, MV-31 (CDC Hauteur et altitude, HA-12): each wall has a height in metres (`height`, from the codex map);
-    an observer higher than a wall looks over it. A wall without height hides at any altitude, as before."""
+    MV-30, MV-31 (CDC Hauteur et altitude, HA-12): each wall has a height in metres (`height`, from the codex map),
+    counted from the ground it stands on (`ground`: altitude of each cell, the highest along the wall); an observer
+    higher than its top looks over it. A wall without height hides at any altitude, as before."""
 
-    def __init__(self, walls, width: int, height: int):
+    def __init__(self, walls, width: int, height: int, ground=None):
         kept = [w for w in walls if blocks_sight(w)]
         segments = np.array([w['c'] for w in kept], dtype=float).reshape(-1, 4) * [width, height, width, height]
-        self._setup(segments, np.array([w.get('height') or np.inf for w in kept], dtype=float), width, height)
+        tops = np.array([w.get('height') or np.inf for w in kept], dtype=float)
+        if ground is not None and len(kept):
+            # Ground under each wall: the highest cell under its ends, its middle and the points between.
+            t = np.linspace(0, 1, 9)[None, :]
+            xs = segments[:, :1] + t * (segments[:, 2:3] - segments[:, :1])
+            ys = segments[:, 1:2] + t * (segments[:, 3:4] - segments[:, 1:2])
+            cx = np.clip(np.floor(xs).astype(int), 0, width - 1)
+            cy = np.clip(np.floor(ys).astype(int), 0, height - 1)
+            tops = tops + ground[cy, cx].max(axis=1)
+        self._setup(segments, tops, width, height)
 
     def _setup(self, segments, heights, width, height):
         self.width, self.height = width, height
@@ -55,7 +65,7 @@ class Walls:
         self.lower = {}  # highest wall looked over -> index of the walls left
 
     def above(self, altitude) -> 'Walls':
-        """The walls an observer at this altitude (metres) cannot look over: those at least as high as it. Each set is
+        """The walls an observer at this altitude (metres) cannot look over: those whose top is at least as high. Each set is
         indexed once; on the ground, or without a wall lower than the observer, the full index."""
         keep = self.heights >= altitude if altitude and altitude > 0 else None
         if keep is None or keep.all():

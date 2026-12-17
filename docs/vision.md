@@ -212,13 +212,14 @@ Code : `rpg_table/vision.py` (`Walls.above`), `rpg_table/vision_store.py` (table
   (`PUT /walls` avec `source`), la hauteur absente d'un mur prend celle de la carte, `wall_height` (3 m par défaut dans
   le codex). Un mur sans hauteur (posé par le MJ sans `height`, ou copié avant ce lot) cache à toute altitude, comme
   avant ; sa forme stockée ne change pas. `GET /walls` rend `height` (MJ seul, comme tout mur).
-- **Vue par-dessus (HA-12)** : un observateur plus haut qu'un mur voit par-dessus ; à hauteur égale ou plus bas, le mur
-  cache. L'altitude de l'observateur est celle de son jeton (`altitude_m`). La ligne de vue est calculée comme avant,
+- **Vue par-dessus (HA-12)** : la hauteur d'un mur compte depuis le sol où il est posé (la case la plus haute sous
+  lui : un mur de 3 m sur un plateau de 4,5 m monte à 7,5 m). Un observateur plus haut que le haut d'un mur voit
+  par-dessus ; à hauteur égale ou plus bas, le mur cache. L'altitude de l'observateur est celle de son jeton (`altitude_m`). La ligne de vue est calculée comme avant,
   sur les seuls murs au moins aussi hauts que l'observateur : un jeu de murs par hauteur atteinte, indexé une fois. La
   lumière ne passe pas par-dessus les murs (une source n'a pas d'altitude). Une créature en l'air derrière un mur reste
   vue par case, comme au sol.
 - **Zones d'altitude (HA-5, HA-6)** : zones `{id, c, height}` du codex (contour comme le terrain difficile, `height`
-  en mètres, 500 au plus), copiées avec les murs par `PUT /walls` `source`, gardées hors de l'état par campagne et
+  en mètres, 1 000 au plus ; 500 zones au plus), copiées avec les murs par `PUT /walls` `source`, gardées hors de l'état par campagne et
   image de carte. Le sol d'une case est la zone la plus haute dont le contour contient son centre, 0 ailleurs ; sous
   une emprise, sa case la plus haute. `GET /walls` rend `elevation_zones` (MJ) ; un joueur et la télé ne reçoivent ni
   zone ni sol.
@@ -226,7 +227,10 @@ Code : `rpg_table/vision.py` (`Walls.above`), `rpg_table/vision_store.py` (table
   (monter sur l'estrade, en redescendre) ; un jeton en l'air garde son altitude, jamais sous la zone survolée ; un
   jeton au fond d'une fosse garde sa profondeur (lot 1). L'altitude demandée (flèches, MJ) est gardée, relevée au sol
   d'une zone si elle est plus basse. Un changement d'altitude d'un joueur ou du MJ sans placement libre passe par
-  rpg-rules comme au lot 1 (escalade, vol) ; le placement libre du MJ et la création ne demandent rien au moteur.
+  rpg-rules comme au lot 1 (escalade, vol) ; le placement libre du MJ et la création ne demandent rien au moteur. Les
+  jetons au sol déjà posés sur une zone quand la carte du codex est copiée en prennent l'altitude. Limite : seuls le
+  départ et l'arrivée comptent ; un trajet qui passe par-dessus une zone plus haute sans s'y arrêter ne paie pas
+  l'escalade.
 - **Chute (HA-10)** : une créature n'est `flying` que plus haut que le sol sous elle ; debout sur une estrade, elle ne
   tombe pas. L'action `fall` sans `landing_altitude_m` (chute qui suit un état, ou posée par le MJ) atterrit sur ce
   sol, jamais plus haut que la créature.

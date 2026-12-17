@@ -43,6 +43,17 @@ def test_an_observer_higher_than_a_wall_sees_over_it_never_over_a_higher_one():
     assert (6, 4) in seen and (8, 4) not in seen
 
 
+def test_a_wall_standing_on_a_zone_rises_from_its_ground():
+    """A wall's height counts from the ground under it: a 3 m house wall on a 4.5 m plateau hides from whoever stands
+    on the plateau, and is seen over from 9 m only."""
+    from rpg_table.vision_store import ground_cells
+    plateau = ground_cells([{'id': 'plateau', 'c': [0, 0, 1, 0, 1, 1, 0, 1], 'height': 4.5}], 10, 10)
+    house = [wall('w', .5, 0, .5, 1, height=3)]
+    assert (8, 4) not in cells(sight(Walls(house, 10, 10, plateau), viewer(1, 4, 4.5)).tolist())
+    assert (8, 4) not in cells(sight(Walls(house, 10, 10, plateau), viewer(1, 4, 7.5)).tolist())
+    assert (8, 4) in cells(sight(Walls(house, 10, 10, plateau), viewer(1, 4, 9)).tolist())
+
+
 def test_ground_of_the_cells_is_the_highest_zone_over_them():
     from rpg_table.vision_store import ground_cells
     zones = [{'id': 'stage', 'c': [0, 0, .5, 0, .5, 1, 0, 1], 'height': 2},
@@ -218,6 +229,20 @@ def test_the_gm_places_or_creates_a_token_on_the_estrade_without_rules(live):
     assert created.status_code == 200, created.text
     archer = next(t for t in state(live)['tokens'] if t['name']['en'] == 'Archer')
     assert archer['altitude_m'] == 2
+
+
+def test_a_wall_on_the_estrade_hides_from_those_standing_on_it(live):
+    hut = {'id': 'hut', 'kind': 'wall', 'c': [.05, 0, .05, .5], 'height': 1}  # x = 1, on the estrade: its top at 3 m
+    rules, ids = scene(live, walls=WALLS + [hut])
+    move(live, ids['goblin'], 0, 3, who='gm', override_speed=True)
+    move(live, ids['alice'], 3, 3)
+    assert token_of(live, ids['alice'])['altitude_m'] == 2 and 'MID_GOBLIN' not in names(state(live, 'alice'))
+
+
+def test_tokens_already_on_the_estrade_stand_on_it_when_the_map_is_copied(live):
+    rules, ids = scene(live)
+    assert token_of(live, ids['dragon'])['altitude_m'] == 2  # placed at (2, 6) before the walls came
+    assert 'altitude_m' not in token_of(live, ids['alice'])
 
 
 def test_a_player_never_stands_inside_the_estrade(live):
