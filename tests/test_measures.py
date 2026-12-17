@@ -32,8 +32,10 @@ class Rules:
                        if r['target'] == 'parameter/distances-diagonal-method'), 'equal')
         cells, diagonals = 0, 0
         for a, b in zip(action['path'], action['path'][1:]):
+            # Height is one more direction of the grid (paquet 1.9.0): 1.5 m = 1 cell, a step up counts like a diagonal.
             dx, dy = abs(b['x'] - a['x']), abs(b['y'] - a['y'])
-            cells += max(dx, dy)
+            dz = round(abs(b.get('altitude_m', 0) - a.get('altitude_m', 0)) / 1.5)
+            cells += max(dx, dy, dz)
             diagonals += min(dx, dy)
         if method == 'alternate':
             cells += diagonals // 2
@@ -222,3 +224,47 @@ def test_measures_leave_with_the_map_and_with_the_game(table):
         assert [e['payload'] for e in drain(tv) if e['type'] == 'measure.cleared'] == [{'measure_id': second}]
     assert live.app.state.measures.sessions.get(live.session_id) is None
     measure(live, 'alice', str(uuid4()), (2, 3), (8, 3), status=409)
+
+
+def test_height_between_two_tokens_counts_and_a_hidden_token_lends_none(live):
+    """MD-3, HA-11 : un point posé sur un jeton prend son altitude ; le moteur compte la hauteur. Test par rôle : un
+    jeton que le joueur ne perçoit pas ne prête pas son altitude, la mesure est celle d'une case vide."""
+    rules = Rules()
+    live.app.state.rooms.sources = Sources(rules)
+    command = body()
+    keeper, dragon = command['state']['tokens']
+    keeper['altitude_m'] = 9  # 6 cells up
+    dragon['altitude_m'] = 12
+    command['state']['map'].update(distance_per_cell=1.5, unit='m')
+    assert live.client.put(path(live, 'state'), headers=auth(live), json=command).status_code == 200
+    up = measure(live, 'alice', str(uuid4()), (2, 3), (4, 3))
+    assert up['distance']['cells'] == 6 and up['altitudes_m'] == [9, 0] and up['approximate'] is False
+    assert rules.requests[-1]['action']['path'] == [{'x': 2, 'y': 3, 'altitude_m': 9}, {'x': 4, 'y': 3}]
+    assert up['points'] == points((2, 3), (4, 3))  # the ruler itself stays the author's cells
+    # The dragon only the GM sees: same answer as an empty cell, nothing of its altitude reaches the engine.
+    hidden, empty = measure(live, 'alice', str(uuid4()), (4, 5), (8, 5)), measure(live, 'alice', str(uuid4()), (4, 6), (8, 6))
+    assert hidden['distance'] == empty['distance'] and 'altitudes_m' not in hidden and 'altitudes_m' not in empty
+    assert rules.requests[-2]['action']['path'] == points((4, 5), (8, 5))
+    gm = measure(live, 'gm', str(uuid4()), (4, 5), (8, 5))
+    assert gm['distance']['cells'] == 8 and gm['altitudes_m'] == [12, 0]
+    # Shared, the GM's ruler goes to the TV and every screen: it takes only the heights the party perceives.
+    shown = measure(live, 'gm', gm['measure_id'], (4, 5), (8, 5), shared=True)
+    assert shown['distance'] == empty['distance'] and 'altitudes_m' not in shown
+    # A flat ruler is the 1.8.0 question; the engine down, the table measures flat and says so.
+    measure(live, 'alice', str(uuid4()), (5, 1), (8, 1))
+    assert rules.requests[-1]['action']['path'] == points((5, 1), (8, 1))
+    rules.down = True
+    flat = measure(live, 'alice', str(uuid4()), (2, 3), (4, 3))
+    assert flat['approximate'] is True and flat['distance']['cells'] == 2 and flat['altitudes_m'] == [9, 0]
+
+
+def test_same_points_after_an_altitude_change_ask_the_engine_again(table):
+    """La même règle, le jeton monté entre-temps : la distance n'est pas celle d'avant."""
+    live, rules, _ = table
+    ident = str(uuid4())
+    assert measure(live, 'alice', ident, (2, 3), (4, 3))['distance']['cells'] == 2
+    from tests.test_altitude import patch
+    keeper = live.client.get(path(live, 'state'), headers=auth(live)).json()['tokens'][0]['id']
+    patch(live, keeper, {'altitude_m': 6})
+    again = measure(live, 'alice', ident, (2, 3), (4, 3), shared=True)
+    assert again['distance']['cells'] == 4 and again['altitudes_m'] == [6, 0]

@@ -7,15 +7,15 @@ import {op} from '../modes';
 import type {Table} from '../hooks/useTable';
 
 type Point={x:number;y:number};
-export type MeasureResult={measure_id:string;points:Point[];shared:boolean;distance:{cells:number;feet:number;meters:number};approximate:boolean;diagonal_method:string|null;notes:string[]};
+export type MeasureResult={measure_id:string;points:Point[];shared:boolean;distance:{cells:number;feet:number;meters:number};approximate:boolean;diagonal_method:string|null;notes:string[];altitudes_m?:number[]};
 export type Ruler={measure_id:string;result:MeasureResult|null};
 
 const TEXT={
   fr:{tool:'📏 Mesurer',close:'Fermer la règle',hint:'Glissez le doigt d’un point à un autre ; chaque nouvel appui ajoute un point de passage.',
-    pending:'Mesure en cours…',share:'Partager sur la télé',unshare:'Ne plus partager',clear:'Effacer',approximate:'Distance approximative : le moteur de règles ne répond pas.',flat:'Distance approximative, calculée à plat par la table.',
+    pending:'Mesure en cours…',share:'Partager sur la télé',unshare:'Ne plus partager',clear:'Effacer',approximate:'Distance approximative : le moteur de règles ne répond pas.',flat:'Distance approximative, calculée à plat par la table.',height:'Hauteur comprise :',
     private:'Visible par vous seul.',shared:'Visible sur la télé et les écrans du groupe.',failed:'La mesure n’a pas pu être envoyée à la table.',sight:'On ne mesure que ce que vos personnages connaissent.'},
   en:{tool:'📏 Measure',close:'Close the ruler',hint:'Slide your finger from one point to another; each new touch adds a waypoint.',
-    pending:'Measuring…',share:'Share on the TV',unshare:'Stop sharing',clear:'Clear',approximate:'Approximate distance: the rules engine is not answering.',flat:'Approximate distance, measured flat by the table.',
+    pending:'Measuring…',share:'Share on the TV',unshare:'Stop sharing',clear:'Clear',approximate:'Approximate distance: the rules engine is not answering.',flat:'Approximate distance, measured flat by the table.',height:'Height included:',
     private:'Only you can see it.',shared:'Shown on the TV and the group’s screens.',failed:'The measure could not reach the table.',sight:'You can only measure what your characters know.'},
 };
 
@@ -88,6 +88,7 @@ export function useMeasureTool(table:Table){
     :<div className="measure-bar" role="group" aria-label={text.tool}>
       <p className="measure-value" role="status" aria-live="polite">{pending?text.pending:result?distanceText(result,lang):text.hint}</p>
       {result?.approximate&&!pending&&<p className="muted small">{result.notes?.includes('rules_unavailable')?text.approximate:text.flat}</p>}
+      {result?.altitudes_m&&!result.approximate&&!pending&&<p className="muted small measure-height">{text.height} {result.altitudes_m.map(a=>`${a.toLocaleString(lang)} m`).join(' → ')}</p>}
       {failed&&<p className="muted small" role="alert">{text[failed]}</p>}
       {result&&!pending&&<p className="muted small">{result.shared?text.shared:text.private}</p>}
       <div className="controls">
