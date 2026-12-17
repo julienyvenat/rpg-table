@@ -173,7 +173,7 @@ def test_player_phone_follows_gm_modes_without_big_map(server, browser):
     assert table.resume['view'] == 'default'
     assert page.locator('rpg-battlemap').count() == 0
     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
-    assert [t.inner_text() for t in page.locator('.tabs button').all()] == ['Récit', 'Fiche', 'Inventaire', 'Lore']
+    assert [t.inner_text() for t in page.locator('.tabs button').all()] == ['Récit', 'Fiche', 'Inventaire', 'Lore', 'Carnet']
     assert touch_targets_ok(page, 'button, input, select, textarea')
     page.get_by_label('Au MJ seulement').check()
     page.get_by_label('Message privé').fill('Je cache la clé.')
