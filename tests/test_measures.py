@@ -247,6 +247,9 @@ def test_height_between_two_tokens_counts_and_a_hidden_token_lends_none(live):
     assert rules.requests[-2]['action']['path'] == points((4, 5), (8, 5))
     gm = measure(live, 'gm', str(uuid4()), (4, 5), (8, 5))
     assert gm['distance']['cells'] == 8 and gm['altitudes_m'] == [12, 0]
+    # Shared, the GM's ruler goes to the TV and every screen: it takes only the heights the party perceives.
+    shown = measure(live, 'gm', gm['measure_id'], (4, 5), (8, 5), shared=True)
+    assert shown['distance'] == empty['distance'] and 'altitudes_m' not in shown
     # A flat ruler is the 1.8.0 question; the engine down, the table measures flat and says so.
     measure(live, 'alice', str(uuid4()), (5, 1), (8, 1))
     assert rules.requests[-1]['action']['path'] == points((5, 1), (8, 1))

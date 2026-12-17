@@ -109,7 +109,10 @@ class Measures:
         if any(p['x'] >= map_['width'] or p['y'] >= map_['height'] for p in points) or cells_of(points) > MAX_CELLS:
             raise TableError(422)
         perceived = current['tokens']
-        if context['role'] != 'gm':
+        if context['role'] == 'gm' and command.shared:
+            # Shown on the TV and every screen: a GM ruler lends only the heights the party perceives.
+            perceived = self.rooms.store.snapshot(session_id, context['campaign_ref'])['tokens']
+        elif context['role'] != 'gm':
             # MD-10: a player measures only what their characters know; the refusal reads the player's own view, so it
             # says the same before a hidden enemy, a secret door or an empty unexplored cell.
             from rpg_table.state import known_cells
