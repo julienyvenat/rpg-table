@@ -11,6 +11,7 @@ import pytest
 from tests.test_modes_browser import ALICE, GM, SESSION, Table, browser, server, state, touch_targets_ok  # noqa: F401
 
 pytest.importorskip('playwright.sync_api')
+from playwright.sync_api import expect  # noqa: E402
 
 DICTATION = '''(() => {
   window.__speech = null;
@@ -80,7 +81,7 @@ def test_player_writes_dictates_searches_and_shares_a_note(server, browser):
     panel.get_by_label('Titre').fill('Le marchand balafré')
     panel.get_by_role('button', name='🎤 Dicter').click()
     page.evaluate("""() => window.__speech.onresult({resultIndex: 0, results: [Object.assign([{transcript: 'Il vend des cartes du puits'}], {isFinal: true})]})""")
-    assert panel.get_by_label('Texte').input_value() == 'Il vend des cartes du puits'
+    expect(panel.get_by_label('Texte')).to_have_value('Il vend des cartes du puits')  # React applies the dictation a tick later
     panel.get_by_text('Brouillon enregistré').wait_for()
     assert book.drafts[-1] == {'kind': 'note', 'title': 'Le marchand balafré', 'content': 'Il vend des cartes du puits'}
     panel.get_by_role('button', name='Enregistrer').click()
