@@ -486,7 +486,9 @@ class Zones:
         # Toutes les créatures, cachées comprises (ZE-6) : le MJ doit voir un dragon caché dans la boule de feu d'un joueur.
         # Le joueur et la télé n'en reçoivent que `touched_public` (audience, view, project_zone_event).
         tokens = current['tokens']
-        creatures = [{'id': t['id'], 'position': {'x': t['x'], 'y': t['y']}, 'size_cells': t.get('size', 1)} for t in tokens]
+        # HA-9: a creature in the air is touched by a sphere within its radius, not beyond; the rules need its altitude.
+        creatures = [{'id': t['id'], 'position': {'x': t['x'], 'y': t['y']} | ({'altitude_m': t['altitude_m']} if t.get('altitude_m') else {}),
+                      'size_cells': t.get('size', 1)} for t in tokens]
         if not creatures:
             creatures = [{'id': 'zone'}]
         rules_context = context_of(current, creatures, command.lang)
