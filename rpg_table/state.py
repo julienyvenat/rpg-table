@@ -653,6 +653,8 @@ def audience_event(event: dict, role: str, subject: str | None = None, vision=No
     if str(event.get('type', '')).startswith('measure.'):
         # Mesure des distances (MD-8, MD-9) : seules les mesures partagées sont diffusées, les mêmes pour tous.
         return {key: deepcopy(value) for key, value in event.items() if key != 'transient'}
+    if event.get('type') == 'notebook.document' and (subject is None or event['payload'].get('recipient_sub') != subject):
+        return None  # Carnet du joueur (CJ-4) : l'avis ne va qu'au destinataire du document, ni au MJ, ni à la télé, ni aux autres
     if event.get('type') == 'range_request.updated' and role != 'gm' and event['payload'].get('actor_sub') != subject:
         return None  # « Demander au MJ » (MD-12) : le MJ et l'auteur de la demande, personne d'autre
     if event.get('type') == 'chat.message' and not chat_visible(event['payload'], role, subject):
