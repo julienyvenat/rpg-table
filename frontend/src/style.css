@@ -355,3 +355,13 @@ article.undone p{text-decoration:line-through;opacity:.65}
 .tv-random-draw .dice-text{display:flex;flex-direction:column;gap:.4rem}.tv-random-draw small{font-family:var(--da-font-title);letter-spacing:.06em;color:var(--da-gold)}
 .tv-random-draw strong{font-family:var(--da-font-story);font-size:2rem;line-height:1.3}
 @media(prefers-reduced-motion:reduce){.tv-random-draw .die{animation:none!important}}
+/* Carnet du joueur (CDC Carnet du joueur, lot 1) : une main, 390 px, cibles de 44 px. */
+.notebook-scope{display:grid;grid-template-columns:1fr 1fr;gap:.5rem}.notebook-scope .notebook-new{grid-column:1/-1}
+.notebook-scope .current,.notebook-kinds .current{border-color:var(--gold);color:var(--gold)}
+.notebook-search{margin:.6rem 0}.notebook-kinds{display:flex;gap:.4rem;overflow-x:auto;padding-bottom:.3rem;margin-bottom:.4rem}.notebook-kinds button{flex:none}
+.notebook-list li{display:block}.notebook-entry .entry-head{display:flex;flex-direction:column;align-items:flex-start;width:100%;text-align:left;border:0;padding:.4rem 0}
+.notebook-entry.kind-document .entry-head strong::before{content:'📜 '}.notebook-entry.theirs .entry-head small{color:var(--da-private)}
+.entry-text{white-space:pre-wrap;overflow-wrap:anywhere;font-family:var(--da-font-story);margin:.3rem 0}
+.notebook-editor{border:1px solid var(--da-gold);border-radius:var(--da-radius);padding:.6rem .8rem;margin:.6rem 0;background:var(--da-surface-2)}
+.notebook-editor textarea{font-family:var(--da-font-story);min-height:9rem}
+.notebook-notice{min-height:var(--da-touch)}

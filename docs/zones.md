@@ -60,7 +60,9 @@ terminées. Les autres statuts restent : tous pour le MJ, les siens pour un joue
 Un joueur ne vise qu'avec son propre personnage ; il ne fixe ni la taille ni la portée d'un sort (celles de la
 recette s'imposent) ni la portée d'une forme libre. Le calcul envoie à rpg-rules toutes les créatures, cachées
 comprises (ZE-6) : le MJ voit dans sa liste un dragon caché pris dans la boule de feu d'un joueur. Le joueur et la
-télé ne reçoivent que les créatures qu'ils voient.
+télé ne reçoivent que les créatures qu'ils voient. Chaque créature en l'air y part avec son altitude (`altitude_m`,
+CDC Hauteur et altitude, HA-9) : une sphère touche une créature en l'air dans son rayon, pas au-delà, et un cône
+soufflé au sol ne touche pas une créature à 15 m. L'origine d'un gabarit reste au sol.
 
 ## WebSocket
 

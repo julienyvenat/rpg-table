@@ -18,6 +18,7 @@ import {TurnEconomy,metres,shown} from '../components/TurnEconomy';
 import {TableRolls} from '../components/HiddenRolls';
 import {LootPanel} from '../components/Loot';
 import {MarketPanel} from '../components/Market';
+import {NotebookNotice,NotebookPanel,useNotebookNotice} from '../components/Notebook';
 import {PresentationView} from '../components/PresentationView';
 import {StoryStage} from '../components/StoryStage';
 import {TurnPause} from '../components/TurnPause';
@@ -46,11 +47,11 @@ import type {Table} from '../hooks/useTable';
 import {useViewTiming} from '../timings';
 import type {Character,Mode,Snapshot} from '../types';
 
-type Tab='recit'|'fiche'|'inventaire'|'lore'|'actions'|'decouvertes'|'combat';
+type Tab='recit'|'fiche'|'inventaire'|'lore'|'actions'|'decouvertes'|'combat'|'carnet';
 const TABS:Record<Mode,[Tab,string][]>={
-  narration:[['recit','Récit'],['fiche','Fiche'],['inventaire','Inventaire'],['lore','Lore']],
-  exploration:[['actions','Actions'],['decouvertes','Découvertes'],['inventaire','Inventaire'],['recit','Récit']],
-  combat:[['combat','Combat'],['recit','Récit']],
+  narration:[['recit','Récit'],['fiche','Fiche'],['inventaire','Inventaire'],['lore','Lore'],['carnet','Carnet']],
+  exploration:[['actions','Actions'],['decouvertes','Découvertes'],['inventaire','Inventaire'],['recit','Récit'],['carnet','Carnet']],
+  combat:[['combat','Combat'],['recit','Récit'],['carnet','Carnet']],
 };
 const QUICK:[string,string][]=[['Observer','J’observe attentivement les environs.'],['Fouiller','Je fouille les lieux.'],['Se déplacer','Je me déplace vers '],['Parler','Je parle à ']];
 
@@ -84,6 +85,7 @@ export function PlayerView({table}:{table:Table}){
   const rolls=useHiddenRolls(table);
   const loot=useLoot(table);
   const market=useMarket(table);
+  const notebook=useNotebookNotice(table);  // CJ-4 : un document remis par le MJ
   const catalog=useConditionCatalog(table);
   const help=useHelpTips(me!.subject,table.lang,me!.hub_origin);
   const myTurn=Boolean(snapshot.combat&&own&&snapshot.combat.active_token_id===own.id);
@@ -122,6 +124,7 @@ export function PlayerView({table}:{table:Table}){
       <TableRolls table={table} rolls={rolls} nameOf={nameOf}/>
       <LootPanel table={table} loot={loot} nameOf={ref=>party?.characters.find(c=>c.ref===ref)?.name||choices.names[ref]||'un joueur'}/>
       <MarketPanel table={table} market={market} nameOf={ref=>party?.characters.find(c=>c.ref===ref)?.name||choices.names[ref]||'un joueur'}/>
+      {tab!=='carnet'&&<NotebookNotice lang={table.lang} notice={notebook} onOpen={()=>setTab('carnet')}/>}
       <RemoteSound table={table} busy={staging.busy}/>
       {audio.enabled===null&&<section className="panel private audio-ask" aria-label="Audio privé">
         <h2>🎧 Avez-vous un audio privé ?</h2>
@@ -141,6 +144,7 @@ export function PlayerView({table}:{table:Table}){
       {tab==='fiche'&&<Sheet character={mine} conditions={<ConditionList token={own} snapshot={snapshot} catalog={catalog} empty="Aucun état."/>}/>}
       {tab==='fiche'&&own&&<HelpTip help={help} id="jet" current={tip}/>}
       {tab==='fiche'&&own&&<RulesRoll table={table} catalog={catalog} rollers={[own]} targets={[]} kinds={['saving_throw','ability_check']} title="Jet depuis la fiche"/>}
+      {tab==='carnet'&&<NotebookPanel table={table} notice={notebook} others={(party?.characters||[]).filter(c=>c.ref!==mine?.ref&&c.ref.startsWith('characters:character/')).map(c=>({ref:c.ref.replace(/^characters:/,''),name:c.name||choices.names[c.ref]||'—'}))}/>}
       {tab==='inventaire'&&<Inventory character={mine}/>}
       {(tab==='lore'||tab==='decouvertes')&&<Discoveries snapshot={snapshot}/>}
       {tab==='actions'&&<HelpTip help={help} id="actions" current={tip}/>}
@@ -152,7 +156,7 @@ export function PlayerView({table}:{table:Table}){
       {(tab==='actions'||tab==='combat')&&<ActiveZones table={table} zones={active.zones} onMove={setMoving}/>}
       <footer className="screen-footer"><ReportProblem table={table} screen="player"/></footer>
     </main>
-    <nav className="tabs" aria-label="Sections">{TABS[mode].map(([key,name])=><button key={key} className={tab===key?'current':''} aria-current={tab===key?'page':undefined} onClick={()=>setTab(key)}>{name}</button>)}</nav>
+    <nav className="tabs" aria-label="Sections">{TABS[mode].map(([key,name])=><button key={key} className={tab===key?'current':''} aria-current={tab===key?'page':undefined} onClick={()=>setTab(key)}>{key==='carnet'&&table.lang==='en'?'Notebook':name}</button>)}</nav>
   </div>;
 }
 

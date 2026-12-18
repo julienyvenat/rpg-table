@@ -75,6 +75,26 @@ class Sources:
         except (httpx.HTTPError, OSError, ValueError, TypeError, KeyError):
             raise TableError(503) from None
 
+    async def notebook(self, method, path, acting_sub, rid, *, params=None, body=None):
+        """Carnet du joueur (CDC Carnet du joueur, lot 1) : rpg-characters traite l'appel du service `table` (jeton muni de
+        `characters:state`) comme venant de l'humain `acting_sub`, rôle relu au hub. Ce sujet est celui du jeton vérifié de
+        la connexion, jamais une valeur du client. Les refus de rpg-characters passent tels quels (404 = introuvable)."""
+        if (not path.startswith('/api/v1/') or '?' in path or '#' in path or '..' in path
+                or not re.fullmatch(r'user/[A-Za-z0-9_-]{1,64}', acting_sub or '')):
+            raise TableError(422)
+        try:
+            headers = {'X-Request-ID': rid, 'Accept': 'application/json', 'X-Acting-Sub': acting_sub,
+                       'Authorization': 'Bearer ' + await self._token('characters', rid, scopes=['characters:read', 'characters:state'])}
+            async with httpx.AsyncClient(timeout=5, trust_env=False, follow_redirects=False,
+                    transport=self.transports.get('characters', self.transport)) as client:
+                return await bounded_json(client, method, self.origins['characters'] + path, maximum=1048576,
+                                          headers=headers, params=params, **({} if body is None else {'json': body}))
+        except TableError as error:
+            # 401 would read as an expired table session: the table's own token is what failed.
+            raise TableError(error.status if error.status in (403, 404, 409, 422, 429) else 503) from None
+        except (httpx.HTTPError, OSError, ValueError, TypeError, KeyError):
+            raise TableError(503) from None
+
     @staticmethod
     def _uuid(ref, prefix):
         if not isinstance(ref, str) or not ref.startswith(prefix):
