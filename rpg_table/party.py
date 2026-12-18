@@ -58,7 +58,7 @@ async def character_summary(sources, context, ref, owners, rid, *, full):
         'owner_sub': owners.get(ref), 'hp': hit_points(body), 'ac': number(derived.get('armor_class')),
         'speed_ft': combat.get('walk_speed_ft') if type(combat.get('walk_speed_ft')) in (int, float) else None,
         'conditions': [c for c in state.get('conditions') or [] if isinstance(c, str)][:20],
-        'level': number(body.get('level'))}
+        'level': number(derived.get('total_level'))}  # rpg-characters : niveau total, toutes classes
     if full:
         result['detail'] = detail(body)
     return result

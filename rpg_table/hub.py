@@ -62,6 +62,15 @@ class Hub:
             # Upstream credentials, errors and payloads never become caller-visible details.
             raise TableError(503) from None
 
+    async def lines(self, campaign, rid):
+        """Thèmes sur la ligne d'un joueur de la campagne (tables aléatoires, TA-9) : identifiants seuls, lus avec le
+        jeton machine de la table (rpg-hub `docs/campaigns.md`). Toute réponse inattendue est un 503."""
+        data = await self.request('GET', f"/api/v1/campaigns/{campaign.removeprefix('campaign/')}/limits/lines", rid)
+        lines = data.get('lines') if isinstance(data, dict) else None
+        if not isinstance(lines, list) or len(lines) > 30 or not all(isinstance(t, str) and 0 < len(t) <= 64 for t in lines):
+            raise TableError(503)
+        return lines
+
     async def games(self, subject, rid):
         """Sélecteur de parties (ART-7) : les parties en cours du compte, lues avec le jeton machine (rpg-hub
         `docs/sessions.md`, lot 4). `subject` vient toujours de la session navigateur, jamais du client."""

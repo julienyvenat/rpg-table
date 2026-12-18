@@ -270,10 +270,10 @@ def test_party_summary_projects_hit_points_and_details_per_audience(live, monkey
     sources = live.app.state.sources
 
     async def character(ref, context, rid, *, owners=None):
-        return {'id': ref.removeprefix('characters:'), 'name': 'Hero ' + ref[-4:], 'level': 3,
+        return {'id': ref.removeprefix('characters:'), 'name': 'Hero ' + ref[-4:],
             'state': {'hp_current': 17, 'hp_temporary': 2, 'conditions': ['poisoned'], 'spell_slots': [2, 0],
                 'inventory': [{'ref': 'rules:item/rope', 'quantity': 1, 'equipped': False}]},
-            'derived': {'hit_points': 24, 'armor_class': 15, 'spell_slots': [3, 1]},
+            'derived': {'hit_points': 24, 'armor_class': 15, 'spell_slots': [3, 1], 'total_level': 3},
             'combat': {'walk_speed_ft': 30, 'initiative_bonus': 2}}
 
     async def npc(ref, context, rid, *, resolve_rules=False):
