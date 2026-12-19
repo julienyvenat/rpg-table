@@ -119,9 +119,10 @@ def test_group_outcome_counts_members_who_rolled():
 def test_group_command_shape():
     base = {'operation_id': str(uuid4()), 'kind': 'group', 'expression': '1d20', 'difficulty': 12}
     assert len(HiddenRollCreate.model_validate(base | {'members': [{'target': 'a'}, {'target': 'b'}]}).members) == 2
+    # Jets en un clic, lot 3 (« Perception pour tout le monde ») : sans difficulté, le MJ tranche avec les totaux.
+    assert HiddenRollCreate.model_validate(base | {'difficulty': None, 'members': [{'target': 'a'}, {'target': 'b'}]}).difficulty is None
     for wrong in ({'members': [{'target': 'a'}]}, {'members': [{'target': 'a'}, {'target': 'a'}]},
                   {'members': [{'target': 'a'}, {'target': 'b'}], 'target': 'a'},
-                  {'members': [{'target': 'a'}, {'target': 'b'}], 'difficulty': None},
                   {'members': [{'target': str(n)} for n in range(13)]},
                   {'members': [{'target': 'a', 'bonus': 3}, {'target': 'b'}]}):
         with pytest.raises(ValueError):
@@ -423,6 +424,15 @@ def test_a_players_roll_for_the_ai_gm_queues_its_narration_turn(group, monkeypat
     assert len(queued) == 1  # Carol has not rolled yet
     assert step(live, rows[2]['hidden_roll_id'], 'roll', 'carol').status_code == 200
     assert queued[-1][0] == live.carol.id and queued[-1][1].text == 'Le groupe a lancé les dés · Discrétion'
+    # Jets en un clic, lot 3: a secret request (the player taps, only the GM sees) never puts its total in the turn text.
+    hidden = HiddenRollCreate.model_validate({'operation_id': str(uuid4()), 'kind': 'requested', 'label': 'Intuition',
+        'secret': True, 'target': live.alice.id, 'lang': 'fr'})
+    asked, _, _ = store.hidden_create(live.session_id, campaign, 'service/gm-agents', hidden, author_kind='ai',
+        target_sub=live.alice.id, character_ref='characters:character/' + str(uuid4()))
+    dice(monkeypatch, 13)
+    assert step(live, asked[0]['hidden_roll_id'], 'roll', 'alice').status_code == 200
+    assert queued[-1][1].text == 'Jet secret lancé · Intuition'
+    queued.pop()
     # A human GM's request never queues an AI GM turn.
     human = live.client.post(path(live, 'hidden-rolls'), headers=auth(live), json={'operation_id': str(uuid4()), 'kind': 'secret',
         'expression': '1d20', 'label': 'x'})

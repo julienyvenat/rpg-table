@@ -379,6 +379,11 @@ article.undone p{text-decoration:line-through;opacity:.65}
 .one-click .toggle.on{border:2px solid var(--da-gold);color:var(--da-gold-strong);font-weight:700}
 .one-click .roll-modes{display:flex;flex-wrap:wrap}.one-click .roll-modes .toggle{flex:1 1 0;min-width:0;padding-inline:.3rem}
 .one-click .die-input{font-size:2rem;text-align:center;min-height:56px}
+/* Lot 3 : le bouton du jet demandé par le MJ s'allume (JU-2). */
+.one-click .roll-button.requested{border:2px solid var(--da-gold);box-shadow:0 0 0 3px rgba(233,201,131,.35);color:var(--da-gold-strong);font-weight:700;animation:asked-glow 1.6s ease-in-out infinite alternate}
+.one-click .roll-asked{border-left:4px solid var(--da-gold);padding:.4rem .6rem;margin:.3rem 0;background:var(--da-surface-2)}
+@keyframes asked-glow{to{box-shadow:0 0 0 6px rgba(233,201,131,.15)}}
+@media (prefers-reduced-motion:reduce){.one-click .roll-button.requested{animation:none}}
 .one-click .roll-result{text-align:center;border:1px solid var(--da-line);border-radius:var(--da-radius);padding:.6rem;margin:.6rem 0}
 .one-click .roll-result .die{font-size:3rem;font-weight:800;margin:0}.one-click .roll-total{font-weight:600}
 .one-click button.link{background:none;border:0;padding:0;min-height:0;color:var(--da-gold);text-decoration:underline}

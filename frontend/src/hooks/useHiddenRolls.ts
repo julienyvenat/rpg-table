@@ -14,6 +14,8 @@ export type HiddenRoll={hidden_roll_id:string;kind:'secret'|'requested'|'group';
   label?:string;expression?:string;difficulty?:number|null;outcome?:'success'|'failure'|null;reason?:string;rule_ref?:string|null;
   author_kind:'human'|'ai';target_sub?:string|null;character_ref?:string|null;roll_id?:string|null;replaces?:string|null;replaced_by?:string|null;
   cancel_reason?:string|null;
+  // Jets en un clic, lot 3: the sheet roll asked for (« skill/perception »), and a secret request (only the GM sees the die).
+  check?:string|null;secret?:boolean;
   // A die for a secret or requested roll; {rule, summary} for a group (GM), its counts once revealed (players).
   result?:{total?:number;dice?:number[];modifier?:number;natural?:number|null;crit?:string|null;rule?:GroupRule|null;summary?:GroupSummary|null}&Partial<GroupSummary>|null;bonus?:number|null;
   created_at:string;updated_at:string;rolled_at?:string|null;resolved_at?:string|null;revealed_at?:string|null;cancelled_at?:string|null};
