@@ -776,9 +776,24 @@ class Rooms:
                     raise TableError(422) from None
             if created:
                 await self.broadcast(room, event)
-            return {'operation_id': str(command.operation_id), 'event_id': event['event_id'],
-                'version': event['payload']['version'], 'seq': event['seq'],
-                'status': {'session.pause': 'paused', 'session.resume': 'running', 'session.end': 'ended'}[action]}
+        if action == 'session.end' and self.browser is not None:
+            # Fin de partie : les télés sont détachées tout de suite (CDC Écran salle, risque « écran laissé appairé »).
+            await self.drop_tvs(self.browser.release_session_tvs(session_id))
+        return {'operation_id': str(command.operation_id), 'event_id': event['event_id'],
+            'version': event['payload']['version'], 'seq': event['seq'],
+            'status': {'session.pause': 'paused', 'session.resume': 'running', 'session.end': 'ended'}[action]}
+
+    async def drop_tvs(self, keys):
+        """Révocation immédiate des télés de ces clés : leurs WebSockets sont fermées (4401) ; leur front revient sur /tv."""
+        keys = set(keys)
+        for room in tuple(self.rooms.values()):
+            for peer in tuple(room.peers):
+                if peer.actor.get('_tv_key') in keys:
+                    room.peers.discard(peer)
+                    with suppress(RuntimeError):
+                        await peer.socket.close(code=4401)
+                    if peer.task:
+                        peer.task.cancel()
 
     async def display(self, actor, session_id, command, rid, *, action, element_id=None):
         """GM-only display commands (mode, fog, elements, notes, effects), versioned like the battlemap."""
