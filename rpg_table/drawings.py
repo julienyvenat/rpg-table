@@ -148,7 +148,24 @@ class Drawings:
         map_ = state.get('map') or {}
         if any(p.x > map_.get('width', 0) or p.y > map_.get('height', 0) for p in points):
             raise TableError(422)
+        if peer.role != 'gm' and points:
+            self.assert_seen(peer, session_id, state, points)
         return state
+
+    def assert_seen(self, peer, session_id, state, points):
+        """DP-8 : un joueur ne pointe ni ne dessine sur une zone cachée, c'est-à-dire dans le brouillard du MJ ou hors de ce
+        que voient ou se rappellent ses personnages (murs). Un seul point caché refuse le tout, et le refus est le même
+        pour une case vide ou occupée : rien ne trahit ce qui s'y trouve. Le MJ n'est pas limité."""
+        from rpg_table.state import cell_fogged, normalize_fog
+        fog, grid = normalize_fog(state.get('fog')), state['map']
+        cells = {(min(int(p.x), grid['width'] - 1), min(int(p.y), grid['height'] - 1)) for p in points}
+        if any(cell_fogged(fog, x, y) for x, y in cells):
+            raise TableError(403, code='hidden_area')
+        view = self.store.vision_view(state, peer.campaign, 'player', peer.actor['sub'], remember=False)
+        if view is not None and 'visible' in view:  # no walls: only the GM's fog hides anything
+            known = view['visible'] | view['explored']
+            if any(not known[y, x] for x, y in cells):
+                raise TableError(403, code='hidden_area')
 
     def claim(self, session_id, ident, sub):
         """Un dessin reste à celui qui l'a commencé, comme un gabarit de zone (`Zones.claim`)."""
