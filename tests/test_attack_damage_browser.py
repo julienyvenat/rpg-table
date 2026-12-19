@@ -101,3 +101,28 @@ def test_natural_20_says_how_many_dice_to_roll(server, browser):
     table.shot('one-click-damage-critical')
     assert not table.errors, table.errors
     page.close()
+
+
+def test_engine_down_at_damage_each_real_die_goes_to_the_gm(server, browser):
+    """Moteur injoignable aux dégâts : chaque vrai dé tapé part à la table (`/rolls`, journal, MJ) ; le MJ les applique."""
+    page, table, panel, resolved = start(browser, server, 14)
+    rolled = []
+    down = {'outcome': 'gm_referral', 'version': 7, 'server_rolls': [], 'notices': [],
+            'rules': {'outcome': 'gm_referral', 'referral': {'reason': 'rules_unavailable'}}}
+    page.unroute('**/resolve')
+    page.route('**/resolve', lambda route: (resolved.append(route.request.post_data_json),
+                                             route.fulfill(status=200, content_type='application/json', body=json.dumps(down))))
+
+    def rolls(route):
+        rolled.append(route.request.post_data_json)
+        route.fulfill(status=200, content_type='application/json', body=json.dumps({'total': 8, 'dice': [5], 'kept': [5]}))
+    page.route('**/rolls', rolls)
+    panel.get_by_role('button', name='Dégâts 1d8').click()
+    wait(page, resolved, 3)
+    panel.get_by_label('Votre d8').fill('5')
+    panel.get_by_role('button', name='Valider').click()
+    wait(page, rolled)
+    assert rolled[0]['expression'] == '1d8+3' and rolled[0]['entered'] == [5]
+    panel.get_by_text('Dégâts bruts, le MJ les applique : 8.').wait_for()
+    assert not table.errors, table.errors
+    page.close()

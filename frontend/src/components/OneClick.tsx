@@ -170,50 +170,55 @@ export function OneClickRolls({table,catalog,token,targets,attacks=false}:{table
 }
 
 const hit=(result:any)=>Boolean(result?.resolution_id&&(result.rules?.effects||[]).some((e:any)=>e.brick==='outcome.d20_test'&&e.success===true));
-const dieText=(ask:{dice:{count:number;faces:number}})=>`${ask.dice.count}d${ask.dice.faces}`;
+type Ask={id:string;dice:{count:number;faces:number}};
 
 /** JU-10, JU-14: the hit lights the damage button. The table names the target and the critical of the recorded attack;
- *  rpg-rules says how many dice to roll (doubled on a critical), real dice give their total. Damage goes to the target. */
+ *  rpg-rules says how many dice to roll for each part (doubled on a critical), real dice give their total per part.
+ *  Rules engine unreachable: the table rolls the raw damage (real dice: each die typed), the GM applies it. */
 function DamageRoll({table,token,roll,attack,manual,busy}:{table:Table;token:Token;roll:Roll;attack:any;manual:boolean;busy:boolean}){
   const t=TEXT[table.lang];
-  const [ask,setAsk]=useState<{id:string;dice:{count:number;faces:number}}|null>(null),[typed,setTyped]=useState(0);
+  const [asks,setAsks]=useState<Ask[]|null>(null),[typed,setTyped]=useState<number[]>([]);
   const [done,setDone]=useState<any>(null),[raw,setRaw]=useState<number|null>(null);
   const critical=(attack.rules?.effects||[]).some((e:any)=>e.brick==='outcome.d20_test'&&e.critical);
-  const action={kind:'damage',user:token.id,label:roll.label,damage:roll.damage};
+  const parts=roll.damage||[],expression=parts.map(p=>p.dice+(p.bonus?signed(p.bonus).replace('−','-'):'')).join('+');
+  const action={kind:'damage',user:token.id,label:roll.label,damage:parts};
   const send=(extra:Record<string,unknown>)=>table.mutate('/resolve',{expected_version:table.game.snapshot!.version,action,attack:attack.resolution_id,
     lang:table.lang,...extra});
-  // Rules engine unreachable: the table rolls the raw damage, the GM applies it (never blocked).
-  const fallback=async(total?:number)=>{
-    if(total!==undefined)return setRaw(total);
-    const expression=(roll.damage||[]).map(p=>p.dice+(p.bonus?signed(p.bonus).replace('−','-'):'')).join('+');
-    const answer=await table.mutate('/rolls',{expression,reason:`${roll.label} · ${t.damage}`,lang:table.lang});
+  const down=(answer:any)=>answer?.outcome==='gm_referral'&&['rules_unavailable','invalid_request'].includes(answer.rules?.referral?.reason);
+  // Engine down: the raw damage goes through `/rolls` (journal, GM), each real die typed.
+  const rawRoll=async(entered?:number[])=>{
+    const answer=await table.mutate('/rolls',{expression,reason:`${roll.label} · ${t.damage}`,lang:table.lang,...(entered?{entered}:{})});
     if(answer)setRaw(answer.total);
   };
-  const down=(answer:any)=>answer?.outcome==='gm_referral'&&['rules_unavailable','invalid_request'].includes(answer.rules?.referral?.reason);
+  const ask=(list:Ask[])=>{setAsks(list);setTyped(list.map(()=>0));};
+  const dice=parts.flatMap(p=>{const [n,f]=p.dice.split('d').map(Number);return Array.from({length:n||0},()=>({id:'',dice:{count:1,faces:f}}));});
   const start=async()=>{
-    if(!manual){const answer=await send({dice:'server'});if(!answer)return;return down(answer)?fallback():setDone(answer);}
+    if(!manual){const answer=await send({dice:'server'});if(!answer)return;return down(answer)?rawRoll():setDone(answer);}
     const preview=await send({dice:'manual',apply:false});
     if(!preview)return;
-    const asked=(preview.rules?.rolls||[])[0];
-    if(preview.outcome==='roll_required'&&asked?.dice?.count&&asked.dice.faces)return setAsk({id:asked.id,dice:asked.dice});
-    return down(preview)?setAsk({id:'',dice:{count:0,faces:0}}):setDone(preview);
+    const asked=(preview.rules?.rolls||[]).filter((r:any)=>r?.dice?.count&&r.dice.faces);
+    if(preview.outcome==='roll_required'&&asked.length)return ask(asked.map((r:any)=>({id:r.id,dice:r.dice})));
+    return down(preview)?ask(dice):setDone(preview);
   };
-  const low=ask?.id?ask.dice.count:1,high=ask?.id?ask.dice.count*ask.dice.faces:1000;
-  const wrong=typed&&(typed<low||typed>high)?typed:undefined;
+  const bounds=(a:Ask)=>[a.dice.count,a.dice.count*a.dice.faces];
+  const wrong=asks?typed.map((v,i)=>v&&(v<bounds(asks[i])[0]||v>bounds(asks[i])[1])?i:-1).find(i=>i>=0):undefined;
+  const ready=Boolean(asks&&typed.every(v=>v>0)&&wrong===undefined);
   const total=(done?.rules?.effects||[]).filter((e:any)=>e.brick==='outcome.damage').reduce((n:number,e:any)=>n+(e.total||0),0);
+  const engine=Boolean(asks?.[0]?.id);
   return <div className="damage-roll">
-    {!ask&&!done&&raw===null&&<div className="controls"><button type="button" className="roll-button lit" disabled={busy} onClick={start}>
-      {t.damage} {(roll.damage||[]).map(p=>p.dice).join(' + ')}</button></div>}
-    {ask&&!done&&raw===null&&<form className="fields" onSubmit={async e=>{e.preventDefault();if(wrong!==undefined||!typed)return;
-        if(!ask.id)return fallback(typed);
-        const answer=await send({dice:'manual',rolls:[{id:ask.id,total:typed}]});if(!answer)return;
-        return down(answer)?fallback(typed):setDone(answer);}}>
-      {ask.id?<p className="eyebrow" role="status">{critical?t.critDice.replace('{dice}',dieText(ask)):t.throw.replace('{dice}',dieText(ask))}</p>
-        :<p className="eyebrow" role="status">{t.throw.replace('{dice}',(roll.damage||[]).map(p=>p.dice).join(' + '))}</p>}
-      <label>{t.total}<input className="die-input" type="number" inputMode="numeric" pattern="[0-9]*" min={low} max={high} required autoFocus
-        value={typed||''} onChange={e=>setTyped(Number(e.target.value))}/></label>
-      {wrong!==undefined&&<p className="error" role="alert">{impossible(wrong,low,high,table.lang)}</p>}
-      <div className="controls"><button disabled={busy||!typed||wrong!==undefined}>{t.send}</button></div>
+    {!asks&&!done&&raw===null&&<div className="controls"><button type="button" className="roll-button lit" disabled={busy} onClick={start}>
+      {t.damage} {parts.map(p=>p.dice).join(' + ')}</button></div>}
+    {asks&&!done&&raw===null&&<form className="fields" onSubmit={async e=>{e.preventDefault();if(!ready)return;
+        if(!engine)return rawRoll(typed);
+        const answer=await send({dice:'manual',rolls:asks.map((a,i)=>({id:a.id,total:typed[i]}))});if(!answer)return;
+        return down(answer)?ask(dice):setDone(answer);}}>
+      {!engine&&<p className="small" role="status">{t.down}</p>}
+      {asks.map((a,i)=>{const text=(engine?(critical?t.critDice:t.throw):t.throw).replace('{dice}',`${a.dice.count}d${a.dice.faces}`);
+        return <label key={i}><span className="eyebrow">{text}</span>{engine?t.total:t.die.replace('d20','d'+a.dice.faces)}
+          <input className="die-input" type="number" inputMode="numeric" pattern="[0-9]*" min={bounds(a)[0]} max={bounds(a)[1]} required autoFocus={i===0}
+            value={typed[i]||''} onChange={e=>setTyped(old=>old.map((v,j)=>j===i?Number(e.target.value):v))}/></label>;})}
+      {asks&&wrong!==undefined&&<p className="error" role="alert">{impossible(typed[wrong],bounds(asks[wrong])[0],bounds(asks[wrong])[1],table.lang)}</p>}
+      <div className="controls"><button disabled={busy||!ready}>{t.send}</button></div>
     </form>}
     {done&&(done.outcome==='effects'?<p className="roll-total" role="status">{t.dealt} <strong data-field="damage">{total}</strong>{critical?` — ${t.critical}`:''}</p>
       :<p className="small" role="status">{t.referral}</p>)}

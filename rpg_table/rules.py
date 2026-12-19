@@ -1099,7 +1099,7 @@ class Resolver:
         test = next((e for e in (row.result.get('rules') or {}).get('effects') or [] if isinstance(e, dict)
                      and e.get('brick') == 'outcome.d20_test' and e.get('test') == 'attack_roll'), None)
         target = ((test or {}).get('target') or {}).get('creature')
-        if test is None or test.get('creature') != action.get('user') or not isinstance(target, str):
+        if test is None or row.result.get('dry_run') or test.get('creature') != action.get('user') or not isinstance(target, str):
             raise TableError(422)
         if action.get('targets') not in (None, [target]):
             raise TableError(422)
@@ -1173,6 +1173,8 @@ class Resolver:
                 # On a map with walls, what this player's characters perceive (CDC Murs, portes, vision, lot 3).
                 sight = self.store.vision_view(current, context['campaign_ref'], 'player', actor['sub'])
                 visible = None if whole else {t['id'] for t in project_state(current, 'player', sight)['tokens']}
+                if command.action['kind'] == 'damage' and not command.attack:
+                    raise TableError(403)  # a player deals damage only after a hit of theirs (JU-10)
                 if command.action['kind'] == 'apply_condition' and (command.visibility == 'gm'
                         or command.action.get('level') is not None or command.action.get('end_triggers')):
                     raise TableError(403)  # a player's condition is known; level and duration are the GM's call
@@ -1268,6 +1270,8 @@ class Resolver:
                     result = unseen(result, {t['id'] for t in project_state(current, 'player', sight)['tokens']})
             if command.attack and command.apply and data['outcome'] == 'effects':
                 result['attack'] = command.attack  # its damage is done: once per hit
+            if not command.apply:
+                result['dry_run'] = True  # a look ahead: never a hit that deals damage
             result, referral = self.record(session_id, actor['sub'], operation, command_hash, result, data, command.action,
                                            queue=command.apply)
             if exception and data['outcome'] != 'roll_required':

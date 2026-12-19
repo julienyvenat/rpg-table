@@ -138,10 +138,27 @@ def test_damage_only_after_a_hit_of_mine_once(table):
     resolve(live, action={'kind': 'healing', 'user': t['hero'], 'healing': DAMAGE}, attack=hit['resolution_id'], status=422)
     resolve(live, 'bob', action=damage(t), attack=hit['resolution_id'], status=403)  # not Bob's character
     resolve(live, action=damage(t), attack='resolution/00000000-0000-0000-0000-000000000000', status=404)
-    resolve(live, action=damage(t), attack=hit['resolution_id'])
+    # Without an attack, a player deals no damage (the GM still may, e.g. a trap).
+    resolve(live, action=damage(t, targets=[t['rat']], critical=True), status=403)
+    assert resolve(live, 'gm', action=damage(t, targets=[t['rat']]), apply=False)['outcome'] == 'effects'
+    first = operation(version(live)) | {'lang': 'fr', 'action': damage(t), 'attack': hit['resolution_id']}
+    done = live.client.post(path(live, 'resolve'), headers=auth(live, 'alice'), json=first).json()
     calls = len(engine.requests)
     resolve(live, action=damage(t), attack=hit['resolution_id'], status=409)
+    # The same operation replayed gives back its answer, without dealing the damage again.
+    again = live.client.post(path(live, 'resolve'), headers=auth(live, 'alice'), json=first)
+    assert again.status_code == 200 and again.json()['resolution_id'] == done['resolution_id']
     assert len(engine.requests) == calls
+
+
+def test_a_look_ahead_attack_is_never_a_hit(table):
+    """Un aperçu (`apply: false`) d'une attaque, même un 20 naturel tapé, ne donne pas de dégâts."""
+    live, engine, t = table
+    action = {'kind': 'attack_roll', 'user': t['hero'], 'target': t['rat'], 'rollers': [{'creature': t['hero'], 'modifier': 5}]}
+    [roll] = resolve(live, action=action, dice='manual', apply=False)['rules']['rolls']
+    look = resolve(live, action=action, dice='manual', apply=False, rolls=[{'id': roll['id'], 'dice': [20, 20]}])
+    assert look['rules']['effects'][0]['critical'] is True
+    resolve(live, action=damage(t), attack=look['resolution_id'], status=422)
 
 
 def test_no_defense_nor_margin_reaches_a_player_rest_and_websocket(table):
