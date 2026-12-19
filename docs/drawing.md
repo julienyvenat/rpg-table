@@ -1,7 +1,7 @@
-# Dessin et pointeur partagé — lot 0
+# Dessin et pointeur partagé — lots 0 et 1
 
-Source : CDC « Dessin et pointeur partagé » v1.0, validé le 07/12/2026 (DP-1 à DP-6 ; le contrat porte déjà les champs
-des lots 1 à 3 : DP-7, DP-9, DP-11). Code : `rpg_table/drawings.py` (table), `rpg_table/static/drawing.js` (couche de la
+Source : CDC « Dessin et pointeur partagé » v1.0, validé le 07/12/2026 (lot 0 : DP-1 à DP-6 ; lot 1, contrôle du MJ :
+DP-7, DP-9 ; le contrat porte déjà le champ du lot 3 : DP-11). Code : `rpg_table/drawings.py` (table), `rpg_table/static/drawing.js` (couche de la
 carte), `frontend/src/components/Drawing.tsx` (outil « Dessiner »).
 
 ## Parcours
@@ -19,7 +19,13 @@ carte), `frontend/src/components/Drawing.tsx` (outil « Dessiner »).
    dernières). **« 📌 Épingler le dernier dessin »** garde le dernier dessin encore à l'écran, quel qu'en soit l'auteur
    (le groupe valide le plan) ; l'auteur reste celui qui l'a tracé. Un dessin épinglé reste jusqu'à la fin de la séance
    et revient à la reconnexion ; son auteur (ou le MJ) le retire.
-6. **Les jetons ne bougent pas** (DP-5) : avec un outil choisi, le doigt pointe ou dessine et ne déplace aucun jeton ;
+6. **Contrôle du MJ** (lot 1) : la case « Dessin privé (vous seul) » garde ses traits pour lui (en pointillés sur son
+   écran, DP-7) ; **« 👁️ Montrer au groupe »** donne à tous son dernier dessin privé encore à l'écran (éphémère, il reste
+   8 s de plus ; épinglé, il reste épinglé). **« 🧽 Tout effacer »** retire tous les dessins de la séance de chaque écran,
+   privés et épinglés compris (DP-9). La case **« Les joueurs peuvent dessiner et pointer (séance) »** coupe ou rouvre le
+   dessin des joueurs : coupé, leur bouton « ✏️ Dessiner » est grisé avec « Le MJ a coupé le dessin pour les joueurs. »
+   et l'appui long ne pointe plus ; le MJ dessine toujours.
+7. **Les jetons ne bougent pas** (DP-5) : avec un outil choisi, le doigt pointe ou dessine et ne déplace aucun jeton ;
    sans outil, glisser déplace le jeton comme avant et ne dessine rien.
 
 ## Contrat WebSocket
@@ -34,6 +40,8 @@ hauteur de la carte).
 | `drawing.create` | `{drawing_id, shape, points, pinned?, visibility?}` | ack `{dessin}` ; `drawing.created` (éphémère) ou `drawing.pinned` |
 | `drawing.pin` | `{drawing_id}` | ack `{dessin}` ; `drawing.pinned` |
 | `drawing.delete` | `{drawing_id}` | ack `{drawing_id}` ; `drawing.deleted` |
+| `drawing.show` | `{drawing_id}` (MJ, un de ses dessins privés) | ack `{dessin}` partagé ; `drawing.created` (éphémère, 8 s de plus) ou `drawing.pinned` à tous |
+| `drawing.clear` | `{}` (MJ) | ack `{}` ; `drawings.cleared` à tous |
 
 - `shape` : `freehand` (2 à 200 points), `line` et `arrow` (départ, arrivée), `circle` (centre, un point du bord).
 - `visibility` : `shared` (défaut, tout le groupe et la télé, DP-6) ou `private` (le MJ seul, DP-7 : l'événement ne
@@ -54,8 +62,11 @@ hauteur de la carte).
 ## Contrôle et réglage de séance
 
 - `state.player_drawing` (défaut `true`, comme `state.range_requests`) : faux, les joueurs ne pointent ni ne
-  dessinent (`403 drawing_disabled`) ; le MJ si. Le MJ le change aujourd'hui avec `state.replace` ; le lot 1 ajoute
-  son bouton.
+  dessinent (`403 drawing_disabled`) ; le MJ si. Le MJ le change avec `PATCH /api/v1/sessions/{id}/player-drawing`
+  `{operation_id, expected_version, enabled}` (commande d'affichage versionnée, comme `/range-requests`), ou
+  `state.replace`.
+- `drawing.show` et `drawing.clear` : le MJ seul (`403 forbidden` pour un joueur ou la télé). `drawing.show` d'un dessin
+  qui n'est pas un dessin privé de ce MJ encore à l'écran (déjà partagé, d'un autre, effacé) : `409 drawing_not_found`.
 - `drawing.pin` d'un dessin déjà effacé des écrans (plus de 8 s) ou inconnu : `409 drawing_not_found` (la connexion
   reste ouverte). Un `drawing_id` déjà pris : `409 conflict`.
 - Partie en pause ou terminée : `409 session_paused` / `session_ended` pour toutes les commandes de dessin, le
