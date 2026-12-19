@@ -9,6 +9,8 @@ rpg_table/visual_effects.py:0: error: Invalid type 'Any' for *expr (iterable exp
 rpg_table/visual_effects.py:0: error: Need more than 1 value to unpack (3 expected)  [misc]
 rpg_table/state.py:0: error: Parameter 1 of Literal[...] is invalid  [valid-type]
 rpg_table/ranges.py:0: error: Unexpected keyword argument "table" for "__init_subclass__" of "object"  [call-arg]
+rpg_table/drawings.py:0: error: Unexpected keyword argument "table" for "__init_subclass__" of "object"  [call-arg]
+rpg_table/drawings.py:0: error: Unexpected keyword argument "table" for "__init_subclass__" of "object"  [call-arg]
 rpg_table/rules.py:0: error: Unexpected keyword argument "table" for "__init_subclass__" of "object"  [call-arg]
 rpg_table/rules.py:0: error: Unexpected keyword argument "table" for "__init_subclass__" of "object"  [call-arg]
 rpg_table/loot.py:0: error: Unexpected keyword argument "table" for "__init_subclass__" of "object"  [call-arg]

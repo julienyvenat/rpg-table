@@ -1,4 +1,5 @@
 /** Authoritative state in, movement and fog intents out; zoom/pan and effects never write game state. */
+import {DrawLayer, DRAW_CSS} from './drawing.js';
 const CELL_PAN = 40;
 const SVG = 'http://www.w3.org/2000/svg';
 // Live zone frames expire if their author vanishes mid-drag; checked and submitted templates stay longer.
@@ -239,6 +240,7 @@ export class BattleMap extends HTMLElement {
       .measure-layer .shared polyline { stroke:#ffd36b; }
       .measure-layer circle { fill:#8fd0ff; }
       .measure-layer .shared circle { fill:#ffd36b; }
+      ${DRAW_CSS}
       .measure-layer text { font:700 .55px system-ui,sans-serif; fill:#fff; stroke:#000; stroke-width:.12; paint-order:stroke; }
       .viewport.measuring { cursor:crosshair; touch-action:none; }
     </style><nav aria-label="Map controls">
@@ -257,7 +259,7 @@ export class BattleMap extends HTMLElement {
         <button type="button" data-action="fog-clear">Tout révéler</button>
         <button type="button" data-action="terrain-draw" aria-pressed="false">Terrain difficile</button>
       </span>
-    </nav><div class="viewport" role="group" aria-label="Battle map"><div class="board"><div class="grid"></div><svg class="terrain-layer" preserveAspectRatio="none" aria-hidden="true"><defs><pattern id="terrain-hatch" width=".5" height=".5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width=".5" height=".5" fill="#8b5e3440"/><line x1="0" y1="0" x2="0" y2=".5" stroke="#c08a52" stroke-width=".12"/></pattern></defs><path/></svg><svg class="zone-layer" aria-hidden="true"><defs><marker id="zone-arrowhead" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="4" markerHeight="4" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z"/></marker></defs><g class="zones"></g></svg><div class="fog-layer"></div><svg class="door-layer" preserveAspectRatio="none"></svg><svg class="path-layer" preserveAspectRatio="none" aria-hidden="true"></svg><div class="move-label" role="status" aria-live="polite" hidden></div><div class="lift" role="group" hidden><button type="button" data-lift="1">▲</button><button type="button" data-lift="-1">▼</button></div><svg class="measure-layer" preserveAspectRatio="none" aria-hidden="true"></svg></div><div class="zone-hint" role="status" aria-live="polite"></div></div>
+    </nav><div class="viewport" role="group" aria-label="Battle map"><div class="board"><div class="grid"></div><svg class="terrain-layer" preserveAspectRatio="none" aria-hidden="true"><defs><pattern id="terrain-hatch" width=".5" height=".5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width=".5" height=".5" fill="#8b5e3440"/><line x1="0" y1="0" x2="0" y2=".5" stroke="#c08a52" stroke-width=".12"/></pattern></defs><path/></svg><svg class="zone-layer" aria-hidden="true"><defs><marker id="zone-arrowhead" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="4" markerHeight="4" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z"/></marker></defs><g class="zones"></g></svg><div class="fog-layer"></div><svg class="door-layer" preserveAspectRatio="none"></svg><svg class="path-layer" preserveAspectRatio="none" aria-hidden="true"></svg><div class="move-label" role="status" aria-live="polite" hidden></div><div class="lift" role="group" hidden><button type="button" data-lift="1">▲</button><button type="button" data-lift="-1">▼</button></div><svg class="measure-layer" preserveAspectRatio="none" aria-hidden="true"></svg><svg class="draw-layer" preserveAspectRatio="none" aria-hidden="true"></svg></div><div class="zone-hint" role="status" aria-live="polite"></div></div>
       <div class="status" role="status" aria-live="polite"></div>`;
     this.viewport = this.shadowRoot.querySelector('.viewport');
     this.board = this.shadowRoot.querySelector('.board');
@@ -279,6 +281,10 @@ export class BattleMap extends HTMLElement {
     // own ruler is local and never replaced by the table's echo of it.
     this.measures = new Map();
     this.rulerSpec = null;
+    // CDC Dessin et pointeur, lot 0: pointers and drawings of the room, and this device's « Pointer » / « Dessiner » tools.
+    this.drawLayer = new DrawLayer(this, this.shadowRoot.querySelector('.draw-layer'));
+    this.pointing = false;  // DP-5: a long touch points (set by the screens that may point)
+    this.drawingColor = () => null;  // this participant's colour (DP-3), known once the table said it
     // Lot 5: a click on a door never starts a drag of the map; it asks the table to open or close it.
     this.doorLayer.addEventListener('pointerdown', e => { if (e.target.closest('g[data-door]')) e.stopPropagation(); });
     this.doorLayer.addEventListener('click', e => this.useDoor(e.target.closest('g[data-door]')));
@@ -295,7 +301,7 @@ export class BattleMap extends HTMLElement {
     this.viewport.addEventListener('pointerdown', e => this.pointerDown(e));
     this.viewport.addEventListener('pointermove', e => this.pointerMove(e));
     this.viewport.addEventListener('pointerup', e => this.pointerUp(e));
-    this.viewport.addEventListener('pointercancel', () => this.cancelDrag());
+    this.viewport.addEventListener('pointercancel', () => { if (this.drag?.draw) this.drawLayer.cancel(); this.cancelDrag(); });
     this.board.addEventListener('keydown', e => this.keyMove(e));
     this.reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
   }
@@ -436,6 +442,7 @@ export class BattleMap extends HTMLElement {
     this.renderTerrain();
     this.renderZones();
     this.renderMeasures();
+    this.drawLayer.render();
     this.renderDoors();
     // Under tokens: a player's own character stays visible even when standing in the fog.
     const fog = this.state.fog;
@@ -690,6 +697,13 @@ export class BattleMap extends HTMLElement {
   }
   pointerDown(e) {
     if (e.button !== 0 || !this.state) return;
+    if (this.drawLayer.tool) {
+      // DP-5: with the « Pointer » or « Dessiner » tool, the finger points or draws and never moves a token.
+      e.preventDefault(); this.viewport.setPointerCapture(e.pointerId);
+      this.drag = {draw:true};
+      this.drawLayer.down(e);
+      return;
+    }
     if (this.rulerSpec) {
       // MD-2: the first touch starts the ruler, each new touch adds a waypoint; sliding moves the last point.
       e.preventDefault(); this.viewport.setPointerCapture(e.pointerId);
@@ -724,6 +738,7 @@ export class BattleMap extends HTMLElement {
     e.preventDefault(); this.viewport.setPointerCapture(e.pointerId);
     // Lot 6 (MV-25): the GM holds Shift to place a token freely, through walls (as `override_speed`).
     this.drag = {id:node?.dataset.id, node, x:e.clientX, y:e.clientY, pan:{...this.pan}, free:e.shiftKey && this.role === 'gm'};
+    this.drawLayer.hold(e, this.pointing && !node);
   }
   drawDraft(end) {
     const rect = this.draftRect(this.drag.start, end), cell = this.state.map.cell_size;
@@ -732,6 +747,8 @@ export class BattleMap extends HTMLElement {
   }
   pointerMove(e) {
     if (!this.drag) return;
+    if (this.drag.draw) { this.drawLayer.move(e); return; }
+    this.drawLayer.holdMove(e);
     if (this.drag.ruler) {
       const ruler = this.measures.get(this.rulerSpec?.measure_id), cell = this.cellAt(e), last = ruler?.points.at(-1);
       if (!ruler || cell.x === last.x && cell.y === last.y) return;
@@ -813,6 +830,7 @@ export class BattleMap extends HTMLElement {
     this.pathLayer.append(line);
   }
   cancelDrag() {
+    this.drawLayer.holdEnd();
     clearTimeout(this.pathTimer); this.pathKey = null; this.drawPath(null);
     if (this.moveLabel) this.moveLabel.hidden = true;
     const drag = this.drag; this.drag = null;
@@ -823,6 +841,7 @@ export class BattleMap extends HTMLElement {
   pointerUp(e) {
     const drag = this.cancelDrag();
     if (!drag || !this.state) return;
+    if (drag.draw) { this.drawLayer.up(); return; }
     if (drag.ruler) { this.finishRuler(); return; }
     if (drag.placing) { this.finishPlacement(); return; }
     if (drag.fog) {
@@ -920,6 +939,17 @@ export class BattleMap extends HTMLElement {
 
   // Mesure des distances (CDC Mesure des distances, lot 1) ------------------------------------------------
 
+  /** CDC Dessin et pointeur: this device's tool, {tool: 'pointer'|'freehand'|'line'|'arrow'|'circle', visibility}, or null. */
+  set drawTool(spec) { this.drawLayer.cancel(); this.drawLayer.setTool(spec?.tool, spec?.visibility); }
+  get drawTool() { return this.drawLayer.tool; }
+  /** `pointer.shown` (DP-1). */
+  pointerShow(pointer) { this.drawLayer.pointer(pointer); }
+  /** `drawing.stroke` (live), `drawing.created`, `drawing.pinned` (DP-2, DP-4). */
+  drawingShow(drawing, live = false) { this.drawLayer.show(live ? {...drawing, live: true} : drawing); }
+  /** `drawing.deleted`, or '*' for `drawings.cleared`. */
+  drawingClear(id) { this.drawLayer.drop(id); }
+  /** The finished drawings still on this screen, newest first. */
+  drawingsShown() { return this.drawLayer.visible(); }
   /** Ruler of this device: {measure_id}, or null to leave the tool (its last measure stays until cleared). */
   set ruler(spec) {
     const previous = this.rulerSpec;

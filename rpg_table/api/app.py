@@ -79,6 +79,9 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
     from rpg_table.measures import Measures
     measures = Measures(rooms, zones)
     rooms.measures = measures
+    from rpg_table.drawings import Drawings
+    drawings = Drawings(rooms)
+    rooms.drawings = drawings
     from rpg_table.ranges import Ranges
     ranges = Ranges(rooms)
     rooms.ranges = ranges
@@ -144,6 +147,7 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
     app.state.resolver = resolver
     app.state.zones = zones
     app.state.measures = measures
+    app.state.drawings = drawings
     app.state.console = console
     app.state.claude = claude
     app.state.light = light
@@ -606,6 +610,12 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
         rooms.rate(principal['sub'])
         await measures.remove(principal, str(ident), str(measure), request.state.request_id)
         return Response(status_code=204)
+
+    @app.get('/api/v1/sessions/{ident}/drawings')
+    async def drawings_list(ident: UUID, request: Request, view: Literal['default', 'tv'] = 'default'):
+        """Dessins épinglés (CDC Dessin et pointeur, DP-4) : ceux du groupe et ses dessins privés ; `view=tv` : ceux du groupe."""
+        query(request, {'view'})
+        return {'items': await drawings.list(await actor(request), str(ident), request.state.request_id, view)}
 
     @app.post('/api/v1/sessions/{ident}/ranges')
     async def ranges_check(ident: UUID, body: RangeCheck, request: Request):

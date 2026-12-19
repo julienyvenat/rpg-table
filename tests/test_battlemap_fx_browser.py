@@ -15,7 +15,7 @@ def serve():
         def do_GET(self):
             if self.path == '/favicon.ico':
                 self.send_response(204); self.end_headers(); return
-            raw = MODULE.read_bytes() if self.path == '/battlemap.js' else b'''<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><script type="module" src="/battlemap.js"></script><rpg-battlemap></rpg-battlemap>'''
+            raw = (MODULE.parent / self.path[1:]).read_bytes() if self.path in ('/battlemap.js', '/drawing.js') else b'''<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><script type="module" src="/battlemap.js"></script><rpg-battlemap></rpg-battlemap>'''
             self.send_response(200)
             self.send_header('Content-Type', 'text/javascript' if self.path.endswith('.js') else 'text/html')
             self.end_headers(); self.wfile.write(raw)

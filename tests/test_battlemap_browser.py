@@ -13,7 +13,7 @@ def test_mobile_map_zoom_pan_drag_keyboard_and_safe_labels():
         def do_GET(self):
             if self.path == '/favicon.ico':
                 self.send_response(204); self.end_headers(); return
-            raw = MODULE.read_bytes() if self.path == '/battlemap.js' else b'''<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><script type="module" src="/battlemap.js"></script><rpg-battlemap></rpg-battlemap>'''
+            raw = (MODULE.parent / self.path[1:]).read_bytes() if self.path in ('/battlemap.js', '/drawing.js') else b'''<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><script type="module" src="/battlemap.js"></script><rpg-battlemap></rpg-battlemap>'''
             self.send_response(200)
             self.send_header('Content-Type', 'text/javascript' if self.path.endswith('.js') else 'text/html')
             self.end_headers(); self.wfile.write(raw)
@@ -72,7 +72,7 @@ def test_lot3_round_tokens_rings_initials_hit_points_and_silhouette():
     """CDC Direction artistique, lot 3: CB-DA-1 (fine square grid), CB-DA-2 (tokens) and CB-DA-4 (silhouette), per role."""
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
-            raw = MODULE.read_bytes() if self.path == '/battlemap.js' else (b'<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">'
+            raw = (MODULE.parent / self.path[1:]).read_bytes() if self.path in ('/battlemap.js', '/drawing.js') else (b'<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">'
                 b'<style>:root{--da-gold:#d4af64;--da-danger:#e5675a;--da-move:#5fc98a}</style><script type="module" src="/battlemap.js"></script><rpg-battlemap></rpg-battlemap>')
             self.send_response(200)
             self.send_header('Content-Type', 'text/javascript' if self.path.endswith('.js') else 'text/html')

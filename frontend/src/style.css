@@ -168,6 +168,11 @@ option.out-of-range{color:#8a8a94}.range-line{margin:.2rem 0 .6rem}.range-ask{di
 .measure-bar{display:flex;flex-direction:column;gap:.25rem;padding:.4rem .6rem;border-radius:8px;background:var(--panel,#0002)}
 .measure-bar p{margin:0}.measure-value{font-weight:700;font-size:1.05rem}
 .measure-bar .controls{display:flex;flex-wrap:wrap;gap:.4rem}.measure-bar button,.measure-open{min-height:44px}
+/* CDC Dessin et pointeur, lot 0: the « Dessiner » tool, at the finger on 390 px. */
+.draw-bar{display:flex;flex-direction:column;gap:.25rem;padding:.4rem .6rem;border-radius:8px;background:var(--panel,#0002)}
+.draw-bar p{margin:0;display:flex;align-items:center;gap:.4rem}.draw-bar .controls{display:flex;flex-wrap:wrap;gap:.4rem}
+.draw-bar button,.draw-open{min-height:44px}.draw-tools button[aria-pressed="true"]{outline:2px solid var(--da-gold,#d4af64)}
+.draw-swatch{display:inline-block;width:1.1rem;height:1.1rem;border-radius:50%;border:2px solid #000a;flex:none}
 .see-map-row{display:flex;justify-content:flex-end;margin-bottom:.4rem}
 /* Refonte v1.2 : vues MJ en narration et en exploration (MJ-6 à MJ-8, PI-9). */
 .section-title .off-script{margin-left:auto}.off-script.on{background:var(--gold);color:#16161a}

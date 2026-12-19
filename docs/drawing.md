@@ -1,0 +1,80 @@
+# Dessin et pointeur partagé — lot 0
+
+Source : CDC « Dessin et pointeur partagé » v1.0, validé le 07/12/2026 (DP-1 à DP-6 ; le contrat porte déjà les champs
+des lots 1 à 3 : DP-7, DP-9, DP-11). Code : `rpg_table/drawings.py` (table), `rpg_table/static/drawing.js` (couche de la
+carte), `frontend/src/components/Drawing.tsx` (outil « Dessiner »).
+
+## Parcours
+
+1. **« ✏️ Dessiner »** : sur « Voir la carte » (téléphone d'un joueur, 390 px) et sous la carte du MJ. L'outil marche sur
+   une carte en lecture seule : un dessin ne change rien à la partie. La télé montre, elle ne dessine pas.
+2. **Pointer** (DP-1) : outil « 👆 Pointer », on touche la carte ; un signal animé (deux anneaux et un point, 2,4 s)
+   apparaît à cet endroit chez tout le monde, télé comprise, dans la couleur de son auteur. Sans outil choisi, un
+   **appui long** (600 ms) sur une case vide pointe aussi.
+3. **Dessiner** (DP-2) : « 〰️ Main levée », « ➖ Ligne », « ➡️ Flèche », « ⭕ Cercle » (centre puis bord). Le trait suit
+   le doigt sur l'écran de son auteur, et part en direct vers les autres écrans (environ 20 images par seconde).
+4. **Une couleur par participant** (DP-3), donnée par la table à son arrivée dans la partie et gardée toute la séance ;
+   la barre de l'outil la montre (« Votre couleur »).
+5. **Éphémère par défaut** (DP-4) : un dessin fini s'efface seul de chaque écran au bout de 8 s (il pâlit sur les 2
+   dernières). **« 📌 Épingler le dernier dessin »** garde le dernier dessin encore à l'écran, quel qu'en soit l'auteur
+   (le groupe valide le plan) ; l'auteur reste celui qui l'a tracé. Un dessin épinglé reste jusqu'à la fin de la séance
+   et revient à la reconnexion ; son auteur (ou le MJ) le retire.
+6. **Les jetons ne bougent pas** (DP-5) : avec un outil choisi, le doigt pointe ou dessine et ne déplace aucun jeton ;
+   sans outil, glisser déplace le jeton comme avant et ne dessine rien.
+
+## Contrat WebSocket
+
+Positions en cases, fractions comprises (`{x, y}`, coin haut gauche de la carte en `(0, 0)`, au plus la largeur et la
+hauteur de la carte).
+
+| Commande | Charge | Réponse |
+|---|---|---|
+| `pointer.show` | `{x, y}` | aucun ack ; `pointer.shown` à la salle |
+| `drawing.stroke` | `{drawing_id, shape, points, visibility?}` (tracé en cours : 1 à 200 points) | aucun ack ; `drawing.stroke` à la salle |
+| `drawing.create` | `{drawing_id, shape, points, pinned?, visibility?}` | ack `{dessin}` ; `drawing.created` (éphémère) ou `drawing.pinned` |
+| `drawing.pin` | `{drawing_id}` | ack `{dessin}` ; `drawing.pinned` |
+| `drawing.delete` | `{drawing_id}` | ack `{drawing_id}` ; `drawing.deleted` |
+
+- `shape` : `freehand` (2 à 200 points), `line` et `arrow` (départ, arrivée), `circle` (centre, un point du bord).
+- `visibility` : `shared` (défaut, tout le groupe et la télé, DP-6) ou `private` (le MJ seul, DP-7 : l'événement ne
+  va qu'aux écrans de son auteur, jamais à un autre MJ ni à la télé ; `GET /drawings` et l'instantané ne le rendent
+  qu'à lui). Un joueur qui envoie `private` reçoit `forbidden`.
+- **Dessin** (ack, événements, instantané, REST) : `drawing_id`, `session_id`, `author_sub`, `color`, `shape`,
+  `points`, `pinned`, `visibility`, `created_at` ; un dessin éphémère porte aussi `expires_in_ms` (8000).
+- `pointer.shown` : `{author_sub, color, x, y}`. `drawing.stroke` (relayé) : `{drawing_id, author_sub, color, shape,
+  points, visibility}`. `drawing.deleted` : `{drawing_id}`. `drawings.cleared` : `{}` (tout part des écrans).
+- `pointer.shown`, `drawing.*` et `drawings.cleared` n'ont ni `seq` ni `event_id` : ils ne sont jamais rejoués ni
+  inscrits au journal.
+- `session.ready.drawing_color` : la couleur du participant (absente pour la télé).
+- `state.snapshot.drawings` : les dessins épinglés que voit cet écran, dans l'ordre où ils ont été épinglés. Relu à
+  chaque (re)connexion.
+- REST : `GET /api/v1/sessions/{id}/drawings` → `{items: [dessin…]}`, les mêmes ; `?view=tv` (ou une télé appairée) :
+  les dessins partagés seulement.
+
+## Contrôle et réglage de séance
+
+- `state.player_drawing` (défaut `true`, comme `state.range_requests`) : faux, les joueurs ne pointent ni ne
+  dessinent (`403 drawing_disabled`) ; le MJ si. Le MJ le change aujourd'hui avec `state.replace` ; le lot 1 ajoute
+  son bouton.
+- `drawing.pin` d'un dessin déjà effacé des écrans (plus de 8 s) ou inconnu : `409 drawing_not_found` (la connexion
+  reste ouverte). Un `drawing_id` déjà pris : `409 conflict`.
+- Partie en pause ou terminée : `409 session_paused` / `session_ended` pour toutes les commandes de dessin, le
+  pointage et le tracé en cours compris.
+- Un `drawing_id` reste à celui qui l'a commencé (premier tracé ou création) : un autre qui l'envoie reçoit
+  `403 forbidden` (comme un gabarit de zone). Épingler reste ouvert à tous.
+
+## Bornes
+
+- Débit : le pointage et le tracé en cours ont le seau des gabarits de zone (30 par seconde, rafale de 40) ; les autres
+  commandes celui de la table (10 par seconde, rafale de 20).
+- Points : 200 au plus par dessin ; positions entre 0 et la taille de la carte.
+- 100 dessins épinglés au plus par séance (`409 drawings_full`) ; 100 dessins éphémères encore à l'écran au plus
+  (`429`).
+- Délai : le pointage et le tracé prennent le chemin de `zone.preview` (contrôle d'appartenance réutilisé 2 s, seule la
+  dernière image d'un tracé attend dans la file d'un écran) : moins de 150 ms jusqu'aux autres écrans.
+
+## Fin de séance et changement de carte
+
+Hors v1, rien ne passe d'une séance à l'autre : la fin de la partie efface les dessins épinglés et les couleurs, et
+`drawings.cleared` les retire des écrans. Une autre carte (taille, image ou grille) efface les dessins épinglés sur
+l'ancienne.

@@ -318,6 +318,8 @@ class State(Strict):
     effects: Effects = Field(default_factory=Effects)
     # « Demander au MJ » (CDC Mesure des distances, MD-12) : le MJ peut couper les demandes d'exception pour la séance.
     range_requests: StrictBool = True
+    # Dessin et pointeur partagé (DP-9) : le MJ peut couper le pointeur et le dessin des joueurs pour la séance.
+    player_drawing: StrictBool = True
     ambiance: Ambiance = Field(default_factory=Ambiance)
 
     @model_validator(mode='after')
@@ -356,7 +358,7 @@ class Update(Strict):
 DEFAULTS = {'mode': 'narration', 'fog': {'enabled': False, 'revealed': [], 'hidden': []}, 'elements': [],
     'notes': {'scenario': '', 'next_step': '', 'goal': ''}, 'scene': {'title': ''},
     'clock': {'seconds': 0, 'visible': True}, 'effects': {'enabled': True, 'reduced': False}, 'range_requests': True,
-    'ambiance': Ambiance().model_dump(mode='json')}
+    'player_drawing': True, 'ambiance': Ambiance().model_dump(mode='json')}
 
 
 def normalize_fog(fog) -> dict:
@@ -653,6 +655,11 @@ def audience_event(event: dict, role: str, subject: str | None = None, vision=No
     if str(event.get('type', '')).startswith('measure.'):
         # Mesure des distances (MD-8, MD-9) : seules les mesures partagées sont diffusées, les mêmes pour tous.
         return {key: deepcopy(value) for key, value in event.items() if key != 'transient'}
+    if str(event.get('type', '')).startswith(('pointer.', 'drawing')):
+        # Dessin et pointeur (DP-6, DP-7) : tout le groupe, la télé comprise ; un dessin privé, son seul auteur.
+        if event.get('private_to') is not None and event['private_to'] != subject:
+            return None
+        return {key: deepcopy(value) for key, value in event.items() if key not in ('transient', 'private_to')}
     if event.get('type') == 'notebook.document' and (subject is None or event['payload'].get('recipient_sub') != subject):
         return None  # Carnet du joueur (CJ-4) : l'avis ne va qu'au destinataire du document, ni au MJ, ni à la télé, ni aux autres
     if event.get('type') == 'range_request.updated' and role != 'gm' and event['payload'].get('actor_sub') != subject:
