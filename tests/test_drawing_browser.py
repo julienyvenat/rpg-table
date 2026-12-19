@@ -75,9 +75,10 @@ def test_player_points_draws_an_arrow_in_their_colour_and_pins_it(server, browse
     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
 
     # DP-1: a touch with « Pointer » sends the point; the table's relay is drawn at once, in the author's colour.
-    page.mouse.click(*cell_point(page, MAP, 4.5, 3.5))
+    # (Away from Lyra's token, whose altitude arrows stand next to it.)
+    page.mouse.click(*cell_point(page, MAP, 9.5, 5.5))
     pointer = table.command('pointer.show')['payload']
-    assert set(pointer) == {'x', 'y'} and near(pointer, 4.5, 3.5)
+    assert set(pointer) == {'x', 'y'} and near(pointer, 9.5, 5.5)
     page.evaluate('''host => { const layer = document.querySelector(host).shadowRoot.querySelector('.draw-layer');
         window.__drawn = null; window.__sent = performance.now();
         new MutationObserver((_, observer) => { window.__drawn = performance.now(); observer.disconnect(); })
