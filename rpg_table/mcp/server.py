@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import os
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
 import httpx
@@ -148,7 +148,7 @@ def create_mcp(app_getter=None, *, transport='http') -> MCPServer:
                           secret: bool = False,
                           entered: Annotated[list[int], Field(min_length=1, max_length=100)] | None = None,
                           lang: Literal['en', 'fr'] = 'en') -> CallToolResult:
-        body = {'operation_id': str(operation_id), 'kind': kind, 'expression': expression, 'label': label,
+        body: dict[str, Any] = {'operation_id': str(operation_id), 'kind': kind, 'expression': expression, 'label': label,
             'reason': reason, 'lang': lang}
         if secret:
             body['secret'] = True
