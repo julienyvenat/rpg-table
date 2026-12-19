@@ -138,6 +138,7 @@ class Rooms:
         self.notebook = None  # Carnet du joueur (rpg_table.notebook), branché par l'application
         self.ranges = None  # Mesure des distances, lot 2 (rpg_table.ranges) : portées et exceptions de portée
         self.drawings = None  # Dessin et pointeur partagé (rpg_table.drawings), branché par l'application
+        self.one_click = None  # Jets en un clic, lot 1 (rpg_table.one_click) : jets de la fiche, mode de dés mémorisé
 
     async def resume_preparation(self, actor, session_id, context):
         """OT-3 : à la connexion d'un joueur, la table finit seule une préparation demandée par l'hôte."""

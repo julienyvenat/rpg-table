@@ -3,6 +3,7 @@
  *  the die kept come from the server (`notices`), never from a list of conditions coded here (ET-0). */
 import {useEffect,useMemo,useRef,useState} from 'react';
 import {label} from '../modes';
+import {api} from '../api';
 import type {Table} from '../hooks/useTable';
 import type {Token} from '../types';
 import type {Catalog} from './Conditions';
@@ -20,30 +21,58 @@ export function RollNotices({notices}:{notices?:RollNotice[]}){
     {notices.map(n=><li key={n.roll} className={n.reroll?'reroll':''}>{n.message}</li>)}</ul>;
 }
 
-/** One field per die rpg-rules asks for; the dice already entered stay, the missing one is asked with its reason. */
+/** One field per d20 rpg-rules asks for (two with advantage or disadvantage); the dice already entered stay, the missing one
+ *  is asked with its reason. Other dice (damage, healing) take the total of the dice thrown (JU-5). An impossible value is
+ *  refused with its reason, before anything is sent (JU-8). */
 export function RealDice({rolls,notices,reroll,busy,onSubmit}:{rolls:Required[];notices?:RollNotice[];reroll?:{id:string;entered:number[]}[];busy:boolean;
-  onSubmit:(rolls:{id:string;dice:number[]}[])=>void}){
-  const initial=()=>Object.fromEntries(rolls.map(r=>{const count=Math.max(1,r.dice?.count||1),entered=reroll?.find(x=>x.id===r.id)?.entered||[];
+  onSubmit:(rolls:{id:string;dice?:number[];total?:number}[])=>void}){
+  const summed=(r:Required)=>(r.dice?.faces||20)!==20;
+  const initial=()=>Object.fromEntries(rolls.map(r=>{const count=summed(r)?1:Math.max(1,r.dice?.count||1),entered=reroll?.find(x=>x.id===r.id)?.entered||[];
     return [r.id,Array.from({length:count},(_,i)=>entered[i]??0)];}));
   const [dice,setDice]=useState<Record<string,number[]>>(initial);
   useEffect(()=>setDice(initial()),[JSON.stringify(rolls),JSON.stringify(reroll)]);// eslint-disable-line react-hooks/exhaustive-deps
-  const ready=rolls.every(r=>(dice[r.id]||[]).every(d=>d>=1&&d<=(r.dice?.faces||20)));
-  return <form className="fields real-dice" onSubmit={e=>{e.preventDefault();if(ready)onSubmit(rolls.map(r=>({id:r.id,dice:dice[r.id]})));}}>
-    {rolls.map(r=>{const faces=r.dice?.faces||20,notice=notices?.find(n=>n.roll===r.id),values=dice[r.id]||[];
-      return <fieldset key={r.id}><legend>{values.length>1?`${values.length} dés (d${faces})`:`Votre dé (d${faces})`}</legend>
+  const bounds=(r:Required)=>{const faces=r.dice?.faces||20,count=Math.max(1,r.dice?.count||1);return summed(r)?[count,count*faces]:[1,faces];};
+  const wrong=rolls.flatMap(r=>{const [low,high]=bounds(r);return (dice[r.id]||[]).filter(d=>d&&(d<low||d>high)).map(d=>impossible(d,low,high));});
+  const ready=rolls.every(r=>{const [low,high]=bounds(r);return (dice[r.id]||[]).every(d=>d>=low&&d<=high);});
+  return <form className="fields real-dice" onSubmit={e=>{e.preventDefault();if(ready)onSubmit(rolls.map(r=>summed(r)?{id:r.id,total:dice[r.id][0]}:{id:r.id,dice:dice[r.id]}));}}>
+    {rolls.map(r=>{const faces=r.dice?.faces||20,count=Math.max(1,r.dice?.count||1),notice=notices?.find(n=>n.roll===r.id),values=dice[r.id]||[],[low,high]=bounds(r);
+      return <fieldset key={r.id}><legend>{summed(r)?`Lancez ${count}d${faces}`:values.length>1?`${values.length} dés (d${faces})`:`Votre dé (d${faces})`}</legend>
         {notice&&<p className="small notice">{notice.message}</p>}
-        {values.map((value,i)=><label key={i}>{values.length>1?(i?'Second résultat':'Premier résultat'):'Résultat'}
-          <input type="number" min={1} max={faces} required value={value||''} autoFocus={Boolean(notice?.entered)&&i===(notice?.entered?.length||0)}
+        {values.map((value,i)=><label key={i}>{summed(r)?'Total des dés':values.length>1?(i?'Second résultat':'Premier résultat'):'Résultat'}
+          <input type="number" inputMode="numeric" min={low} max={high} required value={value||''} autoFocus={Boolean(notice?.entered)&&i===(notice?.entered?.length||0)}
             onChange={e=>setDice(old=>({...old,[r.id]:values.map((v,j)=>j===i?Number(e.target.value):v)}))}/></label>)}
       </fieldset>;})}
+    {wrong.length>0&&<p className="error" role="alert">{wrong[0]}</p>}
     <div className="controls"><button disabled={busy||!ready}>Valider les dés</button></div>
   </form>;
 }
 
-const DICE_KEY='rpg-table.dice-mode';
-export function useDiceMode(){
-  const [mode,setMode]=useState<'server'|'manual'>(()=>localStorage.getItem(DICE_KEY)==='manual'?'manual':'server');
-  return [mode,(next:'server'|'manual')=>{localStorage.setItem(DICE_KEY,next);setMode(next);}] as const;
+export function impossible(value:number,low:number,high:number,lang:'fr'|'en'='fr'){
+  return lang==='en'?`${value} is impossible here: from ${low} to ${high}.`:`${value} est impossible ici : de ${low} à ${high}.`;
+}
+
+/** Dice of the table or real dice (JU-6): set for the campaign by the GM, changed by each player for themselves, kept by
+ *  the server, so the same choice is found on any device. */
+export function useDiceMode(table:Table){
+  type Modes={campaign:'server'|'manual';mine:'server'|'manual'|null;effective:'server'|'manual'};
+  // `loaded`: no roll before the saved mode is known, so a real-die player never gets a virtual die by accident.
+  const [modes,setModes]=useState<Modes&{loaded:boolean}>({campaign:'server',mine:null,effective:'server',loaded:false});
+  const share=(value:Modes)=>window.dispatchEvent(new CustomEvent('table-dice-mode',{detail:value}));
+  useEffect(()=>{
+    const changed=(e:Event)=>setModes({...(e as CustomEvent<Modes>).detail,loaded:true});  // every panel of the screen follows
+    window.addEventListener('table-dice-mode',changed);
+    api(table.base+'/dice-mode').then(value=>setModes(old=>value?.effective?{...value,loaded:true}:{...old,loaded:true}))
+      .catch(()=>setModes(old=>({...old,effective:'manual',loaded:true})));  // unknown: real die, the safe choice
+    return()=>window.removeEventListener('table-dice-mode',changed);
+  },[table.base]);
+  const put=async(scope:'campaign'|'me',mode:'server'|'manual'|null)=>{
+    const old=modes;  // shown at once, then as the server kept it
+    share(scope==='me'?{...old,mine:mode,effective:mode||old.campaign}:{...old,campaign:mode!,effective:old.mine||mode!});
+    try{const value=await api(table.base+'/dice-mode',{method:'PUT',body:JSON.stringify({scope,mode})},table.me?.csrf_token);
+      if(value?.effective)share(value);}
+    catch(err){share(old);table.setError((err as Error).message);}
+  };
+  return {...modes,mode:modes.effective,setMine:(mode:'server'|'manual'|null)=>put('me',mode),setCampaign:(mode:'server'|'manual')=>put('campaign',mode)};
 }
 
 function summary(result:any,kind:string){
@@ -62,7 +91,7 @@ export function RulesRoll({table,catalog,rollers,targets,kinds=KINDS.map(k=>k[0]
   kinds?:string[];title?:string;range?:{weapon:Weapon;ranges:Ranges;requests:RangeRequest[]}}){
   const snapshot=table.game.snapshot!;
   const [kind,setKind]=useState(kinds[0]),[roller,setRoller]=useState(rollers[0]?.id||''),[target,setTarget]=useState(''),[bonus,setBonus]=useState(0);
-  const [ability,setAbility]=useState(''),[dc,setDc]=useState(10),[mode,setMode]=useDiceMode(),[result,setResult]=useState<any>(null);
+  const [ability,setAbility]=useState(''),[dc,setDc]=useState(10),dice=useDiceMode(table),mode=dice.mode,setMode=dice.setMine,[result,setResult]=useState<any>(null);
   const body=useRef<Record<string,unknown>|null>(null);
   useEffect(()=>{if(!rollers.some(t=>t.id===roller))setRoller(rollers[0]?.id||'');},[rollers,roller]);
   const others=useMemo(()=>targets.filter(t=>t.id!==roller),[targets,roller]);

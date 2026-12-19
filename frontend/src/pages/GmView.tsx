@@ -27,6 +27,7 @@ import {RandomTablesPanel} from '../components/RandomTables';
 import {GameClock,RulesPanel,TimePanel} from '../components/RulesPanel';
 import {DueConditions,PoseCondition,useConditionActions,useConditionCatalog} from '../components/Conditions';
 import {RulesRoll} from '../components/RulesRolls';
+import {CampaignDiceMode} from '../components/OneClick';
 import {GmRangeRequests} from '../components/Ranges';
 import {VisionControls} from '../components/Vision';
 import {StoryStage} from '../components/StoryStage';
@@ -89,7 +90,7 @@ export function GmView({table}:{table:Table}){
   const loot=useLoot(table);
   const market=useMarket(table);
   const catalog=useConditionCatalog(table),conditionActions=useConditionActions(table);
-  const pose=host?null:<><PoseCondition table={table} catalog={catalog} gm/><RulesRoll table={table} catalog={catalog} rollers={snapshot.tokens} targets={snapshot.tokens}/></>;
+  const pose=host?null:<><PoseCondition table={table} catalog={catalog} gm/><CampaignDiceMode table={table}/><RulesRoll table={table} catalog={catalog} rollers={snapshot.tokens} targets={snapshot.tokens}/></>;
   const combat=snapshot.phase==='combat';
   const map=<section className="panel map-panel"><div className="section-title"><h2>Carte complète</h2><span className={'phase-tag '+(combat?'combat':'')}>{combat?'⚔ Combat · ':''}Vue MJ · tout est visible</span></div>
     {snapshot.combat&&<InitiativeBar snapshot={snapshot} subject={me!.subject} lang={table.lang} session={session} gm/>}
