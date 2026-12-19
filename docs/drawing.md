@@ -58,8 +58,10 @@ hauteur de la carte).
   son bouton.
 - `drawing.pin` d'un dessin déjà effacé des écrans (plus de 8 s) ou inconnu : `409 drawing_not_found` (la connexion
   reste ouverte). Un `drawing_id` déjà pris : `409 conflict`.
-- Partie en pause ou terminée : `409 session_paused` / `session_ended` pour `drawing.create`, `drawing.pin` et
-  `drawing.delete`.
+- Partie en pause ou terminée : `409 session_paused` / `session_ended` pour toutes les commandes de dessin, le
+  pointage et le tracé en cours compris.
+- Un `drawing_id` reste à celui qui l'a commencé (premier tracé ou création) : un autre qui l'envoie reçoit
+  `403 forbidden` (comme un gabarit de zone). Épingler reste ouvert à tous.
 
 ## Bornes
 
