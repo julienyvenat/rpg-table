@@ -236,12 +236,12 @@ class Drawings:
         context = await self.rooms.hub.authorize(actor, session_id, rid, permission='read', gm=True, running=False)
         state = self.store.current_state(session_id)
         map_ = state.get('map') or {}
-        people = {p.get('user_id'): p for p in context.get('participants', [])}
         names = {t.get('source_ref'): t.get('name') for t in state.get('tokens', [])}
-        items = []
-        for drawing in self.pinned(session_id):
+        items, drawings = [], self.pinned(session_id)
+        people = await self.rooms.hub.members(context['campaign_ref'], rid) if drawings else {}
+        for drawing in drawings:
             person = people.get(drawing['author_sub'], {})
-            role = person.get('role')  # None: no longer at the table
+            role = person.get('role')  # None: no longer a member of the campaign
             character = person.get('character_ref') if role == 'player' else None
             cells = []
             for p in drawing['points']:

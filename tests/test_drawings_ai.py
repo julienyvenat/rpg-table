@@ -8,7 +8,7 @@ import json
 from uuid import uuid4
 
 from tests.test_door_roles import scene
-from tests.test_drawings import ask, colour, draw, drain, socket
+from tests.test_drawings import ask, colour, command, draw, drain, socket
 from tests.test_rooms import auth, live, path  # noqa: F401 (fixture)
 from tests.test_voice_private import gm_agents_token
 
@@ -125,3 +125,39 @@ def test_mcp_tools_point_and_read_the_plan_with_the_ai_gm_token(live):
     assert [i['cells'] for i in read['structuredContent']['items']] == [[[8, 5], [12, 6]]]
     assert tool(live, 'get_pinned_drawings', {'session_id': live.session_id}, who='alice')['isError'] is True
     assert tool(live, 'point_on_map', {'session_id': live.session_id, 'x': 2, 'y': 2}, who='alice')['isError'] is True
+
+
+def test_an_author_away_from_the_table_keeps_their_name(live, monkeypatch):
+    """The session context only keeps the presences of the last 90 s: an idle player is still the author of their plan,
+    read in the campaign's members at the hub."""
+    scene(live)
+    live.tokens['ai'] = gm_agents_token(live)
+    with socket(live, 'alice') as alice:
+        draw(alice, 'arrow', (8.5, 5.5), (12.2, 6.7), pinned=True)
+    hub = live.app.state.drawings.rooms.hub
+    request = hub.request
+
+    async def idle(method, url, rid, **kwargs):
+        page = await request(method, url, rid, **kwargs)
+        if url.endswith('/context'):
+            page = page | {'participants': [p for p in page['participants'] if p.get('user_id') != live.alice.id]}
+        return page
+    monkeypatch.setattr(hub, 'request', idle)
+    [arrow] = plan(live)
+    assert arrow['author']['role'] == 'player' and arrow['author']['name']['en'] == 'ALICE_HERO'
+
+
+def test_a_paired_tv_sees_the_ai_gm_pointer(live):
+    """DP-10 with a real paired TV (`token_use: tv`), not only a GM screen in TV view."""
+    from tests.test_rooms import until
+    from tests.test_tv_pairing import Tv, attach
+    scene(live)
+    live.tokens['ai'] = gm_agents_token(live)
+    tv = Tv(live)
+    assert attach(live, tv.code).status_code == 201
+    tv.open()
+    with tv.ws() as screen:
+        screen.send_json(command('resume', after_seq=0))
+        until(screen, 'state.snapshot')
+        shown = point(live, wall_id='gate').json()
+        assert [e['payload'] for e in drain(screen)] == [shown]

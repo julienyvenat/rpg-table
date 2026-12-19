@@ -85,7 +85,7 @@ hauteur de la carte).
   **partagés** dans l'ordre où ils ont été épinglés, jamais un éphémère ni un dessin privé (même à son auteur). Chaque
   dessin porte en plus `cells` (cases de ses points, `[x, y]` entiers, doublons voisins retirés : départ et arrivée
   d'une flèche, centre et bord d'un cercle), `radius` (cercle, en cases) et `author` : `{sub, role (player, gm, ou
-  null s'il a quitté la table), character_ref (joueur), name (nom du pion de son personnage, null sans pion)}`. MJ
+  null s'il n'est plus membre de la campagne, lu au hub), character_ref (joueur), name (nom du pion de son personnage, null sans pion)}`. MJ
   courant, `table:read`, partie en cours ou non. Outil MCP `get_pinned_drawings`.
 
 ## Fin de séance et changement de carte
