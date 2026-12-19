@@ -13,7 +13,7 @@ from rpg_table.errors import TableError
 from rpg_table.state import Element, Name, Notes, Rect, Scene, State
 
 ACTIONS = ('mode.set', 'fog.update', 'element.create', 'element.update', 'element.delete', 'notes.update', 'effects.set',
-           'range_requests.set')
+           'range_requests.set', 'player_drawing.set')
 
 
 class ModeSet(Versioned):
@@ -87,9 +87,14 @@ class RangeRequestsSet(Versioned):
     enabled: StrictBool
 
 
+class PlayerDrawingSet(Versioned):
+    """Dessin et pointage des joueurs ouverts ou coupés pour la séance (CDC Dessin et pointeur, DP-9)."""
+    enabled: StrictBool
+
+
 MODELS = {'mode.set': ModeSet, 'fog.update': FogUpdate, 'element.create': ElementCreate,
     'element.update': ElementPatch, 'element.delete': Versioned, 'notes.update': NotesUpdate, 'effects.set': EffectsSet,
-    'range_requests.set': RangeRequestsSet}
+    'range_requests.set': RangeRequestsSet, 'player_drawing.set': PlayerDrawingSet}
 
 
 def element_ref(value):
@@ -113,6 +118,8 @@ def change_display(state, action, command, element_id=None):
         state['effects'] = dict(state.get('effects') or {}, **payload)
     elif action == 'range_requests.set':
         state['range_requests'] = command.enabled
+    elif action == 'player_drawing.set':
+        state['player_drawing'] = command.enabled
     elif action == 'element.create':
         state['elements'] = state['elements'] + [Element.model_validate(
             payload | {'id': 'element/' + str(uuid4())}).model_dump(mode='json')]
