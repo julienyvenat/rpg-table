@@ -17,6 +17,7 @@ export const DRAW_CSS = `
   .draw-layer .head { stroke:#000a; stroke-width:.06; }
   .draw-layer .ephemeral { animation: draw-fade var(--ttl, 8000ms) linear forwards; }
   .draw-layer .live { opacity:.85; }
+  .draw-layer .private .ink { stroke-dasharray:.45 .3; }
   .draw-layer .pointer circle { fill:none; stroke-width:.14; }
   .draw-layer .pointer .dot { stroke:#000a; stroke-width:.05; }
   .draw-layer .pointer .ring { animation: draw-ping 1.2s ease-out 2; transform-box: fill-box; transform-origin: center; }
@@ -149,7 +150,7 @@ export class DrawLayer {
       const d = item.drawing, group = document.createElementNS(SVG, 'g');
       group.dataset.drawing = id;
       group.dataset.shape = d.shape;
-      group.setAttribute('class', 'drawing' + (d.pinned ? ' pinned' : d.live ? ' live' : ' ephemeral') + (d.local ? ' mine' : ''));
+      group.setAttribute('class', 'drawing' + (d.pinned ? ' pinned' : d.live ? ' live' : ' ephemeral') + (d.local ? ' mine' : '') + (d.visibility === 'private' ? ' private' : ''));
       if (!d.pinned && !d.live) group.style.setProperty('--ttl', `${item.ttl}ms`), group.style.animationDelay = `-${Math.round(performance.now() - item.since)}ms`;
       for (const cls of ['outline', 'ink']) {
         const node = this.geometry(d);
