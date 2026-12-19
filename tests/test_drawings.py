@@ -83,6 +83,10 @@ def test_pointer_reaches_every_screen_in_under_150_ms_and_is_never_kept(table):
     live = table
     before = live.client.get(path(live, 'events'), headers=auth(live)).json()
     with socket(live, 'gm') as gm, socket(live, 'gm', view='tv') as tv, socket(live, 'bob') as bob, socket(live, 'alice') as alice:
+        # A first touch opens the fast path (membership checked, then reused 2 s, as for the zone templates).
+        alice.send_json(command('pointer.show', x=1, y=1))
+        for screen in (gm, tv, bob, alice):
+            wait(screen, 'pointer.shown')
         delays = []
         for step in range(5):
             started = perf_counter()
@@ -151,6 +155,19 @@ def test_pinned_drawing_is_kept_until_the_end_of_the_game_and_read_again_on_reco
         assert snapshot(live, who)['drawings'] == [expected, direct]
         assert listed(live, who) == [expected, direct]
     assert snapshot(live, 'gm', view='tv')['drawings'] == [expected, direct]
+
+
+def test_a_drawing_stays_with_the_participant_who_started_it(table):
+    """Comme un gabarit de zone : un autre ne reprend pas un tracé en cours, ni n'en vole l'identifiant."""
+    live = table
+    ident = str(uuid4())
+    with socket(live, 'bob') as bob, socket(live, 'alice') as alice:
+        alice.send_json(command('drawing.stroke', drawing_id=ident, shape='arrow', points=points((2, 3), (4, 3))))
+        assert wait(bob, 'drawing.stroke')['payload']['author_sub'] == live.alice.id
+        bob.send_json(command('drawing.stroke', drawing_id=ident, shape='arrow', points=points((9, 9), (1, 1))))
+        assert wait(bob, 'error')['payload']['error']['code'] == 'forbidden'
+        assert draw(bob, 'arrow', ident=ident)['payload']['error']['code'] == 'forbidden'
+        assert draw(alice, 'arrow', (2, 3), (6, 3), ident=ident)['payload']['author_sub'] == live.alice.id
 
 
 def test_only_its_author_or_the_gm_removes_a_pinned_drawing(table):
@@ -222,6 +239,7 @@ def test_drawings_leave_with_the_map_and_with_the_game(table):
     live = table
     with socket(live, 'gm', view='tv') as tv, socket(live, 'alice') as alice:
         draw(alice, 'arrow', pinned=True)
+        ephemeral = draw(alice, 'line')['payload']['drawing_id']
         drain(tv)
         state = live.client.get(path(live, 'state'), headers=auth(live)).json()
         moved = live.client.patch(path(live, 'map'), headers=auth(live), json={
@@ -229,6 +247,7 @@ def test_drawings_leave_with_the_map_and_with_the_game(table):
         assert moved.status_code == 200, moved.text
         assert [e['type'] for e in drain(tv)] == ['drawings.cleared']
         assert listed(live) == []
+        assert ask(alice, 'drawing.pin', drawing_id=ephemeral)['payload']['error']['code'] == 'drawing_not_found'
         draw(alice, 'line', pinned=True)
         drain(tv)
         version = live.client.get(path(live, 'state'), headers=auth(live)).json()['version']
@@ -236,6 +255,8 @@ def test_drawings_leave_with_the_map_and_with_the_game(table):
         assert ended.status_code == 200, ended.text
         assert [e['type'] for e in drain(tv)] == ['drawings.cleared']
         assert draw(alice, 'arrow')['payload']['error']['code'] == 'session_ended'
+        alice.send_json(command('pointer.show', x=1, y=1))
+        assert wait(alice, 'error')['payload']['error']['code'] == 'session_ended'
     assert listed(live) == []
 
 
@@ -262,3 +283,60 @@ def test_palette_is_readable_and_distinct_from_the_charte_meaning_colours():
         assert min(math.dist(lab(color), lab(other)) for other in meaning) >= 20, color
     for a, b in itertools.combinations(module.PALETTE, 2):
         assert math.dist(lab(a), lab(b)) >= 20, (a, b)
+
+
+def test_a_paired_tv_shows_the_group_and_never_draws(table):
+    """DP-6 avec une vraie télé appairée (`token_use: tv`) : pointeurs et dessins du groupe, jamais un dessin privé du MJ ;
+    elle ne pointe ni ne dessine."""
+    from tests.test_tv_pairing import Tv, attach
+    live = table
+    tv = Tv(live)
+    assert attach(live, tv.code).status_code == 201
+    tv.open()
+    with tv.ws() as screen, socket(live, 'gm') as gm, socket(live, 'alice') as alice:
+        screen.send_json(command('resume', after_seq=0))
+        assert 'drawing_color' not in until(screen, 'session.ready')['payload']
+        until(screen, 'state.snapshot')
+        draw(gm, 'circle', (4, 4), (6, 4), visibility='private', pinned=True)
+        shared = draw(alice, 'arrow', pinned=True)['payload']
+        alice.send_json(command('pointer.show', x=2, y=2))
+        assert [e['type'] for e in drain(screen)] == ['drawing.pinned', 'pointer.shown']
+        screen.send_json(command('pointer.show', x=1, y=1))
+        assert wait(screen, 'error')['payload']['error']['code'] == 'forbidden'
+    assert tv.get('drawings').json()['items'] == [shared]
+
+
+def test_private_drawing_events_reach_only_their_author():
+    """DP-7 (projection, sans hub) : un événement de dessin privé ne va qu'aux écrans de son auteur ; ni un autre MJ, ni
+    un joueur, ni la télé (sans sujet). Le marqueur interne ne quitte jamais la table."""
+    from rpg_table.state import project_event
+    payload = {'drawing_id': str(uuid4()), 'author_sub': 'user/gm-a', 'visibility': 'private'}
+    event = module.Drawings.event('drawing.stroke', payload, transient=True)
+    assert event['private_to'] == 'user/gm-a'
+    mine = project_event(event, 'gm', 'user/gm-a')
+    assert mine == {'v': 1, 'type': 'drawing.stroke', 'payload': payload}
+    assert project_event(event, 'gm', 'user/gm-b') is None
+    assert project_event(event, 'player', 'user/alice') is None
+    assert project_event(event, 'player', None) is None
+    shared = module.Drawings.event('drawing.created', payload | {'visibility': 'shared'})
+    assert project_event(shared, 'player', None)['payload']['visibility'] == 'shared'
+    assert 'private_to' not in shared
+    pointer = {'v': 1, 'type': 'pointer.shown', 'transient': True, 'payload': {'author_sub': 'user/alice', 'x': 1.0, 'y': 2.0}}
+    assert project_event(pointer, 'player', None) == {'v': 1, 'type': 'pointer.shown', 'payload': pointer['payload']}
+
+
+def test_shapes_and_bounds_of_the_contract():
+    """Bornes du contrat, sans hub : formes, nombre de points, positions."""
+    import pytest as _pytest
+    from pydantic import ValidationError
+    ident = str(uuid4())
+    for shape, n in (('arrow', 2), ('line', 2), ('circle', 2), ('freehand', 2), ('freehand', module.MAX_POINTS)):
+        module.Create.model_validate({'drawing_id': ident, 'shape': shape, 'points': points(*[(1, 1)] * n)})
+    for shape, n in (('arrow', 3), ('arrow', 1), ('circle', 3), ('freehand', 1), ('freehand', module.MAX_POINTS + 1), ('text', 2)):
+        with _pytest.raises(ValidationError):
+            module.Create.model_validate({'drawing_id': ident, 'shape': shape, 'points': points(*[(1, 1)] * n)})
+    module.Stroke.model_validate({'drawing_id': ident, 'shape': 'freehand', 'points': points((1, 1))})
+    with _pytest.raises(ValidationError):
+        module.Pointer.model_validate({'x': -1, 'y': 1})
+    with _pytest.raises(ValidationError):
+        module.Create.model_validate({'drawing_id': ident, 'shape': 'line', 'points': points((1, 1), (2, 2)), 'visibility': 'gm'})

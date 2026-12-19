@@ -27,6 +27,7 @@ from rpg_table.schemas import Strict
 EPHEMERAL_SECONDS = 8  # DP-4
 MAX_POINTS = 200  # main levée ; les flèches, lignes et cercles en ont deux
 MAX_PINNED = 100  # par séance
+MAX_EPHEMERAL = 100  # encore à l'écran, par séance
 # DP-3 : lisibles sur la carte et à ΔE ≥ 20 des couleurs de sens de la charte (or, danger, déplacement, bonus,
 # réaction, privé) et entre elles ; au-delà de huit participants, la palette recommence.
 PALETTE = ('#ff9a1f', '#3d6bff', '#c8f03c', '#ff86a6', '#f2f2f2', '#c9a27e', '#ff6b3d', '#d0ff8a')
@@ -102,11 +103,13 @@ def now():
 
 
 class Drawings:
-    """Dessins éphémères en mémoire ({séance: {drawing_id: (échéance, dessin)}}), épinglés et couleurs en base."""
+    """Dessins éphémères en mémoire ({séance: {drawing_id: (échéance, dessin, carte)}}), épinglés et couleurs en base."""
 
     def __init__(self, rooms):
         self.rooms = rooms
         self.recent = {}
+        self.authors = {}  # (séance, drawing_id) -> auteur de son premier tracé : un autre ne le reprend pas
+        self.maps = {}  # séance -> carte vue au dernier changement d'état (`follow`)
         self.colors = {}  # (séance, participant) -> couleur : lue en base une fois, puis à chaque image depuis la mémoire
 
     @property
@@ -129,6 +132,16 @@ class Drawings:
         map_ = state.get('map') or {}
         if any(p.x > map_.get('width', 0) or p.y > map_.get('height', 0) for p in points):
             raise TableError(422)
+        return state
+
+    def claim(self, session_id, ident, sub):
+        """Un dessin reste à celui qui l'a commencé, comme un gabarit de zone (`Zones.claim`)."""
+        owner = self.authors.get((session_id, ident))
+        if owner is not None and owner != sub:
+            raise TableError(403)
+        if len(self.authors) > 4096:
+            self.authors.clear()
+        self.authors[session_id, ident] = sub
 
     def color(self, session_id, sub):
         if (session_id, sub) in self.colors:
@@ -163,6 +176,7 @@ class Drawings:
 
     async def live(self, peer, session_id, kind, payload):
         sub = peer.actor['sub']
+        self.store.assert_running(session_id)
         if kind == 'pointer.show':
             pointer = Pointer.model_validate(payload)
             self.allowed(peer, session_id, [pointer])
@@ -171,6 +185,7 @@ class Drawings:
             return
         stroke = Stroke.model_validate(payload)
         self.allowed(peer, session_id, stroke.points, stroke.visibility)
+        self.claim(session_id, str(stroke.drawing_id), sub)
         await self.announce(session_id, self.event('drawing.stroke', {
             'drawing_id': str(stroke.drawing_id), 'author_sub': sub, 'color': self.color(session_id, sub),
             'shape': stroke.shape, 'points': [p.model_dump() for p in stroke.points], 'visibility': stroke.visibility},
@@ -194,42 +209,45 @@ class Drawings:
 
     def fresh(self, session_id):
         """Les éphémères encore à l'écran ; les autres sont oubliés."""
-        recent = self.recent.setdefault(session_id, {})
-        for key in [k for k, (until, _) in recent.items() if until <= monotonic()]:
+        recent = self.recent.get(session_id, {})
+        for key in [k for k, (until, _, _) in recent.items() if until <= monotonic()]:
             del recent[key]
         return recent
 
     async def create(self, peer, session_id, command):
         sub = peer.actor['sub']
-        self.allowed(peer, session_id, command.points, command.visibility)
+        state = self.allowed(peer, session_id, command.points, command.visibility)
         ident = str(command.drawing_id)
+        self.claim(session_id, ident, sub)
         if ident in self.fresh(session_id) or self.pinned_row(ident) is not None:
             raise TableError(409)
+        key = map_key(state)
         drawing = {'drawing_id': ident, 'session_id': session_id, 'author_sub': sub, 'color': self.color(session_id, sub),
                    'shape': command.shape, 'points': [p.model_dump() for p in command.points], 'pinned': command.pinned,
                    'visibility': command.visibility, 'created_at': now()}
         if command.pinned:
-            self.keep(session_id, drawing)
+            self.keep(session_id, drawing, key)
             await self.announce(session_id, self.event('drawing.pinned', drawing))
             return drawing
         if session_id not in self.recent and len(self.recent) > 256:
             self.recent.pop(next(iter(self.recent)))  # bounded memory: the oldest games lose their ephemeral drawings
-        recent = self.fresh(session_id)
-        if len(recent) >= MAX_PINNED:
+        recent = self.recent.setdefault(session_id, self.fresh(session_id))
+        if len(recent) >= MAX_EPHEMERAL:
             raise TableError(429)
-        recent[ident] = (monotonic() + EPHEMERAL_SECONDS, drawing)
+        recent[ident] = (monotonic() + EPHEMERAL_SECONDS, drawing, key)
         drawing = drawing | {'expires_in_ms': EPHEMERAL_SECONDS * 1000}
         await self.announce(session_id, self.event('drawing.created', drawing))
         return drawing
 
     async def pin(self, peer, session_id, ident):
         """N'importe quel participant épingle un dessin qu'il voit encore (le groupe valide le plan) ; l'auteur reste."""
-        self.allowed(peer, session_id, [])
+        key = map_key(self.allowed(peer, session_id, []))
         found = self.fresh(session_id).get(ident)
-        if found is None or not self.visible(found[1], peer.actor['sub']):
+        # A drawing of the previous map is gone with it, even within its 8 seconds.
+        if found is None or found[2] != key or not self.visible(found[1], peer.actor['sub']):
             raise TableError(409, code='drawing_not_found')
         drawing = found[1] | {'pinned': True}
-        self.keep(session_id, drawing)
+        self.keep(session_id, drawing, key)
         del self.recent[session_id][ident]
         await self.announce(session_id, self.event('drawing.pinned', drawing))
         return drawing
@@ -256,8 +274,7 @@ class Drawings:
         with self.store.lock, Session(self.store.engine) as db:
             return db.get(PinnedDrawing, ident)
 
-    def keep(self, session_id, drawing):
-        key = map_key(self.store.current_state(session_id))
+    def keep(self, session_id, drawing, key):
         with self.store.lock, Session(self.store.engine) as db:
             self.store.transaction(db)
             count = db.exec(select(func.count()).select_from(PinnedDrawing).where(PinnedDrawing.session_id == session_id)).one()
@@ -283,9 +300,15 @@ class Drawings:
         return self.pinned(session_id, None if tv else actor['sub'])
 
     async def follow(self, session_id, payload):
-        """Après chaque changement d'état : fin de partie, tous les dessins partent ; autre carte, ceux de l'ancienne."""
+        """Après chaque changement d'état : fin de partie, tous les dessins partent ; autre carte, ceux de l'ancienne.
+        Un jeton qui bouge ne coûte rien : la base n'est relue que si la carte a changé (ou au premier état vu)."""
         ended = (payload.get('change') or {}).get('type') == 'session.end'
         key = map_key(payload.get('state') or {})
+        if not ended and self.maps.get(session_id) == key:
+            return
+        if len(self.maps) > 1024:
+            self.maps.clear()
+        self.maps[session_id] = key
         with self.store.lock, Session(self.store.engine) as db:
             rows = db.exec(select(PinnedDrawing).where(PinnedDrawing.session_id == session_id)).all()
             gone = [row for row in rows if ended or row.data.get('map') != key]
@@ -294,8 +317,14 @@ class Drawings:
             if ended:
                 db.exec(delete(DrawingColor).where(DrawingColor.session_id == session_id))
             db.commit()
+        recent = self.fresh(session_id)
+        stale = [ident for ident, (_, _, drawn_on) in recent.items() if ended or drawn_on != key]
+        for ident in stale:
+            del recent[ident]
         if ended:
-            self.colors = {key: value for key, value in self.colors.items() if key[0] != session_id}
-        recent = self.recent.pop(session_id, None) if ended else None
-        if gone or recent:
+            self.colors = {k: v for k, v in self.colors.items() if k[0] != session_id}
+            self.authors = {k: v for k, v in self.authors.items() if k[0] != session_id}
+            self.recent.pop(session_id, None)
+            self.maps.pop(session_id, None)
+        if gone or stale:
             await self.announce(session_id, {'v': 1, 'type': 'drawings.cleared', 'payload': {}})
