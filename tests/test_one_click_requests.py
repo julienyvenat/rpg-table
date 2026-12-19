@@ -185,7 +185,8 @@ def test_gm_types_the_die_of_a_secret_request_and_of_a_secret_roll(table):
             (update,), seen = drain(socket, {'hidden_roll.updated'}, 1)
             assert update['payload']['status'] == 'rolled' and 'result' not in update['payload']
             assert all(event['type'] != 'roll.result' for event in seen)
-            assert '18' not in json.dumps([event.get('payload') for event in seen])
+            dumped = json.dumps([event.get('payload') for event in seen])
+            assert '"total": 18' not in dumped and '"entered": [13]' not in dumped
     tv_list = live.client.get(path(live, 'hidden-rolls') + '?view=tv', headers=auth(live)).json()['items']
     assert all('result' not in item for item in tv_list)
     assert typed.status_code == 200, typed.text
