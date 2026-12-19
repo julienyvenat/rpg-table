@@ -24,6 +24,8 @@ export const DRAW_CSS = `
   @keyframes draw-ping { from { transform: scale(.3); opacity:1; } to { transform: scale(2.2); opacity:0; } }
   @media (prefers-reduced-motion: reduce) { .draw-layer .pointer .ring { animation:none; } .draw-layer .ephemeral { animation:none; } }
   :host([data-draw-tool]) .viewport { cursor:crosshair; }
+  /* DP-5: while a drawing tool is chosen, nothing on the map moves a token, not even the altitude arrows. */
+  :host([data-draw-tool]) .lift { display:none !important; }
 `;
 
 export class DrawLayer {

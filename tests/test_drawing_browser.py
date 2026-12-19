@@ -101,6 +101,7 @@ def test_player_points_draws_an_arrow_in_their_colour_and_pins_it(server, browse
     assert near(done['points'][0], 2.5, 3.5) and near(done['points'][1], 6.5, 3.5)
     assert all(f['payload']['drawing_id'] == done['drawing_id'] for f in frames)
     assert sent(table, 'token.move') == []  # DP-5: the arrow started on Lyra's token, the token stays
+    assert page.evaluate(f'''getComputedStyle(document.querySelector('{MAP}').shadowRoot.querySelector('.lift')).display''') == 'none'
 
     # DP-3, DP-4: the table's relay, in the author's colour, fades after 8 s.
     send(table, 'drawing.created', drawing(done['drawing_id'], points=((2.5, 3.5), (6.5, 3.5)), expires_in_ms=8000))
