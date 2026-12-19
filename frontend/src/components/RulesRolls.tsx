@@ -47,20 +47,30 @@ export function RealDice({rolls,notices,reroll,busy,onSubmit}:{rolls:Required[];
   </form>;
 }
 
-export function impossible(value:number,low:number,high:number){
-  return `${value} est impossible ici : de ${low} à ${high}.`;
+export function impossible(value:number,low:number,high:number,lang:'fr'|'en'='fr'){
+  return lang==='en'?`${value} is impossible here: from ${low} to ${high}.`:`${value} est impossible ici : de ${low} à ${high}.`;
 }
 
 /** Dice of the table or real dice (JU-6): set for the campaign by the GM, changed by each player for themselves, kept by
  *  the server, so the same choice is found on any device. */
 export function useDiceMode(table:Table){
   type Modes={campaign:'server'|'manual';mine:'server'|'manual'|null;effective:'server'|'manual'};
-  const [modes,setModes]=useState<Modes>({campaign:'server',mine:null,effective:'server'});
-  useEffect(()=>{api(table.base+'/dice-mode').then(value=>{if(value?.effective)setModes(value);}).catch(()=>{});},[table.base]);
+  // `loaded`: no roll before the saved mode is known, so a real-die player never gets a virtual die by accident.
+  const [modes,setModes]=useState<Modes&{loaded:boolean}>({campaign:'server',mine:null,effective:'server',loaded:false});
+  const share=(value:Modes)=>window.dispatchEvent(new CustomEvent('table-dice-mode',{detail:value}));
+  useEffect(()=>{
+    const changed=(e:Event)=>setModes({...(e as CustomEvent<Modes>).detail,loaded:true});  // every panel of the screen follows
+    window.addEventListener('table-dice-mode',changed);
+    api(table.base+'/dice-mode').then(value=>setModes(old=>value?.effective?{...value,loaded:true}:{...old,loaded:true}))
+      .catch(()=>setModes(old=>({...old,effective:'manual',loaded:true})));  // unknown: real die, the safe choice
+    return()=>window.removeEventListener('table-dice-mode',changed);
+  },[table.base]);
   const put=async(scope:'campaign'|'me',mode:'server'|'manual'|null)=>{
+    const old=modes;  // shown at once, then as the server kept it
+    share(scope==='me'?{...old,mine:mode,effective:mode||old.campaign}:{...old,campaign:mode!,effective:old.mine||mode!});
     try{const value=await api(table.base+'/dice-mode',{method:'PUT',body:JSON.stringify({scope,mode})},table.me?.csrf_token);
-      setModes(old=>value?.effective?value:scope==='me'?{...old,mine:mode,effective:mode||old.campaign}:{...old,campaign:mode!,effective:old.mine||mode!});}
-    catch(err){table.setError((err as Error).message);}
+      if(value?.effective)share(value);}
+    catch(err){share(old);table.setError((err as Error).message);}
   };
   return {...modes,mode:modes.effective,setMine:(mode:'server'|'manual'|null)=>put('me',mode),setCampaign:(mode:'server'|'manual')=>put('campaign',mode)};
 }

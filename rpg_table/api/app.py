@@ -87,7 +87,7 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
     ranges = Ranges(rooms)
     rooms.ranges = ranges
     from rpg_table.one_click import OneClick
-    one_click = OneClick(rooms)  # jets en un clic, lot 1 : jets de la fiche, mode de dés mémorisé
+    one_click = rooms.one_click = OneClick(rooms)  # jets en un clic, lot 1 : jets de la fiche, mode de dés mémorisé
     from rpg_table.console import Console
     console = Console(rooms)
     rooms.console = preparation.console = console

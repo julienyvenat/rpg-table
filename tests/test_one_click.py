@@ -2,6 +2,7 @@
 
 Vrai hub ; doubles HTTP de rpg-rules (attaque contre une CA, avec avantage proposé) et de rpg-characters (`roll-options`).
 """
+import asyncio
 import json
 
 import httpx
@@ -90,6 +91,12 @@ def test_dice_mode_set_for_the_campaign_then_changed_by_one_player(table):
     assert dice_mode(live, 'bob')['effective'] == 'manual'
     assert dice_mode(live, 'alice', scope='me', mode=None)['effective'] == 'manual'
     dice_mode(live, 'alice', status=422, scope='me', mode='dice')
+    # The TV reads the public table only: no dice mode, no sheet.
+    tv, one_click = {'sub': 'tv', 'token_use': 'tv', 'scope': 'table:read', 'campaigns': {}}, live.app.state.rooms.one_click
+    for call in (one_click.dice_mode(tv, live.session_id, 'rid'), one_click.roll_options(tv, live.session_id, 'token/x', 'fr', 'rid')):
+        with pytest.raises(TableError) as refused:
+            asyncio.run(call)
+        assert refused.value.status == 403
 
 
 def test_roll_options_of_my_character_only(table):

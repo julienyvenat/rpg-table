@@ -87,10 +87,11 @@ class OneClick:
     async def roll_options(self, actor, session_id, token, lang, rid):
         ranges = self.rooms.ranges
         context, current, _ = await ranges.sight(actor, session_id, rid, permission='read')
+        # Ownership first: a player learns nothing about a token that is not theirs (hidden or missing alike).
+        await ranges.own(actor, session_id, context, current, token, rid)
         mine = next((t for t in current['tokens'] if t['id'] == token), None)
         if mine is None or not mine['source_ref'].startswith('characters:character/'):
             raise TableError(422)
-        await ranges.own(actor, session_id, context, current, token, rid)
         ident = mine['source_ref'].removeprefix('characters:character/')
         try:
             options = await self.rooms.sources.read('characters', f'/api/v1/characters/{ident}/roll-options', rid,
