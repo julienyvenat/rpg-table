@@ -374,6 +374,7 @@ article.undone p{text-decoration:line-through;opacity:.65}
 .one-click .roll-buttons{display:grid;grid-template-columns:1fr 1fr;gap:.5rem;margin:.4rem 0}
 .one-click .roll-button{min-height:var(--da-touch);display:flex;justify-content:space-between;align-items:center;gap:.4rem;text-align:left}
 .one-click .roll-button.chosen{border-color:var(--da-gold);background:var(--da-surface-2);color:var(--da-text)}
+.one-click .roll-button.lit{width:100%;border-color:var(--da-gold);box-shadow:0 0 0 2px var(--da-gold)}
 .one-click .toggle{min-height:var(--da-touch);margin:.2rem .3rem .2rem 0;background:var(--da-surface-2);color:var(--da-text);border:1px solid var(--da-line)}
 .one-click .toggle.on{border:2px solid var(--da-gold);color:var(--da-gold-strong);font-weight:700}
 .one-click .roll-modes{display:flex;flex-wrap:wrap}.one-click .roll-modes .toggle{flex:1 1 0;min-width:0;padding-inline:.3rem}

@@ -1,4 +1,4 @@
-# Jets en un clic (CDC Jets en un clic, lot 1)
+# Jets en un clic (CDC Jets en un clic, lots 1 et 2)
 
 Le joueur lance depuis l'onglet Fiche (tests, sauvegardes, compétences) et l'onglet Combat (attaques d'arme et de sort)
 de son téléphone, en un geste, au dé de la table ou au vrai dé. La table ne calcule aucune règle.
@@ -38,4 +38,30 @@ appareils. La télé n'y a pas accès.
 
 La valeur de la CA de la cible ne part jamais vers un joueur : `target: {kind: "ac"}` sans `value` dans ce qu'il reçoit
 (résultat, rejeu), le MJ la voit (JU-9). Le formulaire « Jet d'attaque » reste dans l'onglet Combat pour l'exception de
-portée accordée par le MJ (MD-13) ; l'enchaînement attaque → dégâts est le lot 2.
+portée accordée par le MJ (MD-13).
+
+## Attaque puis dégâts (lot 2 : JU-9, JU-10, JU-12, JU-14)
+
+1. Le joueur choisit sa cible puis son arme : l'attaque (`attack_roll`) se déroule comme un jet ci-dessus. Le joueur ne
+   reçoit que « Touché » ou « Raté », avec son dé et son total : ni la CA, ni la marge.
+2. Si l'attaque touche, le bouton des dégâts s'allume (arme dont la fiche donne `damage`). Il envoie `POST /resolve`
+   avec `action: {kind: "damage", user, label, damage}` (les dégâts de la fiche) et `attack: "resolution/<id>"`,
+   l'attaque enregistrée. La table vérifie que cette attaque a touché, qu'elle vient du même personnage et qu'elle n'a
+   pas encore fait ses dégâts. Elle donne ensuite elle-même à rpg-rules la cible (`targets`) et le critique
+   (`critical`) de l'attaque : le téléphone ne les fixe pas. Refus : `422` (action d'un autre type, `check`, `area`,
+   autre cible, attaque d'un autre personnage, aperçu d'attaque `apply: false`), `404` (attaque inconnue dans la
+   séance), `409` (attaque ratée, dégâts déjà faits). Un joueur ne fait pas de dégâts sans `attack` (`403`) ; le MJ si
+   (piège, décision).
+3. Dés de la table : un geste, les dégâts sont tirés et appliqués. Vrai dé : un aperçu (`apply: false`) rend le jet
+   demandé ; le téléphone affiche « Lance 1d8 », ou « Critique : lance 2d8. » sur un coup critique (le nombre de dés
+   vient de rpg-rules, variante `max_plus_roll` comprise). Le joueur tape le total de chaque jet demandé (`{id, total}`, hors bornes refusé).
+4. Les dégâts s'appliquent à la cible comme toute résolution : PV du jeton, ou de la fiche pour un personnage. Les PV
+   d'une créature qui n'est pas un personnage restent au MJ : la copie du joueur n'a pas `hit_points` sur ses
+   `outcome.damage` / `outcome.healing`, comme l'état qu'il reçoit.
+5. Moteur injoignable : la table tire les dégâts bruts (`POST /rolls`) ; au vrai dé, le joueur tape chaque dé
+   (`entered`). Le jet part au journal et au MJ, qui applique les dégâts.
+
+Les dés de dégâts viennent de la fiche relayée au téléphone, comme le bonus d'attaque (lot 1) : la table ne les
+revérifie pas.
+
+Une attaque de sort n'a pas de bouton de dégâts : ses dégâts viennent du sort lancé.
