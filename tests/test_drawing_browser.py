@@ -163,3 +163,66 @@ def test_pinned_drawings_come_back_on_reconnection_and_the_tv_shows_the_group(se
     tv.wait_for_function(f'''document.querySelector('{TV}').shadowRoot.querySelectorAll('.draw-layer .drawing').length === 0''')
     assert not table.errors, table.errors
     tv.close()
+
+
+GM_MAP = '.map-panel rpg-battlemap'
+
+
+def test_gm_draws_privately_shows_it_clears_all_and_switches_players_off(server, browser):
+    """Lot 1 (DP-7, DP-9) : le MJ trace en privé (en pointillés chez lui), le montre au groupe, efface tout d'un geste et
+    coupe le dessin des joueurs pour la séance."""
+    page = browser.new_page(viewport={'width': 1280, 'height': 900})
+    table = Table(page, 'gm', GM, state('exploration', gm=True))
+    table.server = server
+    page.goto(f'{server}/sessions/{SESSION}')
+    page.locator(GM_MAP).wait_for()
+    page.get_by_role('button', name='✏️ Dessiner').click()
+    page.get_by_label('Dessin privé (vous seul)').check()
+    page.get_by_role('button', name='➡️ Flèche').click()
+    show = page.get_by_role('button', name='👁️ Montrer au groupe')
+    assert show.is_disabled()
+    slide(page, GM_MAP, (8.5, 6.5), (11.5, 6.5))
+    done = table.command('drawing.create')['payload']
+    assert done['visibility'] == 'private'
+    assert all(f['payload']['visibility'] == 'private' for f in sent(table, 'drawing.stroke'))
+    send(table, 'drawing.created', drawing(done['drawing_id'], points=((8.5, 6.5), (11.5, 6.5)), author_sub=GM,
+                                           visibility='private', expires_in_ms=8000))
+    page.wait_for_function(f'''document.querySelector('{GM_MAP}').shadowRoot.querySelector('.draw-layer .drawing.private')''')
+    table.shot('drawing-gm-private')
+    show.click()
+    assert table.command('drawing.show')['payload'] == {'drawing_id': done['drawing_id']}
+    send(table, 'drawing.created', drawing(done['drawing_id'], points=((8.5, 6.5), (11.5, 6.5)), author_sub=GM, expires_in_ms=8000))
+    page.wait_for_function(f'''!document.querySelector('{GM_MAP}').shadowRoot.querySelector('.draw-layer .drawing.private')''')
+
+    page.get_by_role('button', name='🧽 Tout effacer').click()
+    assert table.command('drawing.clear')['payload'] == {}
+
+    players = page.get_by_label('Les joueurs peuvent dessiner et pointer (séance)')
+    assert players.is_checked()
+    with page.expect_request(lambda r: r.url.endswith('/player-drawing') and r.method == 'PATCH') as request:
+        players.click()  # controlled by the table: it changes with the next state
+    body = request.value.post_data_json
+    assert body['enabled'] is False and body['expected_version'] == 5
+    assert not table.errors, table.errors
+    page.close()
+
+
+def test_player_tool_is_greyed_while_the_gm_switched_drawing_off(server, browser):
+    """DP-9 côté joueur, 390 px : outil grisé et appui long sans effet tant que le dessin est coupé ; rouvert, il revient."""
+    page = browser.new_page(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True)
+    table = Table(page, 'player', ALICE, seen() | {'player_drawing': False})
+    table.server = server
+    open_map(page, table)
+    page.get_by_text('Le MJ a coupé le dessin pour les joueurs.').wait_for()
+    assert page.get_by_role('button', name='✏️ Dessiner').is_disabled()
+    page.mouse.move(*cell_point(page, MAP, 8.5, 6.5))
+    page.mouse.down()
+    page.wait_for_timeout(800)
+    page.mouse.up()
+    assert sent(table, 'pointer.show') == []
+    table.shot('drawing-390-off')
+    table.push('state.updated', {'state': seen() | {'player_drawing': True}, 'version': 6, 'change': {'type': 'player_drawing.set'}}, 4)
+    page.get_by_role('button', name='✏️ Dessiner').click()
+    page.get_by_text('Touchez la carte : un signal apparaît chez tout le monde.').wait_for()
+    assert not table.errors, table.errors
+    page.close()

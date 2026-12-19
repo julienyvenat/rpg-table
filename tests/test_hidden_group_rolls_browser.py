@@ -57,7 +57,7 @@ def test_gm_group_roll_detail_per_player_outcome_and_rule(server, browser):
     submit = panel.get_by_role('button', name='Demander le jet de groupe')
     panel.get_by_label('Type de jet').fill('Discrétion')
     panel.get_by_label('Expression', exact=True).fill('1d20+1')
-    panel.get_by_label('Difficulté cachée', exact=True).fill('15')
+    panel.get_by_label('Difficulté cachée (option)').fill('15')
     members = panel.locator('fieldset', has_text='Joueurs concernés')
     members.get_by_label('Lyra', exact=True).check()
     # At least two players: one is not a group.

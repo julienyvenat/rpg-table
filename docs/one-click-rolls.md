@@ -66,6 +66,38 @@ revérifie pas.
 
 Une attaque de sort n'a pas de bouton de dégâts : ses dégâts viennent du sort lancé.
 
+## Demandes de jet du MJ (lot 3 : JU-2, JU-3, JU-7)
+
+Les demandes passent par les jets cachés (`docs/hidden-rolls.md`) : `POST /hidden-rolls`, WebSocket `hidden_roll.create`,
+MCP `hidden_roll` (MJ humain, MJ IA, Claude MJ par `gm_request_roll`).
+
+- `check` (`skill/perception`, `save/dexterity`, `ability/strength`, mêmes clés que `roll-options`) : la demande vise le
+  jet de la fiche. La table lit le bonus sur la fiche de chaque joueur (`roll-options` de rpg-characters) et en fait
+  l'expression (`1d20+5`) ; fiche injoignable ou bonus inconnu : l'expression du MJ (`1d20` par défaut), le MJ tranche.
+- « Perception pour tout le monde » : `kind: group` + `check`, chaque joueur coché (« Tous les joueurs ») ; la
+  difficulté est facultative pour une demande ou un groupe : sans elle, pas d'issue, le MJ reçoit les totaux et tranche.
+- Sur le téléphone, le bouton du jet demandé s'allume dans l'onglet Fiche (section ouverte d'office) ; le toucher répond
+  à la demande avec le même déroulé que le lot 1 (mode proposé par le moteur, gardé ou corrigé, vrai dé tapé).
+  Le rappel « Le MJ te demande un jet » répond aussi en un geste, ou avec les chiffres du vrai dé en mode vrai dé.
+- Réponse : `POST /hidden-rolls/{id}/roll` (`hidden_roll.roll`, MCP `roll_hidden_request`) avec `mode`
+  (`normal`, `advantage`, `disadvantage` : d20 seulement) et `entered` (faces lues ; deux en avantage). Valeur impossible
+  ou mauvais nombre de faces : 422, rien n'est tiré.
+- `secret: true` (demande ou groupe) : le joueur touche, la table tire le dé sans `roll.result` public ni journal public ;
+  joueurs et télé ne reçoivent ni `result` ni `roll_id` avant la révélation (JU-3). Un joueur ne tape jamais le dé d'une
+  demande secrète (422 `secret_die_typed_by_gm`).
+- Vrai dé et jet secret (JU-7) : le MJ humain lance son dé et le tape, sur une demande secrète
+  (`…/roll` avec `entered`, panneau « Jets cachés » : « Taper le dé ») ou sur son propre jet secret (`kind: secret` +
+  `entered`, « Ton vrai dé »). Le téléphone du joueur en mode vrai dé affiche « Le MJ lance ton dé ».
+- Une demande secrète touchée depuis la fiche garde le mode proposé par le moteur (rien n'est montré au joueur que
+  « Jet secret envoyé au MJ »). Le dé part en visibilité MJ : comme pour tout dé du MJ, les autres écrans, y compris
+  le téléphone de celui qui a touché, voient brièvement « Le MJ lance les dés… ».
+- Seul le MJ **humain** tape un vrai dé : `entered` d'un jet secret est refusé au MJ IA (422), son dé est tiré par la
+  table. Avec un MJ IA, un joueur en mode vrai dé touche donc sa demande secrète et la table lance.
+- Le MJ IA (outil `hidden_roll` de rpg-gm-agents) fixe toujours une difficulté citée pour une demande (IA-1) ; seul le
+  MJ humain et Claude MJ peuvent demander un jet sans difficulté.
+- Le MJ IA reçoit le résultat par son tour `hidden_roll` (texte sans total pour une demande secrète) ou, pour Claude MJ,
+  par `gm_wait_for_event` ; il lit le total dans sa liste des jets cachés.
+
 ## Télé, journal et correction (lot 4)
 
 - Télé (JU-16) : chaque jet public s'affiche quelques secondes avec le chiffre du dé, le bonus et le total (icône du vrai

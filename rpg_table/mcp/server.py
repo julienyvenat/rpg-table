@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import os
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
 import httpx
@@ -131,19 +131,29 @@ def create_mcp(app_getter=None, *, transport='http') -> MCPServer:
         '= note MJ jamais révélée, rule_ref = règle citée (MJ IA). kind=group : jet de groupe (members = 2 à 12 '
         '{target, expression?}) contre une difficulté cachée commune ; chaque joueur lance, la table voit chaque dé et '
         'chaque total, jamais la difficulté ni les issues ; l’issue de groupe suit la règle de rpg-rules, citée dans '
-        'result.rule. MJ courant + table:write ; operation_id stable.'))
-    async def hidden_roll(session_id: UUID, operation_id: UUID, kind: Literal['secret', 'requested', 'group'],
-                          expression: Annotated[str, Field(min_length=1, max_length=128, strict=True)], ctx: Context,
+        'result.rule. difficulty facultative pour requested et group : sans elle, le MJ tranche avec les totaux. '
+        'check (Jets en un clic) = jet de la fiche demandé (skill/perception, save/dexterity, ability/strength) : le '
+        'bouton s’allume sur le téléphone du joueur et le bonus est lu sur sa fiche (expression = repli). secret=true '
+        '(requested, group) : le joueur touche, seul le MJ voit le dé et le total jusqu’à la révélation. entered '
+        '(kind=secret, MJ humain seulement ; refusé au MJ IA) : faces du vrai dé lancé par le MJ. MJ courant + table:write ; operation_id stable.'))
+    async def hidden_roll(session_id: UUID, operation_id: UUID, kind: Literal['secret', 'requested', 'group'], ctx: Context,
+                          expression: Annotated[str, Field(min_length=1, max_length=128, strict=True)] = '1d20',
                           difficulty: Annotated[int, Field(ge=0, le=1000, strict=True)] | None = None,
                           label: Annotated[str, Field(max_length=120, strict=True)] = '',
                           reason: Annotated[str, Field(max_length=200, strict=True)] = '',
                           rule_ref: Annotated[str, Field(min_length=1, max_length=200, strict=True)] | None = None,
                           target: Annotated[str, Field(min_length=1, max_length=200, strict=True)] | None = None,
                           members: Annotated[list[dict], Field(min_length=2, max_length=12)] | None = None,
+                          check: Annotated[str, Field(pattern=r'^(skill|save|ability)/[a-z_]{1,40}$')] | None = None,
+                          secret: bool = False,
+                          entered: Annotated[list[int], Field(min_length=1, max_length=100)] | None = None,
                           lang: Literal['en', 'fr'] = 'en') -> CallToolResult:
-        body = {'operation_id': str(operation_id), 'kind': kind, 'expression': expression, 'label': label,
+        body: dict[str, Any] = {'operation_id': str(operation_id), 'kind': kind, 'expression': expression, 'label': label,
             'reason': reason, 'lang': lang}
-        for key, value in (('difficulty', difficulty), ('rule_ref', rule_ref), ('target', target), ('members', members)):
+        if secret:
+            body['secret'] = True
+        for key, value in (('difficulty', difficulty), ('rule_ref', rule_ref), ('target', target), ('members', members),
+                           ('check', check), ('entered', entered)):
             if value is not None:
                 body[key] = value
         return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/hidden-rolls', body=body)
@@ -161,12 +171,17 @@ def create_mcp(app_getter=None, *, transport='http') -> MCPServer:
             params |= {'recent': 'true', 'limit': 200}
         return await call(ctx, 'GET', f'/api/v1/sessions/{session_id}/hidden-rolls', params=params)
 
-    @server.tool(description=('Joueur : lancer le jet demandé par le MJ (hidden_roll_id). Le serveur tire le dé ; la réponse '
-        'donne le dé et le total, jamais la difficulté ni l’issue. table:state, joueur visé seulement ; operation_id stable.'))
+    @server.tool(description=('Joueur : lancer le jet demandé par le MJ (hidden_roll_id). Le serveur tire le dé, ou prend '
+        'les faces du vrai dé (entered ; deux d20 avec mode advantage/disadvantage) ; la réponse donne le dé et le total, '
+        'jamais la difficulté ni l’issue (rien du tout pour une demande secrète). MJ humain : entered sur une demande '
+        'secrète = son propre vrai dé. table:state, joueur visé seulement ; operation_id stable.'))
     async def roll_hidden_request(session_id: UUID, hidden_roll_id: Annotated[str, Field(min_length=1, max_length=64)],
-                                  operation_id: UUID, ctx: Context) -> CallToolResult:
+                                  operation_id: UUID, ctx: Context,
+                                  mode: Literal['normal', 'advantage', 'disadvantage'] = 'normal',
+                                  entered: Annotated[list[int], Field(min_length=1, max_length=100)] | None = None) -> CallToolResult:
+        body = {'operation_id': str(operation_id), 'mode': mode} | ({'entered': entered} if entered is not None else {})
         return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/hidden-rolls/{roll_ref(hidden_roll_id)}/roll',
-            body={'operation_id': str(operation_id)})
+            body=body)
 
     @server.tool(description=('Gérer un jet caché (MJ courant + table:write ; operation_id stable). action=resolve : l’issue '
         'a été narrée, le rappel « en attente de la décision du MJ » disparaît chez le joueur. action=reveal : révéler à toute '
