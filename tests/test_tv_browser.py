@@ -124,7 +124,7 @@ def test_waiting_tv_goes_back_to_a_new_code_when_the_game_is_closed(table, brows
     page.wait_for_url(f'{table.origin}/sessions/{table.session}/tv', timeout=15000)
     # Écran de ralliement (ES-3) : QR pour rejoindre et joueurs connectés, mis à jour quand quelqu'un arrive.
     page.get_by_text('La partie va commencer').wait_for(timeout=15000)
-    assert page.locator('.tv-rally img.tv-qr').is_visible()
+    page.locator('.tv-rally img.tv-qr').wait_for(timeout=10000)  # hauteur nulle tant que le SVG n’est pas chargé
     assert page.get_by_text('Personne n’est encore connecté.').is_visible()
     shot(page, 'tv-rally-empty')
     ref = 'characters:character/' + str(uuid4())
