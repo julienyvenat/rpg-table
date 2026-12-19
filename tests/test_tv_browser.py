@@ -51,6 +51,11 @@ def table(tmp_path):
         return {'sub': HOST, 'token_use': 'user', 'exp': time() + 900, 'campaigns': {CAMPAIGN: 'gm'},
             'scope': ['table:read', 'table:state', 'table:write']}
     app.state.hub.request, app.state.hub.membership, app.state.identity.verify = request, membership, verify
+    names = {}
+
+    async def character(ref, context, rid, *, owners=None):
+        return {'name': names[ref]}
+    app.state.sources.character = character
     app.state.store.create(session, CAMPAIGN)
     server = uvicorn.Server(uvicorn.Config(app, host='127.0.0.1', port=port, log_level='error', access_log=False))
     thread = threading.Thread(target=server.run, daemon=True)
@@ -60,7 +65,7 @@ def table(tmp_path):
         sleep(.02)
     assert server.started
     host = httpx.Client(base_url=origin + f'/api/v1/sessions/{session}', headers={'Authorization': 'Bearer host-token'}, trust_env=False)
-    yield SimpleNamespace(origin=origin, session=session, host=host, context=context)
+    yield SimpleNamespace(origin=origin, session=session, host=host, context=context, names=names)
     host.close()
     server.should_exit = True
     thread.join(10)
@@ -90,7 +95,7 @@ def test_tv_page_shows_code_and_qr_follows_attach_and_detach(table, browser):
     page.on('pageerror', lambda error: errors.append(str(error)))
     page.goto(table.origin + '/tv')
     code = page.locator('.tv-code').inner_text()
-    assert len(code) == 4 and page.locator('.tv-qr svg').is_visible()
+    assert len(code) == 6 and page.locator('.tv-qr svg').is_visible()
     assert page.get_by_text(f'saisissez {code} dans le salon').is_visible()
     shot(page, 'tv-code')
     assert table.host.get('/tv-pairings').json() == {'items': []}
@@ -105,7 +110,7 @@ def test_tv_page_shows_code_and_qr_follows_attach_and_detach(table, browser):
     # Révoquée : socket fermée, retour sur /tv avec un nouveau code.
     page.wait_for_url(table.origin + '/tv', timeout=15000)
     fresh = page.locator('.tv-code').inner_text()
-    assert len(fresh) == 4 and fresh != code and page.locator('.tv-qr svg').is_visible()
+    assert len(fresh) == 6 and fresh != code and page.locator('.tv-qr svg').is_visible()
     shot(page, 'tv-detached')
     assert not errors, errors
 
@@ -117,10 +122,23 @@ def test_waiting_tv_goes_back_to_a_new_code_when_the_game_is_closed(table, brows
     code = page.locator('.tv-code').inner_text()
     assert table.host.post('/tv-pairings', json={'code': code}).status_code == 201
     page.wait_for_url(f'{table.origin}/sessions/{table.session}/tv', timeout=15000)
+    # Écran de ralliement (ES-3) : QR pour rejoindre et joueurs connectés, mis à jour quand quelqu'un arrive.
     page.get_by_text('La partie va commencer').wait_for(timeout=15000)
+    assert page.locator('.tv-rally img.tv-qr').is_visible()
+    assert page.get_by_text('Personne n’est encore connecté.').is_visible()
+    shot(page, 'tv-rally-empty')
+    ref = 'characters:character/' + str(uuid4())
+    table.names[ref] = 'Elarion'
+    table.context['participants'] = [{'user_id': HOST, 'role': 'gm', 'character_ref': None},
+                                     {'user_id': 'user/' + str(uuid4()), 'role': 'player', 'character_ref': ref}]
+    page.locator('.tv-rally li', has_text='Elarion').wait_for(timeout=10000)
+    assert page.locator('.tv-rally li', has_text='MJ').is_visible()
+    html = page.content()
+    assert 'Bearer' not in html and '/join/' not in html and ref not in html and HOST not in html
+    shot(page, 'tv-rally')
     table.context['session']['state'] = 'closed'
     # Sans WebSocket, la télé revérifie toutes les 3 s : 404 sur sa session, retour sur /tv avec un nouveau code.
     page.wait_for_url(table.origin + '/tv', timeout=10000)
     fresh = page.locator('.tv-code').inner_text()
-    assert len(fresh) == 4 and fresh != code
+    assert len(fresh) == 6 and fresh != code
     assert table.host.get('/tv-pairings').json() == {'items': []}
