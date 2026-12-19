@@ -11,8 +11,11 @@ joueur, dessins éphémères ou épinglés.
 - Contrat posé pour les lots suivants : un dessin est `shared` (tout le groupe, la télé comprise, DP-6) ou `private`
   (le MJ seul, il ne quitte jamais l'écran de son auteur, DP-7) ; `state.player_drawing` coupe le dessin des joueurs.
 - La télé ne dessine pas, elle montre. Rien de ceci n'entre dans le journal.
+- Lot 3 : le MJ IA pointe par REST (`point`, DP-10), le même signal que `pointer.show`, sur un point ou au milieu d'une
+  porte ; il lit le plan des joueurs (`plan`, DP-11) : les dessins épinglés partagés, avec leur auteur et leurs cases.
 """
 from datetime import datetime, timezone
+from math import floor, hypot
 from time import monotonic, time
 from typing import Literal
 from uuid import UUID
@@ -87,6 +90,19 @@ class Stroke(Shape):
 
 class Create(Shape):
     pinned: StrictBool = False
+
+
+class GmPointer(Strict):
+    """DP-10 : le MJ (le MJ IA surtout) pointe un point de la carte ou le milieu d'un mur, d'une porte."""
+    x: StrictFloat | None = Field(default=None, ge=0, le=1000)
+    y: StrictFloat | None = Field(default=None, ge=0, le=1000)
+    wall_id: str | None = Field(default=None, pattern=r'^[a-z0-9][a-z0-9-]{0,39}$')
+
+    @model_validator(mode='after')
+    def one_target(self):
+        if (self.wall_id is None) == (self.x is None or self.y is None) or (self.x is None) != (self.y is None):
+            raise ValueError('A point or a wall')
+        return self
 
 
 class Ref(Strict):
@@ -190,6 +206,55 @@ class Drawings:
             'drawing_id': str(stroke.drawing_id), 'author_sub': sub, 'color': self.color(session_id, sub),
             'shape': stroke.shape, 'points': [p.model_dump() for p in stroke.points], 'visibility': stroke.visibility},
             transient=True))
+
+    async def point(self, actor, session_id, rid, body):
+        """DP-10 : le MJ pointe par REST, le MJ IA surtout (même signal animé que `pointer.show`, chez tous). Une porte
+        secrète pas encore trouvée n'existe pas : la pointer la dévoilerait."""
+        from rpg_table.doors import cells_of, known
+        context = await self.rooms.hub.authorize(actor, session_id, rid, gm=True)
+        self.rooms.rate_preview(actor['sub'])
+        self.store.assert_running(session_id)
+        state = self.store.current_state(session_id)
+        map_ = state.get('map') or {}
+        x, y = body.x, body.y
+        if body.wall_id is not None:
+            wall = self.store.door_of(context['campaign_ref'], state, body.wall_id)
+            if wall is None or wall.get('kind') == 'door' and not known(wall):
+                raise TableError(404)
+            x0, y0, x1, y1 = cells_of(wall, map_['width'], map_['height'])
+            x, y = round((x0 + x1) / 2, 2), round((y0 + y1) / 2, 2)
+        if x > map_.get('width', 0) or y > map_.get('height', 0):
+            raise TableError(422)
+        sub = actor['sub']
+        shown = {'author_sub': sub, 'color': self.color(session_id, sub), 'x': x, 'y': y}
+        await self.announce(session_id, {'v': 1, 'type': 'pointer.shown', 'transient': True, 'payload': shown})
+        return shown
+
+    async def plan(self, actor, session_id, rid):
+        """DP-11 : les dessins épinglés du groupe, pour que le MJ IA comprenne le plan des joueurs : leur auteur (rôle,
+        personnage, nom de son pion), leur forme et leurs cases. Jamais un éphémère, jamais un dessin privé."""
+        context = await self.rooms.hub.authorize(actor, session_id, rid, permission='read', gm=True, running=False)
+        state = self.store.current_state(session_id)
+        map_ = state.get('map') or {}
+        people = {p.get('user_id'): p for p in context.get('participants', [])}
+        names = {t.get('source_ref'): t.get('name') for t in state.get('tokens', [])}
+        items = []
+        for drawing in self.pinned(session_id):
+            person = people.get(drawing['author_sub'], {})
+            role = person.get('role')  # None: no longer at the table
+            character = person.get('character_ref') if role == 'player' else None
+            cells = []
+            for p in drawing['points']:
+                cell = [min(floor(p['x']), max(map_.get('width', 1) - 1, 0)), min(floor(p['y']), max(map_.get('height', 1) - 1, 0))]
+                if not cells or cells[-1] != cell:
+                    cells.append(cell)
+            item = drawing | {'cells': cells, 'author': {'sub': drawing['author_sub'], 'role': role,
+                                                          'character_ref': character, 'name': names.get(character)}}
+            if drawing['shape'] == 'circle':
+                (a, b) = drawing['points']
+                item['radius'] = round(hypot(b['x'] - a['x'], b['y'] - a['y']), 1)
+            items.append(item)
+        return items
 
     # Dessins terminés (DP-4) --------------------------------------------------------------------------------------
 

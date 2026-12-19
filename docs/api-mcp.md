@@ -103,6 +103,8 @@ source, langues et informations légales sont conservées dans les sorties autor
 | `attach_npc_voice` | `session_id`, `event_id`, `operation_id`, `asset_ref` (voix rpg-media de la campagne) | write MJ ; voix clonée d'une réplique improvisée (`voice: live`) |
 | `set_off_script` | `session_id`, `operation_id`, `off_script` | write MJ ; même effet que le bouton « Hors scénario » |
 | `get_party_vision` | `session_id` | MJ ; par PJ : lumière, créatures vues ou en silhouette, portes connues (MV-29), voir [vision.md](vision.md) |
+| `point_on_map` | `session_id`, `x?`, `y?`, `wall_id?` (un point en cases, ou le milieu d'un mur ou d'une porte) | MJ ; le signal du pointeur chez tous, rien n'est gardé (DP-10), voir [drawing.md](drawing.md) |
+| `get_pinned_drawings` | `session_id` | MJ ; dessins épinglés partagés avec forme, cases et auteur, jamais un éphémère ni un privé (DP-11) |
 | `get_map_walls` | `session_id` | MJ ; murs, portes (secrètes, `dc`), fenêtres, lumières, ambiance |
 | `update_door` | `session_id`, `operation_id`, `expected_version`, `wall_id`, `door?` open/closed/locked, `discovered?` | write MJ |
 | `use_door` | `session_id`, `operation_id`, `expected_version`, `wall_id`, `token_id` UUID, `method?` pick/force | MJ, ou joueur pour son PJ adjacent ; jet de rpg-rules à DD caché |
