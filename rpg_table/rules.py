@@ -26,6 +26,7 @@ from sqlmodel import Field as SQLField, SQLModel, Session, select
 
 from rpg_table.errors import TableError
 from rpg_table.ranges import RangeSource
+from rpg_table.one_click import hide_defense
 from rpg_table.schemas import Strict
 
 MAX_STEPS = 4
@@ -1231,6 +1232,8 @@ class Resolver:
                 asked = command.action.get('condition')
                 # What the player sent is theirs: hiding it would tell them the target carries it in secret.
                 result = redact(result | {'notices': []}, keys, ids - {asked, 'condition/' + str(asked)})
+                # La défense de la cible ne part jamais vers un joueur : touché ou raté seulement (JU-9).
+                result = hide_defense(result)
                 result['notices'] = notices(redact(trace, keys, ids - {asked, 'condition/' + str(asked)}), result['rules'],
                                             names, command.lang, manual)
                 if whole:

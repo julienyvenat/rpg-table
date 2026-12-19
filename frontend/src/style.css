@@ -370,3 +370,13 @@ article.undone p{text-decoration:line-through;opacity:.65}
 .notebook-editor{border:1px solid var(--da-gold);border-radius:var(--da-radius);padding:.6rem .8rem;margin:.6rem 0;background:var(--da-surface-2)}
 .notebook-editor textarea{font-family:var(--da-font-story);min-height:9rem}
 .notebook-notice{min-height:var(--da-touch)}
+/* Jets en un clic, lot 1 : boutons de la fiche au doigt (390 px), mode proposé corrigeable d'un geste, vrai dé au pavé numérique. */
+.one-click .roll-buttons{display:grid;grid-template-columns:1fr 1fr;gap:.5rem;margin:.4rem 0}
+.one-click .roll-button{min-height:var(--da-touch);display:flex;justify-content:space-between;align-items:center;gap:.4rem;text-align:left}
+.one-click .roll-button.chosen{border-color:var(--da-gold);background:var(--da-gold-soft)}
+.one-click .toggle{min-height:var(--da-touch);margin:.2rem .3rem .2rem 0}.one-click .toggle.on{border-color:var(--da-gold);background:var(--da-gold-soft)}
+.one-click .roll-modes{display:flex;flex-wrap:wrap}.one-click .roll-modes .toggle{flex:1 1 0;min-width:0;padding-inline:.3rem}
+.one-click .die-input{font-size:2rem;text-align:center;min-height:56px}
+.one-click .roll-result{text-align:center;border:1px solid var(--da-line);border-radius:var(--da-radius);padding:.6rem;margin:.6rem 0}
+.one-click .roll-result .die{font-size:3rem;font-weight:800;margin:0}.one-click .roll-total{font-weight:600}
+.one-click button.link{background:none;border:0;padding:0;min-height:0;color:var(--da-gold);text-decoration:underline}

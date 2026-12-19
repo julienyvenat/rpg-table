@@ -198,6 +198,7 @@ class Store(ActionStore, HiddenRollStore, VisionStore):
         from rpg_table.ranges import RangeRequest  # exceptions de portée (mesure des distances, lot 2) : additive
         from rpg_table.drawings import DrawingColor, PinnedDrawing  # dessin et pointeur partagé, lot 0 : additive
         from rpg_table.media_recovery import PendingImage  # image en attente (messages guidés, lot 2) : additive
+        from rpg_table.one_click import DiceModeSetting  # mode de dés mémorisé (jets en un clic, lot 1) : additive
         upgrade(self.engine, [RoomRecord.__table__, ChatEvent.__table__, JournalDelivery.__table__],
             [PersistentState.__table__, StateEvent.__table__, TokenIdentity.__table__], RollRecord.__table__,
             [AgentLink.__table__, AgentAction.__table__, Activity.__table__, AgentCancellation.__table__, AgentControl.__table__],
@@ -207,7 +208,8 @@ class Store(ActionStore, HiddenRollStore, VisionStore):
             [ConsoleState.__table__, ConsoleReceipt.__table__], [ZonePlacement.__table__], [SceneRecord.__table__, NpcSpeech.__table__, PendingImage.__table__],
             [ClaudeLink.__table__, ClaudeClaim.__table__, ClaudeAssistantLink.__table__],
             [MapWalls.__table__, Exploration.__table__, MapLights.__table__, MapTerrain.__table__, MapElevation.__table__], [LootShare.__table__, MarketStall.__table__],
-            [RangeRequest.__table__], [DrawingColor.__table__, PinnedDrawing.__table__])
+            [RangeRequest.__table__], [DrawingColor.__table__, PinnedDrawing.__table__],
+            [DiceModeSetting.__table__])
         self.init_vision()
 
     def transaction(self, db):

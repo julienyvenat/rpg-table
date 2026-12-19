@@ -5,6 +5,7 @@ import type {ReactNode} from 'react';
 import {GameClock} from '../components/RulesPanel';
 import {Concentration,ConditionList,PoseCondition,useConditionCatalog} from '../components/Conditions';
 import {RollNotices,RulesRoll,useRollNotices} from '../components/RulesRolls';
+import {OneClickRolls} from '../components/OneClick';
 import type {Catalog} from '../components/Conditions';
 import {Feed,HpBar,Initiative,ModePill,ConnectionLost,Notice,RulesAbsent} from '../components/Common';
 import {api} from '../api';
@@ -143,7 +144,7 @@ export function PlayerView({table}:{table:Table}){
         <Feed table={table} title={mode==='narration'?'Échanger avec le MJ':'Récit'} names={choices.names} action={ai}/></>}
       {tab==='fiche'&&<Sheet character={mine} conditions={<ConditionList token={own} snapshot={snapshot} catalog={catalog} empty="Aucun état."/>}/>}
       {tab==='fiche'&&own&&<HelpTip help={help} id="jet" current={tip}/>}
-      {tab==='fiche'&&own&&<RulesRoll table={table} catalog={catalog} rollers={[own]} targets={[]} kinds={['saving_throw','ability_check']} title="Jet depuis la fiche"/>}
+      {tab==='fiche'&&own&&<OneClickRolls table={table} catalog={catalog} token={own}/>}
       {tab==='carnet'&&<NotebookPanel table={table} notice={notebook} others={(party?.characters||[]).filter(c=>c.ref!==mine?.ref&&c.ref.startsWith('characters:character/')).map(c=>({ref:c.ref.replace(/^characters:/,''),name:c.name||choices.names[c.ref]||'—'}))}/>}
       {tab==='inventaire'&&<Inventory character={mine}/>}
       {(tab==='lore'||tab==='decouvertes')&&<Discoveries snapshot={snapshot}/>}
@@ -231,6 +232,7 @@ function CombatSheet({table,character,act,catalog}:{table:Table;character?:Chara
         :<div className="controls"><button disabled={!active||!chosen||table.busy} onClick={()=>act(`${attack} contre ${label(chosen!.name)}${request?.status==='accepted'?' (exception de portée accordée par le MJ)':''}.`)}>Attaquer</button>
 </div>}
     </section>
+    {own&&<OneClickRolls table={table} catalog={catalog} token={own} targets={targets} attacks/>}
     {own&&<RulesRoll table={table} catalog={catalog} rollers={[own]} targets={targets} kinds={['attack_roll']} title="Jet d’attaque"
       range={{weapon,ranges,requests}}/>}
     {recent.length>0&&<section className="panel"><h2>Derniers jets</h2><RollNotices notices={recent}/></section>}
