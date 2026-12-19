@@ -43,6 +43,17 @@ def hide_defense(value):
     return value
 
 
+def hide_creature_hit_points(result, state):
+    """A player's copy of a resolution without the hit points of a creature that is not a character: they stay with
+    the GM, as in the state the players receive. `result` is already the player's own copy."""
+    characters = {t['id'] for t in state['tokens'] if t['source_ref'].startswith('characters:')}
+    for effect in (result.get('rules') or {}).get('effects') or []:
+        if isinstance(effect, dict) and effect.get('brick') in ('outcome.damage', 'outcome.healing') \
+                and effect.get('creature') not in characters:
+            effect.pop('hit_points', None)
+    return result
+
+
 class OneClick:
     def __init__(self, rooms):
         self.rooms = rooms

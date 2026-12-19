@@ -26,7 +26,7 @@ from sqlmodel import Field as SQLField, SQLModel, Session, select
 
 from rpg_table.errors import TableError
 from rpg_table.ranges import RangeSource
-from rpg_table.one_click import hide_defense
+from rpg_table.one_click import hide_creature_hit_points, hide_defense
 from rpg_table.schemas import Strict
 
 MAX_STEPS = 4
@@ -60,6 +60,8 @@ class RulesCommand(Strict):
     # exception accordée par le MJ (MD-13) laisse partir un jet hors de portée.
     range: RangeSource | None = None
     range_exception: str | None = Field(default=None, pattern=r'^range-request/[0-9a-f-]{36}$')
+    # Dégâts d'une attaque touchée (CDC Jets en un clic, JU-10) : la table y met la cible et le critique de l'attaque.
+    attack: str | None = Field(default=None, pattern=r'^resolution/[0-9a-f-]{36}$')
 
     @model_validator(mode='after')
     def bounded(self):
@@ -1082,6 +1084,29 @@ class Resolver:
             db.commit()
         return result, referral
 
+    def damage_of(self, session_id, command):
+        """JU-10, JU-12: the damage of a hit the table recorded, once, against its target. The table, not the phone,
+        tells rpg-rules the target and whether the hit was critical (the engine then doubles the dice, JU-14)."""
+        action = deepcopy(command.action)
+        if action['kind'] != 'damage' or 'check' in action or 'area' in action:
+            raise TableError(422)
+        with self.store.lock, Session(self.store.engine) as db:
+            row = db.get(RulesResolution, command.attack.removeprefix('resolution/'))
+            if row is None or row.session_id != session_id:
+                raise TableError(404)
+            later = db.exec(select(RulesResolution.result).where(RulesResolution.session_id == session_id,
+                                                                 RulesResolution.created_at >= row.created_at)).all()
+        test = next((e for e in (row.result.get('rules') or {}).get('effects') or [] if isinstance(e, dict)
+                     and e.get('brick') == 'outcome.d20_test' and e.get('test') == 'attack_roll'), None)
+        target = ((test or {}).get('target') or {}).get('creature')
+        if test is None or test.get('creature') != action.get('user') or not isinstance(target, str):
+            raise TableError(422)
+        if action.get('targets') not in (None, [target]):
+            raise TableError(422)
+        if test.get('success') is not True or any(r.get('attack') == command.attack for r in later):
+            raise TableError(409)  # a miss deals nothing; a hit deals its damage once
+        return action | {'targets': [target], 'critical': bool(test.get('critical'))}
+
     async def resolve(self, actor, session_id, command, rid, *, whole=False):
         """`whole`: rpg-rules sees every creature even for a player (an event that ends conditions anywhere).
 
@@ -1151,9 +1176,10 @@ class Resolver:
                 if command.action['kind'] == 'apply_condition' and (command.visibility == 'gm'
                         or command.action.get('level') is not None or command.action.get('end_triggers')):
                     raise TableError(403)  # a player's condition is known; level and duration are the GM's call
+            action = self.damage_of(session_id, command) if command.attack else deepcopy(command.action)
             state = {k: v for k, v in current.items() if k in State.model_fields}
             rules_context, sheets = await self.context(state, context, rid, command.lang, visible=visible)
-            request = {'contract_version': '1', 'context': rules_context, 'action': deepcopy(command.action),
+            request = {'contract_version': '1', 'context': rules_context, 'action': action,
                        'rolls': deepcopy(command.rolls)}
             faller = next((t for t in state['tokens'] if t['id'] == request['action'].get('user')), None)
             if request['action'].get('kind') == 'fall' and faller and 'landing_altitude_m' not in request['action']:
@@ -1232,13 +1258,16 @@ class Resolver:
                 asked = command.action.get('condition')
                 # What the player sent is theirs: hiding it would tell them the target carries it in secret.
                 result = redact(result | {'notices': []}, keys, ids - {asked, 'condition/' + str(asked)})
-                # La défense de la cible ne part jamais vers un joueur : touché ou raté seulement (JU-9).
-                result = hide_defense(result)
+                # La défense de la cible ne part jamais vers un joueur : touché ou raté seulement (JU-9) ; les PV d'une
+                # créature restent au MJ, comme dans l'état (JU-10).
+                result = hide_creature_hit_points(hide_defense(result), current)
                 result['notices'] = notices(redact(trace, keys, ids - {asked, 'condition/' + str(asked)}), result['rules'],
                                             names, command.lang, manual)
                 if whole:
                     sight = self.store.vision_view(current, context['campaign_ref'], 'player', actor['sub'])
                     result = unseen(result, {t['id'] for t in project_state(current, 'player', sight)['tokens']})
+            if command.attack and command.apply and data['outcome'] == 'effects':
+                result['attack'] = command.attack  # its damage is done: once per hit
             result, referral = self.record(session_id, actor['sub'], operation, command_hash, result, data, command.action,
                                            queue=command.apply)
             if exception and data['outcome'] != 'roll_required':
