@@ -44,7 +44,7 @@ from rpg_table.health_light import ReportCommand, report
 from rpg_table.rules import RulesCommand, ReferralDecision, ClockCommand, ConditionCommand, ConditionChange, ConcentrationEnd
 from rpg_table.measures import Measure
 from rpg_table.ranges import RangeAsk, RangeCheck, RangeDecision
-from rpg_table.table_modes import RangeRequestsSet
+from rpg_table.table_modes import PlayerDrawingSet, RangeRequestsSet
 from rpg_table.zones import Apply, Cancel, MoveZone, Placement, Reveal, Submit, TemplateQuery
 
 def create_app(settings: Settings | None = None, *, hub_transport=None, identity_transport=None, sources=None, bridge_transport=None) -> FastAPI:
@@ -651,6 +651,11 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
     async def range_requests_set(ident: UUID, body: RangeRequestsSet, request: Request):
         """Le MJ ouvre ou coupe les demandes d'exception de portée pour la séance."""
         return await display_command(ident, body, request, 'range_requests.set')
+
+    @app.patch('/api/v1/sessions/{ident}/player-drawing')
+    async def player_drawing_set(ident: UUID, body: PlayerDrawingSet, request: Request):
+        """Le MJ ouvre ou coupe le dessin et le pointage des joueurs pour la séance (CDC Dessin et pointeur, DP-9)."""
+        return await display_command(ident, body, request, 'player_drawing.set')
 
     @app.post('/api/v1/sessions/{ident}/zones/{zone}/apply')
     async def zones_apply(ident: UUID, zone: UUID, body: Apply, request: Request):
