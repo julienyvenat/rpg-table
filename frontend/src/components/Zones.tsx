@@ -12,6 +12,7 @@ import type {Token} from '../types';
 import {useConditionCatalog} from './Conditions';
 import {DoorDialog,MyLight,useDoors} from './Vision';
 import {useMeasureTool} from './Measure';
+import {useDrawingTool} from './Drawing';
 
 type Shape={geometry:string;width_ratio:number;default_width_feet:number|null;label:string};
 type Catalog={available:boolean;shapes:Record<string,Shape>;grid:{snap:boolean;distance_per_cell:number;unit:string};coverage_threshold?:number|null};
@@ -62,6 +63,8 @@ export function MapScreen({table,onClose,token,handle,fx=false}:{table:Table;onC
   const door=useCallback((wall:string)=>{doors.use(wall);},[doors.use]);
   // CDC Mesure des distances, lot 1: « Mesurer » on this screen, private until shared on the TV (MD-1, MD-8, MD-9).
   const measure=useMeasureTool(table);
+  // CDC Dessin et pointeur, lot 0: point and draw for the whole group (DP-1 to DP-6).
+  const draw=useDrawingTool(table);
   // CDC Mesure des distances, lot 2 (MD-4, MD-6): the player drags their own token; the map shows the distance moved and
   // the movement left, and the table refuses a move beyond it.
   const move=useCallback((value:any)=>{table.game.send('token.move',value);},[table.game.send]);
@@ -69,9 +72,10 @@ export function MapScreen({table,onClose,token,handle,fx=false}:{table:Table;onC
     <header className="bar"><h2>Carte de la table</h2><span className="muted small">{own?'Ce que voit votre personnage':'Même vue que la télé'}</span>{own&&<MyLight table={table} token={token}/>}<button className="quiet" onClick={onClose}>Fermer la carte</button></header>
     {snapshot.mode==='exploration'&&<Breadcrumb map={snapshot.map}/>}
     {own&&<DoorDialog doors={doors}/>}
-    <div className="measure-tool">{measure.toolbar}</div>
+    <div className="measure-tool">{measure.toolbar}{draw.toolbar}</div>
     <BattleMap snapshot={snapshot} session={table.session} subject={token?table.me!.subject:''} role="player" view={own?'default':'tv'} readonly lang={table.lang} move={move} zones={table.game.zones} handle={handle} fx={fx} door={own&&token?door:undefined}
-      measures={table.game.measures} ruler={measure.ruler} onMeasure={measure.onMeasure}/>
+      measures={table.game.measures} ruler={measure.ruler} onMeasure={measure.onMeasure}
+      drawings={table.game.drawings} drawTool={draw.drawTool} onDraw={draw.onDraw}/>
   </div>;
 }
 

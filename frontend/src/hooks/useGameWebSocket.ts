@@ -55,6 +55,47 @@ export class MeasureFeed{
   }
   reset(){this.replace([]);}
 }
+/** Pointers and drawings of the room (CDC Dessin et pointeur, lot 0), out of the event list: pinned drawings from the
+ *  snapshot (read again at each reconnection), then `pointer.shown`, `drawing.*` and `drawings.cleared` as they come. */
+export type DrawingChange={kind:'pointer';pointer:any}|{kind:'stroke';drawing:any}|{kind:'show';drawing:any}|{kind:'clear';id:string};
+export class DrawingFeed{
+  // Finished drawings still on the screens: pinned ones, and ephemeral ones until their end (`until`, ms).
+  items=new Map<string,{drawing:any;until:number}>();
+  color:string|null=null;
+  target=new EventTarget();
+  emit(change:DrawingChange){this.target.dispatchEvent(new CustomEvent('change',{detail:change}));}
+  push(type:string,payload:any){
+    if(type==='drawings.cleared'){this.clear('*');return;}
+    if(type==='pointer.shown'){this.emit({kind:'pointer',pointer:payload});return;}
+    if(!payload||typeof payload.drawing_id!=='string')return;
+    if(type==='drawing.deleted'){this.clear(payload.drawing_id);return;}
+    if(type==='drawing.stroke'){this.emit({kind:'stroke',drawing:payload});return;}
+    this.show(payload);
+  }
+  show(drawing:any){
+    const ttl=drawing.pinned?Infinity:Number(drawing.expires_in_ms)||8000;
+    this.items.delete(drawing.drawing_id);this.items.set(drawing.drawing_id,{drawing,until:Date.now()+ttl});
+    if(this.items.size>200)this.items.delete(this.items.keys().next().value!);
+    this.emit({kind:'show',drawing});
+  }
+  clear(id:string){if(id==='*')this.items.clear();else this.items.delete(id);this.emit({kind:'clear',id});}
+  /** The pinned drawings of a (new) snapshot: those that left meanwhile leave the screens too. */
+  replace(pinned:any[]){
+    for(const [id,item] of [...this.items])if(item.drawing.pinned&&!pinned.some(d=>d?.drawing_id===id))this.clear(id);
+    for(const drawing of pinned)if(drawing&&typeof drawing.drawing_id==='string')this.show(drawing);
+  }
+  /** Replays what is still on the screens (an ephemeral drawing for the time it has left), then follows the room. */
+  subscribe(listener:(change:DrawingChange)=>void){
+    const now=Date.now();
+    for(const {drawing,until} of this.items.values())if(until>now)listener({kind:'show',drawing:drawing.pinned?drawing:{...drawing,expires_in_ms:until-now}});
+    const handler=(event:globalThis.Event)=>listener((event as CustomEvent).detail);
+    this.target.addEventListener('change',handler);
+    return()=>this.target.removeEventListener('change',handler);
+  }
+  /** Finished drawings still on the screens, newest first: « Épingler » takes the first one shared. */
+  shown(){const now=Date.now();return [...this.items.values()].filter(i=>i.until>now).map(i=>i.drawing).reverse();}
+  reset(){this.items.clear();this.color=null;this.emit({kind:'clear',id:'*'});}
+}
 /** onExpire (1008 close, or 4401 when the host detaches a TV) resolves whether the socket may reconnect: a transient outage keeps the presence. */
 export function useGameWebSocket(session:string,enabled:boolean,onExpire:()=>boolean|void|Promise<boolean|void>,lang:'en'|'fr'='fr',view:'default'|'tv'='default',subject?:string){
   const [online,setOnline]=useState<string[]>([]);
@@ -65,11 +106,12 @@ export function useGameWebSocket(session:string,enabled:boolean,onExpire:()=>boo
   const [connected,setConnected]=useState(false),[snapshot,setSnapshot]=useState<Snapshot|null>(null),[events,setEvents]=useState<Event[]>([]),[error,setError]=useState('');
   const zones=useRef(new ZoneFeed());
   const measures=useRef(new MeasureFeed());
+  const drawings=useRef(new DrawingFeed());
   const socket=useRef<WebSocket|null>(null),sequence=useRef(0),pending=useRef(new Map<string,any>()),seen=useRef(new Set<string>()),expire=useRef(onExpire);
   expire.current=onExpire;
   useEffect(()=>{
     const key=session+':'+(subject||'');
-    if(identity.current!==key){identity.current=key;sequence.current=0;pending.current.clear();seen.current.clear();setEvents([]);setSnapshot(null);setOnline([]);setStandIn(null);setHealth(null);setError('');zones.current.reset();measures.current.reset();}
+    if(identity.current!==key){identity.current=key;sequence.current=0;pending.current.clear();seen.current.clear();setEvents([]);setSnapshot(null);setOnline([]);setStandIn(null);setHealth(null);setError('');zones.current.reset();measures.current.reset();drawings.current.reset();}
     if(!enabled)return;
     let stopped=false,retry:ReturnType<typeof setTimeout>|undefined,heartbeat:ReturnType<typeof setInterval>|undefined;
     let backoff=1000;
@@ -84,13 +126,14 @@ export function useGameWebSocket(session:string,enabled:boolean,onExpire:()=>boo
         try{
           const event:Event=JSON.parse(message.data);
           if(event.v!==1)return;
-          if(event.type==='state.snapshot'){stateReceived();setSnapshot(withDisplayDefaults(event.payload));return;}
-          if(event.type==='session.ready'){for(const command of pending.current.values())ws.send(JSON.stringify(command));return;}
+          if(event.type==='state.snapshot'){stateReceived();drawings.current.replace(Array.isArray(event.payload?.drawings)?event.payload.drawings:[]);setSnapshot(withDisplayDefaults(event.payload));return;}
+          if(event.type==='session.ready'){drawings.current.color=typeof event.payload?.drawing_color==='string'?event.payload.drawing_color:null;for(const command of pending.current.values())ws.send(JSON.stringify(command));return;}
           if(event.type==='ack'){pending.current.delete(event.request_id||'');return;}
           if(event.type==='error'){pending.current.delete(event.request_id||'');setError(event.payload?.error?.code||'request_failed');return;}
           if(event.type==='presence.updated'){setOnline(Array.isArray(event.payload.subjects)?event.payload.subjects.filter((v:unknown)=>typeof v==='string'):[]);setStandIn(typeof event.payload.stand_in==='string'?event.payload.stand_in:null);return;}
           if(event.type==='pong'){if(event.request_id&&event.request_id===ping.id){latency=Math.min(60000,Math.round(performance.now()-ping.at));ping.id='';}return;}
           if(event.type==='zone.preview'){zones.current.push(event.payload);return;}
+          if(event.type==='pointer.shown'||event.type.startsWith('drawing.')||event.type==='drawings.cleared'){drawings.current.push(event.type,event.payload);return;}
           if(event.type==='measure.shared'){measures.current.show(event.payload);return;}
           if(event.type==='measure.cleared'){measures.current.clear(event.payload?.measure_id);return;}
           if(event.type==='health.status'){setHealth(event.payload);return;}
@@ -118,5 +161,5 @@ export function useGameWebSocket(session:string,enabled:boolean,onExpire:()=>boo
   const send=useCallback((type:string,payload:Record<string,unknown>)=>{const ws=socket.current;if(!ws||ws.readyState!==WebSocket.OPEN){setError('connection_required');return false;}if(pending.current.size>=100){setError('connection_required');return false;}const command={v:1,type,request_id:crypto.randomUUID(),payload};pending.current.set(command.request_id,command);ws.send(JSON.stringify(command));return true;},[]);
   // Fire-and-forget frames (live zone templates): never queued for replay, never acknowledged by the table.
   const transient=useCallback((type:string,payload:Record<string,unknown>)=>{const ws=socket.current;if(!ws||ws.readyState!==WebSocket.OPEN||ws.bufferedAmount>65536)return false;ws.send(JSON.stringify({v:1,type,request_id:crypto.randomUUID(),payload}));return true;},[]);
-  return {connected,snapshot,events,online,standIn,error,setError,send,setSnapshot,transient,zones:zones.current,measures:measures.current,health};
+  return {connected,snapshot,events,online,standIn,error,setError,send,setSnapshot,transient,zones:zones.current,measures:measures.current,drawings:drawings.current,health};
 }
