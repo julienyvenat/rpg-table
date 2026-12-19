@@ -44,6 +44,7 @@ from rpg_table.health_light import ReportCommand, report
 from rpg_table.rules import RulesCommand, ReferralDecision, ClockCommand, ConditionCommand, ConditionChange, ConcentrationEnd
 from rpg_table.measures import Measure
 from rpg_table.ranges import RangeAsk, RangeCheck, RangeDecision
+from rpg_table.one_click import DiceModeUpdate
 from rpg_table.table_modes import RangeRequestsSet
 from rpg_table.zones import Apply, Cancel, MoveZone, Placement, Reveal, Submit, TemplateQuery
 
@@ -85,6 +86,8 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
     from rpg_table.ranges import Ranges
     ranges = Ranges(rooms)
     rooms.ranges = ranges
+    from rpg_table.one_click import OneClick
+    one_click = rooms.one_click = OneClick(rooms)  # jets en un clic, lot 1 : jets de la fiche, mode de dés mémorisé
     from rpg_table.console import Console
     console = Console(rooms)
     rooms.console = preparation.console = console
@@ -624,6 +627,29 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
         principal = await actor(request)
         rooms.rate(principal['sub'])
         return await ranges.check(principal, str(ident), body, request.state.request_id)
+
+    @app.get('/api/v1/sessions/{ident}/roll-options')
+    async def roll_options(ident: UUID, request: Request, token: str = Query(pattern=r'^token/[0-9a-f-]{36}$'),
+                           lang: Literal['en', 'fr'] = 'en'):
+        """Jets en un clic (JU-1) : jets de la fiche d'un personnage, pour son joueur ou le MJ."""
+        query(request, {'token', 'lang'})
+        principal = await actor(request)
+        rooms.rate(principal['sub'])
+        return await one_click.roll_options(principal, str(ident), token, lang, request.state.request_id)
+
+    @app.get('/api/v1/sessions/{ident}/dice-mode')
+    async def dice_mode_get(ident: UUID, request: Request):
+        """JU-6 : mode de dés de la campagne, celui du joueur, et celui qui s'applique."""
+        query(request, set())
+        return await one_click.dice_mode(await actor(request), str(ident), request.state.request_id)
+
+    @app.put('/api/v1/sessions/{ident}/dice-mode')
+    async def dice_mode_put(ident: UUID, body: DiceModeUpdate, request: Request):
+        """JU-6 : le MJ règle la campagne (`scope: campaign`), chaque joueur le sien (`scope: me`, `null` = celui de la campagne)."""
+        query(request, set())
+        principal = await actor(request)
+        rooms.rate(principal['sub'])
+        return await one_click.set_dice_mode(principal, str(ident), body, request.state.request_id)
 
     @app.post('/api/v1/sessions/{ident}/range-requests')
     async def range_request_ask(ident: UUID, body: RangeAsk, request: Request):
