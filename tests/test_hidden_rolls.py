@@ -77,8 +77,11 @@ def test_outcome_meets_or_beats_the_difficulty():
 
 
 def test_create_command_shape():
+    # Jets en un clic, lot 3: a request without a hidden difficulty is valid, the GM decides with the total.
+    assert HiddenRollCreate.model_validate({'operation_id': str(uuid4()), 'kind': 'requested', 'expression': '1d20',
+        'target': 'user/x'}).difficulty is None
     with pytest.raises(ValueError):
-        HiddenRollCreate.model_validate({'operation_id': str(uuid4()), 'kind': 'requested', 'expression': '1d20', 'target': 'user/x'})
+        HiddenRollCreate.model_validate({'operation_id': str(uuid4()), 'kind': 'requested', 'expression': '1d20'})
     with pytest.raises(ValueError):
         HiddenRollCreate.model_validate({'operation_id': str(uuid4()), 'kind': 'secret', 'expression': '1d20', 'target': 'user/x'})
     with pytest.raises(ValueError):
@@ -200,8 +203,8 @@ def test_only_the_current_gm_rolls_secretly_and_retries_are_idempotent(live, mon
     assert live.client.post(path(live, 'hidden-rolls'), headers=auth(live), json=body | {'difficulty': 2}).status_code == 409
     chat = {'operation_id': body['operation_id'], 'text': 'collision'}
     assert live.client.post(path(live, 'chat'), headers=auth(live), json=chat).status_code == 409
-    # The table draws the die: no client value is accepted.
-    assert live.client.post(path(live, 'hidden-rolls'), headers=auth(live), json=secret(entered=[20])).status_code == 422
+    # The table draws the die; only the GM's own real die is typed (Jets en un clic, JU-7), never an impossible one.
+    assert live.client.post(path(live, 'hidden-rolls'), headers=auth(live), json=secret(entered=[21])).status_code == 422
     mcp_player = mcp(live, 'hidden_roll', {'session_id': live.session_id} | secret(), 'alice')
     assert mcp_player['isError'] and mcp_player['structuredContent']['error']['code'] == 'forbidden'
 
