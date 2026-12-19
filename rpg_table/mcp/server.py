@@ -135,7 +135,7 @@ def create_mcp(app_getter=None, *, transport='http') -> MCPServer:
         'check (Jets en un clic) = jet de la fiche demandé (skill/perception, save/dexterity, ability/strength) : le '
         'bouton s’allume sur le téléphone du joueur et le bonus est lu sur sa fiche (expression = repli). secret=true '
         '(requested, group) : le joueur touche, seul le MJ voit le dé et le total jusqu’à la révélation. entered '
-        '(kind=secret seulement) : faces du vrai dé lancé par le MJ. MJ courant + table:write ; operation_id stable.'))
+        '(kind=secret, MJ humain seulement ; refusé au MJ IA) : faces du vrai dé lancé par le MJ. MJ courant + table:write ; operation_id stable.'))
     async def hidden_roll(session_id: UUID, operation_id: UUID, kind: Literal['secret', 'requested', 'group'], ctx: Context,
                           expression: Annotated[str, Field(min_length=1, max_length=128, strict=True)] = '1d20',
                           difficulty: Annotated[int, Field(ge=0, le=1000, strict=True)] | None = None,

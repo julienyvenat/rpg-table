@@ -422,8 +422,10 @@ class HiddenRollStore:
     def hidden_create(self, session_id, campaign, actor_sub, command, *, author_kind, target_sub=None, character_ref=None,
                       members=None, rule=None, expression=None):
         """JC-1 / JC-2 / JC-10: a secret roll is drawn at once; a requested or group roll waits for its players."""
-        expression = parse(expression or command.expression)
-        request = command.model_dump(mode='json') | {'expression': expression.normalized, 'step': 'create'}
+        # The retry hash keeps the GM's own expression: a sheet bonus read again (changed, sheet down) still replays.
+        typed = parse(command.expression)
+        expression = parse(expression) if expression else typed
+        request = command.model_dump(mode='json') | {'expression': typed.normalized, 'step': 'create'}
         operation = str(command.operation_id)
         with self.lock, Session(self.engine) as db:
             self.transaction(db)
@@ -687,6 +689,8 @@ class HiddenRolls:
         from rpg_table.auth import scope
         from rpg_table.realtime import Room
         scope(actor, 'write')
+        if actor.get('token_use') == 'service' and command.entered is not None:
+            raise TableError(422)  # JU-7 : seul le MJ humain lance un vrai dé ; le dé du MJ IA est tiré ici
         room = self.rooms.rooms.setdefault(session_id, Room())
         async with room.lock:
             context = await self.rooms.hub.authorize(actor, session_id, rid, permission='write', gm=True)

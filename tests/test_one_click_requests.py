@@ -173,7 +173,21 @@ def test_gm_types_the_die_of_a_secret_request_and_of_a_secret_roll(table):
     # The GM types only for a secret request, and only a real die.
     assert step(live, asked['hidden_roll_id'], 'roll', 'gm').status_code == 404
     assert step(live, asked['hidden_roll_id'], 'roll', 'gm', entered=[21]).status_code == 422
-    typed = step(live, asked['hidden_roll_id'], 'roll', 'gm', entered=[13])
+    with live.client.websocket_connect(path(live), headers=auth(live, 'alice'), subprotocols=['rpg-table.v1']) as alice, \
+            live.client.websocket_connect(path(live), headers=auth(live), subprotocols=['rpg-table.v1']) as tv:
+        resume(alice); until(alice, 'presence.updated')
+        tv.send_json({'v': 1, 'type': 'resume', 'request_id': str(uuid4()), 'payload': {'after_seq': 0, 'view': 'tv'}})
+        assert until(tv, 'session.ready')['payload']['view'] == 'tv'
+        until(tv, 'presence.updated')
+        typed = step(live, asked['hidden_roll_id'], 'roll', 'gm', entered=[13])
+        # Nothing of the GM's die reaches the player's phone nor the TV (test by role).
+        for socket in (alice, tv):
+            (update,), seen = drain(socket, {'hidden_roll.updated'}, 1)
+            assert update['payload']['status'] == 'rolled' and 'result' not in update['payload']
+            assert all(event['type'] != 'roll.result' for event in seen)
+            assert '18' not in json.dumps([event.get('payload') for event in seen])
+    tv_list = live.client.get(path(live, 'hidden-rolls') + '?view=tv', headers=auth(live)).json()['items']
+    assert all('result' not in item for item in tv_list)
     assert typed.status_code == 200, typed.text
     assert typed.json()['result']['total'] == 18 and typed.json()['result']['source'] == 'manual'
     assert typed.json()['outcome'] == 'success'
@@ -212,3 +226,21 @@ def test_mcp_tools_carry_the_sheet_roll_secret_and_real_dice(table):
         'hidden_roll_id': plain['structuredContent']['hidden_roll_id'], 'mode': 'disadvantage', 'entered': [3, 19]}, 'alice')
     assert not answered.get('isError'), answered
     assert answered['structuredContent']['result']['total'] == 8
+
+
+def test_the_ai_gm_never_types_a_die_and_a_retry_survives_a_sheet_change(table):
+    import asyncio
+    live = table
+    service = {'sub': 'service/gm-agents', 'token_use': 'service', 'scope': 'table:write', 'exp': 10 ** 12}
+    command = HiddenRollCreate.model_validate({'operation_id': str(uuid4()), 'kind': 'secret', 'entered': [20]})
+    with pytest.raises(TableError) as error:
+        asyncio.run(live.app.state.rooms.hidden.create(service, live.session_id, command, 'rid'))
+    assert error.value.status == 422
+    # The retry of a sheet request replays even when the sheet's bonus has changed meanwhile.
+    body = {'operation_id': str(uuid4()), 'kind': 'requested', 'target': live.alice.id, 'check': 'skill/perception',
+        'label': 'Perception', 'lang': 'fr'}
+    first = create(live, body)
+    live.app.state.rooms.sources.bonuses[ident_of(live, live.alice)] = 7
+    again = create(live, body)
+    assert again['hidden_roll_id'] == first['hidden_roll_id'] and again['expression'] == '1d20+5'
+

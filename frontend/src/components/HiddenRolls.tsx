@@ -66,15 +66,16 @@ const ABILITIES=['strength','dexterity','constitution','intelligence','wisdom','
 const SKILLS=Object.keys(NAMES).filter(k=>!ABILITIES.includes(k));
 
 /** JU-7: the human GM rolls their own real die for a player's secret request and types it; the player sees nothing. */
-function TypedDie({item,send}:{item:HiddenRoll;send:(type:string,payload:Record<string,unknown>)=>boolean}){
-  const sides=diceOf(item.expression),[typed,setTyped]=useState('');
+const TYPED={fr:{label:'Ton vrai dé pour ce jet secret',send:'Taper le dé'},en:{label:'Your real die for this secret roll',send:'Type the die'}};
+function TypedDie({item,send,lang}:{item:HiddenRoll;send:(type:string,payload:Record<string,unknown>)=>boolean;lang:'fr'|'en'}){
+  const t=TYPED[lang],sides=diceOf(item.expression),[typed,setTyped]=useState('');
   const faces=(typed.match(/\d+/g)||[]).map(Number);
   const wrong=faces.findIndex((v,i)=>v<1||v>(sides[i]||0));
   const ready=faces.length===sides.length&&wrong<0;
   return <form className="typed-die" onSubmit={e=>{e.preventDefault();if(ready&&send('hidden_roll.roll',{hidden_roll_id:item.hidden_roll_id,entered:faces}))setTyped('');}}>
-    <label>Ton vrai dé pour ce jet secret ({sides.map(s=>'d'+s).join(', ')})<input inputMode="numeric" value={typed} maxLength={60} placeholder={sides.length>1?'14 7':'14'} onChange={e=>setTyped(e.target.value)}/></label>
-    {wrong>=0&&<p className="error" role="alert">{impossible(faces[wrong],1,sides[wrong]||0)}</p>}
-    <button className="secondary small" disabled={!ready}>Taper le dé</button></form>;
+    <label>{t.label} ({sides.map(s=>'d'+s).join(', ')})<input inputMode="numeric" value={typed} maxLength={60} placeholder={sides.length>1?'14 7':'14'} onChange={e=>setTyped(e.target.value)}/></label>
+    {wrong>=0&&<p className="error" role="alert">{impossible(faces[wrong],1,sides[wrong]||0,lang)}</p>}
+    <button className="secondary small" disabled={!ready}>{t.send}</button></form>;
 }
 
 /** The player's request: one tap (dice of the table), or the faces of their real die (JU-4, JU-8); a secret request is
@@ -119,7 +120,7 @@ export function GmHiddenRolls({table,rolls,players,host=false}:{table:Table;roll
   const membersOf=(group:HiddenRoll)=>rolls.items.filter(item=>item.group_id===group.hidden_roll_id);
   const memberLine=(item:HiddenRoll)=>{const open=['rolled','resolved','requested'].includes(item.status);
     return <li key={item.hidden_roll_id} className={'group-member '+item.status}><span>{nameOf(item.target_sub)}</span>
-      {!host&&item.secret&&item.status==='requested'&&item.author_kind==='human'&&<TypedDie item={item} send={send}/>}
+      {!host&&item.secret&&item.status==='requested'&&item.author_kind==='human'&&<TypedDie item={item} send={send} lang={table.lang}/>}
       <span>{item.result?<>{item.expression} → [{(item.result.dice||[]).join(', ')}] {signed(item.bonus??item.result.modifier??0)} = <b>{item.result.total}</b></>:<>{item.expression} · en attente du dé</>}
         {item.outcome&&<> · <b className={item.outcome==='success'?'ok':'ko'}>{item.outcome==='success'?'réussite':'échec'}</b></>}</span>
       <span className={'status-tag '+item.status}>{STATUS[item.status]}</span>
@@ -137,7 +138,7 @@ export function GmHiddenRolls({table,rolls,players,host=false}:{table:Table;roll
         <label className="check"><input type="radio" name="hidden-kind" checked={kind==='requested'} onChange={()=>setKind('requested')}/>Jet demandé à un joueur</label>
         <label className="check"><input type="radio" name="hidden-kind" checked={kind==='group'} onChange={()=>setKind('group')}/>Jet de groupe</label></div>
       <div className="fields">
-        {kind!=='secret'&&<label>Jet de la fiche<select value={check} onChange={e=>{setCheck(e.target.value);if(e.target.value)setLabel(checkName(e.target.value,'fr'));}}>
+        {kind!=='secret'&&<label>Jet de la fiche<select value={check} onChange={e=>{setCheck(e.target.value);if(e.target.value)setLabel(checkName(e.target.value,table.lang));}}>
           <option value="">Aucun (jet libre)</option>
           <optgroup label="Compétences">{SKILLS.map(k=><option key={k} value={'skill/'+k}>{NAMES[k][0]}</option>)}</optgroup>
           <optgroup label="Sauvegardes">{ABILITIES.map(k=><option key={k} value={'save/'+k}>Sauvegarde de {NAMES[k][0]}</option>)}</optgroup>
@@ -186,7 +187,7 @@ export function GmHiddenRolls({table,rolls,players,host=false}:{table:Table;roll
         {(item.reason||item.rule_ref)&&<p className="muted small">{item.reason}{item.rule_ref?` · Règle : ${item.rule_ref}`:''}</p>}
         {item.status==='cancelled'&&<p className="muted small">Annulé{item.cancel_reason?' : '+item.cancel_reason:''} · à refaire{item.replaced_by?' (nouveau jet ci-dessus)':''}</p>}
         {item.replaces&&<p className="muted small">Remplace un jet annulé.</p>}
-        {!host&&item.secret&&item.status==='requested'&&item.author_kind==='human'&&<TypedDie item={item} send={send}/>}
+        {!host&&item.secret&&item.status==='requested'&&item.author_kind==='human'&&<TypedDie item={item} send={send} lang={table.lang}/>}
         {open&&<div className="controls">
           {!host&&item.status==='rolled'&&item.kind==='requested'&&<button className="secondary small" onClick={()=>send('hidden_roll.resolve',{hidden_roll_id:item.hidden_roll_id})}>Issue narrée</button>}
           {item.status!=='requested'&&<button className="secondary small" onClick={()=>send('hidden_roll.reveal',{hidden_roll_id:item.hidden_roll_id})}>Révéler à la table</button>}

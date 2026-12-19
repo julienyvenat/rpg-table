@@ -76,7 +76,7 @@ def test_requested_perception_lights_the_sheet_button_and_takes_the_real_dice(se
 
 
 def test_secret_request_the_player_taps_or_the_gm_rolls_the_real_die(server, browser):
-    """JU-3 : le joueur touche, rien ne s'affiche que « envoyé au MJ » ; JU-7 : au vrai dé, c'est le MJ qui lance."""
+    """JU-3 : le joueur touche (mode proposé par le moteur gardé), rien ne s'affiche que « envoyé au MJ » ; JU-7 : au vrai dé, c'est le MJ qui lance."""
     modes, replies = {'campaign': 'server', 'mine': None, 'effective': 'server'}, []
     page = browser.new_page(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True)
     table = Table(page, 'player', ALICE, state('narration'))
@@ -88,7 +88,8 @@ def test_secret_request_the_player_taps_or_the_gm_rolls_the_real_die(server, bro
     panel.get_by_role('status').filter(has_text='Jet secret').wait_for()
     panel.locator('button.roll-button.requested').click()
     wait(page, replies)
-    assert replies[0][1]['mode'] == 'normal' and 'entered' not in replies[0][1]
+    # The engine's proposal still applies (advantage from Inspiration here); nothing is shown but « sent to the GM ».
+    assert replies[0][1]['mode'] == 'advantage' and 'entered' not in replies[0][1]
     panel.get_by_text('Jet secret envoyé au MJ : lui seul voit le résultat.').wait_for()
     assert not table.errors, table.errors
     page.close()

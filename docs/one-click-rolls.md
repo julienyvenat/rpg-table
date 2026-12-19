@@ -88,6 +88,13 @@ MCP `hidden_roll` (MJ humain, MJ IA, Claude MJ par `gm_request_roll`).
 - Vrai dé et jet secret (JU-7) : le MJ humain lance son dé et le tape, sur une demande secrète
   (`…/roll` avec `entered`, panneau « Jets cachés » : « Taper le dé ») ou sur son propre jet secret (`kind: secret` +
   `entered`, « Ton vrai dé »). Le téléphone du joueur en mode vrai dé affiche « Le MJ lance ton dé ».
+- Une demande secrète touchée depuis la fiche garde le mode proposé par le moteur (rien n'est montré au joueur que
+  « Jet secret envoyé au MJ »). Le dé part en visibilité MJ : comme pour tout dé du MJ, les autres écrans, y compris
+  le téléphone de celui qui a touché, voient brièvement « Le MJ lance les dés… ».
+- Seul le MJ **humain** tape un vrai dé : `entered` d'un jet secret est refusé au MJ IA (422), son dé est tiré par la
+  table. Avec un MJ IA, un joueur en mode vrai dé touche donc sa demande secrète et la table lance.
+- Le MJ IA (outil `hidden_roll` de rpg-gm-agents) fixe toujours une difficulté citée pour une demande (IA-1) ; seul le
+  MJ humain et Claude MJ peuvent demander un jet sans difficulté.
 - Le MJ IA reçoit le résultat par son tour `hidden_roll` (texte sans total pour une demande secrète) ou, pour Claude MJ,
   par `gm_wait_for_event` ; il lit le total dans sa liste des jets cachés.
 

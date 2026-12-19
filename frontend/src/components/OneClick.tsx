@@ -140,10 +140,11 @@ export function OneClickRolls({table,catalog,token,targets,attacks=false,request
   const start=async(roll:Roll)=>{
     const ask=requestOf(roll)||null;
     setCurrent(roll);setProposal(null);setResult(null);setRaw(null);setRequest(ask);setDone('');
-    // Secret request: one tap, the table rolls and only the GM sees the die (JU-3).
-    if(ask?.secret)return respond(ask,'normal');
     const preview=await resolve(roll,{dice:'manual',apply:false});  // a look at the proposal: nothing applied nor queued
     if(!preview)return;
+    // Secret request (JU-3): one tap, the table rolls with the engine's proposed mode and only the GM sees the die.
+    const proposed=preview.outcome==='roll_required'?((preview.rules?.rolls||[])[0]?.mode||'normal') as Mode:'normal';
+    if(ask?.secret)return respond(ask,proposed);
     if(preview.outcome==='gm_referral'){
       if(['rules_unavailable','invalid_request'].includes(preview.rules?.referral?.reason)){setProposal({id:'',mode:'normal'});setChosen('normal');setTyped([0]);
         if(dice.mode==='server')await(ask?respond(ask,'normal'):fallback(roll,'normal'));return;}
