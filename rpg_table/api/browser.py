@@ -191,12 +191,16 @@ def attach_browser(app, browser):
                     lobby_names[key] = (name, time())
                 name = lobby_names[key][0]
             players.append({'name': name, 'role': 'gm' if gm else 'player'})
-        return {'join_url': browser.settings.hub_origin + '/games/' + str(ident), 'players': players}
+        return {'join_url': join_url(ident), 'players': players}
+
+    def join_url(ident):
+        # Page du siège : celle des joueurs membres (le salon /games/{id} est réservé à l’hôte).
+        return browser.settings.hub_origin + '/games/' + str(ident) + '/seat'
 
     @app.get('/api/v1/sessions/{ident}/tv-lobby/qr.svg', include_in_schema=False)
     async def tv_lobby_qr(ident: UUID, request: Request):
         await tv_lobby_context(ident, request)
-        return Response(qr_svg(browser.settings.hub_origin + '/games/' + str(ident), 'QR pour rejoindre la partie'),
+        return Response(qr_svg(join_url(ident), 'QR pour rejoindre la partie'),
                         media_type='image/svg+xml', headers={'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'})
 
     async def host(ident, request, permission):

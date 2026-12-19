@@ -134,8 +134,8 @@ La télé n'a pas de compte : elle affiche un code, l'hôte la rattache depuis s
   première lecture (404, puis 401 ; une WebSocket ouverte est fermée à son message suivant), et `/tv` la remet en attente avec un nouveau code. Le
   front de la télé traite un 404 sur sa session comme une fin et revient sur `/tv`.
 - Avant le démarrage, la télé rattachée sert de **point de ralliement** (ES-3,
-  `TvRally.tsx`) : QR vers le salon de la partie sur le hub (`{TABLE_HUB_ORIGIN}/games/{id}`,
-  jamais le lien d'invitation) et joueurs connectés (présents au hub depuis moins de 90 s),
+  `TvRally.tsx`) : QR vers la page du siège sur le hub (`{TABLE_HUB_ORIGIN}/games/{id}/seat`, où un joueur
+  membre choisit son personnage ; le salon `/games/{id}` est réservé à l'hôte ; jamais le lien d'invitation) et joueurs connectés (présents au hub depuis moins de 90 s),
   relus toutes les 3 s. Routes réservées à la télé de CETTE partie (compte 403, télé en
   attente 401, autre partie 403, paramètre de requête 422) :
   `GET /api/v1/sessions/{id}/tv-lobby` → `{"join_url", "players": [{"name", "role"}]}` (nom du

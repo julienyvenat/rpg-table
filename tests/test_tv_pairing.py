@@ -274,7 +274,7 @@ def test_rally_screen_shows_the_join_qr_and_the_connected_players(live, monkeypa
     assert lobby.status_code == 200, lobby.text
     body = lobby.json()
     assert set(body) == {'join_url', 'players'}
-    assert body['join_url'] == live.settings.hub_origin + '/games/' + live.session_id
+    assert body['join_url'] == live.settings.hub_origin + '/games/' + live.session_id + '/seat'
     assert sorted(body['players'], key=lambda p: p['role']) == [{'name': None, 'role': 'gm'}, {'name': 'Elarion', 'role': 'player'}]
     # Bob se connecte : la liste suivante le montre.
     hub_session(live, seen=[(live.bob, 0)])
