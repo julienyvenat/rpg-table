@@ -1,4 +1,4 @@
-# Dessin et pointeur partagé — lot 0
+# Dessin et pointeur partagé — lots 0 et 3
 
 Source : CDC « Dessin et pointeur partagé » v1.0, validé le 07/12/2026 (DP-1 à DP-6 ; le contrat porte déjà les champs
 des lots 1 à 3 : DP-7, DP-9, DP-11). Code : `rpg_table/drawings.py` (table), `rpg_table/static/drawing.js` (couche de la
@@ -72,6 +72,21 @@ hauteur de la carte).
   (`429`).
 - Délai : le pointage et le tracé prennent le chemin de `zone.preview` (contrôle d'appartenance réutilisé 2 s, seule la
   dernière image d'un tracé attend dans la file d'un écran) : moins de 150 ms jusqu'aux autres écrans.
+
+## MJ IA (lot 3)
+
+- **Pointer** (DP-10) : `POST /api/v1/sessions/{id}/pointer` `{x, y}` (en cases) ou `{wall_id}` (le milieu de ce mur
+  ou de cette porte, calculé par la table) → `{author_sub, color, x, y}`, et le même `pointer.shown` que
+  `pointer.show` à toute la salle, télé comprise. MJ courant (le MJ IA, identité de service de gm-agents, ou le MJ
+  humain), `table:state` ; refusé à un MJ IA suspendu (`409 ai_gm_suspended`), partie en pause ou finie comprise. Une
+  porte secrète pas encore trouvée n'existe pas (`404`) : la pointer la dévoilerait. Seau des images en direct. Rien
+  n'est gardé ni journalisé. Outil MCP `point_on_map`.
+- **Lire le plan des joueurs** (DP-11) : `GET /api/v1/sessions/{id}/drawings/plan` → `{items}`, les dessins épinglés
+  **partagés** dans l'ordre où ils ont été épinglés, jamais un éphémère ni un dessin privé (même à son auteur). Chaque
+  dessin porte en plus `cells` (cases de ses points, `[x, y]` entiers, doublons voisins retirés : départ et arrivée
+  d'une flèche, centre et bord d'un cercle), `radius` (cercle, en cases) et `author` : `{sub, role (player, gm, ou
+  null s'il n'est plus membre de la campagne, lu au hub), character_ref (joueur), name (nom du pion de son personnage, null sans pion)}`. MJ
+  courant, `table:read`, partie en cours ou non. Outil MCP `get_pinned_drawings`.
 
 ## Fin de séance et changement de carte
 

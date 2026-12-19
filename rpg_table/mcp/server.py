@@ -282,6 +282,25 @@ def create_mcp(app_getter=None, *, transport='http') -> MCPServer:
     async def get_party_vision(session_id: UUID, ctx: Context) -> CallToolResult:
         return await call(ctx, 'GET', f'/api/v1/sessions/{session_id}/vision/party')
 
+    @server.tool(description=('Pointer sur la carte en racontant (CDC Dessin et pointeur, DP-10) : le même signal animé que '
+        'le pointeur des joueurs apparaît chez tous, TV comprise, 2,4 s. Soit x/y en cases (fractions comprises, coin haut '
+        'gauche en 0,0), soit wall_id : le milieu de ce mur ou de cette porte (une porte secrète pas encore trouvée : 404). '
+        'Rien n\'est gardé. MJ courant + table:state.'))
+    async def point_on_map(session_id: UUID, ctx: Context,
+                           x: Annotated[float | None, Field(ge=0, le=1000)] = None,
+                           y: Annotated[float | None, Field(ge=0, le=1000)] = None,
+                           wall_id: Annotated[str | None, Field(pattern=r'^[a-z0-9][a-z0-9-]{0,39}$')] = None) -> CallToolResult:
+        body = {key: value for key, value in (('x', x), ('y', y), ('wall_id', wall_id)) if value is not None}
+        return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/pointer', body=body)
+
+    @server.tool(description=('Plan des joueurs (CDC Dessin et pointeur, DP-11) : les dessins épinglés du groupe, dans '
+        'l\'ordre où ils ont été épinglés : forme (freehand, line, arrow du premier au dernier point, circle centre puis '
+        'bord), points et cases (cells) sur la carte, rayon d\'un cercle en cases, auteur (role player ou gm, '
+        'character_ref et nom du pion de son personnage). Jamais un dessin éphémère ni un dessin privé du MJ. '
+        'MJ courant ; lecture seule.'))
+    async def get_pinned_drawings(session_id: UUID, ctx: Context) -> CallToolResult:
+        return await call(ctx, 'GET', f'/api/v1/sessions/{session_id}/drawings/plan')
+
     @server.tool(description=('Étals de marchand de la session (CDC Butin, lot 4). Le MJ voit tout : stock caché, difficulté du '
         'marchandage (haggle_dc), offres de rachat, réponses ; à ne jamais dire aux joueurs. Lecture seule.'))
     async def list_market_stalls(session_id: UUID, ctx: Context) -> CallToolResult:

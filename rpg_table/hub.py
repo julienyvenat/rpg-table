@@ -203,6 +203,21 @@ class Hub:
         except (KeyError, TypeError, AttributeError):
             raise TableError(503) from None
 
+    async def members(self, campaign, rid):
+        """Les membres de la campagne au hub, toutes les pages : {user_id: {user_id, role, character_ref}}. Un joueur
+        absent depuis plus de 90 s n'est plus dans les participants du contexte, il reste membre."""
+        result, offset = {}, 0
+        try:
+            while True:
+                page = await self.request('GET', f"/api/v1/campaigns/{campaign.removeprefix('campaign/')}/members", rid,
+                                          params={'limit': 200, 'offset': offset})
+                result |= {member['user_id']: member for member in page['items']}
+                offset += len(page['items'])
+                if not page['items'] or offset >= page['total'] or offset > 10000:
+                    return result
+        except (KeyError, TypeError, AttributeError):
+            raise TableError(503) from None
+
     async def roster(self, context, session_id, rid):
         """Current session participants (all pages), reduced to user, role and character for the save."""
         result, page, offset = [], context, 0

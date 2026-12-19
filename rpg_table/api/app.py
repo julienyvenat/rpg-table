@@ -32,6 +32,7 @@ from rpg_table.realtime import Rooms, Chat, deliver_outbox
 from rpg_table.store import Store
 from rpg_table.state import Update
 from rpg_table.dice import RollCommand
+from rpg_table.drawings import GmPointer
 from rpg_table.battlemap import MapPatch, FogPatch, TokenCreate, TokenPatch, Versioned, Move
 from rpg_table.combat import Start, Spend
 from rpg_table.vision_store import AmbianceSet, LightToggle, TerrainUpdate, WallsUpdate, ExplorationEdit
@@ -619,6 +620,18 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
         """Dessins épinglés (CDC Dessin et pointeur, DP-4) : ceux du groupe et ses dessins privés ; `view=tv` : ceux du groupe."""
         query(request, {'view'})
         return {'items': await drawings.list(await actor(request), str(ident), request.state.request_id, view)}
+
+    @app.get('/api/v1/sessions/{ident}/drawings/plan')
+    async def drawings_plan(ident: UUID, request: Request):
+        """Lot 3 (DP-11) : le plan des joueurs pour le MJ IA, dessins épinglés partagés avec auteur et cases. MJ."""
+        query(request, set())
+        return {'items': await drawings.plan(await actor(request), str(ident), request.state.request_id)}
+
+    @app.post('/api/v1/sessions/{ident}/pointer')
+    async def pointer_show(ident: UUID, body: GmPointer, request: Request):
+        """Lot 3 (DP-10) : le MJ IA pointe un point ou une porte de la carte, le signal de `pointer.show`. MJ."""
+        query(request, set())
+        return await drawings.point(await actor(request), str(ident), request.state.request_id, body)
 
     @app.post('/api/v1/sessions/{ident}/ranges')
     async def ranges_check(ident: UUID, body: RangeCheck, request: Request):
