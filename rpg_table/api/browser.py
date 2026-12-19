@@ -169,24 +169,28 @@ def attach_browser(app, browser):
         actor = await browser.actor(request)
         return await app.state.hub.authorize(actor, str(ident), request_id(), permission='read', running=False)
 
-    lobby_names = {}  # fiche -> nom affiché ; seules les lectures réussies sont gardées
+    lobby_names = {}  # (session, fiche) -> (nom affiché ou None, lu à) ; relu après 60 s, échecs compris
 
     @app.get('/api/v1/sessions/{ident}/tv-lobby')
     async def tv_lobby(ident: UUID, request: Request):
         """ES-3 : adresse pour rejoindre (le salon de la partie sur le hub, jamais le lien d'invitation) et joueurs
         connectés (présents depuis moins de 90 s d'après le hub) ; un nom de personnage et un rôle, rien d'autre."""
         value = await tv_lobby_context(ident, request)
+        from time import time
         if len(lobby_names) > 4096:
             lobby_names.clear()
         players = []
         for participant in value['participants']:
             gm, ref = participant.get('role') == 'gm', participant.get('character_ref')
-            if not gm and isinstance(ref, str) and ref not in lobby_names:
-                with suppress(TableError, AttributeError):
-                    name = (await app.state.sources.character(ref, value, request_id())).get('name')
-                    if isinstance(name, str) and name.strip():
-                        lobby_names[ref] = name.strip()[:80]
-            players.append({'name': None if gm else lobby_names.get(ref), 'role': 'gm' if gm else 'player'})
+            key, name = (str(ident), ref), None
+            if not gm and isinstance(ref, str):
+                if key not in lobby_names or lobby_names[key][1] < time() - 60:
+                    with suppress(TableError, AttributeError):
+                        found = (await app.state.sources.character(ref, value, request_id())).get('name')
+                        name = found.strip()[:80] if isinstance(found, str) and found.strip() else None
+                    lobby_names[key] = (name, time())
+                name = lobby_names[key][0]
+            players.append({'name': name, 'role': 'gm' if gm else 'player'})
         return {'join_url': browser.settings.hub_origin + '/games/' + str(ident), 'players': players}
 
     @app.get('/api/v1/sessions/{ident}/tv-lobby/qr.svg', include_in_schema=False)

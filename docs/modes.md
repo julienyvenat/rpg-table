@@ -131,7 +131,7 @@ La télé n'a pas de compte : elle affiche un code, l'hôte la rattache depuis s
   l'adresse de Traefik et donc la même limite.
 - Fin de partie : `POST /end` (table) détache tout de suite les télés de la session (WebSockets
   fermées en 4401) ; une partie close sur le hub (état `closed`) détache la télé dès sa
-  première lecture (404, puis 401), et `/tv` la remet en attente avec un nouveau code. Le
+  première lecture (404, puis 401 ; une WebSocket ouverte est fermée à son message suivant), et `/tv` la remet en attente avec un nouveau code. Le
   front de la télé traite un 404 sur sa session comme une fin et revient sur `/tv`.
 - Avant le démarrage, la télé rattachée sert de **point de ralliement** (ES-3,
   `TvRally.tsx`) : QR vers le salon de la partie sur le hub (`{TABLE_HUB_ORIGIN}/games/{id}`,

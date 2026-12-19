@@ -776,7 +776,7 @@ class Rooms:
                     raise TableError(422) from None
             if created:
                 await self.broadcast(room, event)
-        if action == 'session.end' and self.browser is not None:
+        if action == 'session.end' and created and self.browser is not None:
             # Fin de partie : les télés sont détachées tout de suite (CDC Écran salle, risque « écran laissé appairé »).
             await self.drop_tvs(self.browser.release_session_tvs(session_id))
         return {'operation_id': str(command.operation_id), 'event_id': event['event_id'],
