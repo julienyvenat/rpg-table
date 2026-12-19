@@ -46,6 +46,7 @@ partie ; `POST /table` par le MJ effectue cette initialisation explicite.
 | Carnet du joueur (relais rpg-characters) | `GET`/`POST /notebook`, `PATCH`/`DELETE /notebook/{uuid}`, `GET`/`PUT`/`DELETE /notebook/drafts` | [Carnet du joueur](notebook.md) |
 | Portées et exceptions de portée | `POST /ranges`, `POST`/`GET`/`PATCH /range-requests`, `POST /range-requests/{uuid}/decision` | [Mesure des distances](measures.md) |
 | Effets visuels | `PATCH /effects`, `POST /effects/replay` (MJ humain) | [Effets visuels](visual-effects.md) |
+| Dessin et pointeur | `GET /drawings`, `PATCH /player-drawing` (MJ) | [Dessin et pointeur](drawing.md) |
 
 `GET /api/openapi.json` et `/api/docs` décrivent les modèles et les bornes.
 `/healthz` et le MCP `service_info` sont publics. Les autres lectures restent

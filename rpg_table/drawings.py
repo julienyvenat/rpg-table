@@ -294,7 +294,9 @@ class Drawings:
             return drawing
         with self.store.lock, Session(self.store.engine) as db:
             row = db.get(PinnedDrawing, ident)
-            if row is None or row.session_id != session_id or row.data['visibility'] != 'private' or row.data['author_sub'] != sub:
+            # A pinned drawing of the previous map leaves with it, even before `follow` removes it.
+            if (row is None or row.session_id != session_id or row.data['visibility'] != 'private'
+                    or row.data['author_sub'] != sub or row.data.get('map') != key):
                 raise TableError(409, code='drawing_not_found')
             row.data = row.data | {'visibility': 'shared'}
             db.add(row)
