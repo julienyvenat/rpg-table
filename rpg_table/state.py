@@ -666,7 +666,7 @@ def audience_event(event: dict, role: str, subject: str | None = None, vision=No
         return None  # « Demander au MJ » (MD-12) : le MJ et l'auteur de la demande, personne d'autre
     if event.get('type') == 'chat.message' and not chat_visible(event['payload'], role, subject):
         return None
-    if event.get('type') == 'roll.result' and event['payload']['visibility'] == 'gm' and role != 'gm':
+    if event.get('type') in ('roll.result', 'roll.corrected') and event['payload']['visibility'] == 'gm' and role != 'gm':
         return None
     if event.get('type') == 'hidden_roll.updated':
         # Difficulty, outcome and GM reason never leave the server before a reveal (SEC-1).

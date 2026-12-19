@@ -382,3 +382,11 @@ article.undone p{text-decoration:line-through;opacity:.65}
 .one-click .roll-result{text-align:center;border:1px solid var(--da-line);border-radius:var(--da-radius);padding:.6rem;margin:.6rem 0}
 .one-click .roll-result .die{font-size:3rem;font-weight:800;margin:0}.one-click .roll-total{font-weight:600}
 .one-click button.link{background:none;border:0;padding:0;min-height:0;color:var(--da-gold);text-decoration:underline}
+/* Jets en un clic, lot 4 : détail du jet, icône de la source, correction, jets sur la télé. */
+.roll-source{display:inline-block;min-width:1.4em;text-align:center}
+.roll-line p{margin:.1rem 0}
+.roll-correction{margin:.4rem 0}.roll-correction .die-input{font-size:2rem;text-align:center;min-height:56px}
+.tv-roll-feed{position:fixed;top:5rem;left:50%;transform:translateX(-50%);z-index:20;display:grid;gap:.6rem;min-width:min(640px,90vw)}
+.tv-roll{display:flex;align-items:baseline;gap:.9rem;flex-wrap:wrap;padding:.7rem 1.1rem;border-radius:var(--da-radius);background:rgba(0,0,0,.82);color:#fff;font-size:1.6rem;border:1px solid var(--da-line)}
+.tv-roll .roll-source{font-size:1.8rem}.tv-roll-who{opacity:.85;font-size:1.2rem}.tv-roll-total{font-size:2.6rem;margin-left:auto}
+.tv-roll.crit{border-color:#e6b422}.tv-roll.fumble{border-color:#c0392b}

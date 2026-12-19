@@ -137,7 +137,9 @@ export function useGameWebSocket(session:string,enabled:boolean,onExpire:()=>boo
           if(event.type==='measure.shared'){measures.current.show(event.payload);return;}
           if(event.type==='measure.cleared'){measures.current.clear(event.payload?.measure_id);return;}
           if(event.type==='health.status'){setHealth(event.payload);return;}
-          if(event.event_id){if(seen.current.has(event.event_id))return;seen.current.add(event.event_id);if(seen.current.size>2000)seen.current.delete(seen.current.values().next().value!);}
+          // JU-15 : un jet corrigé reprend sa place (même `roll_id`) avec ses nouveaux dés, en direct comme au rejeu de la reprise.
+          const corrected=event.type==='roll.corrected'||(event.type==='roll.result'&&event.payload?.corrections?.length>0);
+          if(event.event_id){const key=corrected?event.event_id+':'+(event.payload?.corrections?.length||0):event.event_id;if(seen.current.has(key))return;seen.current.add(key);if(seen.current.size>2000)seen.current.delete(seen.current.values().next().value!);}
           sequence.current=Math.max(sequence.current,event.seq||0);
           // The history replayed after the snapshot holds older states: they never take the screen back.
           if(event.type==='state.updated'){stateReceived();const next=withDisplayDefaults({...event.payload.state,version:event.payload.version,last_seq:event.seq||0});setSnapshot(old=>old&&old.version>next.version?old:next);}
@@ -146,6 +148,7 @@ export function useGameWebSocket(session:string,enabled:boolean,onExpire:()=>boo
           // le garde. Le chat des joueurs n'est pas du jeu annulé.
           if(event.type==='turn.undone'){const since=Number(event.payload?.since_seq)||0,played=(e:Event)=>/^(roll\.|agent\.|action\.|hidden_roll\.|narration\.)/.test(e.type);setEvents(old=>[...old.map(e=>(e.seq||0)>since&&played(e)?{...e,payload:{...e.payload,undone:true}}:e),event].slice(-250));return;}
           if(event.type==='narration.retracted'){const target=event.payload?.event_id;setEvents(old=>[...old.map(e=>e.event_id===target?{...e,payload:{...e.payload,retracted:true}}:e),event].slice(-250));return;}
+          if(corrected){const roll={...event,type:'roll.result'};sequence.current=Math.max(sequence.current,event.seq||0);setEvents(old=>old.some(e=>e.payload?.roll_id===roll.payload.roll_id)?old.map(e=>e.payload?.roll_id===roll.payload.roll_id?{...e,payload:roll.payload}:e):[...old,roll].slice(-250));return;}
           setEvents(old=>[...old,event].slice(-250));
         }catch{setError('invalid_message');}
       };

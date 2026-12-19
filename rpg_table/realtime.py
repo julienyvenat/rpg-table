@@ -248,9 +248,10 @@ class Rooms:
             if session_id is not None:
                 ambiance.poke(session_id, (event.get('payload') or {}).get('state'))
         for peer in tuple(room.peers):
-            if event.get('type') == 'roll.result' and event['payload']['visibility'] == 'gm' and (peer.role != 'gm' or peer.view == 'tv'):
+            if event.get('type') in ('roll.result', 'roll.corrected') and event['payload']['visibility'] == 'gm' and (peer.role != 'gm' or peer.view == 'tv'):
                 # JC-3 / IA-4: the table only learns that the GM is rolling, never the roll itself.
-                await self.queue(peer, {'v': 1, 'type': 'gm.rolling', 'payload': {}})
+                if event['type'] == 'roll.result':
+                    await self.queue(peer, {'v': 1, 'type': 'gm.rolling', 'payload': {}})
                 continue
             await self.queue(peer, event)
         measures = getattr(self, 'measures', None)  # doubles de test sans __init__
@@ -1039,6 +1040,22 @@ class Rooms:
                 await self.broadcast(room, event)
         return event['payload'] | {'event_id': event['event_id'], 'seq': event['seq'],
             'journal_status': self.store.delivery_status(event['event_id'])}
+
+    async def correct_roll(self, actor, session_id, ident, command, rid):
+        """A typo on a real die (JU-15): its author until the turn passes, the GM whenever; nobody else."""
+        self.rate(actor['sub'])
+        from rpg_table.auth import scope
+        scope(actor, 'state')
+        room = self.rooms.setdefault(session_id, Room())
+        async with room.lock:
+            context = await self.hub.authorize(actor, session_id, rid, permission='state')
+            role = context['role']
+            if role == 'gm':
+                context = await self.hub.authorize(actor, session_id, rid, permission='write', gm=True)
+            event, created = self.store.correct_roll(session_id, context['campaign_ref'], actor['sub'], role, ident, command)
+            if created:
+                await self.broadcast(room, event)
+        return event['payload'] | {'event_id': event['event_id'], 'seq': event['seq']}
 
     async def read_command(self, socket, timeout, actor):
         frame = await asyncio.wait_for(socket.receive(), timeout=timeout)

@@ -31,7 +31,7 @@ from rpg_table.mcp.server import create_mcp
 from rpg_table.realtime import Rooms, Chat, deliver_outbox
 from rpg_table.store import Store
 from rpg_table.state import Update
-from rpg_table.dice import RollCommand
+from rpg_table.dice import RollCommand, RollCorrection
 from rpg_table.drawings import GmPointer
 from rpg_table.battlemap import MapPatch, FogPatch, TokenCreate, TokenPatch, Versioned, Move
 from rpg_table.combat import Start, Spend
@@ -965,6 +965,11 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
     async def roll(ident: UUID, body: RollCommand, request: Request):
         query(request, set())
         return await rooms.roll(await actor(request), str(ident), body, request.state.request_id)
+
+    @app.post('/api/v1/sessions/{ident}/rolls/{roll}/correction')
+    async def roll_correction(ident: UUID, roll: UUID, body: RollCorrection, request: Request):
+        query(request, set())
+        return await rooms.correct_roll(await actor(request), str(ident), str(roll), body, request.state.request_id)
 
     @app.get('/api/v1/sessions/{ident}/rolls')
     async def rolls(ident: UUID, request: Request, lang: Literal['en', 'fr'] = 'en',
