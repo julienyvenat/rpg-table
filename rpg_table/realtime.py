@@ -21,14 +21,18 @@ from rpg_table.timings import Timing, Timings
 TERRAIN_MULTIPLIER = 'parameter/distances-difficult-terrain-multiplier'
 
 
-DISPLAY_FIELDS = ('mode', 'fog', 'elements', 'notes', 'scene', 'clock', 'effects', 'range_requests')
+DISPLAY_FIELDS = ('mode', 'fog', 'elements', 'notes', 'scene', 'clock', 'effects', 'range_requests', 'player_drawing')
 PREVIEW_RECHECK = 2
+# Live frames relayed without acknowledgement: zone templates, the pointer and strokes being drawn (CDC Dessin, lot 0).
+LIVE_FRAMES = ('zone.preview', 'pointer.show', 'drawing.stroke')
+# What the room receives of them: only the latest frame per placement or stroke waits in a screen's queue.
+COALESCED = {'zone.preview': 'placement_id', 'drawing.stroke': 'drawing_id'}
 X_CARD_RECHECK = 60
 
 
 class Command(Strict):
     v: StrictInt = Field(ge=1, le=1)
-    type: Literal['resume', 'ping', 'chat.send', 'state.replace', 'roll.request', 'map.update', 'token.create', 'token.update', 'token.delete', 'token.move', 'combat.start', 'combat.next', 'combat.end', 'combat.end_turn', 'combat.spend', 'mode.set', 'fog.update', 'element.create', 'element.update', 'element.delete', 'notes.update', 'action.submit', 'action.cancel', 'narration.publish', 'consult.request', 'hidden_roll.create', 'hidden_roll.roll', 'hidden_roll.resolve', 'hidden_roll.reveal', 'hidden_roll.cancel', 'zone.preview', 'timing', 'x_card.play', 'walls.update', 'vision.explore', 'ambiance.set', 'terrain.update', 'light.toggle', 'door.update', 'door.use', 'loot.open', 'loot.claim', 'loot.coins', 'loot.ready', 'loot.resolve', 'loot.assign', 'market.open', 'market.set', 'market.close', 'market.haggle', 'market.trade', 'effects.set', 'effects.replay', 'ambiance.audio', 'ambiance.sfx']
+    type: Literal['resume', 'ping', 'chat.send', 'state.replace', 'roll.request', 'map.update', 'token.create', 'token.update', 'token.delete', 'token.move', 'combat.start', 'combat.next', 'combat.end', 'combat.end_turn', 'combat.spend', 'mode.set', 'fog.update', 'element.create', 'element.update', 'element.delete', 'notes.update', 'action.submit', 'action.cancel', 'narration.publish', 'consult.request', 'hidden_roll.create', 'hidden_roll.roll', 'hidden_roll.resolve', 'hidden_roll.reveal', 'hidden_roll.cancel', 'zone.preview', 'timing', 'x_card.play', 'walls.update', 'vision.explore', 'ambiance.set', 'terrain.update', 'light.toggle', 'door.update', 'door.use', 'loot.open', 'loot.claim', 'loot.coins', 'loot.ready', 'loot.resolve', 'loot.assign', 'market.open', 'market.set', 'market.close', 'market.haggle', 'market.trade', 'effects.set', 'effects.replay', 'ambiance.audio', 'ambiance.sfx', 'pointer.show', 'drawing.stroke', 'drawing.create', 'drawing.pin', 'drawing.delete']
     request_id: UUID
     payload: dict
 
@@ -133,6 +137,7 @@ class Rooms:
         self.measures = None  # Mesure des distances (rpg_table.measures), branchée par l'application
         self.notebook = None  # Carnet du joueur (rpg_table.notebook), branché par l'application
         self.ranges = None  # Mesure des distances, lot 2 (rpg_table.ranges) : portées et exceptions de portée
+        self.drawings = None  # Dessin et pointeur partagé (rpg_table.drawings), branché par l'application
 
     async def resume_preparation(self, actor, session_id, context):
         """OT-3 : à la connexion d'un joueur, la table finit seule une préparation demandée par l'hôte."""
@@ -181,8 +186,8 @@ class Rooms:
         rates[sub] = (count - 1, now)
 
     async def queue(self, peer, message):
-        if message.get('type') == 'zone.preview' and message.get('transient'):
-            key = message['payload']['placement_id']
+        if message.get('type') in COALESCED and message.get('transient'):
+            key = (message['type'], message['payload'][COALESCED[message['type']]])
             waiting = key in peer.previews
             peer.previews[key] = message
             if waiting:
@@ -253,6 +258,12 @@ class Rooms:
             session_id = next((key for key, value in self.rooms.items() if value is room), None)
             if session_id is not None:
                 await measures.follow(session_id, event['payload'])
+        drawings = getattr(self, 'drawings', None)
+        if drawings is not None and event.get('type') == 'state.updated':
+            # Dessin et pointeur : les dessins épinglés partent à la fin de la partie ou quand la carte change.
+            session_id = next((key for key, value in self.rooms.items() if value is room), None)
+            if session_id is not None:
+                await drawings.follow(session_id, event['payload'])
 
     async def subjects(self, room):
         subjects = set()
@@ -1054,7 +1065,7 @@ class Rooms:
             except (ValueError, TypeError):
                 pass
             raise TableError(400) from None
-        if command.type == 'zone.preview':
+        if command.type in LIVE_FRAMES:
             self.rate_preview(actor['sub'])
         else:
             self.rate(actor['sub'])
@@ -1096,14 +1107,20 @@ class Rooms:
             async with room.lock:
                 snapshot = self.store.snapshot(session_id, context['campaign_ref'], role=audience, subject=peer.seer(context['role']),
                                                drawing=True)
+                if getattr(self, 'drawings', None) is not None:
+                    # Pinned drawings (CDC Dessin, DP-4): the group's, and this screen's author's private ones (none on a TV).
+                    snapshot['drawings'] = self.drawings.pinned(session_id, subject)
                 if resume.after_seq > snapshot['last_seq']:
                     raise TableError(409)
                 if sum(len(r.peers) for r in self.rooms.values()) >= 500:
                     raise TableError(429)
                 if self.light is not None:  # voyant de la plateforme (page santé, lot 3), avant tout le reste
                     await self.queue(peer, self.light.event())
-                await self.queue(peer, {'v': 1, 'type': 'session.ready', 'request_id': str(command.request_id),
-                    'payload': {'session_id': session_id, 'role': context['role'], 'lang': resume.lang, 'view': resume.view}})
+                ready = {'session_id': session_id, 'role': context['role'], 'lang': resume.lang, 'view': resume.view}
+                if getattr(self, 'drawings', None) is not None and subject is not None:
+                    # DP-3: this participant's colour for the game, given on arrival so the first gesture waits for nothing.
+                    ready['drawing_color'] = self.drawings.color(session_id, actor['sub'])
+                await self.queue(peer, {'v': 1, 'type': 'session.ready', 'request_id': str(command.request_id), 'payload': ready})
                 await self.queue(peer, {'v': 1, 'type': 'state.snapshot', 'payload': snapshot})
                 # Requests still awaiting a die survive a reconnection (JC-9); projected per audience by the sender.
                 hidden = self.store.hidden_recent(session_id)
@@ -1137,7 +1154,7 @@ class Rooms:
                     anonymous = command.type == 'x_card.play'
                     context_token, started = (begin(request_id(), session_id=session_id) if anonymous else
                                               begin(rid, session_id=session_id, user_id=actor.get('sub'))), monotonic()
-                    recheck = PREVIEW_RECHECK if command.type == 'zone.preview' else X_CARD_RECHECK if anonymous else 0
+                    recheck = PREVIEW_RECHECK if command.type in LIVE_FRAMES else X_CARD_RECHECK if anonymous else 0
                     if not recheck or monotonic() - peer.checked >= recheck:
                         context = await self.hub.authorize(actor, session_id, request_id() if anonymous else rid,
                                                            permission='read')
@@ -1148,6 +1165,17 @@ class Rooms:
                         from rpg_table.auth import scope
                         scope(actor, 'state')
                         await self.zones.preview(peer, actor, session_id, Preview.model_validate(command.payload))
+                    elif command.type in LIVE_FRAMES:
+                        # Pointer and stroke being drawn (DP-1, DP-2): relayed like the zone templates, never stored.
+                        from rpg_table.auth import scope
+                        scope(actor, 'state')
+                        await self.drawings.live(peer, session_id, command.type, command.payload)
+                    elif command.type.startswith('drawing.'):
+                        from rpg_table.auth import scope
+                        await self.hub.authorize(actor, session_id, rid, permission='state')
+                        scope(actor, 'state')
+                        result = await self.drawings.command(peer, session_id, command.type, command.payload)
+                        await self.queue(peer, {'v': 1, 'type': 'ack', 'request_id': rid, 'payload': result})
                     elif command.type == 'ping':
                         if set(command.payload) - {'latency_ms'}:
                             raise TableError(400)
@@ -1294,7 +1322,7 @@ class Rooms:
                     if context_token is not None:
                         # Live frames and heartbeats are too frequent to be worth a line each.
                         # x_card.play : l'auteur d'une carte X n'apparaît dans aucun journal (GF-10).
-                        if command.type not in ('zone.preview', 'ping', 'timing', 'x_card.play'):
+                        if command.type not in (*LIVE_FRAMES, 'ping', 'timing', 'x_card.play'):
                             log_event('ws.command', 'WebSocket command completed', 'INFO' if outcome == 'ok' else 'WARNING',
                                 type=command.type, status=outcome, duration_ms=round((monotonic() - started) * 1000, 2))
                         CONTEXT.reset(context_token)
