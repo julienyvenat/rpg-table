@@ -227,7 +227,7 @@ function CombatSheet({table,character,act,catalog}:{table:Table;character?:Chara
       <fieldset className="targets"><legend>Cible</legend>{targets.length?targets.map(t=>{const b=ranges.bands[t.id];
         return <label key={t.id} className={'target'+(target===t.id?' chosen':'')+(b?.band==='out_of_range'?' out-of-range':'')}><input type="radio" name="target" value={t.id} checked={target===t.id} onChange={()=>setTarget(t.id)}/>{label(t.name)}
           {b&&<small className="range-note">{rangeNote(b,ranges.approximate)}</small>}<ConditionList token={t} snapshot={snapshot} catalog={catalog}/></label>;}):<p className="muted">Aucun ennemi visible.</p>}</fieldset>
-      <p className="muted small">Les dégâts sont calculés par le MJ à partir de votre fiche.</p>
+      <p className="muted small">Avec les boutons d’attaque ci-dessous, les dégâts de votre arme s’appliquent à la cible dès que l’attaque touche.</p>
       {blocked&&own&&chosen?<AskGm table={table} user={own.id} target={chosen.id} weapon={weapon} request={request}/>
         :<div className="controls"><button disabled={!active||!chosen||table.busy} onClick={()=>act(`${attack} contre ${label(chosen!.name)}${request?.status==='accepted'?' (exception de portée accordée par le MJ)':''}.`)}>Attaquer</button>
 </div>}

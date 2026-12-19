@@ -1,4 +1,5 @@
-/** Jets en un clic, lot 1 (JU-1, JU-4 à JU-6, JU-8, JU-11) : les jets de la fiche en un geste, dé de la table ou vrai dé.
+/** Jets en un clic, lots 1 et 2 (JU-1, JU-4 à JU-6, JU-8 à JU-12, JU-14) : les jets de la fiche en un geste, dé de la table
+ *  ou vrai dé ; une attaque qui touche allume le bouton des dégâts, appliqués à la cible.
  *  La fiche (rpg-characters) dit ce qui se lance et avec quel bonus ; rpg-rules propose l'avantage avec sa raison, garde le
  *  bon dé et dit le résultat. La table ne calcule aucune règle : elle demande d'abord le jet sans dé (mode proposé),
  *  puis l'envoie avec le mode gardé ou corrigé. Moteur injoignable : total brut tiré par la table, le MJ tranche. */
@@ -13,9 +14,10 @@ import type {RollNotice} from './RulesRolls';
 
 type Mode='normal'|'advantage'|'disadvantage';
 type Check={check:string;ability:string|null;bonus:number|null};
-type Attack={id:string;kind:'weapon'|'spell';ref?:string;name?:string;class?:string;attack_bonus:number|null};
+type Part={dice:string;bonus:number;damage_type:string};
+type Attack={id:string;kind:'weapon'|'spell';ref?:string;name?:string;class?:string;attack_bonus:number|null;damage?:Part[]};
 type Options={available:boolean;checks:Check[];attacks:Attack[]};
-type Roll={key:string;label:string;bonus:number;action:Record<string,unknown>;range?:{item:string}};
+type Roll={key:string;label:string;bonus:number;action:Record<string,unknown>;range?:{item:string};damage?:Part[]};
 type Proposal={id:string;mode:Mode;notice?:RollNotice};
 
 const TEXT={
@@ -23,12 +25,14 @@ const TEXT={
     campaign:'Réglage de la campagne',back:'Revenir au réglage de la campagne',normal:'Normal',advantage:'Avantage',disadvantage:'Désavantage',
     proposed:'proposé',roll:'Lancer',send:'Valider',die:'Votre d20',first:'Premier d20',second:'Second d20',target:'Cible',choose:'Choisir…',
     hit:'Touché',miss:'Raté',success:'Réussite',failure:'Échec',gm:'Le MJ tranche',critical:'critique !',down:'Moteur de règles injoignable : total brut, le MJ tranche.',
-    sheet:'Fiche injoignable : jets indisponibles pour le moment.',unavailable:'Bonus indisponible (effet non modélisé) :',raw:'Jet brut',bonus:'Bonus',rawNote:'Le MJ tranche avec ce total.',spell:'Attaque de sort',referral:'Renvoyé au MJ : les règles ne peuvent pas trancher.'},
+    sheet:'Fiche injoignable : jets indisponibles pour le moment.',damage:'Dégâts',throw:'Lance {dice}',total:'Total de vos dés',
+    dealt:'Dégâts infligés :',critDice:'Critique : lance {dice}.',rawDamage:'Dégâts bruts, le MJ les applique :',unavailable:'Bonus indisponible (effet non modélisé) :',raw:'Jet brut',bonus:'Bonus',rawNote:'Le MJ tranche avec ce total.',spell:'Attaque de sort',referral:'Renvoyé au MJ : les règles ne peuvent pas trancher.'},
   en:{saves:'Saving throws',skills:'Skills',abilities:'Abilities',attacks:'Attacks',dice:'Dice',server:'Table dice',manual:'Real die',
     campaign:'Campaign setting',back:'Back to the campaign setting',normal:'Normal',advantage:'Advantage',disadvantage:'Disadvantage',
     proposed:'proposed',roll:'Roll',send:'Confirm',die:'Your d20',first:'First d20',second:'Second d20',target:'Target',choose:'Choose…',
     hit:'Hit',miss:'Miss',success:'Success',failure:'Failure',gm:'The GM decides',critical:'critical!',down:'Rules engine unreachable: raw total, the GM decides.',
-    sheet:'Sheet unreachable: rolls unavailable for now.',unavailable:'Bonus unavailable (effect not modelled):',raw:'Raw roll',bonus:'Bonus',rawNote:'The GM decides with this total.',spell:'Spell attack',referral:'Referred to the GM: the rules cannot decide.'},
+    sheet:'Sheet unreachable: rolls unavailable for now.',damage:'Damage',throw:'Roll {dice}',total:'Total of your dice',
+    dealt:'Damage dealt:',critDice:'Critical: roll {dice}.',rawDamage:'Raw damage, the GM applies it:',unavailable:'Bonus unavailable (effect not modelled):',raw:'Raw roll',bonus:'Bonus',rawNote:'The GM decides with this total.',spell:'Spell attack',referral:'Referred to the GM: the rules cannot decide.'},
 };
 // Display names only: which roll exists and its bonus come from the sheet.
 const NAMES:Record<string,[string,string]>={strength:['Force','Strength'],dexterity:['Dextérité','Dexterity'],constitution:['Constitution','Constitution'],
@@ -82,7 +86,7 @@ function rollsOf(options:Options|null,catalog:Catalog,token:Token,lang:'fr'|'en'
   for(const a of options?.attacks||[]){
     if(a.attack_bonus===null){unavailable.push(a.kind==='spell'?TEXT[lang].spell:a.name||a.id);continue;}
     const text=a.kind==='spell'?TEXT[lang].spell:a.name||a.ref||a.id;
-    attacks.push({key:a.id,label:text,bonus:a.attack_bonus,range:a.kind==='weapon'&&a.ref?.startsWith('equipment/')?{item:a.ref}:undefined,
+    attacks.push({key:a.id,label:text,bonus:a.attack_bonus,damage:a.damage?.length?a.damage:undefined,range:a.kind==='weapon'&&a.ref?.startsWith('equipment/')?{item:a.ref}:undefined,
       action:{kind:'attack_roll',label:text,target,...roller({modifier:a.attack_bonus})}});
   }
   return {checks,attacks,unavailable};
@@ -159,8 +163,62 @@ export function OneClickRolls({table,catalog,token,targets,attacks=false}:{table
       <div className="controls"><button disabled={busy||dice.mode==='manual'&&!ready}>{dice.mode==='manual'?t.send:t.roll}</button></div>
     </form>}
     {current&&result&&<OneClickResult result={result} roll={current} attack={attacks} lang={table.lang}/>}
+    {attacks&&current?.damage&&hit(result)&&<DamageRoll key={result.resolution_id} table={table} token={token} roll={current} attack={result}
+      manual={dice.mode==='manual'} busy={busy}/>}
     {current&&raw&&<p className="roll-total" role="status">{t.down} {raw.total}</p>}
   </section>;
+}
+
+const hit=(result:any)=>Boolean(result?.resolution_id&&(result.rules?.effects||[]).some((e:any)=>e.brick==='outcome.d20_test'&&e.success===true));
+const dieText=(ask:{dice:{count:number;faces:number}})=>`${ask.dice.count}d${ask.dice.faces}`;
+
+/** JU-10, JU-14: the hit lights the damage button. The table names the target and the critical of the recorded attack;
+ *  rpg-rules says how many dice to roll (doubled on a critical), real dice give their total. Damage goes to the target. */
+function DamageRoll({table,token,roll,attack,manual,busy}:{table:Table;token:Token;roll:Roll;attack:any;manual:boolean;busy:boolean}){
+  const t=TEXT[table.lang];
+  const [ask,setAsk]=useState<{id:string;dice:{count:number;faces:number}}|null>(null),[typed,setTyped]=useState(0);
+  const [done,setDone]=useState<any>(null),[raw,setRaw]=useState<number|null>(null);
+  const critical=(attack.rules?.effects||[]).some((e:any)=>e.brick==='outcome.d20_test'&&e.critical);
+  const action={kind:'damage',user:token.id,label:roll.label,damage:roll.damage};
+  const send=(extra:Record<string,unknown>)=>table.mutate('/resolve',{expected_version:table.game.snapshot!.version,action,attack:attack.resolution_id,
+    lang:table.lang,...extra});
+  // Rules engine unreachable: the table rolls the raw damage, the GM applies it (never blocked).
+  const fallback=async(total?:number)=>{
+    if(total!==undefined)return setRaw(total);
+    const expression=(roll.damage||[]).map(p=>p.dice+(p.bonus?signed(p.bonus).replace('−','-'):'')).join('+');
+    const answer=await table.mutate('/rolls',{expression,reason:`${roll.label} · ${t.damage}`,lang:table.lang});
+    if(answer)setRaw(answer.total);
+  };
+  const down=(answer:any)=>answer?.outcome==='gm_referral'&&['rules_unavailable','invalid_request'].includes(answer.rules?.referral?.reason);
+  const start=async()=>{
+    if(!manual){const answer=await send({dice:'server'});if(!answer)return;return down(answer)?fallback():setDone(answer);}
+    const preview=await send({dice:'manual',apply:false});
+    if(!preview)return;
+    const asked=(preview.rules?.rolls||[])[0];
+    if(preview.outcome==='roll_required'&&asked?.dice?.count&&asked.dice.faces)return setAsk({id:asked.id,dice:asked.dice});
+    return down(preview)?setAsk({id:'',dice:{count:0,faces:0}}):setDone(preview);
+  };
+  const low=ask?.id?ask.dice.count:1,high=ask?.id?ask.dice.count*ask.dice.faces:1000;
+  const wrong=typed&&(typed<low||typed>high)?typed:undefined;
+  const total=(done?.rules?.effects||[]).filter((e:any)=>e.brick==='outcome.damage').reduce((n:number,e:any)=>n+(e.total||0),0);
+  return <div className="damage-roll">
+    {!ask&&!done&&raw===null&&<div className="controls"><button type="button" className="roll-button lit" disabled={busy} onClick={start}>
+      {t.damage} {(roll.damage||[]).map(p=>p.dice).join(' + ')}</button></div>}
+    {ask&&!done&&raw===null&&<form className="fields" onSubmit={async e=>{e.preventDefault();if(wrong!==undefined||!typed)return;
+        if(!ask.id)return fallback(typed);
+        const answer=await send({dice:'manual',rolls:[{id:ask.id,total:typed}]});if(!answer)return;
+        return down(answer)?fallback(typed):setDone(answer);}}>
+      {ask.id?<p className="eyebrow" role="status">{critical?t.critDice.replace('{dice}',dieText(ask)):t.throw.replace('{dice}',dieText(ask))}</p>
+        :<p className="eyebrow" role="status">{t.throw.replace('{dice}',(roll.damage||[]).map(p=>p.dice).join(' + '))}</p>}
+      <label>{t.total}<input className="die-input" type="number" inputMode="numeric" pattern="[0-9]*" min={low} max={high} required autoFocus
+        value={typed||''} onChange={e=>setTyped(Number(e.target.value))}/></label>
+      {wrong!==undefined&&<p className="error" role="alert">{impossible(wrong,low,high,table.lang)}</p>}
+      <div className="controls"><button disabled={busy||!typed||wrong!==undefined}>{t.send}</button></div>
+    </form>}
+    {done&&(done.outcome==='effects'?<p className="roll-total" role="status">{t.dealt} <strong data-field="damage">{total}</strong>{critical?` — ${t.critical}`:''}</p>
+      :<p className="small" role="status">{t.referral}</p>)}
+    {raw!==null&&<p className="roll-total" role="status">{t.rawDamage} {raw}. {t.rawNote}</p>}
+  </div>;
 }
 
 /** Sheet unreachable or bonus unavailable: d20 plus the bonus the player says, rolled by the table; the GM decides. */

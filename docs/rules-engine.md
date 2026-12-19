@@ -70,7 +70,7 @@ ces renvois en lecture seule, pour savoir quelles règles restent à traduire. L
 
 | Route | Rôle | Corps |
 | --- | --- | --- |
-| `POST /resolve` | MJ ; joueur pour une action dont `user` est son PJ visible | `operation_id`, `expected_version`, `action` (contrat rpg-rules), `rolls`, `dice` (`server`/`manual`), `apply`, `visibility`, `catalog_version`, `lang` |
+| `POST /resolve` | MJ ; joueur pour une action dont `user` est son PJ visible | `operation_id`, `expected_version`, `action` (contrat rpg-rules), `rolls`, `dice` (`server`/`manual`), `apply`, `visibility`, `catalog_version`, `lang`, `attack` (dégâts d'une attaque touchée, voir [Jets en un clic](one-click-rolls.md)) |
 | `GET /referrals` | MJ et hôte | `status` (`open`/`decided`/`dismissed`), `limit`, `offset` |
 | `POST /referrals/{uuid}/decision` | MJ | `operation_id`, `decision`, `status` (`decided`/`dismissed`) |
 | `POST /clock` | MJ | voir « Horloge » |
