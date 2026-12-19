@@ -83,9 +83,10 @@ def test_gm_secret_roll_request_reveal_and_cancel(server, browser):
     panel.get_by_label('Jet demandé à un joueur').check()
     panel.get_by_label('Type de jet').fill('Perception')
     panel.get_by_label('Expression').fill('1d20+2')
-    assert panel.get_by_label('Difficulté cachée', exact=True).get_attribute('required') is not None
-    panel.get_by_label('Difficulté cachée', exact=True).fill('15')
-    panel.locator('select').select_option(label='Lyra')
+    # Jets en un clic, lot 3: the difficulty is optional (without it, the GM decides with the total).
+    assert panel.get_by_label('Difficulté cachée (option)').get_attribute('required') is None
+    panel.get_by_label('Difficulté cachée (option)').fill('15')
+    panel.locator('select:has(option:text-is("Lyra"))').select_option(label='Lyra')
     panel.get_by_role('button', name='Demander le jet').click()
     asked = [c for c in table.sent if c['type'] == 'hidden_roll.create'][-1]['payload']
     assert asked['kind'] == 'requested' and asked['target'] == ALICE and asked['difficulty'] == 15 and asked['label'] == 'Perception'

@@ -144,7 +144,7 @@ export function PlayerView({table}:{table:Table}){
         <Feed table={table} title={mode==='narration'?'Échanger avec le MJ':'Récit'} names={choices.names} action={ai}/></>}
       {tab==='fiche'&&<Sheet character={mine} conditions={<ConditionList token={own} snapshot={snapshot} catalog={catalog} empty="Aucun état."/>}/>}
       {tab==='fiche'&&own&&<HelpTip help={help} id="jet" current={tip}/>}
-      {tab==='fiche'&&own&&<OneClickRolls table={table} catalog={catalog} token={own}/>}
+      {tab==='fiche'&&own&&<OneClickRolls table={table} catalog={catalog} token={own} requests={rolls.items.filter(r=>r.kind==='requested'&&r.target_sub===me!.subject)}/>}
       {tab==='carnet'&&<NotebookPanel table={table} notice={notebook} others={(party?.characters||[]).filter(c=>c.ref!==mine?.ref&&c.ref.startsWith('characters:character/')).map(c=>({ref:c.ref.replace(/^characters:/,''),name:c.name||choices.names[c.ref]||'—'}))}/>}
       {tab==='inventaire'&&<Inventory character={mine}/>}
       {(tab==='lore'||tab==='decouvertes')&&<Discoveries snapshot={snapshot}/>}

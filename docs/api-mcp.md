@@ -45,7 +45,7 @@ partie ; `POST /table` par le MJ effectue cette initialisation explicite.
 | Moteur de règles | `POST /resolve`, `GET /referrals`, `POST /referrals/{uuid}/decision`, `POST /clock` | [Moteur de règles](rules-engine.md) |
 | Carnet du joueur (relais rpg-characters) | `GET`/`POST /notebook`, `PATCH`/`DELETE /notebook/{uuid}`, `GET`/`PUT`/`DELETE /notebook/drafts` | [Carnet du joueur](notebook.md) |
 | Portées et exceptions de portée | `POST /ranges`, `POST`/`GET`/`PATCH /range-requests`, `POST /range-requests/{uuid}/decision` | [Mesure des distances](measures.md) |
-| Jets en un clic | `GET /roll-options?token=`, `GET`/`PUT /dice-mode` | [Jets en un clic](one-click-rolls.md) |
+| Jets en un clic | `GET /roll-options?token=`, `GET`/`PUT /dice-mode` ; demandes du MJ : `check`, `secret`, `entered` de `POST /hidden-rolls` et `mode`, `entered` de `…/roll` | [Jets en un clic](one-click-rolls.md) |
 | Effets visuels | `PATCH /effects`, `POST /effects/replay` (MJ humain) | [Effets visuels](visual-effects.md) |
 | Dessin et pointeur | `GET /drawings`, `PATCH /player-drawing` (MJ) | [Dessin et pointeur](drawing.md) |
 

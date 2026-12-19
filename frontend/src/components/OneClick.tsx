@@ -1,5 +1,7 @@
 /** Jets en un clic, lots 1 et 2 (JU-1, JU-4 à JU-6, JU-8 à JU-12, JU-14) : les jets de la fiche en un geste, dé de la table
  *  ou vrai dé ; une attaque qui touche allume le bouton des dégâts, appliqués à la cible.
+ *  Lot 3 (JU-2, JU-3) : le bouton du jet demandé par le MJ s'allume ; le toucher répond à la demande (même mode proposé,
+ *  même saisie du vrai dé), et le dé reste chez le MJ pour une demande secrète.
  *  La fiche (rpg-characters) dit ce qui se lance et avec quel bonus ; rpg-rules propose l'avantage avec sa raison, garde le
  *  bon dé et dit le résultat. La table ne calcule aucune règle : elle demande d'abord le jet sans dé (mode proposé),
  *  puis l'envoie avec le mode gardé ou corrigé. Moteur injoignable : total brut tiré par la table, le MJ tranche. */
@@ -9,6 +11,7 @@ import {label} from '../modes';
 import type {Table} from '../hooks/useTable';
 import type {Token} from '../types';
 import type {Catalog} from './Conditions';
+import type {HiddenRoll} from '../hooks/useHiddenRolls';
 import {impossible,RollNotices,useDiceMode} from './RulesRolls';
 import type {RollNotice} from './RulesRolls';
 
@@ -26,16 +29,18 @@ const TEXT={
     proposed:'proposé',roll:'Lancer',send:'Valider',die:'Votre d20',first:'Premier d20',second:'Second d20',target:'Cible',choose:'Choisir…',
     hit:'Touché',miss:'Raté',success:'Réussite',failure:'Échec',gm:'Le MJ tranche',critical:'critique !',down:'Moteur de règles injoignable : total brut, le MJ tranche.',
     sheet:'Fiche injoignable : jets indisponibles pour le moment.',damage:'Dégâts',throw:'Lance {dice}',total:'Total de vos dés',
+    asked:'Le MJ demande',lit:'touche le bouton allumé',secret:'Jet secret',sent:'Jet secret envoyé au MJ : lui seul voit le résultat.',gmRolls:'Jet secret au vrai dé : le MJ lance ton dé.',
     dealt:'Dégâts infligés :',critDice:'Critique : lance {dice}.',rawDamage:'Dégâts bruts, le MJ les applique :',unavailable:'Bonus indisponible (effet non modélisé) :',raw:'Jet brut',bonus:'Bonus',rawNote:'Le MJ tranche avec ce total.',spell:'Attaque de sort',referral:'Renvoyé au MJ : les règles ne peuvent pas trancher.'},
   en:{saves:'Saving throws',skills:'Skills',abilities:'Abilities',attacks:'Attacks',dice:'Dice',server:'Table dice',manual:'Real die',
     campaign:'Campaign setting',back:'Back to the campaign setting',normal:'Normal',advantage:'Advantage',disadvantage:'Disadvantage',
     proposed:'proposed',roll:'Roll',send:'Confirm',die:'Your d20',first:'First d20',second:'Second d20',target:'Target',choose:'Choose…',
     hit:'Hit',miss:'Miss',success:'Success',failure:'Failure',gm:'The GM decides',critical:'critical!',down:'Rules engine unreachable: raw total, the GM decides.',
     sheet:'Sheet unreachable: rolls unavailable for now.',damage:'Damage',throw:'Roll {dice}',total:'Total of your dice',
+    asked:'The GM asks for',lit:'tap the lit button',secret:'Secret roll',sent:'Secret roll sent to the GM: only the GM sees the result.',gmRolls:'Secret roll with a real die: the GM rolls your die.',
     dealt:'Damage dealt:',critDice:'Critical: roll {dice}.',rawDamage:'Raw damage, the GM applies it:',unavailable:'Bonus unavailable (effect not modelled):',raw:'Raw roll',bonus:'Bonus',rawNote:'The GM decides with this total.',spell:'Spell attack',referral:'Referred to the GM: the rules cannot decide.'},
 };
 // Display names only: which roll exists and its bonus come from the sheet.
-const NAMES:Record<string,[string,string]>={strength:['Force','Strength'],dexterity:['Dextérité','Dexterity'],constitution:['Constitution','Constitution'],
+export const NAMES:Record<string,[string,string]>={strength:['Force','Strength'],dexterity:['Dextérité','Dexterity'],constitution:['Constitution','Constitution'],
   intelligence:['Intelligence','Intelligence'],wisdom:['Sagesse','Wisdom'],charisma:['Charisme','Charisma'],acrobatics:['Acrobaties','Acrobatics'],
   animal_handling:['Dressage','Animal Handling'],arcana:['Arcanes','Arcana'],athletics:['Athlétisme','Athletics'],deception:['Tromperie','Deception'],
   history:['Histoire','History'],insight:['Intuition','Insight'],intimidation:['Intimidation','Intimidation'],investigation:['Investigation','Investigation'],
@@ -43,6 +48,10 @@ const NAMES:Record<string,[string,string]>={strength:['Force','Strength'],dexter
   persuasion:['Persuasion','Persuasion'],religion:['Religion','Religion'],sleight_of_hand:['Escamotage','Sleight of Hand'],stealth:['Discrétion','Stealth'],
   survival:['Survie','Survival']};
 const signed=(n:number)=>(n<0?'−':'+')+Math.abs(n);
+/** « skill/perception » → « Perception » (display only). */
+export const checkName=(check:string,lang:'fr'|'en')=>{const key=check.split('/')[1]||check;return NAMES[key]?.[lang==='fr'?0:1]||key.replace(/_/g,' ');};
+/** A secret request with a real die and a human GM: the GM rolls the die (JU-7), the player has nothing to do. */
+export const gmRollsIt=(request:HiddenRoll,mode:'server'|'manual')=>!!request.secret&&mode==='manual'&&request.author_kind==='human';
 
 /** The sheet's rolls for this token, relayed by the table (owner or GM only). */
 export function useRollOptions(table:Table,token?:string){
@@ -93,22 +102,35 @@ function rollsOf(options:Options|null,catalog:Catalog,token:Token,lang:'fr'|'en'
 }
 
 /** « Perception +5 » : one tap. Advantage proposed with its reason, kept or changed in one tap; real dice typed. */
-export function OneClickRolls({table,catalog,token,targets,attacks=false}:{table:Table;catalog:Catalog;token?:Token;targets?:Token[];attacks?:boolean}){
+export function OneClickRolls({table,catalog,token,targets,attacks=false,requests=[]}:{table:Table;catalog:Catalog;token?:Token;targets?:Token[];attacks?:boolean;requests?:HiddenRoll[]}){
   const t=TEXT[table.lang],dice=useDiceMode(table),options=useRollOptions(table,token?.id);
   const [target,setTarget]=useState(''),[current,setCurrent]=useState<Roll|null>(null),[proposal,setProposal]=useState<Proposal|null>(null);
   const [chosen,setChosen]=useState<Mode>('normal'),[typed,setTyped]=useState<number[]>([0]),[result,setResult]=useState<any>(null),[raw,setRaw]=useState<any>(null);
+  const [request,setRequest]=useState<HiddenRoll|null>(null),[done,setDone]=useState('');
   if(!token)return null;
   const {checks,attacks:weapons,unavailable}=rollsOf(options,catalog,token,table.lang,target);
+  // Lot 3: the GM's open requests for a roll of this sheet light their button up (JU-2).
+  const requestOf=(roll:Roll)=>attacks?undefined:requests.find(r=>r.status==='requested'&&r.check===roll.key&&!gmRollsIt(r,dice.mode));
+  const respond=async(ask:HiddenRoll,mode:Mode,faces?:number[])=>{
+    const reply=await table.mutate(`/hidden-rolls/${ask.hidden_roll_id.replace(/^hidden-roll\//,'')}/roll`,{mode,...(faces?{entered:faces}:{})});
+    if(!reply)return;
+    setProposal(null);setRequest(null);setDone(ask.hidden_roll_id);
+    // The table answers with the die and the total, or nothing for a secret request (JU-3).
+    if(reply.result)setResult({outcome:'effects',rules:{effects:[{brick:'outcome.d20_test',dice:reply.result.dice,kept:reply.result.natural??reply.result.kept?.[0],
+      modifier:reply.result.modifier,total:reply.result.total,success:null}]}});
+  };
   const resolve=(roll:Roll,extra:Record<string,unknown>)=>table.mutate('/resolve',{expected_version:table.game.snapshot!.version,action:roll.action,lang:table.lang,
     ...(roll.range?{range:roll.range}:{}),...extra});
   const withMode=(roll:Roll,mode:Mode)=>({...roll,action:{...roll.action,rollers:[{...(roll.action.rollers as any[])[0],roll_mode:mode}]}});
   // Rules engine unreachable or unable to decide: the table rolls the raw total (server dice, or the faces typed).
   const fallback=async(roll:Roll,mode:Mode,entered?:number[])=>{
+    if(request)return respond(request,mode,entered);
     const expression=`1d20${signed(roll.bonus).replace('−','-')}${mode==='normal'?'':mode==='advantage'?' adv':' dis'}`;
     const answer=await table.mutate('/rolls',{expression,reason:roll.label,lang:table.lang,...(entered?{entered}:{})});
     if(answer)setRaw(answer);
   };
   const finish=async(roll:Roll,mode:Mode,id?:string,faces?:number[])=>{
+    if(request)return respond(request,mode,faces);  // the table rolls the request, with the sheet's bonus the GM asked for
     const sent=withMode(roll,mode);
     const answer=faces&&id?await resolve(sent,{dice:'manual',rolls:[{id,dice:faces}]}):await resolve(sent,{dice:'server'});
     if(!answer)return;
@@ -116,12 +138,15 @@ export function OneClickRolls({table,catalog,token,targets,attacks=false}:{table
     setProposal(null);setResult(answer);
   };
   const start=async(roll:Roll)=>{
-    setCurrent(roll);setProposal(null);setResult(null);setRaw(null);
+    const ask=requestOf(roll)||null;
+    setCurrent(roll);setProposal(null);setResult(null);setRaw(null);setRequest(ask);setDone('');
+    // Secret request: one tap, the table rolls and only the GM sees the die (JU-3).
+    if(ask?.secret)return respond(ask,'normal');
     const preview=await resolve(roll,{dice:'manual',apply:false});  // a look at the proposal: nothing applied nor queued
     if(!preview)return;
     if(preview.outcome==='gm_referral'){
       if(['rules_unavailable','invalid_request'].includes(preview.rules?.referral?.reason)){setProposal({id:'',mode:'normal'});setChosen('normal');setTyped([0]);
-        if(dice.mode==='server')await fallback(roll,'normal');return;}
+        if(dice.mode==='server')await(ask?respond(ask,'normal'):fallback(roll,'normal'));return;}
       return setResult(preview);
     }
     const asked=(preview.rules?.rolls||[])[0];
@@ -129,7 +154,7 @@ export function OneClickRolls({table,catalog,token,targets,attacks=false}:{table
     const mode=(asked.mode||'normal') as Mode,notice=(preview.notices as RollNotice[]|undefined)?.find(n=>n.roll===asked.id);
     setProposal({id:asked.id,mode,notice});setChosen(mode);setTyped(mode==='normal'?[0]:[0,0]);
     // Nothing proposed and the table rolls: the single tap was enough.
-    if(dice.mode==='server'&&mode==='normal'&&!notice)await finish(roll,'normal');
+    if(dice.mode==='server'&&mode==='normal'&&!notice)await(ask?respond(ask,'normal'):finish(roll,'normal'));
   };
   const pick=(mode:Mode)=>{setChosen(mode);setTyped(mode==='normal'?[0]:[0,0]);};
   const wrong=typed.find(v=>v&&(v<1||v>20));
@@ -141,15 +166,18 @@ export function OneClickRolls({table,catalog,token,targets,attacks=false}:{table
     <DiceModeChoice table={table} dice={dice}/>
     {options&&!options.available&&<p className="muted small" role="status">{t.sheet}</p>}
     {unavailable.length>0&&<p className="muted small">{t.unavailable} {unavailable.join(', ')}</p>}
+    {!attacks&&requests.filter(r=>r.status==='requested'&&r.check).map(r=><p key={r.hidden_roll_id} className="roll-asked" role="status">
+      🎲 <strong>{t.asked} : {r.label||checkName(r.check!,table.lang)}</strong>{r.secret?` · ${t.secret}`:''} — {gmRollsIt(r,dice.mode)?t.gmRolls:t.lit}</p>)}
     {!attacks&&options&&(!options.available||unavailable.length>0)&&<RawRoll table={table} busy={busy} manual={dice.mode==='manual'}/>}
     {attacks&&<label>{t.target}<select value={target} onChange={e=>setTarget(e.target.value)}><option value="">{t.choose}</option>
       {(targets||[]).filter(x=>x.id!==token.id).map(x=><option key={x.id} value={x.id}>{label(x.name)}</option>)}</select></label>}
     {attacks?<div className="roll-buttons">{list.map(r=><button key={r.key} type="button" className={current?.key===r.key?'roll-button chosen':'roll-button'}
         disabled={busy||!target} onClick={()=>start(r)}>{r.label} <strong>{signed(r.bonus)}</strong></button>)}</div>
       :(['save','skill','ability'] as const).map(kind=>{const items=list.filter(r=>r.key.startsWith(kind+'/'));
-        return items.length>0&&<details key={kind} open={kind==='skill'}><summary>{kind==='save'?t.saves:kind==='skill'?t.skills:t.abilities}</summary>
-          <div className="roll-buttons">{items.map(r=><button key={r.key} type="button" className={current?.key===r.key?'roll-button chosen':'roll-button'}
-            disabled={busy} onClick={()=>start(r)}>{r.label} <strong>{signed(r.bonus)}</strong></button>)}</div></details>;})}
+        return items.length>0&&<details key={kind} open={kind==='skill'||items.some(r=>!!requestOf(r))}><summary>{kind==='save'?t.saves:kind==='skill'?t.skills:t.abilities}</summary>
+          <div className="roll-buttons">{items.map(r=><button key={r.key} type="button" className={'roll-button'+(current?.key===r.key?' chosen':'')+(requestOf(r)?' requested':'')}
+            aria-describedby={requestOf(r)?'asked-'+r.key:undefined} disabled={busy} onClick={()=>start(r)}>{r.label} <strong>{signed(r.bonus)}</strong>
+            {requestOf(r)&&<span id={'asked-'+r.key} className="sr-only">{t.asked}</span>}</button>)}</div></details>;})}
     {current&&proposal&&<form className="fields proposal" onSubmit={e=>{e.preventDefault();
         if(dice.mode==='server')finish(current,chosen);else if(ready)(proposal.id?finish(current,chosen,proposal.id,typed):fallback(current,chosen,typed));}}>
       <p className="eyebrow">{current.label} {signed(current.bonus)}</p>
@@ -166,6 +194,7 @@ export function OneClickRolls({table,catalog,token,targets,attacks=false}:{table
     {attacks&&current?.damage&&hit(result)&&<DamageRoll key={result.resolution_id} table={table} token={token} roll={current} attack={result}
       manual={dice.mode==='manual'} busy={busy}/>}
     {current&&raw&&<p className="roll-total" role="status">{t.down} {raw.total}</p>}
+    {done&&!result&&<p className="roll-total" role="status">{t.sent}</p>}
   </section>;
 }
 
