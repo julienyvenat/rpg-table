@@ -46,7 +46,7 @@ from rpg_table.rules import RulesCommand, ReferralDecision, ClockCommand, Condit
 from rpg_table.measures import Measure
 from rpg_table.ranges import RangeAsk, RangeCheck, RangeDecision
 from rpg_table.one_click import DiceModeUpdate
-from rpg_table.table_modes import PlayerDrawingSet, RangeRequestsSet
+from rpg_table.table_modes import PlayerDrawingSet, RangeRequestsSet, ScreenSet
 from rpg_table.zones import Apply, Cancel, MoveZone, Placement, Reveal, Submit, TemplateQuery
 
 def create_app(settings: Settings | None = None, *, hub_transport=None, identity_transport=None, sources=None, bridge_transport=None) -> FastAPI:
@@ -501,6 +501,11 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
     @app.patch('/api/v1/sessions/{ident}/effects')
     async def effects_set(ident: UUID, body: EffectsSet, request: Request):
         return await display_command(ident, body, request, 'effects.set')
+
+    # Écran salle (lot 1, ES-8) : le MJ impose une image, une carte ou un document, zoome, met en pause ou rend le suivi.
+    @app.put('/api/v1/sessions/{ident}/screen')
+    async def screen_set(ident: UUID, body: ScreenSet, request: Request):
+        return await display_command(ident, body, request, 'screen.set')
 
     @app.post('/api/v1/sessions/{ident}/effects/replay')
     async def effects_replay(ident: UUID, request: Request):

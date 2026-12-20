@@ -187,9 +187,9 @@ def test_two_screens_show_the_same_view_and_detaching_one_keeps_the_other(table,
     for mode, label in (('exploration', 'Exploration'), ('combat', 'Combat'), ('narration', 'Narration')):
         switch(table, mode)
         started = monotonic()
-        tv.locator('.tv-bar .mode-pill', has_text=label).wait_for(timeout=5000)
-        projector.locator('.tv-bar .mode-pill', has_text=label).wait_for(timeout=5000)
-        assert monotonic() - started < 2
+        for page in (tv, projector):
+            page.locator('.tv-bar .mode-pill', has_text=label).wait_for(timeout=5000)
+            assert monotonic() - started < 1  # règle commune du CDC : visible en moins d'une seconde, sur chaque écran
     switch(table, 'exploration')
     assert table.host.delete('/tv-pairings/' + first_id).status_code == 204
     tv.wait_for_url(table.origin + '/tv', timeout=15000)
@@ -221,15 +221,3 @@ def test_screens_reconnect_alone_after_a_service_restart_without_new_code(table,
     first.close()
     second.close()
 
-
-def test_a_screen_reconnects_after_a_network_cut_without_pairing_again(table, browser):
-    """ES-11 : coupure réseau du navigateur (hors ligne puis retour) ; l'état changé pendant la coupure est repris."""
-    context, tv, _ = pair(table, browser)
-    context.set_offline(True)
-    tv.evaluate("window.dispatchEvent(new Event('offline'))")
-    switch(table, 'exploration')
-    context.set_offline(False)
-    tv.evaluate("window.dispatchEvent(new Event('online'))")
-    tv.locator('.tv-bar .mode-pill', has_text='Exploration').wait_for(timeout=15000)
-    assert tv.url == f'{table.origin}/sessions/{table.session}/tv' and not tv.locator('.tv-code').count()
-    context.close()

@@ -207,20 +207,66 @@ télé n'est acceptée par MCP. Les télés vivent dans la base privée du navig
 (`browser.sqlite`, table `browser_tv_device`) ; `tablepreparation.tv_code` reste en base
 sans être exposé (pas de migration).
 
-## Plusieurs écrans et reconnexion (CDC Écran salle, ES-10, ES-11)
+### Écran salle : suivi automatique et pilotage par le MJ (CDC Écran salle, lot 1)
+
+**ES-7.** La télé n'a rien à demander pour suivre la partie : chaque `mode.set` produit un `state.updated` diffusé à tous
+les écrans, et la télé bascule entre narration, exploration et combat dès sa réception (moins d'une seconde, mesuré
+dans `tests/test_tv_screen.py` côté serveur et `tests/test_tv_screen_browser.py` dans le navigateur).
+
+**ES-8.** L'état d'affichage de l'écran est un champ public de l'état de la séance, `state.screen`, versionné comme le
+mode : il est donc **commun à tous les écrans de la partie** (lot 2) et **relu à la reconnexion** (snapshot de reprise,
+`GET /state`). Par défaut `{"mode": "follow", "content": null, "zoom": null}`.
+
+| `mode` | L'écran montre | `content` | `zoom` |
+|---|---|---|---|
+| `follow` | la vue de la table, selon son mode (suivi automatique) | interdit | permis : agrandit la vue suivie |
+| `show` | l'image imposée par le MJ, en plein écran | requis | permis : agrandit l'image |
+| `pause` | l'image d'ambiance en plein écran avec « Pause », ou l'écran sombre | facultatif | interdit |
+
+- `content` : `{"kind": "image"|"map"|"document", "asset_ref": "media:asset/<uuid>", "title": "…"}` (titre facultatif,
+  120 caractères). `kind` ne change que la présentation (un document est posé sur fond clair, une carte et une image
+  occupent l'écran). L'asset doit être une **image publiée dans la séance** (`media.published` de type `scene`,
+  `battlemap` ou `token`, publique ou privée) ; sinon 422 `screen_media_unknown`.
+- `zoom` : `{"x", "y", "scale"}`, centre en fraction de l'affichage (0 à 1) et facteur de 1 à 4.
+- Commande : `PUT /api/v1/sessions/{id}/screen` ou WS `screen.set`, corps `{operation_id, expected_version, mode,
+  content?, zoom?}` : l'état entier voulu (un champ omis vaut `null`) ; `{"mode": "follow"}` rend le suivi automatique.
+  Réservée au **MJ humain** (joueur, télé : 403 ; le MJ IA, identité de service, 403 : l'écran se pilote depuis le
+  téléphone du MJ). Reçu et rejeu comme les autres commandes MJ ; diffusion `state.updated` avec `change.type =
+  "screen.set"`. Un `PUT /state` complet (éditeur de carte, MJ IA) ne touche jamais `state.screen`, ni l'annulation d'un tour du MJ IA (`guard.undo`).
+- **Document privé.** Une image publiée en privé (`visibility: gm`) ne quitte pas l'écran du MJ, sauf pendant que le
+  MJ la montre (`show`) ou la met en pause sur l'écran : `GET /media/{uuid}/file?view=tv` la sert alors **à la télé
+  seule** (identité de télé, ou MJ demandant la vue télé). Un joueur ne l'obtient jamais (404, même avec `view=tv`), elle
+  n'entre pas dans `GET /media` des joueurs ni de la télé, et le retour au suivi la retire aussitôt (404). Montrer est
+  donc le geste explicite de révélation, limité à l'écran de la salle ; l'image n'est pas révélée dans rpg-media.
+- Téléphone du MJ : panneau « Écran salle » de la vue MJ (`RoomScreen.tsx`, FR + EN) : choix d'une image publiée
+  (marquée « privée » si besoin ; aucune n'est choisie d'office, une pause sans choix reste sombre), montrer comme image, carte ou document, légende, mise en pause avec l'image choisie,
+  retour au suivi ; zoom ×1,5, ×2 ou ×3 centré d'un toucher sur l'aperçu. Télé : `ScreenStage` dans `Tv.tsx`.
+
+### Écran salle : vision combinée du groupe (CDC Écran salle, lot 3)
+
+**ES-9.** Une télé appairée n'a pas de compte : le serveur la traite toujours en audience publique (rôle `player`, sans
+sujet) et, sur une carte à murs, lui applique la **vision combinée du groupe** (MV-8). Elle ne reçoit donc, en REST comme
+en WebSocket, ni ce que le MJ voit à travers son brouillard, ni un jeton, un élément ou une porte secrète cachés, ni un
+jet caché (seulement l'indicateur `gm.rolling`), ni une image privée non montrée, ni les notes, messages privés et
+dessins privés du MJ. Le **zoom** du MJ (`state.screen.zoom`) n'est qu'un agrandissement, dans la télé, de cette vue déjà
+filtrée : zoomer sur une zone que le groupe ne voit pas grossit le noir, il ne demande rien de plus au serveur. Toutes les
+télés d'une partie reçoivent le même état et les mêmes événements. Tests par rôle : `tests/test_tv_group_vision.py`
+(vrai hub, vraie télé par cookie ; ignorés en CI faute de dépôt rpg-hub voisin, à lancer en local).
+
+### Écran salle : plusieurs écrans et reconnexion (CDC Écran salle, lot 2)
 
 - **Plusieurs écrans** : une partie accepte autant de rattachements que l'hôte en fait (une télé et un
   vidéoprojecteur, par exemple). Chaque écran a son cookie, son code et son rattachement ; tous reçoivent le
   même flux public (`view=tv`) et passent ensemble d'un mode à l'autre. Détacher l'un (`DELETE …/tv-pairings/{id}`)
   ferme ses WebSockets (4401) et ne touche pas les autres.
-- **Reconnexion automatique** : X, dans la base de la table, pas dans
-  la mémoire du service. Une coupure réseau ou un redémarrage ferme la WebSocket ; `useGameWebSocket` reprend
+- **Reconnexion automatique** : le rattachement (cookie de la télé, `browser_tv_device`) est gardé dans la base de la
+  table, pas dans la mémoire du service. Un redémarrage du service (ou une coupure qui ferme la liaison) ferme la WebSocket ; `useGameWebSocket` reprend
   seul (essai toutes les 1 à 2,5 s, tout de suite au retour du réseau), renvoie `resume` avec le dernier `seq`
   et reçoit l'instantané courant. L'écran reste affiché avec « Connexion perdue » pendant la coupure, sans
   nouveau code. Seul un 1008 ou 4401 (détachement, fin de partie) renvoie sur `/tv`.
 - Preuves : `tests/test_tv_pairing.py` (deux télés, même instantané, détachement isolé) et
   `tests/test_tv_browser.py` (deux contextes de navigateur : bascule de mode visible sur les deux, détachement d'un
-  seul écran, redémarrage du service, coupure hors ligne puis retour).
+  seul écran, redémarrage du service).
 
 ## Commandes MJ (REST, WS, MCP)
 
