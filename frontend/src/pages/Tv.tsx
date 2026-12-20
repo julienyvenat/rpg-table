@@ -14,6 +14,7 @@ import {TurnEconomy} from '../components/TurnEconomy';
 import {Gate} from '../components/Gate';
 import {WaitingLine,useSceneStage} from '../components/PreparedScenes';
 import {TableRolls} from '../components/HiddenRolls';
+import {TvRolls} from '../components/RollDisplay';
 import {TvRandomDraw} from '../components/RandomTables';
 import {AiIndicator,useAiControl} from '../components/HostConsole';
 import {GmSilence} from '../components/GuidedMessage';
@@ -25,6 +26,7 @@ import {mixer} from '../audio/mixer';
 import {NpcPortrait,lastNpcLine} from '../components/NpcPortrait';
 import {SceneImage} from '../components/SceneImage';
 import {TurnPause} from '../components/TurnPause';
+import {ScreenStage} from '../components/RoomScreen';
 import type {Table} from '../hooks/useTable';
 import type {MapElement} from '../components/BattleMap';
 import {useCombatFx} from '../effects/useCombatFx';
@@ -83,6 +85,8 @@ function TvScreen({table}:{table:Table}){
       {sound&&voice.available&&voice.source&&<small className="voice-source" role="status">{voice.source==='piper'?'Voix : Piper':'Voix du navigateur (secours)'}</small>}<HealthLight health={game.health} lang={table.lang}/></header>
     <ConnectionLost table={table}/>
     <TurnPause events={game.events} snapshot={snapshot} lang={table.lang}/>
+    {/* ES-7 : la vue suit le mode de la table ; ES-8 : le MJ impose une image, zoome ou met en pause. */}
+    <ScreenStage screen={snapshot.screen} file={file} lang={table.lang}><>
     {mode==='narration'&&<main className="tv-narration">
       <figure className="tv-scene">{sceneImage||waiting?<SceneImage src={sceneImage||null} waiting={waiting} alt="Illustration de la scène" lang={table.lang}/>:<div className="placeholder">Le MJ plante le décor…</div>}
         <aside className="tv-minimap"><MiniMap snapshot={snapshot}/><small>Position du groupe</small></aside></figure>
@@ -103,10 +107,12 @@ function TvScreen({table}:{table:Table}){
       <aside className="tv-side">{snapshot.combat?<TurnEconomy snapshot={snapshot} token={snapshot.tokens.find(t=>t.id===snapshot.combat?.active_token_id)} lang={table.lang} titled/>
         :<p className="muted">L’initiative n’est pas encore lancée.</p>}</aside>
     </main>}
+    </></ScreenStage>
     <div className="tv-ai"><AiIndicator control={control}/>{table.context?.gm_type==='ai'&&<GmSilence events={game.events} lang={table.lang} tone={table.context?.guided_tone}/>}</div>
     {ambiance.credit&&<small className="credit">♪ {ambiance.credit}</small>}
     {mode!=='narration'&&<WaitingLine events={game.events} className="subtitle waiting"/>}
     <TableRolls table={table} rolls={rolls} nameOf={nameOf} tv/>
+    <TvRolls events={game.events} lang={table.lang} nameOf={nameOf} since={snapshot.last_seq}/>
     <TvRandomDraw events={game.events}/>
     <footer className="tv-party"><PartyBar table={table} compact/></footer>
     {me&&<span className="sr-only">Connecté en tant que {me.subject}</span>}

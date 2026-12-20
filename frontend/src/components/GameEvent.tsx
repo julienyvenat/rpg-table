@@ -2,6 +2,8 @@ import type {Event} from '../types';
 import {reliefLabel,reliefText} from './AiProvider';
 import {guidedText} from '../guided/messages';
 import type {Lang,Tone} from '../guided/messages';
+import type {Table} from '../hooks/useTable';
+import {RollLine} from './RollDisplay';
 const text=(value:unknown)=>typeof value==='string'?value:'';
 const labels:Record<string,string>={
   'narration.published':'Récit du MJ', 'agent.narration':'Récit du MJ IA', 'recap.published':'Précédemment dans la campagne…',
@@ -13,8 +15,9 @@ const labels:Record<string,string>={
 const effects:Record<string,string>={spend_slot:'Emplacement de sort dépensé',heal:'Soin appliqué',damage:'Dégâts appliqués',condition_add:'État appliqué',condition_remove:'État retiré'};
 export const visibleGameEvents=new Set(['action.queued','chat.message','narration.published','recap.published','roll.result','action.completed','action.failed','agent.narration','agent.rule.cited','agent.effect.applied','agent.error','agent.media.failed','ai.provider_relief','x_card.played','turn.undone']);
 /** `host`: the GM/host console, which may relaunch the preparation; players only learn their message is kept. */
-export function GameEvent({event,subject,onReply,host=false,lang='fr',tone}:{event:Event;subject:string;onReply?:()=>void;host?:boolean;lang?:Lang;tone?:Tone|null}){
+export function GameEvent({event,subject,onReply,host=false,lang='fr',tone,table}:{event:Event;subject:string;onReply?:()=>void;host?:boolean;lang?:Lang;tone?:Tone|null;table?:Table}){
   const payload=event.payload,data=payload.data||{};
+  if(event.type==='roll.result'&&Array.isArray(payload.kept))return <RollLine event={event} table={table} subject={subject} host={host} lang={lang}/>;
   let body=text(payload.text)||text(payload.message)||text(payload.result?.narrative);
   if(event.type==='narration.published'&&payload.retracted)body='Narration retirée par l’hôte.';
   else if(event.type==='narration.published'&&typeof payload.speaker==='string'&&payload.speaker)body=`${payload.speaker} : ${body}`;

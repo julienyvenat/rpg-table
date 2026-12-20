@@ -31,6 +31,13 @@ class RollCommand(Strict):
         return request
 
 
+class RollCorrection(Strict):
+    """Typo on a real die (JU-15): the faces the player meant, in the order of the roll's dice."""
+    operation_id: UUID
+    entered: list[Annotated[int, Field(ge=1, le=1000, strict=True)]] = Field(min_length=1, max_length=100)
+    lang: Literal['en', 'fr'] = 'en'
+
+
 @dataclass(frozen=True)
 class Expression:
     terms: tuple

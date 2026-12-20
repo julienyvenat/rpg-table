@@ -130,6 +130,31 @@ def test_detach_closes_the_tv_websocket_at_once(live):
             socket.receive_json()
 
 
+def test_two_tvs_get_the_same_public_view_and_detaching_one_keeps_the_other(live):
+    """ES-10 : plusieurs écrans pour une même partie ; chacun a son cookie et son rattachement."""
+    first, second = Tv(live), Tv(live)
+    assert first.code != second.code
+    one, two = attach(live, first.code).json(), attach(live, second.code).json()
+    listed = live.client.get(pairings(live), headers=auth(live)).json()['items']
+    assert {item['id'] for item in listed} == {one['id'], two['id']}
+    with first.ws() as left, second.ws() as right:
+        views = []
+        for socket in (left, right):
+            socket.send_json(command('resume', {'after_seq': 0}))
+            assert until(socket, 'session.ready')['payload']['role'] == 'player'
+            views.append(until(socket, 'state.snapshot')['payload'])
+        assert views[0] == views[1]
+        assert live.client.delete(pairings(live, suffix='/' + one['id']), headers=auth(live)).status_code == 204
+        with pytest.raises(WebSocketDisconnect) as closed:
+            for _ in range(20):
+                left.receive_json()
+        assert closed.value.code == 4401
+        right.send_json(command('ping', {}))
+        assert until(right, 'pong')
+    assert second.get('state').status_code == 200 and first.get('state').status_code == 401
+    assert [item['id'] for item in live.client.get(pairings(live), headers=auth(live)).json()['items']] == [two['id']]
+
+
 def secrets_at_the_table(live):
     """Brouillard, jeton et élément cachés, notes, jets secrets et messages privés, plus un peu de public."""
     prepared(live)

@@ -98,3 +98,11 @@ MCP `hidden_roll` (MJ humain, MJ IA, Claude MJ par `gm_request_roll`).
 - Le MJ IA reçoit le résultat par son tour `hidden_roll` (texte sans total pour une demande secrète) ou, pour Claude MJ,
   par `gm_wait_for_event` ; il lit le total dans sa liste des jets cachés.
 
+## Télé, journal et correction (lot 4)
+
+- Télé (JU-16) : chaque jet public s'affiche quelques secondes avec le chiffre du dé, le bonus et le total (icône du vrai
+  dé ou du dé virtuel) ; un jet corrigé remplace l'affichage. Les jets secrets du MJ n'y arrivent pas.
+- Journal (JU-17) : tous les jets, au dé de la table comme au vrai dé, y vont ; `data.source` (`manual` ou `server`) donne
+  l'icône dans la page du journal du hub.
+- Correction (JU-15) : bouton « Corriger » sur le jet du fil du récit, pour son auteur et pour le MJ ; détail dans
+  `docs/dice.md`.

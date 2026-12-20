@@ -387,6 +387,14 @@ article.undone p{text-decoration:line-through;opacity:.65}
 .one-click .roll-result{text-align:center;border:1px solid var(--da-line);border-radius:var(--da-radius);padding:.6rem;margin:.6rem 0}
 .one-click .roll-result .die{font-size:3rem;font-weight:800;margin:0}.one-click .roll-total{font-weight:600}
 .one-click button.link{background:none;border:0;padding:0;min-height:0;color:var(--da-gold);text-decoration:underline}
+/* Jets en un clic, lot 4 : détail du jet, icône de la source, correction, jets sur la télé. */
+.roll-source{display:inline-block;min-width:1.4em;text-align:center}
+.roll-line p{margin:.1rem 0}
+.roll-correction{margin:.4rem 0}.roll-correction .die-input{font-size:2rem;text-align:center;min-height:56px}
+.tv-roll-feed{position:fixed;top:5rem;left:50%;transform:translateX(-50%);z-index:20;display:grid;gap:.6rem;min-width:min(640px,90vw)}
+.tv-roll{display:flex;align-items:baseline;gap:.9rem;flex-wrap:wrap;padding:.7rem 1.1rem;border-radius:var(--da-radius);background:rgba(0,0,0,.82);color:#fff;font-size:1.6rem;border:1px solid var(--da-line)}
+.tv-roll .roll-source{font-size:1.8rem}.tv-roll-who{opacity:.85;font-size:1.2rem}.tv-roll-total{font-size:2.6rem;margin-left:auto}
+.tv-roll.crit{border-color:#e6b422}.tv-roll.fumble{border-color:#c0392b}
 /* Écran de ralliement de la télé (ES-3) : lisible à 3 m, fond sombre. */
 .tv-rally{max-width:1200px;text-align:center}.tv-rally h1{font-size:clamp(2.4rem,5vw,4rem)}.tv-rally>p{font-size:clamp(1.2rem,2.4vw,1.8rem)}
 .tv-rally-body{display:flex;flex-wrap:wrap;gap:4vw;justify-content:center;align-items:flex-start;margin-top:3vh}
@@ -438,3 +446,15 @@ article.undone p{text-decoration:line-through;opacity:.65}
 .travel-form{display:grid;gap:.4rem}.travel-form label,.travel-scale label{display:flex;gap:.4rem;align-items:center;flex-wrap:wrap}
 .travel-scale{display:flex;gap:.5rem;align-items:center;flex-wrap:wrap}.travel-scale input,.travel-form input[type=number]{width:7rem}
 .travel-status{border-left:3px solid var(--da-gold);padding-left:.6rem}.travel-status p{margin:.2rem 0}
+/* Écran salle, lot 1 (ES-8) : image imposée par le MJ, zoom sur une zone, pause ; le zoom ne déborde jamais de l'écran. */
+.tv-stage{flex:1;display:flex;min-height:0;overflow:hidden}.tv-stage>.tv-zoom{flex:1;display:flex;flex-direction:column}.tv-stage>.tv-zoom>main{flex:1}
+.tv-zoom{transition:transform .35s ease}.tv-shown{display:flex;flex-direction:column;align-items:center;justify-content:center;overflow:hidden;background:#0e0e11}
+.tv-shown .tv-zoom{display:flex;align-items:center;justify-content:center;width:100%;height:100%}.tv-shown img{max-width:100%;max-height:78vh;object-fit:contain;display:block}
+.tv-shown.kind-document img{max-height:82vh;background:#f4efe3;border-radius:6px;box-shadow:0 0 40px #000c}
+.tv-shown-title{margin:0;font:600 clamp(1.6rem,2.6vw,2.4rem) var(--da-font-title);color:var(--gold);text-align:center}
+.tv-pause{position:relative;display:flex;align-items:center;justify-content:center;padding:0!important;background:#0e0e11;overflow:hidden}
+.tv-pause img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.tv-pause-label{position:relative;margin:0;padding:.6rem 2rem;border-radius:12px;background:#16161acc;font:600 clamp(1.8rem,3vw,2.8rem) var(--da-font-title);letter-spacing:.08em;color:var(--gold)}
+.screen-console .screen-preview{position:relative;display:block;width:100%;aspect-ratio:16/9;padding:0;overflow:hidden;background:#16161a;border:1px solid var(--gold);color:var(--muted)}
+.screen-console .screen-preview img{width:100%;height:100%;object-fit:contain}.screen-aim{position:absolute;width:18px;height:18px;margin:-9px 0 0 -9px;border:3px solid var(--gold);border-radius:50%}
+@media (prefers-reduced-motion:reduce){.tv-zoom{transition:none}}

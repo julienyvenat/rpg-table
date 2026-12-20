@@ -32,7 +32,7 @@ X_CARD_RECHECK = 60
 
 class Command(Strict):
     v: StrictInt = Field(ge=1, le=1)
-    type: Literal['resume', 'ping', 'chat.send', 'state.replace', 'roll.request', 'map.update', 'token.create', 'token.update', 'token.delete', 'token.move', 'combat.start', 'combat.next', 'combat.end', 'combat.end_turn', 'combat.spend', 'mode.set', 'fog.update', 'element.create', 'element.update', 'element.delete', 'notes.update', 'action.submit', 'action.cancel', 'narration.publish', 'consult.request', 'hidden_roll.create', 'hidden_roll.roll', 'hidden_roll.resolve', 'hidden_roll.reveal', 'hidden_roll.cancel', 'zone.preview', 'timing', 'x_card.play', 'walls.update', 'vision.explore', 'ambiance.set', 'terrain.update', 'light.toggle', 'door.update', 'door.use', 'loot.open', 'loot.claim', 'loot.coins', 'loot.ready', 'loot.resolve', 'loot.assign', 'market.open', 'market.set', 'market.close', 'market.haggle', 'market.trade', 'effects.set', 'effects.replay', 'ambiance.audio', 'ambiance.sfx', 'pointer.show', 'drawing.stroke', 'drawing.create', 'drawing.pin', 'drawing.delete', 'drawing.show', 'drawing.clear']
+    type: Literal['resume', 'ping', 'chat.send', 'state.replace', 'roll.request', 'map.update', 'token.create', 'token.update', 'token.delete', 'token.move', 'combat.start', 'combat.next', 'combat.end', 'combat.end_turn', 'combat.spend', 'mode.set', 'fog.update', 'element.create', 'element.update', 'element.delete', 'notes.update', 'action.submit', 'action.cancel', 'narration.publish', 'consult.request', 'hidden_roll.create', 'hidden_roll.roll', 'hidden_roll.resolve', 'hidden_roll.reveal', 'hidden_roll.cancel', 'zone.preview', 'timing', 'x_card.play', 'walls.update', 'vision.explore', 'ambiance.set', 'terrain.update', 'light.toggle', 'door.update', 'door.use', 'loot.open', 'loot.claim', 'loot.coins', 'loot.ready', 'loot.resolve', 'loot.assign', 'market.open', 'market.set', 'market.close', 'market.haggle', 'market.trade', 'effects.set', 'effects.replay', 'ambiance.audio', 'ambiance.sfx', 'pointer.show', 'drawing.stroke', 'drawing.create', 'drawing.pin', 'drawing.delete', 'drawing.show', 'drawing.clear', 'screen.set']
     request_id: UUID
     payload: dict
 
@@ -248,9 +248,10 @@ class Rooms:
             if session_id is not None:
                 ambiance.poke(session_id, (event.get('payload') or {}).get('state'))
         for peer in tuple(room.peers):
-            if event.get('type') == 'roll.result' and event['payload']['visibility'] == 'gm' and (peer.role != 'gm' or peer.view == 'tv'):
+            if event.get('type') in ('roll.result', 'roll.corrected') and event['payload']['visibility'] == 'gm' and (peer.role != 'gm' or peer.view == 'tv'):
                 # JC-3 / IA-4: the table only learns that the GM is rolling, never the roll itself.
-                await self.queue(peer, {'v': 1, 'type': 'gm.rolling', 'payload': {}})
+                if event['type'] == 'roll.result':
+                    await self.queue(peer, {'v': 1, 'type': 'gm.rolling', 'payload': {}})
                 continue
             await self.queue(peer, event)
         measures = getattr(self, 'measures', None)  # doubles de test sans __init__
@@ -368,6 +369,8 @@ class Rooms:
                 # Pupitre d'ambiance : un remplacement complet ne touche jamais l'ambiance (verrou, curseurs de la TV) ;
                 # seules les commandes `ambiance.audio` la changent, avec leurs droits.
                 merged['ambiance'] = current.get('ambiance') or State().ambiance.model_dump(mode='json')
+                # Écran salle (lot 1) : seul `screen.set` le change ; un remplacement complet ne l'impose ni ne le relâche.
+                merged['screen'] = current.get('screen') or State().screen.model_dump(mode='json')
                 # Rules data (conditions, hit points, counters) survive a replacement that does not restate them.
                 previous = {token['id']: token.get('rules') for token in current['tokens']}
                 for token, sent in zip(merged['tokens'], command.state.tokens):
@@ -802,6 +805,8 @@ class Rooms:
         from rpg_table.table_modes import change_display
         if action == 'effects.set' and actor.get('token_use') == 'service':
             raise TableError(403)  # the AI GM commands no visual effect (CDC Effets visuels, EV-5)
+        if action == 'screen.set' and actor.get('token_use') == 'service':
+            raise TableError(403)  # l'écran salle se pilote depuis le téléphone du MJ (ES-8), jamais par le MJ IA
         room = self.rooms.setdefault(session_id, Room())
         async with room.lock:
             context = await self.hub.authorize(actor, session_id, rid, permission='write', gm=True)
@@ -812,6 +817,10 @@ class Rooms:
                 event, created = old, False
             else:
                 current = self.store.snapshot(session_id, context['campaign_ref'], role='gm')
+                if action == 'screen.set' and command.content is not None:
+                    from rpg_table.media_events import published_image
+                    if not published_image(self.store, session_id, command.content.asset_ref):
+                        raise TableError(422, code='screen_media_unknown')
                 try:
                     candidate = change_display(current, action, command, element_id)
                 except ValidationError:
@@ -1055,6 +1064,22 @@ class Rooms:
         return event['payload'] | {'event_id': event['event_id'], 'seq': event['seq'],
             'journal_status': self.store.delivery_status(event['event_id'])}
 
+    async def correct_roll(self, actor, session_id, ident, command, rid):
+        """A typo on a real die (JU-15): its author until the turn passes, the GM whenever; nobody else."""
+        self.rate(actor['sub'])
+        from rpg_table.auth import scope
+        scope(actor, 'state')
+        room = self.rooms.setdefault(session_id, Room())
+        async with room.lock:
+            context = await self.hub.authorize(actor, session_id, rid, permission='state')
+            role = context['role']
+            if role == 'gm':
+                context = await self.hub.authorize(actor, session_id, rid, permission='write', gm=True)
+            event, created = self.store.correct_roll(session_id, context['campaign_ref'], actor['sub'], role, ident, command)
+            if created:
+                await self.broadcast(room, event)
+        return event['payload'] | {'event_id': event['event_id'], 'seq': event['seq']}
+
     async def read_command(self, socket, timeout, actor):
         frame = await asyncio.wait_for(socket.receive(), timeout=timeout)
         if frame['type'] == 'websocket.disconnect':
@@ -1244,7 +1269,7 @@ class Rooms:
                     elif command.type == 'effects.replay':
                         result = await self.resolver.replay(actor, session_id, rid)
                         await self.queue(peer, {'v': 1, 'type': 'ack', 'request_id': rid, 'payload': result})
-                    elif command.type in ('mode.set', 'notes.update', 'effects.set') or command.type.startswith('element.') or (
+                    elif command.type in ('mode.set', 'notes.update', 'effects.set', 'screen.set') or command.type.startswith('element.') or (
                             command.type == 'fog.update' and 'fog' not in command.payload):
                         # fog.update carries either lot 1's {enabled, revealed} or the NAS painter's {fog: [hidden areas]}.
                         from rpg_table.table_modes import MODELS, element_ref

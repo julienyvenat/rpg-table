@@ -272,6 +272,37 @@ class Effects(Strict):
     reduced: StrictBool = False
 
 
+class ScreenImage(Strict):
+    """Image montrée sur l'écran salle : une publication média de la séance (image, carte ou document, ES-8)."""
+    kind: Literal['image', 'map', 'document'] = 'image'
+    asset_ref: str = Field(pattern=r'^media:asset/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')
+    title: str = Field(default='', max_length=120, strict=True)
+
+
+class ScreenZoom(Strict):
+    """Zone agrandie : centre en fraction de l'affichage (0 à 1) et facteur de 1 à 4."""
+    x: float = Field(ge=0, le=1, allow_inf_nan=False)
+    y: float = Field(ge=0, le=1, allow_inf_nan=False)
+    scale: float = Field(ge=1, le=4, allow_inf_nan=False)
+
+
+class Screen(Strict):
+    """Écran salle (CDC Écran salle, lot 1, ES-7/ES-8), commun à tous les écrans de la partie : `follow` suit le mode de
+    la table, `show` impose une image au plein écran, `pause` fige l'écran sur une image d'ambiance (ou l'écran sombre).
+    Seul le MJ le change (`screen.set`) ; le zoom vaut pour `follow` et `show`."""
+    mode: Literal['follow', 'show', 'pause'] = 'follow'
+    content: ScreenImage | None = None
+    zoom: ScreenZoom | None = None
+
+    @model_validator(mode='after')
+    def coherent(self):
+        if (self.mode == 'show' and self.content is None) or (self.mode == 'follow' and self.content is not None):
+            raise ValueError('Content required to show, forbidden to follow')
+        if self.mode == 'pause' and self.zoom is not None:
+            raise ValueError('No zoom while paused')
+        return self
+
+
 # Pupitre d'ambiance (PA-1) : vocabulaire de la bibliothèque libre de rpg-media (lot 0) — modes, tons, taverne.
 AMBIANCES = ('narration', 'exploration', 'combat', 'calme', 'tension', 'mystere', 'victoire', 'repos', 'taverne')
 TRACK = r'^track/[a-z0-9]+(?:-[a-z0-9]+)*$'
@@ -326,6 +357,8 @@ class State(Strict):
     # Dessin et pointeur partagé (DP-9) : le MJ peut couper le pointeur et le dessin des joueurs pour la séance.
     player_drawing: StrictBool = True
     ambiance: Ambiance = Field(default_factory=Ambiance)
+    # Écran salle (lot 1) : suivi automatique, image imposée par le MJ, zoom ou pause ; public, comme le mode.
+    screen: Screen = Field(default_factory=Screen)
 
     @model_validator(mode='after')
     def token_invariants(self):
@@ -363,7 +396,7 @@ class Update(Strict):
 DEFAULTS = {'mode': 'narration', 'fog': {'enabled': False, 'revealed': [], 'hidden': []}, 'elements': [],
     'notes': {'scenario': '', 'next_step': '', 'goal': ''}, 'scene': {'title': ''},
     'clock': {'seconds': 0, 'visible': True}, 'effects': {'enabled': True, 'reduced': False}, 'range_requests': True,
-    'player_drawing': True, 'ambiance': Ambiance().model_dump(mode='json')}
+    'player_drawing': True, 'ambiance': Ambiance().model_dump(mode='json'), 'screen': Screen().model_dump(mode='json')}
 
 
 def normalize_fog(fog) -> dict:
@@ -671,7 +704,7 @@ def audience_event(event: dict, role: str, subject: str | None = None, vision=No
         return None  # « Demander au MJ » (MD-12) : le MJ et l'auteur de la demande, personne d'autre
     if event.get('type') == 'chat.message' and not chat_visible(event['payload'], role, subject):
         return None
-    if event.get('type') == 'roll.result' and event['payload']['visibility'] == 'gm' and role != 'gm':
+    if event.get('type') in ('roll.result', 'roll.corrected') and event['payload']['visibility'] == 'gm' and role != 'gm':
         return None
     if event.get('type') == 'hidden_roll.updated':
         # Difficulty, outcome and GM reason never leave the server before a reveal (SEC-1).
