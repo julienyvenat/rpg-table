@@ -34,6 +34,7 @@ POINTS = 30
 SHOWN = ('known', 'visited', 'heard')
 ESTIMATE = ('days', 'seconds', 'elapsed_seconds', 'pace', 'requested_pace', 'max_pace', 'terrain', 'road', 'mounted',
             'miles_per_day', 'day_seconds', 'last_day_miles', 'last_day_seconds', 'rules')
+PACE_FR = {'slow': 'lent', 'normal': 'normal', 'fast': 'rapide'}
 Fraction = Annotated[float, Field(ge=0, le=1, strict=False, allow_inf_nan=False)]
 
 
@@ -111,15 +112,21 @@ class TravelOperation(SQLModel, table=True):
 
 
 def empty():
-    return {'map_id': None, 'position': None, 'trail': [], 'scales': {}, 'route': None}
+    return {'map_id': None, 'position': None, 'trail': [], 'scales': {}, 'route': None, 'decision': None}
 
 
 def view(data, revision, gm):
     """Le MJ voit tout ; joueurs et télé, sans l'itinéraire du MJ pas encore validé (il peut viser un lieu secret)."""
     result = {key: data.get(key) for key in empty()} | {'revision': revision}
+    if gm:
+        return result
     route = result['route']
-    if not gm and route and route['status'] == 'proposed' and route['by'] != 'player':
-        result['route'] = None
+    if route and route['status'] == 'proposed' and route['by'] != 'player':
+        route = None
+    result['route'] = route and {k: v for k, v in route.items() if k != 'author_sub'}
+    # Échelles des seules cartes où le groupe est ou va : l'id d'une carte cachée aux joueurs ne sort pas.
+    shown = {result['map_id'], route['map_id'] if route else None}
+    result['scales'] = {k: v for k, v in (result['scales'] or {}).items() if k in shown}
     return result
 
 
@@ -204,6 +211,7 @@ class Travel:
                 data['scales'] = scales
             elif command.action == 'propose':
                 data['route'] = await self.propose(actor, session_id, context, data, command, gm, ai, rid)
+                data['decision'] = None
             elif command.action == 'advance':
                 extra = await self.advance(actor, session_id, context, data, command, rid)
             else:
@@ -246,6 +254,8 @@ class Travel:
         route = data.get('route')
         if route and route['status'] == 'validated':
             raise TableError(409, code='travel_in_progress')
+        if not gm and route and route['status'] == 'proposed':
+            raise TableError(409, code='route_pending')  # le MJ tranche d'abord l'itinéraire en attente
         card = next((c for c in await self.cards(actor, session_id, rid, command.lang) if c['id'] == command.map_id), None)
         if card is None:
             raise TableError(404)
@@ -285,7 +295,8 @@ class Travel:
                 'author_sub': actor['sub'], 'map_id': command.map_id, 'points': points, 'ratio': ratio,
                 'pace': command.pace, 'terrain': command.terrain, 'road': command.road, 'mounted': command.mounted,
                 'distance_miles': miles, 'estimate': estimate, 'referral': referral,
-                'days': estimate['days'] if estimate else None, 'day': 0, 'fraction': 0.0}
+                # Moins d'un mile : 0 journée pour les règles, une étape (la dernière) pour la table.
+                'days': max(1, estimate['days']) if estimate else None, 'day': 0, 'fraction': 0.0}
 
     def decide(self, data, command):
         route = data.get('route')
@@ -299,10 +310,14 @@ class Travel:
             if not days:
                 raise TableError(422, code='days_required')
             route.update(status='validated', days=days, reason=command.reason)
+            data['decision'] = None
             if data['map_id'] != route['map_id'] or not data['position']:
                 data.update(map_id=route['map_id'], position=list(route['points'][0]), trail=[list(route['points'][0])])
         else:
-            data['route'] = None  # refusé, ou arrêté là où est le groupe (rencontre, changement d'avis)
+            # Refusé, ou arrêté là où est le groupe (rencontre, changement d'avis) : la raison est montrée à tous.
+            data['route'] = None
+            data['decision'] = {'route_id': route['id'], 'status': 'refused' if command.action == 'refuse' else 'stopped',
+                                'reason': command.reason}
 
     async def advance(self, actor, session_id, context, data, command, rid):
         from rpg_table.rules import ClockCommand
@@ -313,13 +328,14 @@ class Travel:
             raise TableError(409, code='route_' + route['status'])
         day, days, estimate = route['day'] + 1, route['days'], route['estimate']
         last = day >= days
-        if last and estimate and route['days'] == estimate['days']:
+        estimated = estimate and route['days'] == max(1, estimate['days'])
+        if last and estimated:
             seconds = estimate['elapsed_seconds'] - (days - 1) * DAY  # dernière journée : le reste du trajet
         else:
             seconds = DAY
         if last:
             fraction = 1.0
-        elif estimate and estimate.get('miles_per_day') and route['days'] == estimate['days']:
+        elif estimated and estimate.get('miles_per_day'):
             fraction = min(1.0, day * estimate['miles_per_day'] / route['distance_miles'])
         else:
             fraction = day / days
@@ -341,11 +357,13 @@ class Travel:
         if agents is None or self.store.ai_control(session_id).get('driver') == 'claude':
             return
         estimate = route['estimate'] or {}
-        words = {'fr': (f"Un joueur propose un itinéraire de {route['distance_miles']:g} miles au rythme {route['pace']}"
+        words = {'fr': (f"Un joueur propose un itinéraire de {route['distance_miles']:g} miles au rythme {PACE_FR[route['pace']]}"
                         + (f", environ {estimate['days']} jour(s)" if estimate.get('days') else '')
+                        + (" Les règles ne donnent pas sa durée (voie d'eau) : si vous le validez, donnez days." if route['referral'] else '')
                         + ". Validez-le avec decide_route s'il convient à l'histoire, sinon refusez en expliquant pourquoi."),
                  'en': (f"A player proposes a {route['distance_miles']:g}-mile route at a {route['pace']} pace"
                         + (f", about {estimate['days']} day(s)" if estimate.get('days') else '')
+                        + (" The rules do not give its duration (waterborne): if you validate it, give days." if route['referral'] else '')
                         + ". Validate it with decide_route if it suits the story, otherwise refuse and explain why.")}
         character = next((p.get('character_ref') for p in context.get('participants') or []
                           if p.get('user_id') == actor['sub'] and isinstance(p.get('character_ref'), str)), None)

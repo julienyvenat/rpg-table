@@ -235,6 +235,11 @@ def test_player_sees_the_golden_pin_and_trail_and_proposes_a_route(server, brows
     # Un joueur ne valide jamais : aucun bouton de décision chez lui.
     assert page.get_by_role('button', name='Valider').count() == 0
     table.shot('travel-player-proposed')
+    # Refusé par le MJ : le tracé disparaît, la raison reste à l'écran.
+    table.push('travel.updated', travel_view(decision={'route_id': ROUTE, 'status': 'refused', 'reason': 'Le pont est tombé.'},
+                                             revision=5), 6)
+    page.get_by_role('status').filter(has_text='Itinéraire refusé par le MJ. Le pont est tombé.').wait_for()
+    assert page.locator('.travel-route').count() == 0
     assert not table.errors, table.errors
 
 

@@ -150,7 +150,7 @@ export function WorldMap({base,lang,tv=false,gm=false,shared,snapshot,onNavigate
         const at=a.c&&a.state!=='heard'?centroid(a.c):a.x!=null&&a.y!=null?[a.x,a.y]:null;
         return at&&(a.name||gm)?<span key={'l'+a.id} className={'area-label state-'+a.state} style={{left:pct(at[0]),top:pct(at[1])}}>{a.state==='heard'?'◌ ':''}{a.name||t.unknown}</span>:null;})}
       {map.places.map((p,i)=><span key={'p'+i} className={'world-place state-'+p.state+(p.approximate?' approximate':'')} style={{left:pct(p.x),top:pct(p.y)}}><i aria-hidden="true">◆</i>{p.name&&<b>{p.name}</b>}</span>)}
-      <TravelLayer travel={travel} mapId={map.id} draft={mode==='route'?[...start,...draft]:undefined}/>
+      <TravelLayer travel={travel} mapId={map.id} lang={lang} draft={mode==='route'?[...start,...draft]:undefined}/>
       {mode&&<div className="travel-capture" role="presentation" onClick={pick}/>}
     </div>
     {table&&!tv&&<TravelPanel table={table} travel={travel} mapId={map.id} gm={gm} lang={lang} mode={mode} setMode={setMode} draft={draft} setDraft={setDraft}/>}

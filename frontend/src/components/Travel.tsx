@@ -10,7 +10,7 @@ type Lang='en'|'fr';
 export type Pt=[number,number];
 type Estimate={days:number;seconds:number;elapsed_seconds:number;pace?:string;requested_pace?:string;max_pace?:string;miles_per_day?:number};
 export type Route={id:string;status:'proposed'|'validated'|'arrived';by:'player'|'gm'|'ai';map_id:string;points:Pt[];pace:string;terrain:string|null;road:boolean;mounted:boolean;distance_miles:number;estimate:Estimate|null;referral:string|null;days:number|null;day:number;reason?:string|null};
-export type TravelView={map_id:string|null;position:Pt|null;trail:Pt[];scales:Record<string,number>;route:Route|null;revision:number};
+export type TravelView={map_id:string|null;position:Pt|null;trail:Pt[];scales:Record<string,number>;route:Route|null;decision?:{route_id:string;status:'refused'|'stopped';reason:string|null}|null;revision:number};
 
 const PACES=['slow','normal','fast'] as const;
 const TERRAINS=['arctic','coastal','desert','forest','grassland','hill','mountain','swamp','underdark','urban','waterborne'] as const;
@@ -24,7 +24,8 @@ export const TRAVEL_TEXT={
     summary:(miles:number,days:number|null)=>`${miles.toLocaleString('fr')} miles${days?` · ${days} jour${days>1?'s':''}`:''}`,
     onRoad:(day:number,days:number)=>`En route : jour ${day} sur ${days}`,arrived:'Le groupe est arrivé.',capped:(pace:string)=>`Rythme ramené à « ${pace} » par le terrain.`,
     referral:'Les règles ne donnent pas la durée (bateau, moteur indisponible) : le MJ la décide.',error:'Action refusée',
-    errors:{distance_required:'Indiquez la distance : cette carte n’a pas d’échelle.',route_too_short:'Ajoutez au moins une étape.',travel_in_progress:'Un voyage est déjà en cours.',unknown_place:'Lieu inconnu.',days_required:'Indiquez la durée en jours.',ai_gm_decides:'Le MJ IA tranche cet itinéraire.'} as Record<string,string>},
+    party:'Le groupe',refused:'Itinéraire refusé par le MJ.',stopped:'Le voyage s’arrête ici.',
+    errors:{route_pending:'Un itinéraire attend déjà la décision du MJ.',map_hidden_from_players:'Les joueurs ne voient pas cette carte.',distance_required:'Indiquez la distance : cette carte n’a pas d’échelle.',route_too_short:'Ajoutez au moins une étape.',travel_in_progress:'Un voyage est déjà en cours.',unknown_place:'Lieu inconnu.',days_required:'Indiquez la durée en jours.',ai_gm_decides:'Le MJ IA tranche cet itinéraire.'} as Record<string,string>},
   en:{trace:'Trace a route',place:'Place the party',cancel:'Cancel',propose:'Propose',proposeGm:'Propose the route',hint:'Click each stop on the map, up to the destination.',placeHint:'Click where the party is.',
     pace:'Pace',paces:{slow:'Slow',normal:'Normal',fast:'Fast'} as Record<string,string>,terrain:'Terrain',anyTerrain:'Unspecified',
     terrains:{arctic:'Arctic',coastal:'Coastal',desert:'Desert',forest:'Forest',grassland:'Grassland',hill:'Hill',mountain:'Mountain',swamp:'Swamp',underdark:'Underdark',urban:'Urban',waterborne:'Waterborne'} as Record<string,string>,
@@ -34,7 +35,8 @@ export const TRAVEL_TEXT={
     summary:(miles:number,days:number|null)=>`${miles.toLocaleString('en')} miles${days?` · ${days} day${days>1?'s':''}`:''}`,
     onRoad:(day:number,days:number)=>`On the road: day ${day} of ${days}`,arrived:'The party has arrived.',capped:(pace:string)=>`Pace lowered to “${pace}” by the terrain.`,
     referral:'The rules do not give the duration (boat, engine unavailable): the GM decides it.',error:'Action refused',
-    errors:{distance_required:'Give the distance: this map has no scale.',route_too_short:'Add at least one stop.',travel_in_progress:'A journey is already under way.',unknown_place:'Unknown place.',days_required:'Give the duration in days.',ai_gm_decides:'The AI GM decides this route.'} as Record<string,string>},
+    party:'The party',refused:'Route refused by the GM.',stopped:'The journey stops here.',
+    errors:{route_pending:'A route is already waiting for the GM’s decision.',map_hidden_from_players:'The players do not see this map.',distance_required:'Give the distance: this map has no scale.',route_too_short:'Add at least one stop.',travel_in_progress:'A journey is already under way.',unknown_place:'Unknown place.',days_required:'Give the duration in days.',ai_gm_decides:'The AI GM decides this route.'} as Record<string,string>},
 };
 
 /** Voyage de la campagne : lu au chargement, puis suivi par les événements `travel.updated` (révision la plus récente). */
@@ -59,7 +61,7 @@ const line=(points:Pt[])=>points.map(p=>`${p[0]},${p[1]}`).join(' ');
 const pct=(value:number)=>`${Math.round(value*10000)/100}%`;
 
 /** Ce que tout le monde voit sur la carte : trajet passé en pointillés, itinéraire, épingle dorée. */
-export function TravelLayer({travel,mapId,draft}:{travel:TravelView|null;mapId:string;draft?:Pt[]}){
+export function TravelLayer({travel,mapId,draft,lang='fr'}:{travel:TravelView|null;mapId:string;draft?:Pt[];lang?:Lang}){
   const here=travel&&travel.map_id===mapId;
   const route=travel?.route&&travel.route.map_id===mapId&&travel.route.status!=='arrived'?travel.route:null;
   return <>
@@ -68,7 +70,7 @@ export function TravelLayer({travel,mapId,draft}:{travel:TravelView|null;mapId:s
       {here&&travel!.trail.length>1&&<polyline className="travel-trail" points={line(travel!.trail)} vectorEffect="non-scaling-stroke"/>}
       {draft&&draft.length>0&&<polyline className="travel-draft" points={line(draft)} vectorEffect="non-scaling-stroke"/>}
     </svg>
-    {here&&travel!.position&&<span className="party-pin world-party-pin" role="img" aria-label="Groupe" style={{left:pct(travel!.position[0]),top:pct(travel!.position[1])}}>
+    {here&&travel!.position&&<span className="party-pin world-party-pin" role="img" aria-label={TRAVEL_TEXT[lang].party} style={{left:pct(travel!.position[0]),top:pct(travel!.position[1])}}>
       <svg viewBox="0 0 24 32" aria-hidden="true"><path d="M12 1C5.9 1 1 5.9 1 12c0 8.3 11 19 11 19s11-10.7 11-19C23 5.9 18.1 1 12 1z"/><circle cx="12" cy="12" r="4.5"/></svg></span>}
   </>;
 }
@@ -95,6 +97,7 @@ export function TravelPanel({table,travel,mapId,gm,lang,mode,setMode,draft,setDr
   };
   return <section className="travel-panel" aria-label={t.trace}>
     {route&&<RouteStatus route={route} lang={lang}/>}
+    {!route&&travel?.decision&&<p className="travel-status" role="status"><b>{travel.decision.status==='refused'?t.refused:t.stopped}</b>{travel.decision.reason?` ${travel.decision.reason}`:''}</p>}
     {gm&&route?.status==='proposed'&&<div className="controls">
       {!route.estimate&&<label>{t.days} <input type="number" min={1} max={365} value={days} onChange={e=>setDays(e.target.value)}/></label>}
       <button onClick={()=>send({action:'validate',route_id:route.id,...(days?{days:Number(days)}:{})})}>{t.validate}</button>

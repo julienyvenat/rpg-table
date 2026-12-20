@@ -36,6 +36,12 @@ class Rules:
                 data = {'outcome': 'gm_referral', 'referral': {'reason': 'vessel_speed', 'rules': []}}
             else:
                 per_day, miles = PACES[activity['pace']], activity['distance_miles']
+                if miles < 1:  # sous 1 mile : à la minute, 0 journée (paquet 1.12.0)
+                    minutes = round(miles * 5280 / {'slow': 200, 'normal': 300, 'fast': 400}[activity['pace']] * 60)
+                    data = {'outcome': 'effects', 'effects': [{'brick': 'time.estimate', 'days': 0, 'seconds': minutes,
+                            'elapsed_seconds': minutes, 'pace': activity['pace'], 'distance_miles': miles}]}
+                    return httpx.Response(200, json={'data': envelope | data, 'lang': 'en', 'license': 'CC-BY-4.0',
+                                                     'attribution': 'SRD'})
                 days = max(1, -(-miles // per_day))
                 rest = miles - (days - 1) * per_day
                 last = round(rest / (per_day / 8) * HOUR)
@@ -166,12 +172,12 @@ def test_a_player_cannot_name_a_secret_map_nor_place_the_party(trip):
 def test_rules_drive_the_estimate_pace_terrain_mount_and_a_boat_goes_to_the_gm(trip):
     live, rules = trip.live, trip.rules
     travel(live, action='place', map_id='map/monde', x=0.1, y=0.4)
+    travel(live, 'alice', 422, action='propose', map_id='map/monde', waypoints=[{'x': 0.3, 'y': 0.4}])  # ni échelle ni distance
     mounted = travel(live, 'alice', action='propose', map_id='map/monde', waypoints=[{'x': 0.3, 'y': 0.4}], pace='fast',
                      terrain='forest', road=True, mounted=True, distance_miles=60)
     assert rules.requests[-1]['action']['activity'] == {'type': 'travel', 'pace': 'fast', 'distance_miles': 60,
                                                         'terrain': 'forest', 'road': True, 'mounted': True}
     assert mounted['route']['estimate']['days'] == 2
-    travel(live, 'alice', 422, action='propose', map_id='map/monde', waypoints=[{'x': 0.3, 'y': 0.4}])  # ni échelle ni distance
     boat = travel(live, action='propose', map_id='map/monde', waypoints=[{'x': 0.9, 'y': 0.4}], terrain='waterborne',
                   distance_miles=100)
     assert boat['route']['estimate'] is None and boat['route']['referral'] == 'vessel_speed'
@@ -251,3 +257,31 @@ def test_the_ai_gm_gets_a_turn_and_decides_through_mcp(trip):
     traced = mcp(live, 'propose_route', {'session_id': live.session_id, 'map_id': 'map/monde', 'to_place': 'location/ruines',
                                          'distance_miles': 30, 'operation_id': str(uuid4())}, who='ai')
     assert traced['structuredContent']['route']['by'] == 'ai' and traced['structuredContent']['route']['points'][-1] == [0.2, 0.2]
+
+
+def test_review_follow_ups_scales_refusal_pending_and_short_trips(trip):
+    """Échelle d'une carte cachée jamais envoyée ; la raison d'un refus est montrée à tous ; un joueur n'écrase pas un
+    itinéraire en attente ; un trajet de moins d'un mile se valide et avance l'horloge de sa durée."""
+    live, codex = trip.live, trip.codex
+    codex.maps['map/repaire'] = dict(codex.maps['map/val'], id='map/repaire', visibility='gm')
+    travel(live, action='place', map_id='map/monde', x=0.1, y=0.4)
+    travel(live, action='scale', map_id='map/repaire', miles_across=10)
+    travel(live, action='scale', map_id='map/monde', miles_across=180)
+    for who in ('alice', 'bob'):
+        view = seen(live, who)
+        assert view['scales'] == {'map/monde': 180} and 'repaire' not in json.dumps(view)
+    assert seen(live)['scales'] == {'map/repaire': 10, 'map/monde': 180}
+    first = travel(live, 'alice', action='propose', map_id='map/monde', waypoints=[{'x': 0.5, 'y': 0.4}])['route']
+    assert 'author_sub' not in first and 'author_sub' in seen(live)['route']
+    busy = travel(live, 'bob', 409, action='propose', map_id='map/monde', waypoints=[{'x': 0.3, 'y': 0.4}])
+    assert busy['error']['code'] == 'route_pending'
+    travel(live, action='refuse', route_id=first['id'], reason='Le pont est tombé.')
+    refused = seen(live, 'bob')
+    assert refused['route'] is None and refused['decision'] == {'route_id': first['id'], 'status': 'refused',
+                                                                'reason': 'Le pont est tombé.'}
+    short = travel(live, 'bob', action='propose', map_id='map/monde', waypoints=[{'x': 0.1, 'y': 0.4}], distance_miles=0.5)
+    assert seen(live, 'alice')['decision'] is None and short['route']['days'] == 1
+    travel(live, action='validate', route_id=short['route']['id'])
+    start = clock(live)
+    done = travel(live, action='advance', route_id=short['route']['id'])
+    assert done['route']['status'] == 'arrived' and clock(live) == start + 528
