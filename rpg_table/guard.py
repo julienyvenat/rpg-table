@@ -290,6 +290,8 @@ class TableGuard:
             source = deepcopy(target.payload['state']) if target else State().model_dump(mode='json')
             for token in source['tokens']:
                 token.pop('owner_sub', None)
+            # Écran salle : seul le MJ le change ; annuler un tour ne réaffiche pas une image qu'il a retirée.
+            source['screen'] = self.store.snapshot(session, context['campaign_ref'], role='gm')['screen']
             restored = State.model_validate(source)
             owners = await self.rooms.hub.owners(context, session, rid)
             with self.store.lock, Session(self.store.engine) as db:

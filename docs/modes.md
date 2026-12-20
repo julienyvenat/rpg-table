@@ -232,14 +232,14 @@ mode : il est donc **commun à tous les écrans de la partie** (lot 2) et **relu
   content?, zoom?}` : l'état entier voulu (un champ omis vaut `null`) ; `{"mode": "follow"}` rend le suivi automatique.
   Réservée au **MJ humain** (joueur, télé : 403 ; le MJ IA, identité de service, 403 : l'écran se pilote depuis le
   téléphone du MJ). Reçu et rejeu comme les autres commandes MJ ; diffusion `state.updated` avec `change.type =
-  "screen.set"`. Un `PUT /state` complet (éditeur de carte, MJ IA) ne touche jamais `state.screen`.
+  "screen.set"`. Un `PUT /state` complet (éditeur de carte, MJ IA) ne touche jamais `state.screen`, ni l'annulation d'un tour du MJ IA (`guard.undo`).
 - **Document privé.** Une image publiée en privé (`visibility: gm`) ne quitte pas l'écran du MJ, sauf pendant que le
   MJ la montre (`show`) ou la met en pause sur l'écran : `GET /media/{uuid}/file?view=tv` la sert alors **à la télé
   seule** (identité de télé, ou MJ demandant la vue télé). Un joueur ne l'obtient jamais (404, même avec `view=tv`), elle
   n'entre pas dans `GET /media` des joueurs ni de la télé, et le retour au suivi la retire aussitôt (404). Montrer est
   donc le geste explicite de révélation, limité à l'écran de la salle ; l'image n'est pas révélée dans rpg-media.
 - Téléphone du MJ : panneau « Écran salle » de la vue MJ (`RoomScreen.tsx`, FR + EN) : choix d'une image publiée
-  (marquée « privée » si besoin), montrer comme image, carte ou document, légende, mise en pause avec l'image choisie,
+  (marquée « privée » si besoin ; aucune n'est choisie d'office, une pause sans choix reste sombre), montrer comme image, carte ou document, légende, mise en pause avec l'image choisie,
   retour au suivi ; zoom ×1,5, ×2 ou ×3 centré d'un toucher sur l'aperçu. Télé : `ScreenStage` dans `Tv.tsx`.
 
 ## Commandes MJ (REST, WS, MCP)

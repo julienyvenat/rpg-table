@@ -4,12 +4,12 @@ import type {Table} from '../hooks/useTable';
 import type {Publication,ScreenState} from '../types';
 
 const TEXT={
-  fr:{title:'Écran salle',follow:'Suit la table',show:'Image imposée',pause:'En pause',media:'Image publiée',none:'Aucune image publiée pour l’instant.',
+  fr:{title:'Écran salle',pick:'Choisir une image…',follow:'Suit la table',show:'Image imposée',pause:'En pause',media:'Image publiée',none:'Aucune image publiée pour l’instant.',
     kind:'Montrer comme',kinds:{image:'Image',map:'Carte',document:'Document'},caption:'Légende (facultatif)',showIt:'Montrer à l’écran',pauseIt:'Mettre en pause',
     withImage:'avec l’image choisie',back:'Revenir au suivi',zoom:'Zoom',noZoom:'Sans zoom',tap:'Touchez l’aperçu pour centrer le zoom.',private:'privée',
     privateHint:'Image privée : la montrer l’affiche sur la télé, jamais sur les téléphones des joueurs.',paused:'Pause',
     labels:{scene:'Scène',battlemap:'Carte',token:'Portrait'} as Record<string,string>},
-  en:{title:'Room screen',follow:'Follows the table',show:'Imposed image',pause:'Paused',media:'Published image',none:'No image published yet.',
+  en:{title:'Room screen',pick:'Choose an image…',follow:'Follows the table',show:'Imposed image',pause:'Paused',media:'Published image',none:'No image published yet.',
     kind:'Show as',kinds:{image:'Image',map:'Map',document:'Document'},caption:'Caption (optional)',showIt:'Show on screen',pauseIt:'Pause',
     withImage:'with the chosen image',back:'Back to following',zoom:'Zoom',noZoom:'No zoom',tap:'Tap the preview to centre the zoom.',private:'private',
     privateHint:'Private image: showing it puts it on the TV, never on the players’ phones.',paused:'Paused',
@@ -41,7 +41,8 @@ export function ScreenConsole({table}:{table:Table}){
   const images=table.publications.filter(item=>IMAGES.includes(item.media.kind));
   const [chosen,setChosen]=useState(''),[kind,setKind]=useState<'image'|'map'|'document'>('document'),[title,setTitle]=useState('');
   const [scale,setScale]=useState(2);
-  const picked=images.find(item=>item.media.asset_ref===chosen)||images[0];
+  // Rien de choisi d'office : une pause sans choix reste sombre et une image privée ne part jamais sans geste du MJ.
+  const picked=images.find(item=>item.media.asset_ref===chosen);
   const set=(next:Partial<ScreenState>&{mode:ScreenState['mode']})=>{
     if(!snapshot)return;
     void table.mutate('/screen',{expected_version:snapshot.version,content:null,zoom:null,...next},'PUT');
@@ -61,7 +62,7 @@ export function ScreenConsole({table}:{table:Table}){
     <div className="section-title"><h2>{text.title}</h2><span className="screen-status" data-mode={current.mode} role="status">{status}{current.zoom?` · ${text.zoom} ×${current.zoom.scale}`:''}</span></div>
     {!images.length?<p className="muted small">{text.none}</p>:<>
       <label>{text.media}<select value={picked?.media.asset_ref||''} onChange={e=>setChosen(e.target.value)}>
-        {images.map(item=><option key={item.event_id} value={item.media.asset_ref}>{name(item)}</option>)}</select></label>
+        <option value="">{text.pick}</option>{images.map(item=><option key={item.event_id} value={item.media.asset_ref}>{name(item)}</option>)}</select></label>
       {picked?.visibility==='gm'&&<p className="muted small">{text.privateHint}</p>}
       <div className="fields">
         <label>{text.kind}<select value={kind} onChange={e=>setKind(e.target.value as typeof kind)}>

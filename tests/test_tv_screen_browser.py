@@ -86,6 +86,15 @@ def test_gm_phone_shows_a_letter_zooms_pauses_and_returns_the_tv_to_following(se
     assert console.get_by_role('status').text_content() == 'Suit la table'
     assert touch_targets_ok(phone, '.screen-console button, .screen-console select, .screen-console input')
     assert 'privée' in console.get_by_role('combobox').first.inner_text()
+    # Rien n'est choisi d'office : une pause sans choix laisse l'écran sombre, jamais la lettre privée.
+    console.get_by_role('button', name='Mettre en pause', exact=True).click()
+    for _ in range(40):
+        if sent:
+            break
+        phone.wait_for_timeout(50)
+    assert sent.pop() | {'operation_id': None} == {'operation_id': None, 'method': 'PUT', 'expected_version': 5, 'mode': 'pause',
+                                                   'content': None, 'zoom': None}
+    console.get_by_role('combobox').first.select_option(LETTER)
     console.get_by_label('Légende (facultatif)').fill('La lettre du baron')
     console.get_by_role('button', name='Montrer à l’écran').click()
     phone.wait_for_function('true')

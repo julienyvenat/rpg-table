@@ -157,8 +157,27 @@ def test_a_private_document_reaches_the_screen_only_while_the_gm_shows_it(screen
     for suffix in (file, f'media/{letter}/file'):
         assert live.client.get(path(live, suffix), headers=auth(live, 'alice')).status_code == 404
     assert letter not in tv.get('media?view=tv').text
+    # En pause sur la lettre aussi, puis plus rien une fois le suivi rendu.
+    assert pilot(live, mode='pause', content=shown(letter)).status_code == 200
+    assert tv.get(file).content == b'data'
+    assert live.client.get(path(live, file), headers=auth(live, 'alice')).status_code == 404
     assert pilot(live, mode='follow').status_code == 200
     assert tv.get(file).status_code == 404
+
+
+def test_the_ai_gm_does_not_pilot_the_screen(screen):
+    """ES-8 : l'écran se pilote depuis le téléphone du MJ ; une identité de service (MJ IA) est refusée."""
+    import asyncio
+    from rpg_table.errors import TableError
+    from rpg_table.table_modes import ScreenSet
+    live, tv, public, _ = screen
+    service = {'sub': 'service/gm-agents', 'token_use': 'service', 'scope': ['table:read', 'table:write'], 'exp': 9e9}
+    command = ScreenSet.model_validate({'operation_id': str(uuid4()), 'expected_version': version(live), 'mode': 'show',
+                                        'content': shown(public)})
+    with pytest.raises(TableError) as refused:
+        asyncio.run(live.app.state.rooms.display(service, live.session_id, command, 'rid', action='screen.set'))
+    assert refused.value.status == 403
+    assert tv.get('state').json()['screen']['mode'] == 'follow'
 
 
 @pytest.mark.parametrize('body', [
