@@ -18,6 +18,14 @@ from rpg_table.sources import Sources
 
 KINDS = Literal['note', 'npc', 'place', 'quest', 'item', 'document']
 CHARACTER = r'^character/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+MAP = r'^codex:map/[a-z0-9]+(?:[-_][a-z0-9]+)*$'
+
+
+class Pin(Strict):
+    """Épingle posée sur une carte du codex (CDC Carte du monde MO-14) : la carte et la position en fractions de l'image."""
+    map: str = Field(pattern=MAP, max_length=200)
+    x: float = Field(ge=0, le=1)
+    y: float = Field(ge=0, le=1)
 
 
 class NewNote(Strict):
@@ -27,6 +35,7 @@ class NewNote(Strict):
     content: str = Field(default='', max_length=20000)
     visibility: Literal['private', 'group', 'player'] = 'private'
     shared_with: str | None = Field(default=None, pattern=CHARACTER)
+    pin: Pin | None = None
     from_draft: bool = False
 
 
@@ -87,10 +96,12 @@ def attach_notebook(app, rooms, actor, query):
     @app.get('/api/v1/sessions/{ident}/notebook')
     async def notebook_list(ident: UUID, request: Request, scope: Literal['mine', 'group'] = 'mine',
                             q: str | None = Query(None, max_length=200), kind: KINDS | None = None,
-                            limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0)):
-        """Mes entrées (et celles qu'on m'a partagées) ou le carnet de groupe ; `q` cherche sans casse ni accents."""
-        query(request, {'scope', 'q', 'kind', 'limit', 'offset'})
-        params = {key: value for key, value in (('q', q), ('kind', kind), ('limit', limit), ('offset', offset)) if value not in (None, '')}
+                            pin_map: str | None = Query(None, alias='map', pattern=MAP, max_length=200), limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0)):
+        """Mes entrées (et celles qu'on m'a partagées) ou le carnet de groupe ; `q` cherche sans casse ni accents ; `map`
+        ne garde que les épingles d'une carte (codex:map/<slug>)."""
+        query(request, {'scope', 'q', 'kind', 'map', 'limit', 'offset'})
+        params = {key: value for key, value in (('q', q), ('kind', kind), ('map', pin_map), ('limit', limit), ('offset', offset))
+                  if value not in (None, '')}
         return await book.call(await actor(request), str(ident), request.state.request_id, 'GET', '',
                                permission='read', where='book' if scope == 'mine' else 'group', params=params)
 

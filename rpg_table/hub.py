@@ -149,12 +149,16 @@ class Hub:
             campaign = context['campaign_ref']
             if not campaign.startswith('campaign/') or context['session']['id'] != 'session/' + session_id:
                 raise ValueError()
-            if context['session']['state'] == 'closed':
-                raise TableError(404)
-            if running and context['session']['state'] != 'running':
+            closed = context['session']['state'] == 'closed'
+            if running and not closed and context['session']['state'] != 'running':
                 raise TableError(409)
         except (ValueError, TypeError, KeyError, AttributeError):
             raise TableError(503) from None
+        if closed:
+            # Partie close sur le hub : la télé est détachée dès sa première lecture (CDC Écran salle, fin de partie).
+            if self.browser is not None and actor.get('_tv_key'):
+                self.browser.release_tv(actor['_tv_key'])
+            raise TableError(404)
         await self.validate_local(actor)
         return AuthorizedContext(context | {'role': 'player'}, actor)
 

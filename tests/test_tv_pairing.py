@@ -34,7 +34,7 @@ class Tv:
             return page.headers['location']
         assert page.status_code == 200, page.text
         self.cookie = page.cookies.get(self.browser.tv_cookie) or self.cookie
-        return re.search(r'class="tv-code"[^>]*>([A-Z0-9]{4})<', page.text)[1]
+        return re.search(r'class="tv-code"[^>]*>([A-Z0-9]{6})<', page.text)[1]
 
     def headers(self, **extra):
         return {'Cookie': f'{self.browser.tv_cookie}={self.cookie}', 'Origin': self.browser.origin} | extra
@@ -57,7 +57,7 @@ def attach(live, code, who='gm'):
 def test_host_attaches_lists_and_detaches_a_tv(live):
     tv = Tv(live)
     assert tv.get('state').status_code == 401  # en attente : rien à lire
-    created = attach(live, ' ' + tv.code.lower()[:2] + ' ' + tv.code.lower()[2:])  # casse et espaces indifférents
+    created = attach(live, ' ' + tv.code.lower()[:3] + '-' + tv.code.lower()[3:])  # casse et espaces indifférents
     assert created.status_code == 201, created.text
     body = created.json()
     assert set(body) == {'id', 'paired_at', 'last_seen_at'} and body['paired_at'].endswith('Z') and body['last_seen_at'] is None
@@ -73,13 +73,13 @@ def test_host_attaches_lists_and_detaches_a_tv(live):
     assert tv.get('state').status_code == 401
     assert tv.get('browser-context').status_code == 401
     old, tv.code = tv.code, tv.open()
-    assert re.fullmatch('[A-Z0-9]{4}', tv.code) and tv.code != old
+    assert re.fullmatch('[A-Z0-9]{6}', tv.code) and tv.code != old
     assert attach(live, tv.code).status_code == 201 and tv.get('state').status_code == 200
 
 
 def test_wrong_code_expired_code_and_rate_limit(live, monkeypatch):
     tv = Tv(live)
-    wrong = next(c * 4 for c in 'ABCDEFGH' if c * 4 != tv.code)
+    wrong = next(c * 6 for c in 'ABCDEFGH' if c * 6 != tv.code)
     refused = attach(live, wrong)
     assert refused.status_code == 404 and refused.json()['error']['code'] == 'tv_code_unknown'
     assert attach(live, '').status_code == 422 and attach(live, 'X' * 17).status_code == 422
@@ -237,3 +237,87 @@ def test_tv_lists_only_public_media_and_cannot_fetch_the_gm_one(live):
     assert tv.get(f'media/{public}/file?view=tv').content == b'data'
     for suffix in (f'media/{secret}/file?view=tv', f'media/{secret}/file'):
         assert tv.get(suffix).status_code == 404
+
+
+def hub_session(live, **changes):
+    """Modifie la partie côté VRAI hub (état, présences) comme le ferait le salon."""
+    from datetime import timedelta
+    from sqlmodel import Session, select
+    from rpg_hub.core.accounts import now
+    from rpg_hub.core.sessions import GameSession, SessionParticipant
+    with Session(live.accounts.engine) as db:
+        if 'state' in changes:
+            game = db.get(GameSession, 'session/' + live.session_id)
+            game.state = changes['state']
+            db.add(game)
+        for user, seconds in changes.get('seen', ()):
+            row = db.exec(select(SessionParticipant).where(SessionParticipant.session_id == 'session/' + live.session_id,
+                                                           SessionParticipant.user_id == user.id)).one()
+            row.last_seen = now() - timedelta(seconds=seconds)
+            db.add(row)
+        db.commit()
+
+
+def test_rally_screen_shows_the_join_qr_and_the_connected_players(live, monkeypatch):
+    """ES-3 : avant la partie, l'écran montre un QR pour rejoindre (salon du hub, sans jeton d'invitation) et les
+    joueurs connectés, qui apparaissent dès que leur présence arrive au hub."""
+    hub_session(live, state='open', seen=[(live.bob, 600)])
+    names = {}
+
+    async def character(ref, context, rid, *, owners=None):
+        return {'name': names.setdefault(ref, 'Elarion' if not names else 'Brunhild')}
+    monkeypatch.setattr(live.app.state.sources, 'character', character, raising=False)
+    tv = Tv(live)
+    assert tv.get('tv-lobby').status_code == 401  # en attente : rien
+    assert attach(live, tv.code).status_code == 201
+    lobby = tv.get('tv-lobby')
+    assert lobby.status_code == 200, lobby.text
+    body = lobby.json()
+    assert set(body) == {'join_url', 'players'}
+    assert body['join_url'] == live.settings.hub_origin + '/games/' + live.session_id + '/seat'
+    assert sorted(body['players'], key=lambda p: p['role']) == [{'name': None, 'role': 'gm'}, {'name': 'Elarion', 'role': 'player'}]
+    # Bob se connecte : la liste suivante le montre.
+    hub_session(live, seen=[(live.bob, 0)])
+    players = tv.get('tv-lobby').json()['players']
+    assert sorted(p['name'] or '' for p in players) == ['', 'Brunhild', 'Elarion']
+    # Rien qui identifie un compte ni un jeton : ni sujet, ni référence de fiche, ni lien d'invitation.
+    text = tv.get('tv-lobby').text
+    for leak in (live.alice.id, live.bob.id, live.gm.id, 'characters:character/', '/join/', tv.cookie, *live.tokens.values()):
+        assert leak not in text
+    qr = tv.get('tv-lobby/qr.svg')
+    assert qr.status_code == 200 and qr.headers['content-type'].startswith('image/svg+xml') and '<svg' in qr.text
+    # Réservé à la télé de cette partie : ni le MJ, ni un joueur, ni la télé d'une autre partie.
+    for who in ('gm', 'alice'):
+        assert live.client.get(path(live, 'tv-lobby'), headers=auth(live, who)).status_code == 403
+    assert live.client.get(path(live, 'tv-lobby', live.other_id), headers=tv.headers()).status_code == 403
+    assert tv.get('tv-lobby?x=1').status_code == 422
+
+
+def test_game_end_detaches_the_tv_at_once(live):
+    """Fin de partie (ES-6, risque « écran laissé appairé ») : la télé est détachée, sa WebSocket fermée (4401), et /tv
+    lui redonne un code à six caractères."""
+    tv = Tv(live)
+    attach(live, tv.code)
+    version = live.client.get(path(live, 'state'), headers=auth(live)).json()['version']
+    with tv.ws() as socket:
+        socket.send_json(command('resume', {'after_seq': 0}))
+        until(socket, 'state.snapshot')
+        assert live.client.post(path(live, 'end'), headers=auth(live), json=operation(version)).status_code == 200
+        with pytest.raises(WebSocketDisconnect) as closed:
+            for _ in range(20):
+                socket.receive_json()
+        assert closed.value.code == 4401
+    assert live.client.get(pairings(live), headers=auth(live)).json() == {'items': []}
+    assert tv.get('state').status_code == 401
+    assert re.fullmatch('[A-Z0-9]{6}', tv.open())
+
+
+def test_a_game_closed_on_the_hub_detaches_the_tv(live):
+    tv = Tv(live)
+    attach(live, tv.code)
+    assert tv.get('state').status_code == 200
+    hub_session(live, state='closed')
+    assert tv.get('state').status_code == 404
+    assert tv.get('state').status_code == 401  # détachée dès la première lecture refusée
+    assert live.app.state.browser.tv_pairings(live.session_id) == []
+    assert re.fullmatch('[A-Z0-9]{6}', tv.open())

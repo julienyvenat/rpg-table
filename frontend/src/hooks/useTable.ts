@@ -7,7 +7,8 @@ import {op} from '../modes';
 
 export function useTable(view:'default'|'tv'='default'){
   const session=location.pathname.split('/')[2],base=`/api/v1/sessions/${session}`;
-  const [lang,setLang]=useState<'en'|'fr'>('fr');
+  // `?lang=en` : écrans en anglais (français par défaut).
+  const [lang,setLang]=useState<'en'|'fr'>(()=>new URLSearchParams(location.search).get('lang')==='en'?'en':'fr');
   const [me,setMe]=useState<Me|null>(null),[context,setContext]=useState<Context|null>(null),[error,setError]=useState(''),[expired,setExpired]=useState(false),[loading,setLoading]=useState(true),[busy,setBusy]=useState(false);
   const [party,setParty]=useState<Party|null>(null),[publications,setPublications]=useState<Publication[]>([]),[pending,setPending]=useState<PendingImage[]>([]);
   const expire=useCallback(()=>{setExpired(true);setError('unauthorized');},[]);
@@ -30,6 +31,10 @@ export function useTable(view:'default'|'tv'='default'){
   // Hit points live in characters: refresh on table changes and periodically, never on every chat line.
   useEffect(()=>{if(!ready)return;loadParty();loadMedia();const timer=setInterval(()=>{if(document.visibilityState==='visible')loadParty();},20000);return()=>clearInterval(timer);},[ready,loadParty,loadMedia]);
   const last=game.events.at(-1);
+  // Carte du monde, lot 4 : un lieu entendu ou visité ; chaque carte ouverte relit sa propre projection (signal vide).
+  const worldSeen=useRef(new WeakSet<object>());
+  useEffect(()=>{let changed=false;for(const event of game.events){if(event.type!=='world_map.changed'||worldSeen.current.has(event))continue;worldSeen.current.add(event);changed=true;}
+    if(changed)window.dispatchEvent(new Event('world-map-changed'));},[game.events]);
   useEffect(()=>{if(!last)return;if(['media.published','media.pending','media.dropped'].includes(last.type))loadMedia();if(['state.updated','agent.effect.applied','action.completed'].includes(last.type))loadParty();},[last,loadMedia,loadParty]);
   // GM: media generated after a completed AI turn may land late; ask the table to fetch those events again (NAS).
   const lateMediaPolls=useRef(new Map<string,number>()),lateEvents=useRef<Event[]>([]);

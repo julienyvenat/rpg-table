@@ -14,6 +14,7 @@ import {AmbianceConsole} from '../components/Ambiance';
 import {AMBIANCE_LABELS} from '../hooks/useAmbiance';
 import {GameEvent} from '../components/GameEvent';
 import {Breadcrumb,MapLevel} from '../components/Exploration';
+import {WorldMap} from '../components/WorldMap';
 import {GmHiddenRolls} from '../components/HiddenRolls';
 import {LootPanel} from '../components/Loot';
 import {MarketPanel} from '../components/Market';
@@ -21,6 +22,7 @@ import {InitiativeBar} from '../components/InitiativeBar';
 import {TurnEconomy} from '../components/TurnEconomy';
 import {PresentationView} from '../components/PresentationView';
 import {PresentationConsole} from '../components/PresentationConsole';
+import {ScreenConsole} from '../components/RoomScreen';
 import {Prepared} from '../components/PreparedScenes';
 import {Upcoming} from '../components/Upcoming';
 import {RandomTablesPanel} from '../components/RandomTables';
@@ -65,6 +67,11 @@ export function GmView({table}:{table:Table}){
   const host=aiTable&&control.controller!=='human';
   const audio=usePrivateAudioList(table,!host);
   const send=useCallback((type:string,payload:Record<string,unknown>)=>game.send(type,{operation_id:op(),expected_version:game.snapshot!.version,...payload}),[game]);
+  // Carte du monde (lot 1) : un clic du MJ sur une région change la carte de tous les écrans, niveau et fil d'Ariane compris.
+  const goTo=useCallback((target:{id:string;level:string},crumbs:{name:string}[])=>{
+    const {kind:_k,path:_p,...rest}=game.snapshot!.map;
+    send('map.update',{map:{...rest,world_map:target.id,kind:target.level,path:crumbs.map(c=>c.name.slice(0,80))}});
+  },[game,send]);
   const move=useCallback((value:any)=>{game.send('token.move',value);},[game.send]);
   // NAS fog painter: hidden areas drawn on the map ({fog:[…]}), on top of the revealed areas below.
   const fogChange=useCallback((value:any)=>{game.send('fog.update',value);},[game.send]);
@@ -128,6 +135,7 @@ export function GmView({table}:{table:Table}){
       <CampaignMemory table={table}/>
       {!host&&<QuickBar table={table} players={players} send={send} audio={audio}/>}
       <AmbianceConsole table={table}/>
+      <ScreenConsole table={table}/>
       <GmHiddenRolls table={table} rolls={rolls} players={players} host={host}/>
       {!host&&<RandomTablesPanel table={table}/>}
       <LootPanel table={table} loot={loot} gm nameOf={ref=>table.party?.characters.find(c=>c.ref===ref)?.name||choices.names[ref]||ref.slice(-8)}/>
@@ -145,7 +153,7 @@ export function GmView({table}:{table:Table}){
         <div className="column"><section className="panel"><h2>État des joueurs</h2><PartyBar table={table}/></section>{!host&&<TimePanel table={table}/>}{pose}{feed}</div>
       </div>}
       {mode==='exploration'&&<div className="columns">
-        <div className="column"><Breadcrumb map={snapshot.map}/>{map}<GmZones table={table} readonly={host}/><ActiveZones table={table} zones={active.zones} gm readonly={host} onMove={setMoving}/><VisionControls table={table} readonly={host}/>{!host&&<><MapLevel snapshot={snapshot} send={send}/><Fog snapshot={snapshot} send={send}/></>}</div>
+        <div className="column">{snapshot.map.world_map?<WorldMap base={table.base} lang={table.lang} gm shared={snapshot.map.world_map} snapshot={snapshot} onNavigate={host?undefined:goTo} csrf={host?undefined:table.me?.csrf_token}/>:<><Breadcrumb map={snapshot.map}/>{map}</>}<GmZones table={table} readonly={host}/><ActiveZones table={table} zones={active.zones} gm readonly={host} onMove={setMoving}/><VisionControls table={table} readonly={host}/>{!host&&<><MapLevel snapshot={snapshot} send={send}/><Fog snapshot={snapshot} send={send}/></>}</div>
         <div className="column"><Elements snapshot={snapshot} send={send} readonly={host}/><Places snapshot={snapshot} send={send} readonly={host}/>{!host&&<><Tokens table={table} choices={choices}/><Publish table={table}/></>}{pose}{feed}</div>
       </div>}
       {mode==='combat'&&<div className="columns">

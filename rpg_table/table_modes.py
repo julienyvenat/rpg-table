@@ -10,10 +10,10 @@ from pydantic import Field, StrictBool, StrictInt, model_validator
 
 from rpg_table.battlemap import Versioned
 from rpg_table.errors import TableError
-from rpg_table.state import Element, Name, Notes, Rect, Scene, State
+from rpg_table.state import Element, Name, Notes, Rect, Scene, Screen, ScreenImage, ScreenZoom, State
 
 ACTIONS = ('mode.set', 'fog.update', 'element.create', 'element.update', 'element.delete', 'notes.update', 'effects.set',
-           'range_requests.set', 'player_drawing.set')
+           'range_requests.set', 'player_drawing.set', 'screen.set')
 
 
 class ModeSet(Versioned):
@@ -92,9 +92,21 @@ class PlayerDrawingSet(Versioned):
     enabled: StrictBool
 
 
+class ScreenSet(Versioned):
+    """Écran salle (lot 1, ES-8) : l'état d'affichage entier voulu par le MJ ; `follow` revient au suivi automatique."""
+    mode: Literal['follow', 'show', 'pause']
+    content: ScreenImage | None = None
+    zoom: ScreenZoom | None = None
+
+    @model_validator(mode='after')
+    def coherent(self):
+        Screen(mode=self.mode, content=self.content, zoom=self.zoom)
+        return self
+
+
 MODELS = {'mode.set': ModeSet, 'fog.update': FogUpdate, 'element.create': ElementCreate,
     'element.update': ElementPatch, 'element.delete': Versioned, 'notes.update': NotesUpdate, 'effects.set': EffectsSet,
-    'range_requests.set': RangeRequestsSet, 'player_drawing.set': PlayerDrawingSet}
+    'range_requests.set': RangeRequestsSet, 'player_drawing.set': PlayerDrawingSet, 'screen.set': ScreenSet}
 
 
 def element_ref(value):
@@ -120,6 +132,8 @@ def change_display(state, action, command, element_id=None):
         state['range_requests'] = command.enabled
     elif action == 'player_drawing.set':
         state['player_drawing'] = command.enabled
+    elif action == 'screen.set':
+        state['screen'] = {'mode': command.mode, 'content': payload.get('content'), 'zoom': payload.get('zoom')}
     elif action == 'element.create':
         state['elements'] = state['elements'] + [Element.model_validate(
             payload | {'id': 'element/' + str(uuid4())}).model_dump(mode='json')]
