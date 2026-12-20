@@ -85,6 +85,7 @@ class Characters:
                  if (entry['character_id'] == 'character/' + ident and entry['owner_sub'] == acting if personal
                      else entry['visibility'] == 'group')
                  and (not params.get('kind') or entry['kind'] == params['kind'])
+                 and (not params.get('map') or (entry.get('pin') or {}).get('map') == params['map'])
                  and all(word in (entry['title'] + ' ' + entry['content']).casefold() for word in words)]
         return httpx.Response(200, json={'items': items, 'total': len(items), 'limit': 50, 'offset': 0})
 
@@ -101,6 +102,8 @@ class Characters:
         entry = {'id': 'notebook-entry/' + str(uuid4()), 'character_id': 'character/' + ident, 'owner_sub': owner, 'author_sub': acting,
                  'kind': body['kind'], 'title': body['title'], 'content': body.get('content', ''), 'source': source,
                  'visibility': body.get('visibility', 'private'), 'version': 1, 'operation_id': body['operation_id']}
+        if body.get('pin'):
+            entry['pin'] = body['pin']
         self.entries[entry['id']] = entry
         if source == 'gm':  # the GM gets a receipt, never the book
             return httpx.Response(201, json={'id': entry['id'], 'character_id': entry['character_id'], 'kind': 'document',
@@ -355,3 +358,35 @@ def test_the_pdf_relay_rejects_what_is_not_a_pdf_and_keeps_nothing_on_disk(book,
     with pytest.raises(TableError) as error:
         asyncio.run(sources.notebook_pdf('/api/v1/notebook/pdf', 'user/x', 'rid', params={}))
     assert error.value.status == 422
+
+
+PIN = {'map': 'codex:map/monde', 'x': 0.42, 'y': 0.18}
+
+
+def test_a_player_pins_a_rumour_on_the_world_map_private_then_shared(book):
+    """CDC Carte du monde MO-14, MO-15 (CJ-5) : « Rumeur de dragon » posée sur la carte entre dans le carnet du joueur,
+    invisible des autres ; partagée, elle rejoint le carnet de groupe. `map` ne garde que les épingles d'une carte."""
+    live = book
+    pinned = write(live, 'alice', kind='place', title='Rumeur de dragon', content='Vers les pics', pin=PIN)
+    assert pinned['pin'] == PIN and pinned['visibility'] == 'private'
+    write(live, 'alice', title='Sans épingle')
+    mine = live.client.get(url(live), headers=auth(live, 'alice'), params={'map': PIN['map']}).json()['items']
+    assert [e['title'] for e in mine] == ['Rumeur de dragon']
+    assert ('GET', '/api/v1/characters/' + live.refs['alice'].split('/')[-1] + '/notebook') in \
+        {(m, p) for m, p, params, _, _ in live.characters.requests if params.get('map') == PIN['map']}
+    for who, scope in (('bob', 'mine'), ('bob', 'group')):
+        seen = live.client.get(url(live), headers=auth(live, who), params={'scope': scope, 'map': PIN['map']}).json()
+        assert 'dragon' not in json.dumps(seen, ensure_ascii=False)
+    entry = pinned['id'].removeprefix('notebook-entry/')
+    assert live.client.patch(url(live, '/' + entry), headers=auth(live, 'alice'),
+                             json={'expected_version': 1, 'visibility': 'group'}).status_code == 200
+    group = live.client.get(url(live), headers=auth(live, 'bob'), params={'scope': 'group', 'map': PIN['map']}).json()
+    assert [(e['title'], e['pin']) for e in group['items']] == [('Rumeur de dragon', PIN)]
+
+
+def test_a_bad_pin_or_map_filter_is_refused_by_the_table(book):
+    live = book
+    for pin in (PIN | {'x': 2}, PIN | {'map': 'map/monde'}, PIN | {'extra': 1}, {'map': PIN['map'], 'x': 0.1}):
+        response = live.client.post(url(live), headers=auth(live, 'alice'), json=note(kind='place', pin=pin))
+        assert response.status_code == 422, pin
+    assert live.client.get(url(live), headers=auth(live, 'alice'), params={'map': 'map/monde'}).status_code == 422

@@ -414,6 +414,16 @@ def create_mcp(app_getter=None, *, transport='http') -> MCPServer:
         return await call(ctx, 'PATCH', f'/api/v1/sessions/{session_id}/elements/{element_id}', body={
             'operation_id': str(operation_id), 'expected_version': expected_version, 'visibility': visibility})
 
+    @server.tool(description=('Carte du monde (MO-12, MO-13) : noter qu\'un lieu du codex est entendu par le groupe (un PNJ en '
+        'parle : nom et emplacement approximatif sur la carte) ou visité (le groupe le traverse : nom et position exacte), '
+        'ou l\'oublier (none). location_id = location/<slug> du codex ; un lieu réservé au MJ est refusé. MJ courant + '
+        'table:write ; idempotent (le même état ne change rien).'))
+    async def set_place_knowledge(session_id: UUID,
+                                  location_id: Annotated[str, Field(pattern=r'^location/[a-z0-9]+(?:[_-][a-z0-9]+)*$', max_length=120)],
+                                  state: Literal['heard', 'visited', 'none'], ctx: Context) -> CallToolResult:
+        return await call(ctx, 'PUT', f'/api/v1/sessions/{session_id}/world-map/places/{location_id.removeprefix("location/")}',
+                          body={'state': state})
+
     @server.tool(description=('Envoyer un message privé du MJ à UN joueur (chuchotement, COM-2) : visible et lu à voix haute '
         'par lui seul (s\'il a un audio privé), jamais par les autres joueurs ni la TV. to = référence characters:character/<uuid> '
         'du personnage (get_party) ou sujet du joueur. MJ courant + table:write ; operation_id stable (un retry ne duplique rien).'))

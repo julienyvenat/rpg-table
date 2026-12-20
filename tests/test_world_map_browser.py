@@ -174,3 +174,154 @@ def test_a_universe_without_map_lists_the_known_places(server, browser):
     page.locator('.known-places li', has_text='Le moulin').wait_for()
     assert page.locator('.world-stage').count() == 0 and page.locator('.known-places li').count() == 1
     assert not table.errors, table.errors
+
+
+# ---- Lot 4 (MO-9, MO-12 à MO-15) : lieux entendus, gestes du MJ, épingles du joueur ----
+
+RUINES = {'x': 0.3, 'y': 0.8, 'name': 'Ruines de Karr', 'state': 'heard', 'approximate': True}
+
+
+class Notebook:
+    """Carnet relayé par la table, scripté : épingles déjà posées et notes écrites depuis la carte."""
+
+    def __init__(self, page, mine=(), group=()):
+        self.posted, self.reads, self.mine, self.group = [], [], list(mine), list(group)
+        page.route('**/notebook?**', self.listing)
+        page.route('**/notebook', self.write)
+
+    def listing(self, route):
+        self.reads.append(route.request.url)
+        items = self.group if 'scope=group' in route.request.url else self.mine
+        route.fulfill(status=200, content_type='application/json', body=json.dumps({'items': items, 'total': len(items)}))
+
+    def write(self, route):
+        body = route.request.post_data_json
+        self.posted.append(body)
+        entry = {'id': f'notebook-entry/00000000-0000-4000-8000-00000000000{len(self.posted)}', 'kind': 'place',
+                 'title': body['title'], 'content': body['content'], 'visibility': body['visibility'], 'mine': True, 'pin': body['pin']}
+        self.mine.append(entry)
+        route.fulfill(status=201, content_type='application/json', body=json.dumps(entry))
+
+
+def test_a_player_pins_a_rumour_private_by_default_then_shared(server, browser):
+    """MO-13 : « Ruines de Karr », entendues, floues et nommées ; MO-14, MO-15 : « Rumeur de dragon » épinglée entre au
+    carnet du joueur en privé ; la suivante, partagée, va au groupe. Les épingles du groupe sont aussi montrées."""
+    page = browser.new_page(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True)
+    table = Table(page, 'player', ALICE, world_state())
+    Atlas(page, [MONDE | {'places': MONDE['places'] + [RUINES]}, VAL])
+    book = Notebook(page, group=[{'id': 'notebook-entry/00000000-0000-4000-8000-0000000000aa', 'kind': 'place', 'title': 'Camp de Bram',
+                                  'content': '', 'visibility': 'group', 'mine': False, 'pin': {'map': 'codex:map/monde', 'x': 0.5, 'y': 0.5}}])
+    page.goto(f'{server}/sessions/{SESSION}')
+    page.get_by_role('button', name='Voir la carte').first.click()
+    page.locator('.world-map[data-map="map/monde"] img').wait_for()
+    heard = page.locator('.world-place.state-heard')
+    assert heard.inner_text().strip().endswith('Ruines de Karr') and 'approximate' in heard.get_attribute('class')
+    page.locator('.world-pin.pin-group', has_text='Camp de Bram').wait_for()
+    assert all('map=codex%3Amap%2Fmonde' in url and 'kind=place' in url for url in book.reads), book.reads
+    page.get_by_role('button', name='📍 Épingler').click()
+    stage = page.locator('.world-stage').bounding_box()
+    page.mouse.click(stage['x'] + stage['width'] * 0.75, stage['y'] + stage['height'] * 0.25)
+    page.get_by_label('Titre de l’épingle').fill('Rumeur de dragon')
+    page.get_by_label('Note').fill('Vers les pics')
+    page.get_by_role('button', name='Poser l’épingle').click()
+    page.locator('.world-pin.pin-private', has_text='Rumeur de dragon').wait_for()
+    sent = book.posted[-1]
+    assert sent['kind'] == 'place' and sent['visibility'] == 'private' and sent['pin']['map'] == 'codex:map/monde'
+    assert abs(sent['pin']['x'] - 0.75) < 0.02 and abs(sent['pin']['y'] - 0.25) < 0.02
+    table.shot('player-world-pin-390')
+    page.get_by_role('button', name='📍 Épingler').click()
+    page.mouse.click(stage['x'] + stage['width'] * 0.2, stage['y'] + stage['height'] * 0.3)
+    page.get_by_label('Titre de l’épingle').fill('Gué sûr')
+    page.get_by_label('Partager avec le groupe').check()
+    page.get_by_role('button', name='Poser l’épingle').click()
+    page.locator('.world-pin.pin-group', has_text='Gué sûr').wait_for()
+    assert book.posted[-1]['visibility'] == 'group'
+    assert len({p['operation_id'] for p in book.posted}) == 2
+    # Une épingle partagée par un autre joueur apparaît au signal de la table, sans recharger.
+    book.group.append({'id': 'notebook-entry/00000000-0000-4000-8000-0000000000bb', 'kind': 'place', 'title': 'Tour de guet',
+                       'content': '', 'visibility': 'group', 'mine': False, 'pin': {'map': 'codex:map/monde', 'x': 0.1, 'y': 0.9}})
+    table.push('world_map.changed', {}, 5)
+    page.locator('.world-pin.pin-group', has_text='Tour de guet').wait_for()
+    assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+    assert not table.errors, table.errors
+
+
+def test_the_gm_notes_a_place_heard_then_visited_and_the_screens_reread(server, browser):
+    """MO-12 : le MJ note un lieu entendu, puis visité ; le signal `world_map.changed` fait relire la carte."""
+    page = browser.new_page(viewport={'width': 1180, 'height': 820})
+    table = Table(page, 'gm', GM, world_state(gm=True))
+    secret = {'x': 0.3, 'y': 0.8, 'name': 'Ruines de Karr', 'state': 'secret', 'location_id': 'location/ruines', 'known': False}
+    nord = {'id': 'area/nord', 'c': [0.6, 0.1, 0.9, 0.1, 0.9, 0.3], 'name': 'Le Nord', 'state': 'secret', 'map_id': None,
+            'location_id': 'location/nord', 'known': False}
+    atlas = Atlas(page, [MONDE | {'places': [MONDE['places'][0] | {'location_id': 'location/port', 'known': True}, secret],
+                                  'areas': MONDE['areas'] + [nord]}, VAL])
+    notes = []
+
+    def knowledge(route):
+        notes.append((route.request.method, route.request.url.split('/world-map/')[1], route.request.post_data_json))
+        if 'places/nord' in route.request.url:  # lieu réservé au MJ dans le codex
+            return route.fulfill(status=422, content_type='application/json', body=json.dumps({'error': {'code': 'validation_error'}}))
+        route.fulfill(status=200, content_type='application/json', body=json.dumps({'location_id': 'location/ruines', 'state': 'heard'}))
+    page.route('**/world-map/places/*', knowledge)
+    page.goto(f'{server}/sessions/{SESSION}')
+    page.locator('.world-map[data-map="map/monde"] img').wait_for()
+    page.locator('.place-knowledge summary').click()
+    row = page.locator('.place-knowledge li[data-place="location/ruines"]')
+    assert 'Inconnu' in row.inner_text()
+    # Un lieu connu de tous au départ ne se note pas.
+    assert page.locator('.place-knowledge li[data-place="location/port"] button').count() == 0
+    before = len([u for u in atlas.requests if '/image' not in u])
+    row.get_by_role('button', name='Entendu').click()
+    for _ in range(40):
+        if notes and len([u for u in atlas.requests if '/image' not in u]) > before:
+            break
+        page.wait_for_timeout(50)
+    assert notes[-1] == ('PUT', 'places/ruines', {'state': 'heard'})
+    assert len([u for u in atlas.requests if '/image' not in u]) > before
+    # Le signal de la table (MJ IA, autre écran) fait aussi relire la carte.
+    before = len([u for u in atlas.requests if '/image' not in u])
+    table.push('world_map.changed', {}, 5)
+    for _ in range(40):
+        if len([u for u in atlas.requests if '/image' not in u]) > before:
+            break
+        page.wait_for_timeout(50)
+    assert len([u for u in atlas.requests if '/image' not in u]) > before
+    row.get_by_role('button', name='Visité').click()
+    for _ in range(40):
+        if len(notes) == 2:
+            break
+        page.wait_for_timeout(50)
+    assert notes[-1][2] == {'state': 'visited'}
+    # Une région qui représente un lieu se note aussi ; un refus définitif est dit tel quel, sans « Réessayez ».
+    page.locator('.place-knowledge li[data-place="location/nord"]').get_by_role('button', name='Visité').click()
+    page.locator('.place-knowledge [role="alert"]', has_text='réservé au MJ').wait_for()
+    assert page.locator('.pin-tools').count() == 0  # le MJ n'épingle pas : ses notes sont les lieux du codex
+    assert not table.errors, table.errors
+
+
+def test_the_tv_has_neither_pins_nor_gm_gestures(server, browser):
+    page = browser.new_page(viewport={'width': 1920, 'height': 1080})
+    table = Table(page, 'gm', GM, state())
+    Atlas(page, [MONDE | {'places': MONDE['places'] + [RUINES]}, VAL])
+    book = Notebook(page)
+    page.goto(f'{server}/sessions/{SESSION}/tv')
+    page.locator('.tv-bar .mode-pill', has_text='Narration').wait_for()
+    table.push('state.updated', {'state': world_state(), 'version': 6}, 4)
+    page.locator('.tv-world .world-map[data-map="map/monde"] img').wait_for()
+    assert page.locator('.world-place.state-heard', has_text='Ruines de Karr').is_visible()
+    assert page.locator('.pin-tools, .place-knowledge, .world-pin').count() == 0 and book.reads == []
+    assert not table.errors, table.errors
+
+
+def test_english_pin_and_gm_texts(server, browser):
+    page = browser.new_page(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True)
+    table = Table(page, 'player', ALICE, world_state())
+    Atlas(page, [EN_MONDE | {'places': EN_MONDE['places'] + [RUINES | {'name': 'Karr ruins'}]}, EN_VAL])
+    Notebook(page)
+    page.goto(f'{server}/sessions/{SESSION}?lang=en')
+    page.get_by_role('button', name='Voir la carte').first.click()
+    page.locator('.world-map[data-map="map/monde"] img').wait_for()
+    page.get_by_role('button', name='📍 Pin').click()
+    page.locator('.pin-tools', has_text='Tap the map to drop the pin').wait_for()
+    assert page.locator('.world-place.state-heard').get_attribute('title') == 'Heard of'
+    assert not table.errors, table.errors
