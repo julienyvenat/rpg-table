@@ -464,3 +464,17 @@ article.undone p{text-decoration:line-through;opacity:.65}
   padding:.4rem .6rem;border:1px solid var(--private);border-radius:.6rem;background:var(--panel);box-shadow:0 2px 8px #0003}
 .voice-private .hold{color:var(--private);border-color:var(--private);touch-action:none;user-select:none;-webkit-user-select:none}
 .voice-private .hold[aria-pressed="true"]{background:var(--private);color:#fff}
+/* Chat vocal, lot 1 : dock flottant (micro, appuyer pour parler, réglages) et panneau des personnes. */
+.voice-dock{position:fixed;right:.5rem;bottom:4.5rem;z-index:40;display:flex;align-items:center;gap:.3rem;flex-wrap:wrap;justify-content:flex-end;max-width:calc(100vw - 1rem);padding:.25rem;border:1px solid #4a4955;border-radius:.6rem;background:#1d1d22}
+.voice-dock[data-speaking="true"]{border-color:#e9c983}
+.voice-dock small{color:#e9c983}
+.voice-hold{min-height:44px;padding:.3rem .8rem;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+.voice-hold[data-held="true"]{background:#e9c983;color:#1d1d22}
+.voice-panel{flex-basis:100%;display:grid;gap:.4rem;max-height:50vh;overflow:auto;padding:.4rem;min-width:min(20rem,calc(100vw - 2rem))}
+.voice-panel ul{list-style:none;margin:0;padding:0;display:grid;gap:.4rem}
+.voice-panel li{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap}
+.voice-panel li .voice-name{flex:1 1 6rem}
+.voice-panel input[type=range]{flex:1 1 6rem;min-height:44px}
+.voice-dot{width:.7rem;height:.7rem;border-radius:50%;background:#4a4955;flex:none}
+.voice-panel li[data-speaking="true"] .voice-dot{background:#7bd88f;box-shadow:0 0 0 3px #7bd88f55}
+.voice-panel li[data-muted="true"] .voice-name{opacity:.7}
