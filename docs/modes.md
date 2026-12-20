@@ -98,6 +98,29 @@ révélée apparaît seule) ; aller d'une carte à l'autre ne fait aucun appel. 
 qu'elle ouvre et de sa carte parente sont préparées. L'ancienne carte reste à l'écran tant que la nouvelle n'est pas prête : jamais
 d'écran de chargement. Preuves : `tests/test_world_map.py` (par rôle) et `tests/test_world_map_browser.py` (390 px, télé, MJ, FR + EN).
 
+Découverte progressive (CDC Carte du monde, lot 4 : MO-9, MO-12 à MO-15) :
+
+- `PUT /api/v1/sessions/{id}/world-map/places/{location_slug}` `{state: heard|visited|none}` (outil MCP `set_place_knowledge`) :
+  le MJ courant, humain ou MJ IA (`table:write`), note un lieu **entendu** (un PNJ en parle) ou **visité** (le groupe le traverse),
+  ou l'oublie. La table appelle `PUT /universes/{slug}/place-knowledge/{location_slug}` du codex avec sa délégation `reveal` sur la
+  campagne (accordée par le hub à chaque préparation de partie) : une campagne préparée avant ce lot la reçoit à la prochaine
+  préparation ; d'ici là, 503. Lieu absent : 404 ; lieu réservé au MJ : 422. Le jeton de la table porte `codex:read` et
+  `codex:reveal` (le codex lit le contexte de la campagne). Quand le MJ IA reparle d'un lieu déjà visité (`heard`), il reste
+  visité ; le MJ humain note ce qu'il choisit, et `none` remet à zéro. Le MJ IA (jeton de service) est refusé dans une partie à MJ humain ou quand l'hôte a repris la
+  main (409 `human_gm_present`, comme pour l'ambiance). Puis la salle reçoit `world_map.changed`, sans contenu : chaque écran relit sa propre projection (et
+  ses épingles), rien du lieu ne passe par la salle.
+- Ce que reçoivent joueurs et télé reste la projection du codex : un lieu entendu arrive **flou et nommé**, à l'emplacement
+  approximatif calculé par le codex (`approximate: true`, jamais la position exacte) ; visité, il est net. Un lieu secret n'est
+  jamais relayé avant sa découverte (tests par rôle, télé comprise).
+- Le MJ voit sous la carte « Ce que sait le groupe » : chaque lieu placé ou région qui représente un lieu, son état, et les
+  gestes « Entendu », « Visité », « Oublier » (sauf pour un lieu connu de tous au départ) ; un refus définitif (lieu réservé
+  au MJ, absent, MJ humain) est dit tel quel. Le co-hôte en lecture seule ne les a pas.
+- **Épingles du joueur** (MO-14, MO-15, CJ-5) : « 📍 Épingler », puis un toucher sur la carte, un titre et une note. L'épingle est
+  une entrée « lieu » de son carnet (`pin = {map: codex:map/<slug>, x, y}`), relayée à rpg-characters comme toute note
+  (`POST /notebook`, `GET /notebook?map=`) : privée par défaut, visible du groupe si le joueur coche « Partager avec le groupe »
+  (ou la partage ensuite depuis son carnet). La télé et le MJ n'en montrent aucune. Preuves : `tests/test_world_map.py`,
+  `tests/test_notebook.py`, `tests/test_world_map_browser.py`.
+
 ## Changement de vue sans attente (CDC Accès rapide aux tables, lot 3 : ART-11 à ART-13)
 
 Narration, exploration et combat sont des vues d'une même table : un `state.updated` change `state.mode` et l'écran

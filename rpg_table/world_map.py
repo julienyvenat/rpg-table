@@ -6,6 +6,10 @@ lieu secret n'est jamais relayé, ni son nom, ni son contour, ni sa position ; l
 serveur hors des terres connues. Le MJ voit tout (la télé ouverte avec son compte demande `view=tv`, comme pour les
 fichiers de la carte). La table ne garde rien : chaque lecture passe par le codex, les écrans mettent la liste en mémoire.
 Murs, lumières et origine d'import ne servent pas la carte du monde et ne sont jamais relayés, même au MJ.
+
+Lot 4 (MO-9, MO-12, MO-13) : le MJ, humain ou MJ IA, note qu'un lieu est entendu ou visité par le groupe. La table le
+relaie au codex avec sa délégation `reveal` sur la campagne (accordée par le hub à la préparation de la partie), puis
+envoie aux écrans un signal vide `world_map.changed` : chacun relit sa propre projection, rien du lieu n'y circule.
 """
 import re
 from typing import Literal
@@ -14,6 +18,7 @@ from uuid import UUID
 import httpx
 from fastapi import Request
 from fastapi.responses import Response
+from pydantic import BaseModel, ConfigDict
 
 from rpg_table.errors import TableError
 from rpg_table.scenes import SLUG
@@ -24,6 +29,12 @@ IMAGE_BYTES = 16 * 1024 * 1024
 MIMES = ('image/png', 'image/jpeg', 'image/webp')
 SIZES = (512, 1024, 2048)
 SHOWN = ('known', 'visited', 'heard')  # états qu'un joueur peut voir ; `secret` n'est jamais relayé
+
+
+class PlaceKnowledge(BaseModel):
+    """Ce que le groupe sait d'un lieu : entendu (nom, emplacement approximatif), visité (position exacte), ou oublié."""
+    model_config = ConfigDict(extra='forbid')
+    state: Literal['heard', 'visited', 'none']
 
 
 def text(value, lang):
@@ -126,6 +137,45 @@ class WorldMap:
         await scenes.member(actor, session, rid)  # droits relus après le téléchargement
         return bytes(raw), mime
 
+    async def knowledge(self, actor, session, slug, state, rid):
+        """Le MJ courant (humain ou MJ IA, table:write) note un lieu entendu, visité ou oublié pour le groupe."""
+        from rpg_table.console import ai_actor
+        from rpg_table.realtime import Room
+        scenes = self.rooms.scenes
+        context = await scenes.hub.authorize(actor, session, rid, permission='write', gm=True)
+        ai = ai_actor(actor)
+        if ai and (context.get('gm_type') != 'ai' or self.rooms.store.ai_control(session).get('controller') == 'human'):
+            # Devant un MJ humain, ou quand l'hôte a repris la main, c'est lui qui note ce que sait le groupe.
+            raise TableError(409, code='human_gm_present')
+        try:
+            if ai and state == 'heard' and await self.current(context, slug, rid) == 'visited':
+                # Un PNJ reparle d'un lieu déjà traversé : il reste visité. Le MJ humain, lui, choisit ce qu'il note.
+                return {'location_id': 'location/' + slug, 'state': 'visited'}
+            await scenes.codex_write('PUT', '/place-knowledge/' + slug, context, rid, {'state': state},
+                                     scopes=('codex:read', 'codex:reveal'))
+        except TableError as error:
+            # Lieu absent ou réservé au MJ : dit tel quel. Délégation sans `reveal` (campagne préparée avant ce lot) ou
+            # codex en panne : 503, jamais un 403 qui ferait croire au MJ qu'il n'a pas le droit.
+            raise TableError(error.status if error.status in (404, 422) else 503) from None
+        except httpx.HTTPError:
+            raise TableError(503) from None
+        await self.rooms.broadcast(self.rooms.rooms.setdefault(session, Room()),
+                                   {'v': 1, 'type': 'world_map.changed', 'payload': {}})
+        return {'location_id': 'location/' + slug, 'state': state}
+
+    async def current(self, context, slug, rid):
+        """État d'un lieu pour le groupe, lu dans la vue MJ des cartes (lieu placé ou zone qui le représente) ; None s'il
+        n'est sur aucune carte."""
+        scenes = self.rooms.scenes
+        page = await scenes.sources.read('codex', '/api/v1/universes/' + scenes.universe(context) + '/maps', rid,
+                                         params={'campaign_ref': context['campaign_ref'], 'limit': MAPS}, maximum=LIST_BYTES)
+        ref = 'location/' + slug
+        for card in page.get('items') or [] if isinstance(page, dict) else []:
+            for item in [*(card.get('places') or []), *(card.get('areas') or [])] if isinstance(card, dict) else []:
+                if isinstance(item, dict) and item.get('location_id') == ref and item.get('state') in ('visited', 'heard', 'known'):
+                    return item['state']
+        return None
+
 
 def attach_world_map(app, rooms, actor, query):
     world = WorldMap(rooms)
@@ -144,3 +194,11 @@ def attach_world_map(app, rooms, actor, query):
             raise TableError(422)
         raw, mime = await world.image(await actor(request), str(ident), map_slug, size, view, request.state.request_id)
         return Response(raw, media_type=mime, headers={'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'})
+
+    @app.put('/api/v1/sessions/{ident}/world-map/places/{location_slug}')
+    async def place_knowledge(ident: UUID, location_slug: str, body: PlaceKnowledge, request: Request):
+        """MJ courant : lieu entendu (un PNJ en parle), visité (le groupe le traverse) ou oublié (MO-12)."""
+        query(request, set())
+        if not re.fullmatch(SLUG, location_slug):
+            raise TableError(422)
+        return await world.knowledge(await actor(request), str(ident), location_slug, body.state, request.state.request_id)
