@@ -28,7 +28,8 @@ STATS = """async () => {const out = [];
 for (const pc of window.voicePcs) {if (pc.connectionState === 'closed') continue;
   const row = {state: pc.connectionState, packets: 0, energy: 0, sent: 0, rtt: null, buffer: null};
   (await pc.getStats()).forEach(s => {
-    if (s.type === 'inbound-rtp' && s.kind === 'audio') {row.packets = s.packetsReceived; row.energy = s.totalAudioEnergy || 0;
+    // Lot 2 : une connexion joueur ↔ MJ reçoit deux pistes (publique, privée muette) ; on garde la plus parlante.
+    if (s.type === 'inbound-rtp' && s.kind === 'audio' && (s.totalAudioEnergy || 0) >= row.energy) {row.packets = s.packetsReceived; row.energy = s.totalAudioEnergy || 0;
       row.buffer = s.jitterBufferEmittedCount ? s.jitterBufferDelay / s.jitterBufferEmittedCount : null;}
     if (s.type === 'outbound-rtp' && s.kind === 'audio') row.sent = s.packetsSent;
     if (s.type === 'candidate-pair' && s.nominated && s.state === 'succeeded') row.rtt = s.currentRoundTripTime;});
@@ -47,19 +48,34 @@ def browser():
         instance.close()
 
 
+class Pipe:
+    """La WebSocket d'un écran, chaque trame qui en part ou y arrive notée dans le journal du relais."""
+
+    def __init__(self, ws, who, log):
+        self.ws, self.who, self.log = ws, who, log
+
+    def send(self, raw):
+        self.log.append((self.who, 'to', json.loads(raw)['type']))
+        self.ws.send(raw)
+
+
 class Relay:
     """La signalisation de la table, réduite à l'adressage : qui est entré, et chaque trame à son seul destinataire."""
 
     def __init__(self, capacity=8):
-        self.peers, self.order, self.delivered, self.capacity = {}, [], [], capacity
+        self.peers, self.order, self.delivered, self.capacity, self.log = {}, [], [], capacity, []
 
     def listing(self):
         return [{'peer_id': ident, 'kind': self.peers[ident][1], 'subject': self.peers[ident][2]} for ident in self.order]
 
     def attach(self, screen, kind, subject):
-        def socket(ws):
+        def socket(raw_ws):
+            ws = Pipe(raw_ws, subject or kind, self.log)
+
             def message(raw):
                 command = json.loads(raw)
+                if command['type'] != 'ping':
+                    self.log.append((ws.who, 'from', command['type']))
                 reply = {'v': 1, 'request_id': command['request_id']}
                 if command['type'] == 'resume':
                     ws.send(json.dumps(reply | {'type': 'session.ready', 'payload': {'role': screen.role}}))
@@ -74,23 +90,32 @@ class Relay:
                     ws.send(json.dumps(reply | {'type': 'ack', 'payload': {'peer_id': ident}}))
                     for other, *_ in self.peers.values():
                         other.send(json.dumps({'v': 1, 'type': 'voice.peers', 'payload': {'peers': self.listing()}}))
+                elif command['type'] == 'voice.leave':
+                    ident = next(i for i, value in self.peers.items() if value[0] is ws)
+                    del self.peers[ident]
+                    self.order.remove(ident)
+                    ws.send(json.dumps(reply | {'type': 'ack', 'payload': {}}))
+                    for other, *_ in self.peers.values():
+                        other.send(json.dumps({'v': 1, 'type': 'voice.peers', 'payload': {'peers': self.listing()}}))
                 elif command['type'] == 'voice.signal':
                     sender = next(i for i, value in self.peers.items() if value[0] is ws)
                     body = command['payload']
                     target = self.peers[body['to']][0]
                     self.delivered.append((sender, body['to'], body['kind']))
                     target.send(json.dumps({'v': 1, 'type': 'voice.signal', 'payload': {'from': sender, **{k: v for k, v in body.items() if k != 'to'}}}))
-            ws.on_message(message)
+            raw_ws.on_message(message)
         screen.page.route_web_socket('**/ws', socket)
 
 
-def open_screen(browser, server, relay, who, *, tv=False, refuse=False):
-    context = browser.new_context(viewport={'width': 1280, 'height': 720} if tv else {'width': 390, 'height': 844}, permissions=['microphone'])
+def open_screen(browser, server, relay, who, *, tv=False, gm=False, refuse=False, **context_overrides):
+    wide = tv or gm
+    context = browser.new_context(viewport={'width': 1280, 'height': 720} if wide else {'width': 390, 'height': 844}, permissions=['microphone'])
     context.add_init_script(RECORD + (REFUSE if refuse else ''))
     page = context.new_page()
-    screen = Table(page, 'player', GM if tv else who, state('exploration'), **({'tv': True} if tv else {}))
-    screen.role, screen.snapshot = 'player', state('exploration')
-    relay.attach(screen, 'tv' if tv else 'player', None if tv else who)
+    role = 'gm' if gm else 'player'
+    screen = Table(page, role, GM if tv else who, state('exploration', gm=gm), **({'tv': True} if tv else {}), **context_overrides)
+    screen.role, screen.snapshot = role, state('exploration', gm=gm)
+    relay.attach(screen, 'tv' if tv else role, None if tv else who)
     page.goto(f'{server}/sessions/{SESSION}' + ('/tv' if tv else ''))
     page.get_by_role('button', name='Activer le micro et le son du salon' if tv else 'Rejoindre le chat vocal').click()
     return screen
