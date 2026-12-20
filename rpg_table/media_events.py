@@ -46,6 +46,22 @@ def legal(value):
     return {key:value[key] for key in ('license','attribution','modifications') if key in value}
 
 
+IMAGE_KINDS=('scene','battlemap','token')
+
+
+def published_image(store,session,ref):
+    """Écran salle (lot 1) : le MJ ne montre qu'une image déjà publiée dans la séance, publique ou privée."""
+    with store.lock,Session(store.engine) as db:
+        return db.exec(select(Activity.id).where(Activity.session_id==session,Activity.type=='media.published',
+            Activity.payload['asset_ref'].as_string()==ref,Activity.payload['kind'].as_string().in_(IMAGE_KINDS))).first() is not None
+
+
+def on_screen(state):
+    """L'image que l'écran salle montre en ce moment (imposée ou de pause), sinon None."""
+    screen=state.get('screen') or {}
+    return (screen.get('content') or {}).get('asset_ref') if screen.get('mode') in ('show','pause') else None
+
+
 class MediaEvents:
     def __init__(self,rooms):
         self.rooms,self.store,self.hub,self.sources=rooms,rooms.store,rooms.hub,rooms.sources
@@ -174,6 +190,11 @@ class MediaEvents:
         context=await self.context(actor,session,rid)
         ref='media:asset/'+ident
         rows,_=self.publications(session,'player' if view=='tv' else context['role'],asset_ref=ref,limit=1)
+        if not rows and view=='tv' and (actor['token_use']=='tv' or context['role']=='gm') \
+                and on_screen(self.store.snapshot(session,context['campaign_ref'],role='gm'))==ref:
+            # ES-8 : un document privé du MJ n'atteint l'écran salle que pendant que le MJ l'y montre ; jamais un joueur.
+            rows,_=self.publications(session,'gm',asset_ref=ref,limit=1)
+            rows=[row for row in rows if row.payload['kind'] in IMAGE_KINDS]
         if not rows: raise TableError(404)
         # A private publication cannot bypass a public publication's revelation check for a player.
         row=rows[0]

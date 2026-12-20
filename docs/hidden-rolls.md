@@ -26,6 +26,10 @@ révélation, annulation avec jet à refaire. Les outils du MJ IA (lot 5) sont d
 - Avec un MJ IA, l'hôte (compte humain qui a le rôle MJ) peut seulement révéler. Le serveur lui refuse la création,
   l'issue narrée et l'annulation (`409 human_gm_required`), sur REST, MCP et WebSocket (IA-5).
 
+- **Jets en un clic, lot 3** : une demande peut viser le jet de la fiche (`check`), se passer de difficulté (le MJ
+  tranche avec le total), recevoir un vrai dé (`entered`, `mode`) ou être secrète (`secret` : le joueur touche, seul le
+  MJ voit le dé et le total ; au vrai dé, le MJ tape le sien). Détail : `docs/one-click-rolls.md`.
+
 ## Règle de groupe (lot 4)
 
 La table ne code aucune règle : à la création du groupe, elle lit `group_check` dans le catalogue de résolution de

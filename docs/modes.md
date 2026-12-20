@@ -75,11 +75,57 @@ encore d'outil MCP pour modifier la carte : niveau et fil d'Ariane se règlent d
 REST/WS. Preuves : `tests/test_exploration_map.py` (modèle, projection par rôle), `tests/test_exploration_browser.py`
 (TV et vue MJ, captures dans `docs/proofs/da-lot2/` ; l'image « peinte » des captures est synthétique).
 
+## Carte du monde (CDC Carte du monde et voyages, lot 1 : MO-1 à MO-4, MO-16)
+
+`state.map.world_map` (public, absent par défaut) fait montrer aux écrans, en exploration, la carte du codex à la place du plateau :
+`map/<slug>` pour une carte précise, `world` pour la carte du monde de l'univers (sans carte, la liste des lieux connus : lieux
+placés sur les cartes visibles, puis lieux publics du plateau). Le MJ règle la vue dans « Carte d'exploration » (« Montrer la
+carte du monde » / « Revenir au plateau ») ; un clic de sa part sur une région envoie `map.update` avec `world_map`, `kind` (le niveau de la
+carte) et `path` (le fil d'Ariane) : la télé et les joueurs suivent. Le joueur peut aussi ouvrir une région sur son téléphone
+(« Voir la carte ») sans changer l'écran des autres ; il retrouve la vue partagée quand le MJ la change. Texte en français, ou en anglais avec `?lang=en`.
+
+Lecture (`rpg_table/world_map.py`, contrat du codex : `docs/universe-maps.md` du codex, inchangé) :
+
+- `GET /api/v1/sessions/{id}/world-map?lang=&view=` : les cartes visibles (`items`, avec `places` et `areas`) et la carte du monde
+  (`world`). Joueurs et télé (`view=tv`, ou compte du MJ sur la télé) : `projection=players` côté codex, liste blanche de champs
+  côté table ; une terre inconnue ou un lieu secret n'est jamais relayé (ni nom, ni contour, ni position). Le MJ : vue complète, avec
+  l'état de chaque lieu et zone ; jamais murs, lumières ni origine d'import.
+- `GET /api/v1/sessions/{id}/world-map/{slug}/image?size=512|1024|2048&view=` : l'image, voilée côté serveur par le codex hors des
+  terres connues pour les joueurs et la télé (MO-2) ; `no-store`. Le téléphone demande 1024 px, les grands écrans 2048.
+
+Passage sans attente (MO-16) : la liste de toutes les cartes est lue une fois (relue toutes les 20 s, sans clignoter : une terre
+révélée apparaît seule) ; aller d'une carte à l'autre ne fait aucun appel. Dès qu'une carte est affichée, les images des cartes
+qu'elle ouvre et de sa carte parente sont préparées. L'ancienne carte reste à l'écran tant que la nouvelle n'est pas prête : jamais
+d'écran de chargement. Preuves : `tests/test_world_map.py` (par rôle) et `tests/test_world_map_browser.py` (390 px, télé, MJ, FR + EN).
+
+Découverte progressive (CDC Carte du monde, lot 4 : MO-9, MO-12 à MO-15) :
+
+- `PUT /api/v1/sessions/{id}/world-map/places/{location_slug}` `{state: heard|visited|none}` (outil MCP `set_place_knowledge`) :
+  le MJ courant, humain ou MJ IA (`table:write`), note un lieu **entendu** (un PNJ en parle) ou **visité** (le groupe le traverse),
+  ou l'oublie. La table appelle `PUT /universes/{slug}/place-knowledge/{location_slug}` du codex avec sa délégation `reveal` sur la
+  campagne (accordée par le hub à chaque préparation de partie) : une campagne préparée avant ce lot la reçoit à la prochaine
+  préparation ; d'ici là, 503. Lieu absent : 404 ; lieu réservé au MJ : 422. Le jeton de la table porte `codex:read` et
+  `codex:reveal` (le codex lit le contexte de la campagne). Quand le MJ IA reparle d'un lieu déjà visité (`heard`), il reste
+  visité ; le MJ humain note ce qu'il choisit, et `none` remet à zéro. Le MJ IA (jeton de service) est refusé dans une partie à MJ humain ou quand l'hôte a repris la
+  main (409 `human_gm_present`, comme pour l'ambiance). Puis la salle reçoit `world_map.changed`, sans contenu : chaque écran relit sa propre projection (et
+  ses épingles), rien du lieu ne passe par la salle.
+- Ce que reçoivent joueurs et télé reste la projection du codex : un lieu entendu arrive **flou et nommé**, à l'emplacement
+  approximatif calculé par le codex (`approximate: true`, jamais la position exacte) ; visité, il est net. Un lieu secret n'est
+  jamais relayé avant sa découverte (tests par rôle, télé comprise).
+- Le MJ voit sous la carte « Ce que sait le groupe » : chaque lieu placé ou région qui représente un lieu, son état, et les
+  gestes « Entendu », « Visité », « Oublier » (sauf pour un lieu connu de tous au départ) ; un refus définitif (lieu réservé
+  au MJ, absent, MJ humain) est dit tel quel. Le co-hôte en lecture seule ne les a pas.
+- **Épingles du joueur** (MO-14, MO-15, CJ-5) : « 📍 Épingler », puis un toucher sur la carte, un titre et une note. L'épingle est
+  une entrée « lieu » de son carnet (`pin = {map: codex:map/<slug>, x, y}`), relayée à rpg-characters comme toute note
+  (`POST /notebook`, `GET /notebook?map=`) : privée par défaut, visible du groupe si le joueur coche « Partager avec le groupe »
+  (ou la partage ensuite depuis son carnet). La télé et le MJ n'en montrent aucune. Preuves : `tests/test_world_map.py`,
+  `tests/test_notebook.py`, `tests/test_world_map_browser.py`.
+
 ## Changement de vue sans attente (CDC Accès rapide aux tables, lot 3 : ART-11 à ART-13)
 
 Narration, exploration et combat sont des vues d'une même table : un `state.updated` change `state.mode` et l'écran
 suit dans la page ouverte, sur la même connexion WebSocket, sans rechargement ni écran de chargement (objectif : moins
-d'une seconde). La carte du monde n'est pas encore une vue de la table (CDC à rédiger) ; elle reprendra ces règles.
+d'une seconde). La carte du monde en est une aussi (section suivante) et suit ces règles.
 
 **Vue suivante préparée** (`frontend/src/hooks/useNextView.ts`, tablette MJ et TV) : tant que la vue courante n'affiche pas
 la carte (narration), le navigateur demande à l'avance le fichier de la carte et les portraits des pions, à la même
@@ -117,11 +163,11 @@ La télé n'a pas de compte : elle affiche un code, l'hôte la rattache depuis s
 
 - `GET /tv` (sans compte) : si le cookie `__Host-rpg-tv` (dev `rpg-table-dev-tv`) désigne
   une télé rattachée, 303 vers `/sessions/{id}/tv`. Sinon la télé est créée ou reprise
-  **en attente**, avec un code de 4 caractères (`ABCDEFGHJKMNPQRSTUVWXYZ23456789`,
-  unique parmi les télés en attente, valable 10 min prolongées à chaque affichage), le
+  **en attente**, avec un code de 6 caractères (CDC Écran salle, ES-5 ; `ABCDEFGHJKMNPQRSTUVWXYZ23456789`,
+  unique parmi les télés en attente, valable 5 min prolongées à chaque affichage), le
   code en grand, un QR SVG (segno) vers `{TABLE_HUB_ORIGIN}/tv/{code}` et
   `<meta http-equiv="refresh" content="3">` (sans JavaScript) jusqu'au rattachement. Le code
-  change toutes les 10 min même si la page reste ouverte (la page affiche le nouveau).
+  change toutes les 5 min même si la page reste ouverte : un code non utilisé expire (ES-4) (la page affiche le nouveau).
   Au plus 10 nouvelles télés par minute et par adresse (429). Au-delà de 1000 télés en
   attente, les moins récemment rafraîchies sont oubliées ; une télé rattachée ne l'est jamais.
   La limite par adresse suppose l'adresse réelle du client : `rpg_table.cli serve` lance
@@ -129,14 +175,24 @@ La télé n'a pas de compte : elle affiche un code, l'hôte la rattache depuis s
   (défaut 127.0.0.1). Derrière Traefik (`compose.traefik.yaml`), mettre l'IP ou le
   sous-réseau de Traefik dans `TABLE_FORWARDED_ALLOW_IPS`, sinon toutes les télés partagent
   l'adresse de Traefik et donc la même limite.
-- Partie close (état hub `closed`) : `/tv` remet la télé en attente avec un nouveau code ; le
+- Fin de partie : `POST /end` (table) détache tout de suite les télés de la session (WebSockets
+  fermées en 4401) ; une partie close sur le hub (état `closed`) détache la télé dès sa
+  première lecture (404, puis 401 ; une WebSocket ouverte est fermée à son message suivant), et `/tv` la remet en attente avec un nouveau code. Le
   front de la télé traite un 404 sur sa session comme une fin et revient sur `/tv`.
+- Avant le démarrage, la télé rattachée sert de **point de ralliement** (ES-3,
+  `TvRally.tsx`) : QR vers la page du siège sur le hub (`{TABLE_HUB_ORIGIN}/games/{id}/seat`, où un joueur
+  membre choisit son personnage ; le salon `/games/{id}` est réservé à l'hôte ; jamais le lien d'invitation) et joueurs connectés (présents au hub depuis moins de 90 s),
+  relus toutes les 3 s. Routes réservées à la télé de CETTE partie (compte 403, télé en
+  attente 401, autre partie 403, paramètre de requête 422) :
+  `GET /api/v1/sessions/{id}/tv-lobby` → `{"join_url", "players": [{"name", "role"}]}` (nom du
+  personnage ou null, rôle `gm` ou `player` ; ni sujet, ni fiche, ni jeton) et
+  `GET /api/v1/sessions/{id}/tv-lobby/qr.svg`.
 - Hôte = utilisateur MJ de la session (autorisation de `POST /prepare`, partie démarrée
   ou non) ; joueur 403, non-membre 404, télé 403 :
 
 | Route | Corps / réponse |
 |---|---|
-| `POST /api/v1/sessions/{id}/tv-pairings` | `{"code": "4f7k"}` (casse, espaces, tirets indifférents) → 201 `{id, paired_at, last_seen_at}` ; code inconnu, déjà utilisé ou expiré : 404 `tv_code_unknown` ; au-delà de 10 échecs par minute pour la session ou pour l'hôte, ou de 100 pour tout le service : 429 (même pour le bon code) |
+| `POST /api/v1/sessions/{id}/tv-pairings` | `{"code": "4f7-k2m"}` (casse, espaces, tirets indifférents) → 201 `{id, paired_at, last_seen_at}` ; code inconnu, déjà utilisé ou expiré : 404 `tv_code_unknown` ; au-delà de 10 échecs par minute pour la session ou pour l'hôte, ou de 100 pour tout le service : 429 (même pour le bon code) |
 | `GET /api/v1/sessions/{id}/tv-pairings` | `{"items": [{id, paired_at, last_seen_at}]}` (dates ISO UTC, `last_seen_at` null avant la première lecture) |
 | `DELETE /api/v1/sessions/{id}/tv-pairings/{id}` | 204 ; 404 si inconnu dans cette session |
 
@@ -150,6 +206,52 @@ garanties du lot 3 (`authorize_tv`) : lecture seule de SA session, vue publique
 télé n'est acceptée par MCP. Les télés vivent dans la base privée du navigateur
 (`browser.sqlite`, table `browser_tv_device`) ; `tablepreparation.tv_code` reste en base
 sans être exposé (pas de migration).
+
+### Écran salle : suivi automatique et pilotage par le MJ (CDC Écran salle, lot 1)
+
+**ES-7.** La télé n'a rien à demander pour suivre la partie : chaque `mode.set` produit un `state.updated` diffusé à tous
+les écrans, et la télé bascule entre narration, exploration et combat dès sa réception (moins d'une seconde, mesuré
+dans `tests/test_tv_screen.py` côté serveur et `tests/test_tv_screen_browser.py` dans le navigateur).
+
+**ES-8.** L'état d'affichage de l'écran est un champ public de l'état de la séance, `state.screen`, versionné comme le
+mode : il est donc **commun à tous les écrans de la partie** (lot 2) et **relu à la reconnexion** (snapshot de reprise,
+`GET /state`). Par défaut `{"mode": "follow", "content": null, "zoom": null}`.
+
+| `mode` | L'écran montre | `content` | `zoom` |
+|---|---|---|---|
+| `follow` | la vue de la table, selon son mode (suivi automatique) | interdit | permis : agrandit la vue suivie |
+| `show` | l'image imposée par le MJ, en plein écran | requis | permis : agrandit l'image |
+| `pause` | l'image d'ambiance en plein écran avec « Pause », ou l'écran sombre | facultatif | interdit |
+
+- `content` : `{"kind": "image"|"map"|"document", "asset_ref": "media:asset/<uuid>", "title": "…"}` (titre facultatif,
+  120 caractères). `kind` ne change que la présentation (un document est posé sur fond clair, une carte et une image
+  occupent l'écran). L'asset doit être une **image publiée dans la séance** (`media.published` de type `scene`,
+  `battlemap` ou `token`, publique ou privée) ; sinon 422 `screen_media_unknown`.
+- `zoom` : `{"x", "y", "scale"}`, centre en fraction de l'affichage (0 à 1) et facteur de 1 à 4.
+- Commande : `PUT /api/v1/sessions/{id}/screen` ou WS `screen.set`, corps `{operation_id, expected_version, mode,
+  content?, zoom?}` : l'état entier voulu (un champ omis vaut `null`) ; `{"mode": "follow"}` rend le suivi automatique.
+  Réservée au **MJ humain** (joueur, télé : 403 ; le MJ IA, identité de service, 403 : l'écran se pilote depuis le
+  téléphone du MJ). Reçu et rejeu comme les autres commandes MJ ; diffusion `state.updated` avec `change.type =
+  "screen.set"`. Un `PUT /state` complet (éditeur de carte, MJ IA) ne touche jamais `state.screen`, ni l'annulation d'un tour du MJ IA (`guard.undo`).
+- **Document privé.** Une image publiée en privé (`visibility: gm`) ne quitte pas l'écran du MJ, sauf pendant que le
+  MJ la montre (`show`) ou la met en pause sur l'écran : `GET /media/{uuid}/file?view=tv` la sert alors **à la télé
+  seule** (identité de télé, ou MJ demandant la vue télé). Un joueur ne l'obtient jamais (404, même avec `view=tv`), elle
+  n'entre pas dans `GET /media` des joueurs ni de la télé, et le retour au suivi la retire aussitôt (404). Montrer est
+  donc le geste explicite de révélation, limité à l'écran de la salle ; l'image n'est pas révélée dans rpg-media.
+- Téléphone du MJ : panneau « Écran salle » de la vue MJ (`RoomScreen.tsx`, FR + EN) : choix d'une image publiée
+  (marquée « privée » si besoin ; aucune n'est choisie d'office, une pause sans choix reste sombre), montrer comme image, carte ou document, légende, mise en pause avec l'image choisie,
+  retour au suivi ; zoom ×1,5, ×2 ou ×3 centré d'un toucher sur l'aperçu. Télé : `ScreenStage` dans `Tv.tsx`.
+
+### Écran salle : vision combinée du groupe (CDC Écran salle, lot 3)
+
+**ES-9.** Une télé appairée n'a pas de compte : le serveur la traite toujours en audience publique (rôle `player`, sans
+sujet) et, sur une carte à murs, lui applique la **vision combinée du groupe** (MV-8). Elle ne reçoit donc, en REST comme
+en WebSocket, ni ce que le MJ voit à travers son brouillard, ni un jeton, un élément ou une porte secrète cachés, ni un
+jet caché (seulement l'indicateur `gm.rolling`), ni une image privée non montrée, ni les notes, messages privés et
+dessins privés du MJ. Le **zoom** du MJ (`state.screen.zoom`) n'est qu'un agrandissement, dans la télé, de cette vue déjà
+filtrée : zoomer sur une zone que le groupe ne voit pas grossit le noir, il ne demande rien de plus au serveur. Toutes les
+télés d'une partie reçoivent le même état et les mêmes événements. Tests par rôle : `tests/test_tv_group_vision.py`
+(vrai hub, vraie télé par cookie ; ignorés en CI faute de dépôt rpg-hub voisin, à lancer en local).
 
 ## Commandes MJ (REST, WS, MCP)
 

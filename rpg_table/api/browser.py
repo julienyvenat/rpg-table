@@ -137,15 +137,10 @@ def attach_browser(app, browser):
         if row['session_id']:
             response = RedirectResponse('/sessions/' + row['session_id'] + '/tv', 303, headers=HEADERS)
         else:
-            import io
-            import segno
             code = row['code']
-            buffer = io.BytesIO()
-            segno.make(browser.settings.hub_origin + '/tv/' + code, error='m').save(buffer, kind='svg', scale=8, border=2,
-                dark='#0b1418', light='#ffffff', xmldecl=False, svgns=True, title='QR de rattachement de la télé')
             # Sans JavaScript : la page se recharge seule jusqu'au rattachement (puis redirection vers la partie).
             response = page('<main class="welcome tv-pair"><h1>Connecter la télé</h1><p class="tv-code" aria-label="Code de la télé">' + code
-                + '</p><figure class="tv-qr">' + buffer.getvalue().decode() + '</figure><p>Sur le téléphone de l’hôte : scannez ce code ou saisissez <strong>'
+                + '</p><figure class="tv-qr">' + qr_svg(browser.settings.hub_origin + '/tv/' + code, 'QR de rattachement de la télé') + '</figure><p>Sur le téléphone de l’hôte : scannez ce code ou saisissez <strong>'
                 + code + '</strong> dans le salon d’attente.</p><p class="muted small" role="status">Cet écran s’ouvrira tout seul sur la partie.</p></main>',
                 '<meta http-equiv="refresh" content="3"><style>:root,body{background:#06090b}.tv-pair{text-align:center;max-width:900px;margin:3vh auto}'
                 '.tv-pair .tv-code{font:700 clamp(4rem,min(16vw,22vh),10rem)/1 ui-monospace,monospace;letter-spacing:.2em;color:#f2e3c6;margin:.5rem 0}'
@@ -153,6 +148,60 @@ def attach_browser(app, browser):
                 '.tv-pair p{font-size:clamp(1rem,2.2vw,1.5rem)}</style>')
         cookie(response, browser.tv_cookie, value, browser.tv_lifetime)
         return response
+
+    def qr_svg(url, title):
+        import io
+        import segno
+        buffer = io.BytesIO()
+        segno.make(url, error='m').save(buffer, kind='svg', scale=8, border=2, dark='#0b1418', light='#ffffff',
+                                        xmldecl=False, svgns=True, title=title)
+        return buffer.getvalue().decode()
+
+    async def tv_lobby_context(ident, request):
+        """Écran de ralliement (ES-3) : réservé à la télé rattachée à CETTE partie, partie démarrée ou non."""
+        if request.query_params:
+            raise TableError(422)
+        session = browser.tv_session(request)
+        if session is None:
+            raise TableError(403 if request.cookies.get(browser.cookie) or request.headers.get('authorization') is not None else 401)
+        if session != str(ident):
+            raise TableError(403)
+        actor = await browser.actor(request)
+        return await app.state.hub.authorize(actor, str(ident), request_id(), permission='read', running=False)
+
+    lobby_names = {}  # (session, fiche) -> (nom affiché ou None, lu à) ; relu après 60 s, échecs compris
+
+    @app.get('/api/v1/sessions/{ident}/tv-lobby')
+    async def tv_lobby(ident: UUID, request: Request):
+        """ES-3 : adresse pour rejoindre (le salon de la partie sur le hub, jamais le lien d'invitation) et joueurs
+        connectés (présents depuis moins de 90 s d'après le hub) ; un nom de personnage et un rôle, rien d'autre."""
+        value = await tv_lobby_context(ident, request)
+        from time import time
+        if len(lobby_names) > 4096:
+            lobby_names.clear()
+        players = []
+        for participant in value['participants']:
+            gm, ref = participant.get('role') == 'gm', participant.get('character_ref')
+            key, name = (str(ident), ref), None
+            if not gm and isinstance(ref, str):
+                if key not in lobby_names or lobby_names[key][1] < time() - 60:
+                    with suppress(TableError, AttributeError):
+                        found = (await app.state.sources.character(ref, value, request_id())).get('name')
+                        name = found.strip()[:80] if isinstance(found, str) and found.strip() else None
+                    lobby_names[key] = (name, time())
+                name = lobby_names[key][0]
+            players.append({'name': name, 'role': 'gm' if gm else 'player'})
+        return {'join_url': join_url(ident), 'players': players}
+
+    def join_url(ident):
+        # Page du siège : celle des joueurs membres (le salon /games/{id} est réservé à l’hôte).
+        return browser.settings.hub_origin + '/games/' + str(ident) + '/seat'
+
+    @app.get('/api/v1/sessions/{ident}/tv-lobby/qr.svg', include_in_schema=False)
+    async def tv_lobby_qr(ident: UUID, request: Request):
+        await tv_lobby_context(ident, request)
+        return Response(qr_svg(join_url(ident), 'QR pour rejoindre la partie'),
+                        media_type='image/svg+xml', headers={'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'})
 
     async def host(ident, request, permission):
         """Même autorisation que « prépare-toi » : l'hôte (utilisateur MJ) de la session, partie démarrée ou non."""
@@ -179,16 +228,7 @@ def attach_browser(app, browser):
     async def tv_detach(ident: UUID, pairing: UUID, request: Request):
         actor = await host(ident, request, 'write')
         app.state.rooms.rate(actor['sub'])
-        key = browser.detach_tv(str(ident), str(pairing))
-        # Révocation immédiate : ses WebSockets ouvertes sont fermées (4401) ; le front de la télé revient sur /tv.
-        for room in tuple(app.state.rooms.rooms.values()):
-            for peer in tuple(room.peers):
-                if peer.actor.get('_tv_key') == key:
-                    room.peers.discard(peer)
-                    with suppress(RuntimeError):
-                        await peer.socket.close(code=4401)
-                    if peer.task:
-                        peer.task.cancel()
+        await app.state.rooms.drop_tvs([browser.detach_tv(str(ident), str(pairing))])
         return Response(status_code=204)
 
     @app.post('/auth/presence/start', include_in_schema=False)

@@ -247,9 +247,9 @@ class Scenes:
         return await self.sources.read('codex', '/api/v1/universes/' + self.universe(context) + path, rid,
                                        params={'campaign_ref': context['campaign_ref'], **params})
 
-    async def codex_write(self, method, path, context, rid, body):
+    async def codex_write(self, method, path, context, rid, body, *, scopes=('codex:write',)):
         slug = self.universe(context)
-        token = await self.sources._token('codex', rid, scopes=['codex:write'])
+        token = await self.sources._token('codex', rid, scopes=list(scopes))
         async with httpx.AsyncClient(timeout=5, trust_env=False, follow_redirects=False,
                                      transport=self.sources.transports.get('codex', self.sources.transport)) as client:
             return await bounded_json(client, method, self.sources.origins['codex'] + '/api/v1/universes/' + slug + path,

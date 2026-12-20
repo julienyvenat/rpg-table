@@ -279,11 +279,16 @@ class Drawings:
         self.store.assert_running(session_id)
         if kind == 'drawing.create':
             return await self.create(peer, session_id, Create.model_validate(payload))
+        if kind == 'drawing.clear':
+            Strict.model_validate(payload)
+            return await self.clear(peer, session_id)
         ident = str(Ref.model_validate(payload).drawing_id)
         if kind == 'drawing.pin':
             return await self.pin(peer, session_id, ident)
         if kind == 'drawing.delete':
             return await self.delete(peer, session_id, ident)
+        if kind == 'drawing.show':
+            return await self.show(peer, session_id, ident)
         raise TableError(400)
 
     def visible(self, drawing, sub):
@@ -349,6 +354,48 @@ class Drawings:
         await self.announce(session_id, self.event('drawing.deleted', {'drawing_id': ident},
                                                    **({'private_to': row.data['author_sub']} if row.data['visibility'] == 'private' else {})))
         return {'drawing_id': ident}
+
+    # Contrôle du MJ (lot 1, DP-7, DP-9) ---------------------------------------------------------------------------
+
+    @staticmethod
+    def gm(peer):
+        if peer.role != 'gm' or peer.actor.get('token_use') == 'tv' or peer.view == 'tv':
+            raise TableError(403)
+
+    async def show(self, peer, session_id, ident):
+        """DP-7 : le MJ montre au groupe un de ses dessins privés ; éphémère, il reste 8 s de plus chez chacun."""
+        self.gm(peer)
+        sub = peer.actor['sub']
+        key = map_key(self.store.current_state(session_id))
+        found = self.fresh(session_id).get(ident)
+        if found is not None and found[2] == key and found[1]['visibility'] == 'private' and found[1]['author_sub'] == sub:
+            drawing = found[1] | {'visibility': 'shared'}
+            self.recent[session_id][ident] = (monotonic() + EPHEMERAL_SECONDS, drawing, key)
+            drawing = drawing | {'expires_in_ms': EPHEMERAL_SECONDS * 1000}
+            await self.announce(session_id, self.event('drawing.created', drawing))
+            return drawing
+        with self.store.lock, Session(self.store.engine) as db:
+            row = db.get(PinnedDrawing, ident)
+            # A pinned drawing of the previous map leaves with it, even before `follow` removes it.
+            if (row is None or row.session_id != session_id or row.data['visibility'] != 'private'
+                    or row.data['author_sub'] != sub or row.data.get('map') != key):
+                raise TableError(409, code='drawing_not_found')
+            row.data = row.data | {'visibility': 'shared'}
+            db.add(row)
+            db.commit()
+            drawing = {k: v for k, v in row.data.items() if k != 'map'}
+        await self.announce(session_id, self.event('drawing.pinned', drawing))
+        return drawing
+
+    async def clear(self, peer, session_id):
+        """DP-9 : le MJ efface tous les dessins de la séance d'un geste, de chaque écran."""
+        self.gm(peer)
+        with self.store.lock, Session(self.store.engine) as db:
+            db.exec(delete(PinnedDrawing).where(PinnedDrawing.session_id == session_id))
+            db.commit()
+        self.recent.pop(session_id, None)
+        await self.announce(session_id, {'v': 1, 'type': 'drawings.cleared', 'payload': {}})
+        return {}
 
     # Épinglés ---------------------------------------------------------------------------------------------------
 

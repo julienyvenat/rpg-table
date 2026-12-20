@@ -52,7 +52,6 @@ rpg_table/store.py:0: error: Unexpected keyword argument "table" for "__init_sub
 rpg_table/store.py:0: error: Unexpected keyword argument "table" for "__init_subclass__" of "object"  [call-arg]
 rpg_table/npc_speech.py:0: error: Unexpected keyword argument "table" for "__init_subclass__" of "object"  [call-arg]
 rpg_table/mcp/server.py:0: error: Incompatible types in assignment (expression has type "list[int]", target has type "str")  [assignment]
-rpg_table/mcp/server.py:0: error: Incompatible types in assignment (expression has type "int | str | list[dict[Any, Any]]", target has type "str")  [assignment]
 rpg_table/mcp/server.py:0: error: Dict entry 0 has incompatible type "str": "Literal['true']"; expected "str": "Literal['requested', 'rolled', 'resolved', 'revealed', 'cancelled']"  [dict-item]
 rpg_table/mcp/server.py:0: error: Dict entry 1 has incompatible type "str": "Literal[200]"; expected "str": "Literal['requested', 'rolled', 'resolved', 'revealed', 'cancelled']"  [dict-item]
 rpg_table/mcp/server.py:0: error: Incompatible types in assignment (expression has type "str | int", target has type "str")  [assignment]

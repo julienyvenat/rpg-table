@@ -374,10 +374,66 @@ article.undone p{text-decoration:line-through;opacity:.65}
 .one-click .roll-buttons{display:grid;grid-template-columns:1fr 1fr;gap:.5rem;margin:.4rem 0}
 .one-click .roll-button{min-height:var(--da-touch);display:flex;justify-content:space-between;align-items:center;gap:.4rem;text-align:left}
 .one-click .roll-button.chosen{border-color:var(--da-gold);background:var(--da-surface-2);color:var(--da-text)}
+.one-click .roll-button.lit{width:100%;border-color:var(--da-gold);box-shadow:0 0 0 2px var(--da-gold)}
 .one-click .toggle{min-height:var(--da-touch);margin:.2rem .3rem .2rem 0;background:var(--da-surface-2);color:var(--da-text);border:1px solid var(--da-line)}
 .one-click .toggle.on{border:2px solid var(--da-gold);color:var(--da-gold-strong);font-weight:700}
 .one-click .roll-modes{display:flex;flex-wrap:wrap}.one-click .roll-modes .toggle{flex:1 1 0;min-width:0;padding-inline:.3rem}
 .one-click .die-input{font-size:2rem;text-align:center;min-height:56px}
+/* Lot 3 : le bouton du jet demandé par le MJ s'allume (JU-2). */
+.one-click .roll-button.requested{border:2px solid var(--da-gold);box-shadow:0 0 0 3px rgba(233,201,131,.35);color:var(--da-gold-strong);font-weight:700;animation:asked-glow 1.6s ease-in-out infinite alternate}
+.one-click .roll-asked{border-left:4px solid var(--da-gold);padding:.4rem .6rem;margin:.3rem 0;background:var(--da-surface-2)}
+@keyframes asked-glow{to{box-shadow:0 0 0 6px rgba(233,201,131,.15)}}
+@media (prefers-reduced-motion:reduce){.one-click .roll-button.requested{animation:none}}
 .one-click .roll-result{text-align:center;border:1px solid var(--da-line);border-radius:var(--da-radius);padding:.6rem;margin:.6rem 0}
 .one-click .roll-result .die{font-size:3rem;font-weight:800;margin:0}.one-click .roll-total{font-weight:600}
 .one-click button.link{background:none;border:0;padding:0;min-height:0;color:var(--da-gold);text-decoration:underline}
+/* Écran de ralliement de la télé (ES-3) : lisible à 3 m, fond sombre. */
+.tv-rally{max-width:1200px;text-align:center}.tv-rally h1{font-size:clamp(2.4rem,5vw,4rem)}.tv-rally>p{font-size:clamp(1.2rem,2.4vw,1.8rem)}
+.tv-rally-body{display:flex;flex-wrap:wrap;gap:4vw;justify-content:center;align-items:flex-start;margin-top:3vh}
+.tv-rally figure{margin:0}.tv-rally .tv-qr{width:min(40vh,340px);height:auto;display:block;border-radius:8px;background:#fff}
+.tv-rally figcaption{margin-top:.8rem;font-size:clamp(1rem,1.8vw,1.4rem);color:#a3a2ad;max-width:340px}
+.tv-rally section{text-align:left;min-width:min(90vw,320px)}.tv-rally h2{font-size:clamp(1.6rem,3vw,2.4rem);color:#ecebf1;margin:0 0 1rem}
+.tv-rally ul{list-style:none;margin:0;padding:0}.tv-rally li{font-size:clamp(1.4rem,2.8vw,2.2rem);color:#f2e3c6;padding:.3rem 0}
+.tv-rally section p{font-size:clamp(1.2rem,2.2vw,1.6rem)}
+
+/* Carte du monde (CDC Carte du monde et voyages, lot 1) : la mappemonde, la région et le lieu à la place du plateau. */
+.world-map{display:flex;flex-direction:column;gap:.4rem;min-width:0}
+.world-map .breadcrumb{display:flex;align-items:baseline;justify-content:space-between;gap:.6rem}.world-map .breadcrumb button{font:inherit;letter-spacing:inherit;padding:0 .2rem;background:none;border:0;color:var(--da-gold);cursor:pointer;text-decoration:underline}
+.world-map .world-back{font-size:.9rem}
+.world-stage{position:relative;margin:0 auto;width:min(100%,calc(68vh*var(--ratio,1.5)));background:var(--da-surface);border-radius:6px;overflow:hidden}
+.map-screen .world-stage{width:min(100%,calc((100vh - 130px)*var(--ratio,1.5)))}
+.world-stage img,.world-stage svg,.world-fallback{position:absolute;inset:0;width:100%;height:100%;display:block}
+.world-stage img{object-fit:fill;user-select:none}
+.world-stage polygon{fill:transparent;stroke:none;vector-effect:non-scaling-stroke;outline:none}
+.world-stage polygon.state-known,.world-stage polygon.state-visited{stroke:var(--da-gold);stroke-opacity:.45;stroke-width:1.5}
+.world-stage polygon.open{cursor:pointer;fill:rgba(212,175,100,.06)}.world-stage polygon.open:hover,.world-stage polygon.open:focus-visible{fill:rgba(212,175,100,.28);stroke-opacity:1;stroke-width:3}
+.world-stage polygon.gm-only{stroke:var(--da-private);stroke-dasharray:6 4;stroke-width:1.5}
+.area-label{position:absolute;transform:translate(-50%,-50%);font:600 clamp(.8rem,1.6vw,1.05rem) var(--da-font-title);letter-spacing:.06em;color:var(--da-text);text-shadow:0 1px 4px #000,0 0 8px #000;pointer-events:none;white-space:nowrap}
+.area-label.state-secret{color:var(--da-private);font-style:italic}.area-label.state-heard{opacity:.8;font-style:italic}
+.world-place{position:absolute;transform:translate(-50%,-50%);display:flex;flex-direction:column;align-items:center;color:var(--da-gold);pointer-events:none;text-shadow:0 1px 4px #000}
+.world-place b{font:600 clamp(.7rem,1.3vw,.9rem) var(--da-font-title);color:var(--da-text);white-space:nowrap}.world-place.state-secret{color:var(--da-private)}.world-place.approximate{opacity:.7}
+.world-place.state-heard i{filter:blur(1.5px);font-size:1.6em;opacity:.85}.world-place.state-heard b{font-style:italic;filter:blur(.3px)}
+.world-place.approximate::before{content:'';position:absolute;width:3.2em;height:3.2em;border-radius:50%;top:50%;left:50%;transform:translate(-50%,-50%);background:radial-gradient(circle,rgba(212,175,100,.35),transparent 70%);filter:blur(4px)}
+.world-stage.pinning{cursor:crosshair}.world-stage.pinning img{filter:brightness(1.08)}
+.world-pin{position:absolute;transform:translate(-50%,-100%);display:flex;flex-direction:column;align-items:center;pointer-events:auto;text-shadow:0 1px 4px #000}
+.world-pin b{font:600 .75rem var(--da-font-title);color:var(--da-text);white-space:nowrap;max-width:12em;overflow:hidden;text-overflow:ellipsis}
+.world-pin.pin-private i{filter:hue-rotate(200deg)}.world-pin.draft{opacity:.7}
+.pin-tools{display:flex;gap:.5rem;align-items:center;justify-content:flex-end;margin:.25rem 0}
+.pin-form{display:grid;gap:.4rem;margin:.5rem auto;max-width:28rem}
+.place-knowledge ul .row{gap:.25rem}
+.tv .area-label{font-size:1.5rem}.tv .world-place b{font-size:1.15rem}
+.tv-world{display:block}.tv-world .world-stage{width:min(100%,calc(78vh*var(--ratio,1.5)))}
+.known-places ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:.35rem;font:600 1.05rem var(--da-font-title)}.tv .known-places ul{font-size:1.6rem}
+.world-fallback{background:var(--da-surface)}
+/* Écran salle, lot 1 (ES-8) : image imposée par le MJ, zoom sur une zone, pause ; le zoom ne déborde jamais de l'écran. */
+.tv-stage{flex:1;display:flex;min-height:0;overflow:hidden}.tv-stage>.tv-zoom{flex:1;display:flex;flex-direction:column}.tv-stage>.tv-zoom>main{flex:1}
+.tv-zoom{transition:transform .35s ease}.tv-shown{display:flex;flex-direction:column;align-items:center;justify-content:center;overflow:hidden;background:#0e0e11}
+.tv-shown .tv-zoom{display:flex;align-items:center;justify-content:center;width:100%;height:100%}.tv-shown img{max-width:100%;max-height:78vh;object-fit:contain;display:block}
+.tv-shown.kind-document img{max-height:82vh;background:#f4efe3;border-radius:6px;box-shadow:0 0 40px #000c}
+.tv-shown-title{margin:0;font:600 clamp(1.6rem,2.6vw,2.4rem) var(--da-font-title);color:var(--gold);text-align:center}
+.tv-pause{position:relative;display:flex;align-items:center;justify-content:center;padding:0!important;background:#0e0e11;overflow:hidden}
+.tv-pause img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.tv-pause-label{position:relative;margin:0;padding:.6rem 2rem;border-radius:12px;background:#16161acc;font:600 clamp(1.8rem,3vw,2.8rem) var(--da-font-title);letter-spacing:.08em;color:var(--gold)}
+.screen-console .screen-preview{position:relative;display:block;width:100%;aspect-ratio:16/9;padding:0;overflow:hidden;background:#16161a;border:1px solid var(--gold);color:var(--muted)}
+.screen-console .screen-preview img{width:100%;height:100%;object-fit:contain}.screen-aim{position:absolute;width:18px;height:18px;margin:-9px 0 0 -9px;border:3px solid var(--gold);border-radius:50%}
+@media (prefers-reduced-motion:reduce){.tv-zoom{transition:none}}

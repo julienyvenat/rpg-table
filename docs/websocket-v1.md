@@ -58,6 +58,7 @@ aussi à l'auteur et dédupliqué. Un ack perdu ne justifie pas un nouvel effet.
 | combat.spend | opération/version, token_id, resource, used ; propriétaire du PJ ou MJ ; state.updated |
 | mode.set | opération/version,mode ; state.updated (change.type mode.set) |
 | effects.set | MJ humain ; opération/version, `enabled` et/ou `reduced` ; state.updated (change.type effects.set) |
+| screen.set | MJ humain ; opération/version, `mode` follow/show/pause, `content?`, `zoom?` (état entier de l'écran salle, voir [modes](modes.md#écran-salle--suivi-automatique-et-pilotage-par-le-mj-cdc-écran-salle-lot-1)) ; state.updated (change.type screen.set) |
 | effects.replay | MJ humain ; objet vide ; ack `{event_id}` et `fx.played` rejoué (`payload.replay: true`) |
 | fog.update / notes.update | opération/version, champs fournis ; state.updated |
 | walls.update / vision.explore | MJ ; murs de la carte (`walls` ou `source`) / mémoire d'exploration ; state.updated projeté par vision (voir [vision](vision.md)) |
@@ -70,6 +71,7 @@ aussi à l'auteur et dédupliqué. Un ack perdu ne justifie pas un nouvel effet.
 | zone.preview | placement_id,state,template?,arrows? ; zone.preview éphémère sans seq ni ack (voir [zones](zones.md)) |
 | pointer.show / drawing.stroke | `{x, y}` / `{drawing_id, shape, points, visibility?}` ; pas la TV ; `pointer.shown` / `drawing.stroke` éphémères sans seq ni ack, chemin de zone.preview (voir [dessin](drawing.md)) |
 | drawing.create / drawing.pin / drawing.delete | dessin fini, épinglé, retiré ; pas la TV ; ack `{dessin}` ; `drawing.created` / `drawing.pinned` / `drawing.deleted` sans seq, un dessin privé du MJ à son seul auteur ; `state.snapshot.drawings` (voir [dessin](drawing.md)) |
+| drawing.show / drawing.clear | MJ seul : `{drawing_id}` montre au groupe un de ses dessins privés (`drawing.created` ou `drawing.pinned` à tous) / `{}` efface tous les dessins (`drawings.cleared`) ; ack (voir [dessin](drawing.md)) |
 | loot.open / loot.claim / loot.coins / loot.ready / loot.resolve / loot.assign | écran du butin (CDC Butin, lot 1) ; pas la TV ; `loot.updated` éphémère sans seq, mêmes champs pour tous (voir [butin](loot.md)) |
 | market.open / market.set / market.close / market.haggle / market.trade | étal du marchand (CDC Butin, lot 4) ; pas la TV ; `market.updated` éphémère sans seq, vue du MJ au MJ, vue filtrée aux joueurs et à la TV (voir [marchand](market.md)) |
 | ambiance.audio | opération/version, ambiance?, track?, music?, locked?, tv?, source?, player? ; MJ (pupitre et source musicale : MJ humain, l'hôte), jamais la TV ; state.updated (change.type ambiance.audio) ; `ambiance.source {source, status}` public éphémère sans seq quand la source ou son état change, voir [ambiance](ambiance.md) |

@@ -45,8 +45,9 @@ partie ; `POST /table` par le MJ effectue cette initialisation explicite.
 | Moteur de règles | `POST /resolve`, `GET /referrals`, `POST /referrals/{uuid}/decision`, `POST /clock` | [Moteur de règles](rules-engine.md) |
 | Carnet du joueur (relais rpg-characters) | `GET`/`POST /notebook`, `PATCH`/`DELETE /notebook/{uuid}`, `GET`/`PUT`/`DELETE /notebook/drafts` | [Carnet du joueur](notebook.md) |
 | Portées et exceptions de portée | `POST /ranges`, `POST`/`GET`/`PATCH /range-requests`, `POST /range-requests/{uuid}/decision` | [Mesure des distances](measures.md) |
-| Jets en un clic | `GET /roll-options?token=`, `GET`/`PUT /dice-mode` | [Jets en un clic](one-click-rolls.md) |
+| Jets en un clic | `GET /roll-options?token=`, `GET`/`PUT /dice-mode` ; demandes du MJ : `check`, `secret`, `entered` de `POST /hidden-rolls` et `mode`, `entered` de `…/roll` | [Jets en un clic](one-click-rolls.md) |
 | Effets visuels | `PATCH /effects`, `POST /effects/replay` (MJ humain) | [Effets visuels](visual-effects.md) |
+| Dessin et pointeur | `GET /drawings`, `PATCH /player-drawing` (MJ) | [Dessin et pointeur](drawing.md) |
 
 `GET /api/openapi.json` et `/api/docs` décrivent les modèles et les bornes.
 `/healthz` et le MCP `service_info` sont publics. Les autres lectures restent
@@ -87,6 +88,7 @@ source, langues et informations légales sont conservées dans les sorties autor
 | `set_mode` | `session_id`, `operation_id`, `expected_version`, `mode` narration/exploration/combat | write MJ |
 | `get_party` | `session_id` | read ; PV publics, détails propriétaire/MJ, PNJ MJ |
 | `reveal_element` | `session_id`, `element_id` UUID, `operation_id`, `expected_version`, `visibility?` | write MJ |
+| `set_place_knowledge` | `session_id`, `location_id` (`location/<slug>`), `state` heard/visited/none | write MJ (service gm-agents accepté) ; carte du monde, voir [modes.md](modes.md) |
 | `send_private_message` | `session_id`, `operation_id`, `to` (`characters:character/<uuid>` ou sujet), `text` (2000 max) | write MJ (service gm-agents accepté), voir [voice.md](voice.md) |
 | `list_private_messages` | `session_id`, `after_seq?` | read MJ |
 | `get_game_settings` | `session_id` | read MJ ; délai de retour au scénario et aide du joueur, voir [host-console.md](host-console.md) |
