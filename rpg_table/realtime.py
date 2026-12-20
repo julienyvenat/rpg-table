@@ -32,7 +32,7 @@ X_CARD_RECHECK = 60
 
 class Command(Strict):
     v: StrictInt = Field(ge=1, le=1)
-    type: Literal['resume', 'ping', 'chat.send', 'state.replace', 'roll.request', 'map.update', 'token.create', 'token.update', 'token.delete', 'token.move', 'combat.start', 'combat.next', 'combat.end', 'combat.end_turn', 'combat.spend', 'mode.set', 'fog.update', 'element.create', 'element.update', 'element.delete', 'notes.update', 'action.submit', 'action.cancel', 'narration.publish', 'consult.request', 'hidden_roll.create', 'hidden_roll.roll', 'hidden_roll.resolve', 'hidden_roll.reveal', 'hidden_roll.cancel', 'zone.preview', 'timing', 'x_card.play', 'walls.update', 'vision.explore', 'ambiance.set', 'terrain.update', 'light.toggle', 'door.update', 'door.use', 'loot.open', 'loot.claim', 'loot.coins', 'loot.ready', 'loot.resolve', 'loot.assign', 'market.open', 'market.set', 'market.close', 'market.haggle', 'market.trade', 'effects.set', 'effects.replay', 'ambiance.audio', 'ambiance.sfx', 'pointer.show', 'drawing.stroke', 'drawing.create', 'drawing.pin', 'drawing.delete', 'drawing.show', 'drawing.clear', 'screen.set']
+    type: Literal['resume', 'ping', 'chat.send', 'state.replace', 'roll.request', 'map.update', 'token.create', 'token.update', 'token.delete', 'token.move', 'combat.start', 'combat.next', 'combat.end', 'combat.end_turn', 'combat.spend', 'mode.set', 'fog.update', 'element.create', 'element.update', 'element.delete', 'notes.update', 'action.submit', 'action.cancel', 'narration.publish', 'consult.request', 'hidden_roll.create', 'hidden_roll.roll', 'hidden_roll.resolve', 'hidden_roll.reveal', 'hidden_roll.cancel', 'zone.preview', 'timing', 'x_card.play', 'walls.update', 'vision.explore', 'ambiance.set', 'terrain.update', 'light.toggle', 'door.update', 'door.use', 'loot.open', 'loot.claim', 'loot.coins', 'loot.ready', 'loot.resolve', 'loot.assign', 'market.open', 'market.set', 'market.close', 'market.haggle', 'market.trade', 'effects.set', 'effects.replay', 'ambiance.audio', 'ambiance.sfx', 'pointer.show', 'drawing.stroke', 'drawing.create', 'drawing.pin', 'drawing.delete', 'drawing.show', 'drawing.clear', 'screen.set', 'voice.join', 'voice.leave', 'voice.signal']
     request_id: UUID
     payload: dict
 
@@ -72,6 +72,8 @@ class Peer:
     seen_role: str = 'player'
     # Aller-retour ping/pong mesuré par le client et renvoyé dans le ping suivant (page santé lot 1).
     latency_ms: int | None = None
+    # Chat vocal (lot 0) : identifiant de cet écran dans le chat vocal de la partie, tant qu'il y est.
+    voice: str | None = None
 
     def audience(self, role):
         """Projection role and subject; the TV view is always a public, subject-less audience."""
@@ -98,6 +100,8 @@ class Room:
         self.host = None
         # Un MJ humain est venu dans la salle : avant, l'hôte n'est pas « déconnecté », il n'est pas encore arrivé.
         self.host_seen = False
+        # Chat vocal (lot 0) : écrans entrés dans le chat vocal, par identifiant de pair (rpg_table.voice_chat).
+        self.voice = {}
 
 
 def stand_in(room):
@@ -129,6 +133,7 @@ class Rooms:
         self.rooms = {}
         self.rates = {}
         self.preview_rates = {}
+        self.voice_rates = {}
         # Accès rapide aux tables, lot 1 : temps d'ouverture et de changement de vue envoyés par les navigateurs.
         self.timings = Timings()
         self.browser = None
@@ -139,6 +144,7 @@ class Rooms:
         self.ranges = None  # Mesure des distances, lot 2 (rpg_table.ranges) : portées et exceptions de portée
         self.drawings = None  # Dessin et pointeur partagé (rpg_table.drawings), branché par l'application
         self.one_click = None  # Jets en un clic, lot 1 (rpg_table.one_click) : jets de la fiche, mode de dés mémorisé
+        self.voice_chat = None  # Chat vocal, lot 0 (rpg_table.voice_chat) : signalisation WebRTC, branchée par l'application
 
     async def resume_preparation(self, actor, session_id, context):
         """OT-3 : à la connexion d'un joueur, la table finit seule une préparation demandée par l'hôte."""
@@ -1106,7 +1112,10 @@ class Rooms:
             except (ValueError, TypeError):
                 pass
             raise TableError(400) from None
-        if command.type in LIVE_FRAMES:
+        if command.type == 'voice.signal':
+            # Signalisation WebRTC : une rafale de candidats ICE vers chaque pair à l'entrée dans le chat vocal.
+            self.take(self.voice_rates, actor['sub'], 240, 60)
+        elif command.type in LIVE_FRAMES:
             self.rate_preview(actor['sub'])
         else:
             self.rate(actor['sub'])
@@ -1195,7 +1204,7 @@ class Rooms:
                     anonymous = command.type == 'x_card.play'
                     context_token, started = (begin(request_id(), session_id=session_id) if anonymous else
                                               begin(rid, session_id=session_id, user_id=actor.get('sub'))), monotonic()
-                    recheck = PREVIEW_RECHECK if command.type in LIVE_FRAMES else X_CARD_RECHECK if anonymous else 0
+                    recheck = PREVIEW_RECHECK if command.type in (*LIVE_FRAMES, 'voice.signal') else X_CARD_RECHECK if anonymous else 0
                     if not recheck or monotonic() - peer.checked >= recheck:
                         context = await self.hub.authorize(actor, session_id, request_id() if anonymous else rid,
                                                            permission='read')
@@ -1217,6 +1226,11 @@ class Rooms:
                         scope(actor, 'state')
                         result = await self.drawings.command(peer, session_id, command.type, command.payload)
                         await self.queue(peer, {'v': 1, 'type': 'ack', 'request_id': rid, 'payload': result})
+                    elif command.type.startswith('voice.'):
+                        # Chat vocal (CV-11) : offres, réponses et candidats ICE vers un seul écran ; jamais de son.
+                        result = await self.voice_chat.command(peer, room, command.type, command.payload, rid)
+                        if result is not None:
+                            await self.queue(peer, {'v': 1, 'type': 'ack', 'request_id': rid, 'payload': result})
                     elif command.type == 'ping':
                         if set(command.payload) - {'latency_ms'}:
                             raise TableError(400)
@@ -1363,7 +1377,7 @@ class Rooms:
                     if context_token is not None:
                         # Live frames and heartbeats are too frequent to be worth a line each.
                         # x_card.play : l'auteur d'une carte X n'apparaît dans aucun journal (GF-10).
-                        if command.type not in (*LIVE_FRAMES, 'ping', 'timing', 'x_card.play'):
+                        if command.type not in (*LIVE_FRAMES, 'ping', 'timing', 'x_card.play', 'voice.signal'):
                             log_event('ws.command', 'WebSocket command completed', 'INFO' if outcome == 'ok' else 'WARNING',
                                 type=command.type, status=outcome, duration_ms=round((monotonic() - started) * 1000, 2))
                         CONTEXT.reset(context_token)
@@ -1385,6 +1399,8 @@ class Rooms:
             if peer:
                 if room:
                     room.peers.discard(peer)
+                    if peer.voice is not None and self.voice_chat is not None:
+                        await self.voice_chat.leave(peer, room)
                     if not any(other.actor['sub'] == peer.actor['sub'] for other in tuple(room.peers)):
                         room.arrivals.pop(peer.actor['sub'], None)  # revenu plus tard, il arrive après les autres
                     if getattr(self, 'turn_pauses', None) is not None:

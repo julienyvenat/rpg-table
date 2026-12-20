@@ -4,6 +4,8 @@ import re
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from rpg_table.voice_chat import DEFAULT_TTL_S as TURN_TTL_S
+
 
 DEFAULT_AGENT_TURN_TIMEOUT_S = 120
 MAX_AGENT_TURN_TIMEOUT_S = 240
@@ -36,6 +38,10 @@ class Settings:
     # Pupitre d'ambiance, lot 4 (PA-12) : Music Assistant de l'hôte, option ; jeton lu dans un fichier (secret).
     music_assistant_url: str | None = None
     music_assistant_token_file: Path | None = None
+    # Chat vocal, lot 0 (CV-11) : relais TURN de la plateforme (coturn) ; secret partagé lu dans un fichier (secret).
+    turn_urls: tuple[str, ...] = ()
+    turn_secret_file: Path | None = None
+    turn_ttl_s: int = TURN_TTL_S
 
     def __post_init__(self):
         if type(self.agent_turn_timeout_s) is not int or not 30 <= self.agent_turn_timeout_s <= MAX_AGENT_TURN_TIMEOUT_S:
@@ -55,6 +61,13 @@ class Settings:
         if self.music_assistant_url and not re.fullmatch(r'https?://[A-Za-z0-9.-]+(:\d{1,5})?/?', self.music_assistant_url):
             # Serveur de la pièce de l'hôte, souvent en http sur son réseau local : adresse simple, sans chemin ni identifiants.
             raise ValueError('Music Assistant URL must be http(s)://host[:port]')
+        if bool(self.turn_urls) != bool(self.turn_secret_file):
+            raise ValueError('The TURN relay needs both its URLs and its secret file')
+        for url in self.turn_urls:
+            if not re.fullmatch(r'turns?:[A-Za-z0-9.-]+(:\d{1,5})?(\?transport=(udp|tcp))?', url):
+                raise ValueError('TURN URL must be turn(s):host[:port][?transport=udp|tcp]')
+        if type(self.turn_ttl_s) is not int or not 600 <= self.turn_ttl_s <= 86400:
+            raise ValueError('TURN credential lifetime must be an integer between 600 and 86400 seconds')
 
     @classmethod
     def from_env(cls):
@@ -77,4 +90,7 @@ class Settings:
             music_assistant_url=os.environ.get('TABLE_MUSIC_ASSISTANT_URL') or None,
             music_assistant_token_file=Path(os.environ['TABLE_MUSIC_ASSISTANT_TOKEN_FILE'])
             if os.environ.get('TABLE_MUSIC_ASSISTANT_TOKEN_FILE') else None,
+            turn_urls=tuple(u.strip() for u in os.environ.get('TABLE_TURN_URLS', '').split(',') if u.strip()),
+            turn_secret_file=Path(os.environ['TABLE_TURN_SECRET_FILE']) if os.environ.get('TABLE_TURN_SECRET_FILE') else None,
+            turn_ttl_s=int(os.environ.get('TABLE_TURN_TTL_S', TURN_TTL_S)),
             allowed_origins=tuple(o.strip() for o in os.environ.get('TABLE_ALLOWED_ORIGINS', cls.allowed_origins[0]).split(',') if o.strip()))
