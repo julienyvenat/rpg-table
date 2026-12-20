@@ -15,14 +15,14 @@ const TEXT={
     kinds:{note:'Note',npc:'Personnage',place:'Lieu',quest:'Quête',item:'Objet',document:'Document'} as Record<Kind,string>,
     write:'Écrire une note',edit:'Modifier la note',noteTitle:'Titre',noteText:'Texte',save:'Enregistrer',cancel:'Abandonner',dictate:'🎤 Dicter',stop:'⏹ Arrêter',
     dictateHint:'Dictée : touchez le micro de votre clavier, ou le bouton ci-dessus quand votre navigateur la permet.',draftSaved:'Brouillon enregistré',draftSaving:'Enregistrement…',draftFailed:'Brouillon non enregistré',
-    shareGroup:'Partager au groupe',sharePlayer:'Partager avec…',shareChoose:'Un joueur',keep:'Reprendre en privé',remove:'Supprimer',removeAsk:'Supprimer cette entrée ?',
+    shareGroup:'Partager au groupe',sharePlayer:'Partager avec…',shareChoose:'Un joueur',keep:'Reprendre en privé',remove:'Supprimer',exportPdf:'Exporter en PDF',inkNormal:'Encre normale',inkLight:'Encre légère',inkLabel:'Encre du PDF',exportFailed:'L’export a échoué. Réessayez.',removeAsk:'Supprimer cette entrée ?',
     private:'Privé · vous seul',groupShared:'Partagé avec le groupe',playerShared:'Partagé avec un joueur',fromGm:'Remis par le MJ',fromPlayer:'Partagé par un joueur',automatic:'Ajouté pendant la partie',
     failed:'Le carnet ne répond pas. Réessayez.',conflict:'Cette entrée a changé ailleurs : rechargée.',notice:'📜 Nouveau document',open:'Lire',more:'Voir plus',edited:'Modifié'},
   en:{title:'Notebook',mine:'My notes',group:'Group',all:'All',search:'Search the notebook',empty:'No entries yet.',noMatch:'No entry matches.',
     kinds:{note:'Note',npc:'Character',place:'Place',quest:'Quest',item:'Item',document:'Document'} as Record<Kind,string>,
     write:'Write a note',edit:'Edit the note',noteTitle:'Title',noteText:'Text',save:'Save',cancel:'Discard',dictate:'🎤 Dictate',stop:'⏹ Stop',
     dictateHint:'Dictation: tap the microphone on your keyboard, or the button above when your browser allows it.',draftSaved:'Draft saved',draftSaving:'Saving…',draftFailed:'Draft not saved',
-    shareGroup:'Share with the group',sharePlayer:'Share with…',shareChoose:'A player',keep:'Make private again',remove:'Delete',removeAsk:'Delete this entry?',
+    shareGroup:'Share with the group',sharePlayer:'Share with…',shareChoose:'A player',keep:'Make private again',remove:'Delete',exportPdf:'Export as PDF',inkNormal:'Normal ink',inkLight:'Light ink',inkLabel:'PDF ink',exportFailed:'The export failed. Try again.',removeAsk:'Delete this entry?',
     private:'Private · only you',groupShared:'Shared with the group',playerShared:'Shared with a player',fromGm:'Handed over by the GM',fromPlayer:'Shared by a player',automatic:'Added during the game',
     failed:'The notebook is not answering. Try again.',conflict:'This entry changed elsewhere: reloaded.',notice:'📜 New document',open:'Read',more:'Show more',edited:'Edited'},
 };
@@ -66,6 +66,19 @@ export function NotebookPanel({table,notice,others}:{table:Table;notice:ReturnTy
   useEffect(()=>{
     api(base+'/drafts').then(value=>{const mine=(value?.items||[]).find((d:any)=>!d.entry_id);if(mine&&(mine.title||mine.content))setEditing(old=>old||{kind:mine.kind,title:mine.title,content:mine.content});}).catch(()=>{});
   },[base]);
+  const [ink,setInk]=useState<'normal'|'light'>('normal'),[exporting,setExporting]=useState(false);
+  // The file is built by rpg-characters from this player's own book; it only passes through the browser's memory.
+  const exportPdf=async()=>{
+    setExporting(true);
+    try{
+      const response=await fetch(`${base}/pdf?${new URLSearchParams({lang,ink})}`,{credentials:'same-origin'});
+      if(!response.ok)throw new Error('export');
+      const name=/filename="([^"]+)"/.exec(response.headers.get('Content-Disposition')||'')?.[1]||'notebook.pdf';
+      const url=URL.createObjectURL(await response.blob()),link=document.createElement('a');
+      link.href=url;link.download=name;document.body.appendChild(link);link.click();link.remove();
+      setTimeout(()=>URL.revokeObjectURL(url),10000);setMessage('');
+    }catch{setMessage(text.exportFailed);}finally{setExporting(false);}
+  };
   const act=async(run:()=>Promise<unknown>)=>{try{await run();setMessage('');await query();return true;}catch(error){const status=(error as {status?:number}).status;setMessage(status===409?text.conflict:text.failed);if(status===409)await query();return false;}};
   const change=(entry:Entry,body:Record<string,unknown>)=>act(()=>api(`${base}/${entry.id.replace('notebook-entry/','')}`,{method:'PATCH',body:JSON.stringify({expected_version:entry.version,...body})},csrf));
   const remove=(entry:Entry)=>{if(!window.confirm(text.removeAsk))return;act(()=>api(`${base}/${entry.id.replace('notebook-entry/','')}?expected_version=${entry.version}`,{method:'DELETE'},csrf));};
@@ -78,6 +91,11 @@ export function NotebookPanel({table,notice,others}:{table:Table;notice:ReturnTy
     <input type="search" className="notebook-search" value={search} placeholder={text.search} aria-label={text.search} maxLength={200} onChange={e=>setSearch(e.target.value)}/>
     <div className="notebook-kinds" role="group">
       {(['',...KINDS] as const).map(key=><button key={key||'all'} className={'quiet small'+(kind===key?' current':'')} aria-pressed={kind===key} onClick={()=>{setKind(key);setLimit(PAGE);}}>{key?text.kinds[key]:text.all}</button>)}
+    </div>
+    <div className="notebook-export controls">
+      <label className="inline"><span className="sr-only">{text.inkLabel}</span><select value={ink} aria-label={text.inkLabel} onChange={e=>setInk(e.target.value as 'normal'|'light')}>
+        <option value="normal">{text.inkNormal}</option><option value="light">{text.inkLight}</option></select></label>
+      <button className="secondary" disabled={exporting} onClick={exportPdf}>📄 {text.exportPdf}</button>
     </div>
     {message&&<p className="notice" role="alert">{message}</p>}
     {editing&&<Editor key={editing.entry?.id||'new'} table={table} text={text} lang={lang} value={editing} onClose={()=>setEditing(null)} onSaved={()=>{setEditing(null);query();}}/>}

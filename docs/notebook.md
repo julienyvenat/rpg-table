@@ -42,3 +42,13 @@ autres joueurs, ni le MJ, ni la télé (`state.audience_event`). Il lit le docum
 se partage ou se supprime, il ne se réécrit pas. Un document remis par le MJ IA n'est pas dans ce lot.
 
 Passage de la démo de recette : sans objet à ce lot (le lot 4 du CDC l'ajoute).
+
+## Export PDF du carnet (CDC Exports PDF, lot 1 : PDF-3, PDF-4, PDF-10)
+
+`GET /api/v1/sessions/{ident}/notebook/pdf?lang=fr|en&ink=normal|light` relaie `GET /api/v1/characters/{uuid}/notebook/pdf`
+de rpg-characters pour le personnage assis du joueur connecté (même résolution et même sujet `X-Acting-Sub` que les autres
+routes du carnet : jamais un paramètre du client, qui ne peut envoyer que `lang` et `ink`). Le MJ, la télé et un compte sans
+personnage reçoivent 403 avant tout appel ; un refus de rpg-characters (403, 404) passe dans l'enveloppe d'erreur commune.
+Le PDF est renvoyé tel quel, en mémoire (16 Mio au plus, `%PDF` et `application/pdf` vérifiés), avec `Content-Disposition`
+et `Cache-Control: no-store` ; rien n'est écrit sur disque. Écran : bouton « Exporter en PDF » / « Export as PDF » et choix
+de l'encre dans l'onglet Carnet ; la langue est celle de la table.

@@ -28,13 +28,20 @@ class Book:
     """The notebook REST of the table, in memory: what the real relay answers to this player."""
 
     def __init__(self, page):
-        self.entries, self.drafts, self.calls = [], [], []
+        self.entries, self.drafts, self.calls, self.pdfs, self.refuse = [], [], [], [], False
         page.route(f'**/api/v1/sessions/{SESSION}/notebook**', self.handle)
 
     def handle(self, route):
         request = route.request
         path = request.url.split('?')[0].removeprefix(request.url.split('/api/')[0])
         self.calls.append((request.method, request.url.split('/notebook')[1], request.post_data_json if request.post_data else None))
+        if path.endswith('/notebook/pdf'):  # le relais renvoie le PDF tel quel, avec son nom de fichier
+            self.pdfs.append(request.url.split('?')[1])
+            if self.refuse:
+                return route.fulfill(status=403, content_type='application/json', body=json.dumps({'error': {'code': 'forbidden'}}))
+            return route.fulfill(status=200, body=b'%PDF-1.7\n%%EOF\n', headers={
+                'content-type': 'application/pdf', 'cache-control': 'no-store',
+                'content-disposition': 'attachment; filename="Alice-carnet-encre-legere.pdf"'})
         answer = lambda body, status=200: route.fulfill(status=status, content_type='application/json', body=json.dumps(body))
         if path.endswith('/drafts'):
             if request.method == 'PUT':
@@ -110,6 +117,35 @@ def test_player_writes_dictates_searches_and_shares_a_note(server, browser):
     assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')
     table.shot('player-notebook')
     assert not table.errors, table.errors
+    page.close()
+
+
+def test_player_exports_the_notebook_as_a_pdf(server, browser):
+    """PDF-3, PDF-4 : bouton « Exporter en PDF » à 390 px, encre au choix, le fichier part sous le nom que donne le serveur.
+    La table n'a pas encore de sélecteur de langue (useTable : « fr » fixe) : la langue envoyée est celle du joueur, l'anglais
+    est couvert par test_notebook.py (lang=en relayé) ; les libellés EN sont dans Notebook.tsx."""
+    page = browser.new_page(viewport={'width': 390, 'height': 844})
+    table = Table(page, 'player', ALICE, state())
+    book = Book(page)
+    page.goto(f'{server}/sessions/{SESSION}')
+    panel = open_notebook(page)
+    button = panel.get_by_role('button', name='Exporter en PDF')
+    expect(button).to_be_visible()
+    assert touch_targets_ok(page, '.notebook button, .notebook input, .notebook select, .tabs button')
+    assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')
+    with page.expect_download() as download:
+        button.click()
+    assert download.value.suggested_filename == 'Alice-carnet-encre-legere.pdf'
+    assert book.pdfs == ['lang=fr&ink=normal']
+    panel.get_by_label('Encre du PDF').select_option(label='Encre légère')
+    with page.expect_download():
+        button.click()
+    assert book.pdfs[-1] == 'lang=fr&ink=light'
+    table.shot('player-notebook-pdf')
+    book.refuse = True
+    button.click()
+    panel.get_by_role('alert').get_by_text('L’export a échoué. Réessayez.').wait_for()
+    assert not [error for error in table.errors if '403' not in error], table.errors
     page.close()
 
 

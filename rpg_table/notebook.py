@@ -9,7 +9,7 @@ au demandeur, jamais par l'état ni par un événement diffusé ; la seule trace
 from typing import Literal
 from uuid import UUID
 
-from fastapi import Query, Request
+from fastapi import Query, Request, Response
 from pydantic import Field
 
 from rpg_table.errors import TableError
@@ -69,6 +69,13 @@ class Notebook:
                 'entry': '/api/v1/notebook'}[where] + suffix
         return await self.rooms.sources.notebook(method, path, actor['sub'], rid, params=params, body=body)
 
+    async def pdf(self, actor, session_id, rid, *, lang, ink):
+        """Le carnet entier du joueur en PDF, relayé tel quel : même résolution du joueur et du personnage que les autres
+        routes, rien n'est écrit sur disque."""
+        _, character = await self.seat(actor, session_id, rid, permission='read')
+        return await self.rooms.sources.notebook_pdf(f'/api/v1/characters/{character}/notebook/pdf', actor['sub'], rid,
+                                                      params={'lang': lang, 'ink': ink})
+
     async def document(self, actor, character_ref, operation_id, title, text, rid):
         """Le MJ humain remet un document : déposé dans le carnet privé de son destinataire, au nom du MJ. La réponse de
         rpg-characters n'est qu'un reçu ; un renvoi de la même opération ne crée pas de doublon."""
@@ -93,6 +100,17 @@ def attach_notebook(app, rooms, actor, query):
         params = {key: value for key, value in (('q', q), ('kind', kind), ('limit', limit), ('offset', offset)) if value not in (None, '')}
         return await book.call(await actor(request), str(ident), request.state.request_id, 'GET', '',
                                permission='read', where='book' if scope == 'mine' else 'group', params=params)
+
+    @app.get('/api/v1/sessions/{ident}/notebook/pdf')
+    async def notebook_pdf(ident: UUID, request: Request, lang: Literal['fr', 'en'] = 'fr',
+                           ink: Literal['normal', 'light'] = 'normal'):
+        """Exporter le carnet en PDF (CDC Exports PDF, PDF-3, PDF-4) : seul le joueur connecté obtient le sien."""
+        query(request, {'lang', 'ink'})
+        principal = await actor(request)
+        rooms.rate(principal['sub'])
+        content, disposition = await book.pdf(principal, str(ident), request.state.request_id, lang=lang, ink=ink)
+        return Response(content, media_type='application/pdf', headers={
+            'Content-Disposition': disposition, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'})
 
     async def run(ident, request, method, suffix, where, *, body=None, params=None):
         query(request, set(params or ()))
