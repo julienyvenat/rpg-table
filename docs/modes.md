@@ -117,11 +117,11 @@ La télé n'a pas de compte : elle affiche un code, l'hôte la rattache depuis s
 
 - `GET /tv` (sans compte) : si le cookie `__Host-rpg-tv` (dev `rpg-table-dev-tv`) désigne
   une télé rattachée, 303 vers `/sessions/{id}/tv`. Sinon la télé est créée ou reprise
-  **en attente**, avec un code de 4 caractères (`ABCDEFGHJKMNPQRSTUVWXYZ23456789`,
-  unique parmi les télés en attente, valable 10 min prolongées à chaque affichage), le
+  **en attente**, avec un code de 6 caractères (CDC Écran salle, ES-5 ; `ABCDEFGHJKMNPQRSTUVWXYZ23456789`,
+  unique parmi les télés en attente, valable 5 min prolongées à chaque affichage), le
   code en grand, un QR SVG (segno) vers `{TABLE_HUB_ORIGIN}/tv/{code}` et
   `<meta http-equiv="refresh" content="3">` (sans JavaScript) jusqu'au rattachement. Le code
-  change toutes les 10 min même si la page reste ouverte (la page affiche le nouveau).
+  change toutes les 5 min même si la page reste ouverte : un code non utilisé expire (ES-4) (la page affiche le nouveau).
   Au plus 10 nouvelles télés par minute et par adresse (429). Au-delà de 1000 télés en
   attente, les moins récemment rafraîchies sont oubliées ; une télé rattachée ne l'est jamais.
   La limite par adresse suppose l'adresse réelle du client : `rpg_table.cli serve` lance
@@ -129,14 +129,24 @@ La télé n'a pas de compte : elle affiche un code, l'hôte la rattache depuis s
   (défaut 127.0.0.1). Derrière Traefik (`compose.traefik.yaml`), mettre l'IP ou le
   sous-réseau de Traefik dans `TABLE_FORWARDED_ALLOW_IPS`, sinon toutes les télés partagent
   l'adresse de Traefik et donc la même limite.
-- Partie close (état hub `closed`) : `/tv` remet la télé en attente avec un nouveau code ; le
+- Fin de partie : `POST /end` (table) détache tout de suite les télés de la session (WebSockets
+  fermées en 4401) ; une partie close sur le hub (état `closed`) détache la télé dès sa
+  première lecture (404, puis 401 ; une WebSocket ouverte est fermée à son message suivant), et `/tv` la remet en attente avec un nouveau code. Le
   front de la télé traite un 404 sur sa session comme une fin et revient sur `/tv`.
+- Avant le démarrage, la télé rattachée sert de **point de ralliement** (ES-3,
+  `TvRally.tsx`) : QR vers la page du siège sur le hub (`{TABLE_HUB_ORIGIN}/games/{id}/seat`, où un joueur
+  membre choisit son personnage ; le salon `/games/{id}` est réservé à l'hôte ; jamais le lien d'invitation) et joueurs connectés (présents au hub depuis moins de 90 s),
+  relus toutes les 3 s. Routes réservées à la télé de CETTE partie (compte 403, télé en
+  attente 401, autre partie 403, paramètre de requête 422) :
+  `GET /api/v1/sessions/{id}/tv-lobby` → `{"join_url", "players": [{"name", "role"}]}` (nom du
+  personnage ou null, rôle `gm` ou `player` ; ni sujet, ni fiche, ni jeton) et
+  `GET /api/v1/sessions/{id}/tv-lobby/qr.svg`.
 - Hôte = utilisateur MJ de la session (autorisation de `POST /prepare`, partie démarrée
   ou non) ; joueur 403, non-membre 404, télé 403 :
 
 | Route | Corps / réponse |
 |---|---|
-| `POST /api/v1/sessions/{id}/tv-pairings` | `{"code": "4f7k"}` (casse, espaces, tirets indifférents) → 201 `{id, paired_at, last_seen_at}` ; code inconnu, déjà utilisé ou expiré : 404 `tv_code_unknown` ; au-delà de 10 échecs par minute pour la session ou pour l'hôte, ou de 100 pour tout le service : 429 (même pour le bon code) |
+| `POST /api/v1/sessions/{id}/tv-pairings` | `{"code": "4f7-k2m"}` (casse, espaces, tirets indifférents) → 201 `{id, paired_at, last_seen_at}` ; code inconnu, déjà utilisé ou expiré : 404 `tv_code_unknown` ; au-delà de 10 échecs par minute pour la session ou pour l'hôte, ou de 100 pour tout le service : 429 (même pour le bon code) |
 | `GET /api/v1/sessions/{id}/tv-pairings` | `{"items": [{id, paired_at, last_seen_at}]}` (dates ISO UTC, `last_seen_at` null avant la première lecture) |
 | `DELETE /api/v1/sessions/{id}/tv-pairings/{id}` | 204 ; 404 si inconnu dans cette session |
 

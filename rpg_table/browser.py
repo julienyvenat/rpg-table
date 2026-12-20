@@ -29,7 +29,7 @@ def digest(value):
 
 # Sans 0/O ni 1/I/L : le code s'affiche sur la télé et se tape sur le téléphone de l'hôte.
 ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'
-CODE_LENGTH = 4
+CODE_LENGTH = 6  # ES-5 (CDC Écran salle) : code à six caractères
 
 
 def normalize_code(value):
@@ -274,7 +274,7 @@ class Browser:
             return {'status': 'present', 'expires_in': value.get('expires_in', 90)}
 
     tv_lifetime = 12 * 3600
-    tv_code_lifetime = 600
+    tv_code_lifetime = 300  # ES-4 : un code non utilisé expire après quelques minutes
     max_pending_tvs = 1000
     # Échecs de code tolérés par minute : par session, par hôte (sujet) et pour tout le processus.
     tv_failure_limits = {'session': 10, 'host': 10, 'all': 100}
@@ -299,8 +299,8 @@ class Browser:
 
     def tv_device(self, cookie, client):
         """GET /tv : la télé rattachée ou en attente de ce cookie ; sinon une nouvelle, avec un code unique.
-        Une télé en attente vit 10 minutes, prolongées à chaque rafraîchissement ; son code, lui, change toutes les
-        10 minutes même si la page reste ouverte. Au-delà de max_pending_tvs, les télés en attente les moins récemment
+        Une télé en attente vit 5 minutes, prolongées à chaque rafraîchissement ; son code, lui, change toutes les
+        5 minutes même si la page reste ouverte. Au-delà de max_pending_tvs, les télés en attente les moins récemment
         rafraîchies sont oubliées (jamais une télé rattachée)."""
         now = time()
         with self.db() as db:
@@ -329,7 +329,7 @@ class Browser:
 
     def attach_tv(self, session_id, value, host='?'):
         """L'hôte saisit le code affiché par la télé. Échecs bornés par minute par session, par hôte et en tout
-        (tv_failure_limits), puis 429 même pour le bon code : 31⁴ codes ne se devinent pas en une heure."""
+        (tv_failure_limits), puis 429 même pour le bon code : 31⁶ codes ne se devinent pas en une heure."""
         now = time()
         if len(self.tv_failures) > 8192:
             self.tv_failures = {k: v for k, v in self.tv_failures.items() if v and v[-1] > now - 60}
@@ -364,6 +364,14 @@ class Browser:
                 return self.release_tv(key, db)
         db.execute('UPDATE browser_tv_device SET code=NULL, session_id=NULL, pairing_id=NULL, paired_at=NULL, last_seen=NULL, expires=? WHERE key=?',
                    (time() + self.tv_code_lifetime, key))
+
+    def release_session_tvs(self, session_id):
+        """Fin de partie : toutes les télés de la session redeviennent en attente. Rend leurs clés."""
+        with self.db() as db:
+            keys = [row['key'] for row in db.execute('SELECT key FROM browser_tv_device WHERE session_id=?', (session_id,))]
+            for key in keys:
+                self.release_tv(key, db)
+        return keys
 
     def detach_tv(self, session_id, pairing_id):
         """Révocation immédiate : la télé redevient en attente (même cookie, nouveau code sur /tv). Rend sa clé."""

@@ -269,12 +269,12 @@ def test_human_gm_table_needs_no_ai(world):
     assert result['status'] == 'ready' and result['ai_gm'] == 'not_needed' and not world.transport.calls
 
 
-@pytest.mark.parametrize('raw,expected', [('4f7k', '4F7K'), (' k7 m9 ', 'K7M9'), ('ab-c2', 'ABC2')])
+@pytest.mark.parametrize('raw,expected', [('4f7k2m', '4F7K2M'), (' k7 m9 x3 ', 'K7M9X3'), ('ab-c2-de', 'ABC2DE')])
 def test_code_normalization(raw, expected):
     assert normalize_code(raw) == expected
 
 
-@pytest.mark.parametrize('raw', ['', 'ABC', 'ABC23', 'AB10', 'ABCO', None])
+@pytest.mark.parametrize('raw', ['', 'ABCD', 'ABCDE', 'ABCDE23', 'ABCD10', 'ABCDEO', None])
 def test_code_rejects_ambiguous_or_wrong_length(raw):
     assert normalize_code(raw) is None
 
@@ -303,7 +303,7 @@ def tv_app(tmp_path):
 
 def shown_code(page):
     import re
-    found = re.search(r'class="tv-code"[^>]*>([A-Z0-9]{4})<', page.text)
+    found = re.search(r'class="tv-code"[^>]*>([A-Z0-9]{6})<', page.text)
     assert found, page.text
     return found[1]
 
@@ -341,7 +341,7 @@ def test_tv_shows_a_code_then_only_reads_the_public_view_of_its_session(tv_app):
         assert client.post(f'/api/v1/sessions/{session}/prepare', json={}, headers=headers).status_code == 403
         assert client.get(f'/api/v1/sessions/{session}/prepare').status_code == 403
         assert client.get(f'/api/v1/sessions/{session}/tv-pairings').status_code == 403
-        assert client.post(f'/api/v1/sessions/{session}/tv-pairings', json={'code': 'ABCD'}, headers=headers).status_code == 403
+        assert client.post(f'/api/v1/sessions/{session}/tv-pairings', json={'code': 'ABCDEF'}, headers=headers).status_code == 403
         other = str(uuid.uuid4())
         assert client.get(f'/api/v1/sessions/{other}/state').status_code == 403
         assert client.get('/sessions/' + other + '/tv', follow_redirects=False).status_code == 303
@@ -355,12 +355,13 @@ def test_tv_code_unknown_expired_and_brute_force(tv_app, monkeypatch):
     browser = app.state.browser
     with TestClient(app, base_url=origin) as client:
         code = shown_code(client.get('/tv'))
-        wrong = next(c * 4 for c in ALPHABET if c * 4 != code)
-        for value in (wrong, 'nope', ''):
+        wrong = next(c * 6 for c in ALPHABET if c * 6 != code)
+        for value in (wrong, code[:4], 'nope', ''):  # ES-5 : quatre caractères ne suffisent plus
             with pytest.raises(TableError) as error:
                 browser.attach_tv(session, value, 'user/host')
             assert (error.value.status, error.value.code) == (404, 'tv_code_unknown')
-        # Code expiré : 10 minutes sans rafraîchissement de la page.
+        # Code expiré : 5 minutes sans rafraîchissement de la page (ES-4 : « quelques minutes »).
+        assert browser.tv_code_lifetime == 300 and len(code) == 6
         now = time.time()
         monkeypatch.setattr('rpg_table.browser.time', lambda: now + browser.tv_code_lifetime + 1)
         with pytest.raises(TableError) as error:
@@ -383,7 +384,7 @@ def test_code_guessing_is_also_bounded_per_host_and_globally(tv_app):
     browser = app.state.browser
     with TestClient(app, base_url=origin) as client:
         code = shown_code(client.get('/tv'))
-        wrong = next(c * 4 for c in ALPHABET if c * 4 != code)
+        wrong = next(c * 6 for c in ALPHABET if c * 6 != code)
         # Un même hôte qui change de session à chaque essai reste borné à 10 échecs par minute.
         for _ in range(10):
             with pytest.raises(TableError) as error:
@@ -402,13 +403,13 @@ def test_code_guessing_is_also_bounded_per_host_and_globally(tv_app):
         assert error.value.status == 429
 
 
-def test_tv_code_rotates_every_ten_minutes_even_while_refreshed(tv_app, monkeypatch):
+def test_tv_code_rotates_every_five_minutes_even_while_refreshed(tv_app, monkeypatch):
     app, origin, session, context = tv_app
     browser = app.state.browser
     start = time.time()
     with TestClient(app, base_url=origin) as client:
         code = shown_code(client.get('/tv'))
-        monkeypatch.setattr('rpg_table.browser.time', lambda: start + 300)
+        monkeypatch.setattr('rpg_table.browser.time', lambda: start + 150)
         assert shown_code(client.get('/tv')) == code  # rafraîchie : la télé vit, même code
         monkeypatch.setattr('rpg_table.browser.time', lambda: start + browser.tv_code_lifetime + 1)
         rotated = shown_code(client.get('/tv'))
