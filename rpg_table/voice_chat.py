@@ -44,12 +44,11 @@ class Signal(Strict):
 
 def ice_servers(settings, label, now=None):
     """Identifiants éphémères du relais (coturn `use-auth-secret`) : `<expiration>:<pair>` signé HMAC-SHA1 par le secret
-    partagé, lu dans son fichier ; seuls l'identifiant et sa signature partent au navigateur."""
+    partagé ; seuls l'identifiant et sa signature partent au navigateur."""
     if not settings.turn_urls:
         return []
     username = f'{int(time() if now is None else now) + settings.turn_ttl_s}:{label}'
-    secret = settings.turn_secret_file.read_bytes().strip()
-    credential = base64.b64encode(hmac.new(secret, username.encode(), hashlib.sha1).digest()).decode()
+    credential = base64.b64encode(hmac.new(settings.turn_secret.encode(), username.encode(), hashlib.sha1).digest()).decode()
     return [{'urls': list(settings.turn_urls), 'username': username, 'credential': credential}]
 
 

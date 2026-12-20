@@ -58,8 +58,9 @@ fait rentrer l'écran de nouveau, avec un nouveau `peer_id` ; les autres ferment
 
 ## Identifiants TURN
 
-Le relais est le service `coturn` de rpg-platform, configuré en `use-auth-secret` avec un secret partagé. La table lit
-ce secret dans le fichier `TABLE_TURN_SECRET_FILE` et ne l'envoie jamais : `voice.joined.ice_servers` contient
+Le relais est le service `rpg-turn` (coturn) de rpg-platform, configuré en `use-auth-secret` avec un secret partagé. La
+table le reçoit dans `TABLE_TURN_SECRET` (jamais affiché, absent de la représentation des réglages) et ne l'envoie
+jamais : `voice.joined.ice_servers` contient
 
 ```json
 [{"urls": ["turn:turn.example:3478?transport=udp", "turn:turn.example:3478?transport=tcp"],
@@ -67,7 +68,8 @@ ce secret dans le fichier `TABLE_TURN_SECRET_FILE` et ne l'envoie jamais : `voic
 ```
 
 - `TABLE_TURN_URLS` : URL `turn:` ou `turns:` séparées par des virgules (`hôte[:port][?transport=udp|tcp]`).
-- `TABLE_TURN_SECRET_FILE` : fichier du secret partagé (secret Docker), obligatoire avec les URL.
+- `TABLE_TURN_SECRET` : secret partagé avec coturn (32 caractères au moins), obligatoire avec les URL ; seul, il ne
+  fait rien.
 - `TABLE_TURN_TTL_S` : durée de validité, 8 h par défaut (600 à 86 400 s). Passé ce délai, coturn refuse de prolonger
   l'allocation ; une reprise de la WebSocket redonne des identifiants neufs.
 

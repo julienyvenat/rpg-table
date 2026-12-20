@@ -22,7 +22,7 @@ from tests.test_rooms import auth, live, path  # noqa: F401 (fixture)
 from tests.test_tv_pairing import Tv, attach
 from tests.test_zones import socket, wait
 
-SECRET = 'turn-shared-secret-for-tests'  # gitleaks:allow
+SECRET = 'turn-shared-secret-for-tests-0123456789'  # gitleaks:allow
 SDP = 'v=0\r\no=- 4242 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\na=VOICE_MARKER\r\n'
 
 
@@ -181,12 +181,11 @@ def last_peers(ws):
     return frames[-1]['payload']['peers'] if frames else None
 
 
-def test_turn_credentials_are_signed_expiring_and_never_carry_the_secret(live, tmp_path):
+def test_turn_credentials_are_signed_expiring_and_never_carry_the_secret(live):
     """CV-11 : relais hébergé ; identifiants éphémères à la façon de coturn (use-auth-secret), jamais le secret."""
-    secret_file = tmp_path / 'turn.secret'
-    secret_file.write_text(SECRET + '\n')
     settings = replace(live.app.state.settings, turn_urls=('turn:turn.jdr.example:3478?transport=udp', 'turns:turn.jdr.example:5349'),
-                       turn_secret_file=secret_file, turn_ttl_s=3600)
+                       turn_secret=SECRET, turn_ttl_s=3600)
+    assert SECRET not in repr(settings)
     live.app.state.rooms.voice_chat.settings = settings
     with socket(live, 'alice') as alice:
         started = int(time())
@@ -203,20 +202,22 @@ def test_turn_credentials_are_signed_expiring_and_never_carry_the_secret(live, t
 
 @pytest.mark.parametrize('values', [
     {'turn_urls': ('turn:relay.example:3478',)},  # URL sans secret
-    {'turn_urls': ('https://relay.example',), 'turn_secret_file': 'x'},
-    {'turn_urls': ('turn:relay.example:3478',), 'turn_secret_file': 'x', 'turn_ttl_s': 30},
-    {'turn_urls': ('turn:user@relay.example:3478',), 'turn_secret_file': 'x'},
+    {'turn_urls': ('turn:relay.example:3478',), 'turn_secret': 'short'},
+    {'turn_urls': ('https://relay.example',), 'turn_secret': SECRET},
+    {'turn_urls': ('turn:relay.example:3478',), 'turn_secret': SECRET, 'turn_ttl_s': 30},
+    {'turn_urls': ('turn:user@relay.example:3478',), 'turn_secret': SECRET},
 ])
-def test_turn_settings_are_checked(values, tmp_path):
-    if 'turn_secret_file' in values:
-        values = values | {'turn_secret_file': tmp_path / 'turn.secret'}
+def test_turn_settings_are_checked(values):
     with pytest.raises(ValueError):
         Settings(**values)
 
 
-def test_turn_settings_from_env(monkeypatch, tmp_path):
+def test_turn_settings_from_env(monkeypatch):
     monkeypatch.setenv('TABLE_TURN_URLS', 'turn:relay.example:3478?transport=udp, turn:relay.example:3478?transport=tcp')
-    monkeypatch.setenv('TABLE_TURN_SECRET_FILE', str(tmp_path / 'turn.secret'))
+    monkeypatch.setenv('TABLE_TURN_SECRET', SECRET)
     settings = Settings.from_env()
     assert settings.turn_urls == ('turn:relay.example:3478?transport=udp', 'turn:relay.example:3478?transport=tcp')
-    assert settings.turn_ttl_s == voice_chat.DEFAULT_TTL_S
+    assert settings.turn_secret == SECRET and settings.turn_ttl_s == voice_chat.DEFAULT_TTL_S
+    # Relais coupé (profil compose `turn` absent) : le secret seul ne fait rien, la table démarre sans relais.
+    monkeypatch.setenv('TABLE_TURN_URLS', '')
+    assert Settings.from_env().turn_urls == ()

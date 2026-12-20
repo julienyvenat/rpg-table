@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import os
 import re
 from pathlib import Path
@@ -38,9 +38,9 @@ class Settings:
     # Pupitre d'ambiance, lot 4 (PA-12) : Music Assistant de l'hôte, option ; jeton lu dans un fichier (secret).
     music_assistant_url: str | None = None
     music_assistant_token_file: Path | None = None
-    # Chat vocal, lot 0 (CV-11) : relais TURN de la plateforme (coturn) ; secret partagé lu dans un fichier (secret).
+    # Chat vocal, lot 0 (CV-11) : relais TURN de la plateforme (coturn) et son secret partagé (.env, jamais affiché).
     turn_urls: tuple[str, ...] = ()
-    turn_secret_file: Path | None = None
+    turn_secret: str | None = field(default=None, repr=False)
     turn_ttl_s: int = TURN_TTL_S
 
     def __post_init__(self):
@@ -61,8 +61,8 @@ class Settings:
         if self.music_assistant_url and not re.fullmatch(r'https?://[A-Za-z0-9.-]+(:\d{1,5})?/?', self.music_assistant_url):
             # Serveur de la pièce de l'hôte, souvent en http sur son réseau local : adresse simple, sans chemin ni identifiants.
             raise ValueError('Music Assistant URL must be http(s)://host[:port]')
-        if bool(self.turn_urls) != bool(self.turn_secret_file):
-            raise ValueError('The TURN relay needs both its URLs and its secret file')
+        if self.turn_urls and len(self.turn_secret or '') < 32:
+            raise ValueError('The TURN relay needs its shared secret (32 characters at least)')
         for url in self.turn_urls:
             if not re.fullmatch(r'turns?:[A-Za-z0-9.-]+(:\d{1,5})?(\?transport=(udp|tcp))?', url):
                 raise ValueError('TURN URL must be turn(s):host[:port][?transport=udp|tcp]')
@@ -91,6 +91,6 @@ class Settings:
             music_assistant_token_file=Path(os.environ['TABLE_MUSIC_ASSISTANT_TOKEN_FILE'])
             if os.environ.get('TABLE_MUSIC_ASSISTANT_TOKEN_FILE') else None,
             turn_urls=tuple(u.strip() for u in os.environ.get('TABLE_TURN_URLS', '').split(',') if u.strip()),
-            turn_secret_file=Path(os.environ['TABLE_TURN_SECRET_FILE']) if os.environ.get('TABLE_TURN_SECRET_FILE') else None,
+            turn_secret=os.environ.get('TABLE_TURN_SECRET') or None,
             turn_ttl_s=int(os.environ.get('TABLE_TURN_TTL_S', TURN_TTL_S)),
             allowed_origins=tuple(o.strip() for o in os.environ.get('TABLE_ALLOWED_ORIGINS', cls.allowed_origins[0]).split(',') if o.strip()))
