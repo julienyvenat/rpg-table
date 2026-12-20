@@ -574,12 +574,6 @@ def project_state(state: dict, role: str, view: dict | None = None):
                                     if str(t.get('source_ref', '')).startswith('characters:')]
                 result['elements'] = [e for e in result['elements'] if e.get('x') is None]
                 result['vision'] = {'cells': '0' * (result['map']['width'] * result['map']['height'])}
-        hidden = {t['id'] for t in state.get('tokens', [])} - {t['id'] for t in result['tokens']}
-        for token in result['tokens']:
-            if token.get('rules') and hidden:
-                # A condition names creatures (`source`, keys, instances, `applied_turn`): blanked when GM-only, under
-                # the fog or out of sight (YVE-433).
-                token['rules'] = unname(token['rules'], hidden)
         if terrain is not None:
             project_terrain(result, terrain['cells'])
         for token in result['tokens']:
@@ -608,6 +602,12 @@ def project_state(state: dict, role: str, view: dict | None = None):
                     # An absolute expiry would reveal the hidden clock and the state's duration.
                     token['rules']['conditions'] = [{k: v for k, v in condition.items() if k != 'expires_at'}
                         for condition in token['rules']['conditions']]
+        hidden = {t['id'] for t in state.get('tokens', [])} - {t['id'] for t in result['tokens']}
+        for token in result['tokens']:
+            if token.get('rules') and hidden:
+                # A condition names creatures (`source`, keys, instances, `applied_turn`): blanked when GM-only, under
+                # the fog or out of sight (YVE-433). Only now: blanked keys may merge, the secret ones are already gone.
+                token['rules'] = unname(token['rules'], hidden)
         anonymous = set()
         for token in result['tokens']:
             if not token.get('identified', True) and not token['source_ref'].startswith('characters:'):
