@@ -236,6 +236,12 @@ def test_a_player_pins_a_rumour_private_by_default_then_shared(server, browser):
     page.get_by_role('button', name='Poser l’épingle').click()
     page.locator('.world-pin.pin-group', has_text='Gué sûr').wait_for()
     assert book.posted[-1]['visibility'] == 'group'
+    assert len({p['operation_id'] for p in book.posted}) == 2
+    # Une épingle partagée par un autre joueur apparaît au signal de la table, sans recharger.
+    book.group.append({'id': 'notebook-entry/00000000-0000-4000-8000-0000000000bb', 'kind': 'place', 'title': 'Tour de guet',
+                       'content': '', 'visibility': 'group', 'mine': False, 'pin': {'map': 'codex:map/monde', 'x': 0.1, 'y': 0.9}})
+    table.push('world_map.changed', {}, 5)
+    page.locator('.world-pin.pin-group', has_text='Tour de guet').wait_for()
     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
     assert not table.errors, table.errors
 
@@ -245,11 +251,16 @@ def test_the_gm_notes_a_place_heard_then_visited_and_the_screens_reread(server, 
     page = browser.new_page(viewport={'width': 1180, 'height': 820})
     table = Table(page, 'gm', GM, world_state(gm=True))
     secret = {'x': 0.3, 'y': 0.8, 'name': 'Ruines de Karr', 'state': 'secret', 'location_id': 'location/ruines', 'known': False}
-    atlas = Atlas(page, [MONDE | {'places': [MONDE['places'][0] | {'location_id': 'location/port', 'known': True}, secret]}, VAL])
+    nord = {'id': 'area/nord', 'c': [0.6, 0.1, 0.9, 0.1, 0.9, 0.3], 'name': 'Le Nord', 'state': 'secret', 'map_id': None,
+            'location_id': 'location/nord', 'known': False}
+    atlas = Atlas(page, [MONDE | {'places': [MONDE['places'][0] | {'location_id': 'location/port', 'known': True}, secret],
+                                  'areas': MONDE['areas'] + [nord]}, VAL])
     notes = []
 
     def knowledge(route):
         notes.append((route.request.method, route.request.url.split('/world-map/')[1], route.request.post_data_json))
+        if 'places/nord' in route.request.url:  # lieu réservé au MJ dans le codex
+            return route.fulfill(status=422, content_type='application/json', body=json.dumps({'error': {'code': 'validation_error'}}))
         route.fulfill(status=200, content_type='application/json', body=json.dumps({'location_id': 'location/ruines', 'state': 'heard'}))
     page.route('**/world-map/places/*', knowledge)
     page.goto(f'{server}/sessions/{SESSION}')
@@ -281,6 +292,9 @@ def test_the_gm_notes_a_place_heard_then_visited_and_the_screens_reread(server, 
             break
         page.wait_for_timeout(50)
     assert notes[-1][2] == {'state': 'visited'}
+    # Une région qui représente un lieu se note aussi ; un refus définitif est dit tel quel, sans « Réessayez ».
+    page.locator('.place-knowledge li[data-place="location/nord"]').get_by_role('button', name='Visité').click()
+    page.locator('.place-knowledge [role="alert"]', has_text='réservé au MJ').wait_for()
     assert page.locator('.pin-tools').count() == 0  # le MJ n'épingle pas : ses notes sont les lieux du codex
     assert not table.errors, table.errors
 

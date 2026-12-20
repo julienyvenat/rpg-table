@@ -174,6 +174,9 @@ def knowledge(atlas, monkeypatch):
         if request.method == 'PUT' and url.startswith('/place-knowledge/'):
             body = json.loads(request.content)
             self.calls.append(('PUT', url, dict(request.url.params), body))
+            # Comme le vrai codex : set_place_knowledge exige codex:reveal ET codex:read (lecture du contexte).
+            if not {'codex:read', 'codex:reveal'} <= set(scopes[-1] or ()):
+                return httpx.Response(403, json={})
             if self.refuse:
                 return httpx.Response(self.refuse, json={})
             self.knowledge[url.split('/')[-1]] = body['state']
@@ -203,17 +206,61 @@ def test_the_gm_notes_a_heard_then_visited_place_through_the_codex_and_every_scr
         assert event['payload'] == {}
     put = [c for c in codex.calls if c[0] == 'PUT'][-1]
     assert put[1] == '/place-knowledge/ruines' and put[2]['campaign_ref'] and put[3] == {'state': 'heard'}
-    assert ['codex:reveal'] in knowledge.scopes
+    assert ['codex:read', 'codex:reveal'] in knowledge.scopes
     assert note(live, 'ruines', 'visited').json()['state'] == 'visited'
     assert note(live, 'ruines', 'none').json()['state'] == 'none'
     assert codex.knowledge == {'ruines': 'none'}
 
 
-@pytest.mark.parametrize('who, params', [('alice', {}), ('bob', {}), ('gm', {'view': 'tv'}), ('outsider', {})])
-def test_only_the_gm_reveals_a_place(knowledge, who, params):
+def test_a_visited_place_heard_of_again_stays_visited(knowledge):
+    """Un PNJ reparle d'un lieu déjà traversé : il ne redevient pas flou (le codex écraserait l'état) ; « none » reste la
+    seule remise à zéro."""
+    live, codex = knowledge.live, knowledge.codex
+    visited = {'location_id': 'location/ruines', 'x': 0.2, 'y': 0.2, 'name': 'Ruines', 'state': 'visited', 'known': False}
+    codex.maps['map/monde'] = WORLD | {'places': WORLD['places'] + [visited]}
+    puts = len([c for c in codex.calls if c[0] == 'PUT'])
+    assert note(live, 'ruines', 'heard').json() == {'location_id': 'location/ruines', 'state': 'visited'}
+    assert len([c for c in codex.calls if c[0] == 'PUT']) == puts
+    assert note(live, 'ruines', 'none').json()['state'] == 'none'
+
+
+def test_the_ai_gm_does_not_note_places_in_a_human_gm_game(knowledge, monkeypatch):
+    """Comme pour l'ambiance : devant un MJ humain, le MJ IA (jeton de service) ne note rien (409 human_gm_present)."""
+    import asyncio
+    from rpg_table.errors import TableError
+    from rpg_table.world_map import WorldMap
+    live, codex = knowledge.live, knowledge.codex
+    rooms, hub = live.app.state.rooms, live.app.state.hub
+
+    def run(gm_type):
+        async def authorize(*args, **kwargs):
+            return {'campaign_ref': 'campaign/x', 'universe_ref': 'codex:universe/aria', 'role': 'gm', 'gm_type': gm_type}
+        monkeypatch.setattr(hub, 'authorize', authorize)
+        return asyncio.run(WorldMap(rooms).knowledge({'sub': 'service/gm-agents', 'token_use': 'service'}, live.session_id,
+                                                    'ruines', 'visited', 'rid'))
+    with pytest.raises(TableError) as refused:
+        run('human')
+    assert refused.value.status == 409 and refused.value.code == 'human_gm_present'
+    assert not [c for c in codex.calls if c[0] == 'PUT']
+    assert run('ai') == {'location_id': 'location/ruines', 'state': 'visited'}
+
+
+@pytest.mark.parametrize('who', ['alice', 'bob', 'outsider'])
+def test_only_the_gm_reveals_a_place(knowledge, who):
     live = knowledge.live
-    status = note(live, 'ruines', 'visited', who, **params).status_code
-    assert status in (403, 404, 422), status
+    assert note(live, 'ruines', 'visited', who).status_code in (403, 404)
+    assert not [c for c in knowledge.codex.calls if c[0] == 'PUT']
+
+
+def test_the_paired_tv_cannot_reveal_a_place(knowledge):
+    import asyncio
+    from rpg_table.errors import TableError
+    from rpg_table.world_map import WorldMap
+    live = knowledge.live
+    tv = {'sub': 'tv/x', 'token_use': 'tv', 'scope': ['table:read'], 'campaigns': {}, '_tv_session': live.session_id, 'exp': 9e9}
+    with pytest.raises(TableError) as refused:
+        asyncio.run(WorldMap(live.app.state.rooms).knowledge(tv, live.session_id, 'ruines', 'visited', 'rid'))
+    assert refused.value.status in (401, 403)
     assert not [c for c in knowledge.codex.calls if c[0] == 'PUT']
 
 

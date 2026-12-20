@@ -18,10 +18,10 @@ export type Atlas={items:AtlasMap[];world:string|null};
 
 const TEXT={
   fr:{title:'Carte du monde',crumbs:"Fil d'Ariane",world:'Monde',back:'Retour au monde',known:'Lieux connus',none:'Aucun lieu connu pour l’instant.',open:(name:string)=>`Ouvrir la carte : ${name}`,unknown:'Lieu inconnu',heard:'Entendu dire',level:{world:'Monde',region:'Région',place:'Lieu'},
-    places:'Ce que sait le groupe',states:{secret:'Inconnu',known:'Connu',heard:'Entendu',visited:'Visité'} as Record<string,string>,noteHeard:'Entendu',noteVisited:'Visité',forget:'Oublier',noteFailed:'Le codex n’a pas noté ce lieu. Réessayez.',
+    places:'Ce que sait le groupe',states:{secret:'Inconnu',known:'Connu',heard:'Entendu',visited:'Visité'} as Record<string,string>,noteHeard:'Entendu',noteVisited:'Visité',forget:'Oublier',noteFailed:'Le codex n’a pas noté ce lieu. Réessayez.',gmOnly:'Ce lieu est réservé au MJ dans le codex : rendez-le visible des joueurs d’abord.',gone:'Ce lieu n’existe plus dans le codex.',humanGm:'Un MJ humain mène la partie : c’est lui qui note les lieux.',
     pin:'📍 Épingler',pinning:'Touchez la carte pour poser l’épingle',pinCancel:'Annuler',pinTitle:'Titre de l’épingle',pinNote:'Note',pinShare:'Partager avec le groupe',pinSave:'Poser l’épingle',pinFailed:'Épingle non enregistrée. Réessayez.',pinMine:'Mon épingle (privée)',pinGroup:'Épingle du groupe'},
   en:{title:'World map',crumbs:'Breadcrumb',world:'World',back:'Back to the world',known:'Known places',none:'No known place yet.',open:(name:string)=>`Open the map: ${name}`,unknown:'Unknown place',heard:'Heard of',level:{world:'World',region:'Region',place:'Place'},
-    places:'What the party knows',states:{secret:'Unknown',known:'Known',heard:'Heard of',visited:'Visited'} as Record<string,string>,noteHeard:'Heard of',noteVisited:'Visited',forget:'Forget',noteFailed:'The codex did not record this place. Try again.',
+    places:'What the party knows',states:{secret:'Unknown',known:'Known',heard:'Heard of',visited:'Visited'} as Record<string,string>,noteHeard:'Heard of',noteVisited:'Visited',forget:'Forget',noteFailed:'The codex did not record this place. Try again.',gmOnly:'This place is GM-only in the codex: make it visible to players first.',gone:'This place no longer exists in the codex.',humanGm:'A human GM runs the game: they note the places.',
     pin:'📍 Pin',pinning:'Tap the map to drop the pin',pinCancel:'Cancel',pinTitle:'Pin title',pinNote:'Note',pinShare:'Share with the group',pinSave:'Drop the pin',pinFailed:'Pin not saved. Try again.',pinMine:'My pin (private)',pinGroup:'Party pin'},
 };
 
@@ -98,19 +98,29 @@ function usePins(base:string,map:AtlasMap|null,enabled:boolean){
     const read=(scope:string)=>api(`${base}/notebook?scope=${scope}&kind=place&map=${encodeURIComponent(ref)}&limit=200`).then(value=>(value?.items||[]) as Pin[]).catch(()=>[] as Pin[]);
     Promise.all([read('mine'),read('group')]).then(([mine,group])=>{const seen=new Set<string>();setPins([...mine,...group].filter(p=>p.pin&&!seen.has(p.id)&&seen.add(p.id)));});
   },[base,ref,enabled]);
-  useEffect(()=>{load();},[load]);
+  useEffect(()=>{
+    load();
+    if(!enabled)return;
+    // Une épingle partagée par un autre joueur apparaît sans recharger : relue avec la carte et toutes les 20 s.
+    const timer=setInterval(load,20000);
+    window.addEventListener('world-map-changed',load);
+    return()=>{clearInterval(timer);window.removeEventListener('world-map-changed',load);};
+  },[load,enabled]);
   return {pins,load};
 }
 
 /** MJ (MO-12) : chaque lieu de la carte, son état pour le groupe et les gestes « entendu », « visité », « oublier ». */
 function PlaceKnowledge({base,csrf,map,lang}:{base:string;csrf:string;map:AtlasMap;lang:Lang}){
   const t=TEXT[lang],[message,setMessage]=useState('');
-  const places=map.places.filter(p=>p.location_id);
+  // Lieux placés et zones qui représentent un lieu (une région visitée ouvre sa carte), une ligne par lieu.
+  const seen=new Set<string>(),places:{location_id:string;name:string|null;state:string;known?:boolean}[]=[];
+  for(const p of [...map.places,...map.areas])if(p.location_id&&!seen.has(p.location_id)){seen.add(p.location_id);places.push({location_id:p.location_id,name:p.name,state:p.state,known:p.known});}
   if(!places.length)return null;
-  const note=(place:Place,state:'heard'|'visited'|'none')=>api(`${base}/world-map/places/${place.location_id!.split('/')[1]}`,{method:'PUT',body:JSON.stringify({state})},csrf)
-    .then(()=>{setMessage('');window.dispatchEvent(new Event('world-map-changed'));}).catch(()=>setMessage(t.noteFailed));
+  const note=(place:{location_id:string},state:'heard'|'visited'|'none')=>api(`${base}/world-map/places/${place.location_id.split('/')[1]}`,{method:'PUT',body:JSON.stringify({state})},csrf)
+    .then(()=>{setMessage('');window.dispatchEvent(new Event('world-map-changed'));})
+    .catch(error=>{const status=(error as {status?:number}).status;setMessage(status===422?t.gmOnly:status===404?t.gone:status===409?t.humanGm:t.noteFailed);});
   return <details className="place-knowledge"><summary>{t.places}</summary>
-    <ul className="list">{places.map(p=><li key={p.location_id!} data-place={p.location_id!}><span>{p.name||p.location_id} <small className={'muted state-'+p.state}>· {t.states[p.state]||p.state}</small></span>
+    <ul className="list">{places.map(p=><li key={p.location_id} data-place={p.location_id}><span>{p.name||p.location_id} <small className={'muted state-'+p.state}>· {t.states[p.state]||p.state}</small></span>
       {!p.known&&<span className="row">
         <button className="quiet small" aria-pressed={p.state==='heard'} onClick={()=>note(p,'heard')}>{t.noteHeard}</button>
         <button className="quiet small" aria-pressed={p.state==='visited'} onClick={()=>note(p,'visited')}>{t.noteVisited}</button>
@@ -118,7 +128,7 @@ function PlaceKnowledge({base,csrf,map,lang}:{base:string;csrf:string;map:AtlasM
     {message&&<p className="error small" role="alert">{message}</p>}</details>;
 }
 
-type Draft={x:number;y:number;title:string;content:string;share:boolean};
+type Draft={x:number;y:number;title:string;content:string;share:boolean;operation:string};
 type Props={base:string;lang:Lang;tv?:boolean;gm?:boolean;shared:string|null;snapshot:Pick<Snapshot,'elements'>;onNavigate?:(map:AtlasMap,crumbs:AtlasMap[])=>void;
   /** Jeton CSRF : MJ, pour noter les lieux ; joueur, pour poser ses épingles. Absent : carte en lecture seule. */
   csrf?:string};
@@ -158,11 +168,11 @@ export function WorldMap({base,lang,tv=false,gm=false,shared,snapshot,onNavigate
     if(!pinning||!stage.current)return;
     const box=stage.current.getBoundingClientRect();
     const at=(v:number)=>Math.min(1,Math.max(0,Math.round(v*10000)/10000));
-    setDraft({x:at((event.clientX-box.left)/box.width),y:at((event.clientY-box.top)/box.height),title:'',content:'',share:false});setPinning(false);
+    setDraft({x:at((event.clientX-box.left)/box.width),y:at((event.clientY-box.top)/box.height),title:'',content:'',share:false,operation:op()});setPinning(false);
   };
   const save=()=>{
     if(!draft||!current||!draft.title.trim())return;
-    api(base+'/notebook',{method:'POST',body:JSON.stringify({operation_id:op(),kind:'place',title:draft.title.trim(),content:draft.content,
+    api(base+'/notebook',{method:'POST',body:JSON.stringify({operation_id:draft.operation,kind:'place',title:draft.title.trim(),content:draft.content,
       visibility:draft.share?'group':'private',pin:{map:'codex:'+current.id,x:draft.x,y:draft.y}})},csrf)
       .then(()=>{setDraft(null);setPinError('');reloadPins();}).catch(()=>setPinError(t.pinFailed));
   };

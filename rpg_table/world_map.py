@@ -139,12 +139,18 @@ class WorldMap:
 
     async def knowledge(self, actor, session, slug, state, rid):
         """Le MJ courant (humain ou MJ IA, table:write) note un lieu entendu, visité ou oublié pour le groupe."""
+        from rpg_table.console import ai_actor
         from rpg_table.realtime import Room
         scenes = self.rooms.scenes
         context = await scenes.hub.authorize(actor, session, rid, permission='write', gm=True)
+        if ai_actor(actor) and context.get('gm_type') != 'ai':
+            raise TableError(409, code='human_gm_present')  # devant un MJ humain, c'est lui qui note ce que sait le groupe
         try:
+            if state == 'heard' and await self.current(context, slug, rid) == 'visited':
+                # Un PNJ reparle d'un lieu déjà traversé : il reste visité (seul « none » remet à zéro).
+                return {'location_id': 'location/' + slug, 'state': 'visited'}
             await scenes.codex_write('PUT', '/place-knowledge/' + slug, context, rid, {'state': state},
-                                     scopes=('codex:reveal',))
+                                     scopes=('codex:read', 'codex:reveal'))
         except TableError as error:
             # Lieu absent ou réservé au MJ : dit tel quel. Délégation sans `reveal` (campagne préparée avant ce lot) ou
             # codex en panne : 503, jamais un 403 qui ferait croire au MJ qu'il n'a pas le droit.
@@ -154,6 +160,19 @@ class WorldMap:
         await self.rooms.broadcast(self.rooms.rooms.setdefault(session, Room()),
                                    {'v': 1, 'type': 'world_map.changed', 'payload': {}})
         return {'location_id': 'location/' + slug, 'state': state}
+
+    async def current(self, context, slug, rid):
+        """État d'un lieu pour le groupe, lu dans la vue MJ des cartes (lieu placé ou zone qui le représente) ; None s'il
+        n'est sur aucune carte."""
+        scenes = self.rooms.scenes
+        page = await scenes.sources.read('codex', '/api/v1/universes/' + scenes.universe(context) + '/maps', rid,
+                                         params={'campaign_ref': context['campaign_ref'], 'limit': MAPS}, maximum=LIST_BYTES)
+        ref = 'location/' + slug
+        for card in page.get('items') or [] if isinstance(page, dict) else []:
+            for item in [*(card.get('places') or []), *(card.get('areas') or [])] if isinstance(card, dict) else []:
+                if isinstance(item, dict) and item.get('location_id') == ref and item.get('state') in ('visited', 'heard', 'known'):
+                    return item['state']
+        return None
 
 
 def attach_world_map(app, rooms, actor, query):

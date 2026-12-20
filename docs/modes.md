@@ -104,13 +104,17 @@ Découverte progressive (CDC Carte du monde, lot 4 : MO-9, MO-12 à MO-15) :
   le MJ courant, humain ou MJ IA (`table:write`), note un lieu **entendu** (un PNJ en parle) ou **visité** (le groupe le traverse),
   ou l'oublie. La table appelle `PUT /universes/{slug}/place-knowledge/{location_slug}` du codex avec sa délégation `reveal` sur la
   campagne (accordée par le hub à chaque préparation de partie) : une campagne préparée avant ce lot la reçoit à la prochaine
-  préparation ; d'ici là, 503. Lieu absent : 404 ; lieu réservé au MJ : 422. Puis la salle reçoit `world_map.changed`, sans
-  contenu : chaque écran relit sa propre projection, rien du lieu ne passe par la salle.
+  préparation ; d'ici là, 503. Lieu absent : 404 ; lieu réservé au MJ : 422. Le jeton de la table porte `codex:read` et
+  `codex:reveal` (le codex lit le contexte de la campagne). Un lieu déjà visité dont on reparle (`heard`) reste visité : seul
+  `none` remet à zéro. Le MJ IA (jeton de service) est refusé dans une partie à MJ humain (409 `human_gm_present`, comme
+  pour l'ambiance). Puis la salle reçoit `world_map.changed`, sans contenu : chaque écran relit sa propre projection (et
+  ses épingles), rien du lieu ne passe par la salle.
 - Ce que reçoivent joueurs et télé reste la projection du codex : un lieu entendu arrive **flou et nommé**, à l'emplacement
   approximatif calculé par le codex (`approximate: true`, jamais la position exacte) ; visité, il est net. Un lieu secret n'est
   jamais relayé avant sa découverte (tests par rôle, télé comprise).
-- Le MJ voit sous la carte « Ce que sait le groupe » : chaque lieu, son état, et les gestes « Entendu », « Visité », « Oublier »
-  (sauf pour un lieu connu de tous au départ). Le co-hôte en lecture seule ne les a pas.
+- Le MJ voit sous la carte « Ce que sait le groupe » : chaque lieu placé ou région qui représente un lieu, son état, et les
+  gestes « Entendu », « Visité », « Oublier » (sauf pour un lieu connu de tous au départ) ; un refus définitif (lieu réservé
+  au MJ, absent, MJ humain) est dit tel quel. Le co-hôte en lecture seule ne les a pas.
 - **Épingles du joueur** (MO-14, MO-15, CJ-5) : « 📍 Épingler », puis un toucher sur la carte, un titre et une note. L'épingle est
   une entrée « lieu » de son carnet (`pin = {map: codex:map/<slug>, x, y}`), relayée à rpg-characters comme toute note
   (`POST /notebook`, `GET /notebook?map=`) : privée par défaut, visible du groupe si le joueur coche « Partager avec le groupe »
