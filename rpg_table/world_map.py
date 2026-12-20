@@ -85,14 +85,19 @@ class WorldMap:
         public = context['role'] != 'gm' or view == 'tv' or actor.get('token_use') == 'tv'
         return context, public
 
-    async def listing(self, actor, session, rid, lang, view):
+    async def cards(self, actor, session, rid, lang, view, audience=None):
+        """Cartes du codex pour l'audience, sans liste blanche : pour la table seulement (voyages, lot 2)."""
         scenes = self.rooms.scenes
-        context, public = await self.audience(actor, session, view, rid)
+        context, public = audience or await self.audience(actor, session, view, rid)
         params = {'campaign_ref': context['campaign_ref'], 'lang': lang, 'limit': MAPS} | ({'projection': 'players'} if public else {})
         page = await scenes.sources.read('codex', '/api/v1/universes/' + scenes.universe(context) + '/maps', rid,
                                          params=params, maximum=LIST_BYTES)
-        cards = [c for c in page.get('items', []) if isinstance(c, dict) and re.fullmatch('map/' + SLUG, str(c.get('id')))] \
+        return [c for c in page.get('items', []) if isinstance(c, dict) and re.fullmatch('map/' + SLUG, str(c.get('id')))] \
             if isinstance(page, dict) and isinstance(page.get('items'), list) else []
+
+    async def listing(self, actor, session, rid, lang, view):
+        context, public = await self.audience(actor, session, view, rid)
+        cards = await self.cards(actor, session, rid, lang, view, (context, public))
         items = [map_view(card, lang, not public) for card in cards]
         world = next((m['id'] for m in items if m['world']), None)
         return {'items': items, 'world': world}
@@ -144,3 +149,22 @@ def attach_world_map(app, rooms, actor, query):
             raise TableError(422)
         raw, mime = await world.image(await actor(request), str(ident), map_slug, size, view, request.state.request_id)
         return Response(raw, media_type=mime, headers={'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'})
+
+    from rpg_table.travel import Travel, TravelCommand
+    travel = Travel(rooms)
+    rooms.travel = travel
+
+    @app.get('/api/v1/sessions/{ident}/travel')
+    async def travel_get(ident: UUID, request: Request):
+        """Voyage de la campagne (CDC Carte du monde, lot 2) : position du groupe, trajet passé, itinéraire, échelles."""
+        query(request, set())
+        return await travel.get(await actor(request), str(ident), request.state.request_id)
+
+    @app.post('/api/v1/sessions/{ident}/travel')
+    async def travel_command(ident: UUID, body: TravelCommand, request: Request):
+        """Proposer un itinéraire (joueur ou MJ) ; le MJ seul pose le groupe, règle l'échelle, valide, refuse, arrête et
+        avance d'un jour."""
+        query(request, set())
+        principal = await actor(request)
+        rooms.rate(principal['sub'])
+        return await travel.command(principal, str(ident), body, request.state.request_id)

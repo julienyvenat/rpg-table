@@ -494,6 +494,67 @@ def create_mcp(app_getter=None, *, transport='http') -> MCPServer:
                 body[key] = value
         return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/clock', body=body)
 
+    @server.tool(description=('Cartes du monde, des régions et des lieux que l’appelant peut voir, avec leurs lieux placés '
+        '(location_id, x, y en fractions de l’image, state) et leurs zones. MJ : tout, lieux secrets compris (state secret) ; '
+        'ne nommez jamais un lieu secret aux joueurs. Lecture.'))
+    async def get_world_maps(session_id: UUID, ctx: Context, lang: Literal['en', 'fr'] = 'en') -> CallToolResult:
+        return await call(ctx, 'GET', f'/api/v1/sessions/{session_id}/world-map', params={'lang': lang})
+
+    @server.tool(description=('Voyage de la campagne : carte (map_id), position du groupe {x, y}, trajet passé (trail), échelles '
+        'des cartes (largeur en miles) et itinéraire (route : status proposed/validated/arrived, by player/gm/ai, points, '
+        'distance_miles, estimate de rpg-rules, days, day). Lecture.'))
+    async def get_travel(session_id: UUID, ctx: Context) -> CallToolResult:
+        return await call(ctx, 'GET', f'/api/v1/sessions/{session_id}/travel')
+
+    @server.tool(description=('Poser l’épingle du groupe sur une carte (x, y en fractions de l’image), au départ ou après un '
+        'déplacement hors voyage ; le trajet passé repart de là. MJ courant + table:write ; operation_id stable.'))
+    async def place_party(session_id: UUID, operation_id: UUID, map_id: Annotated[str, Field(pattern=r'^map/[a-z0-9]+(?:[_-][a-z0-9]+)*$')],
+                          x: Annotated[float, Field(ge=0, le=1)], y: Annotated[float, Field(ge=0, le=1)], ctx: Context) -> CallToolResult:
+        return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/travel', body={
+            'action': 'place', 'operation_id': str(operation_id), 'map_id': map_id, 'x': x, 'y': y})
+
+    @server.tool(description=('Tracer un itinéraire depuis la position du groupe : waypoints [{x, y}] et/ou to_place (location_id '
+        'd’un lieu de la carte, voir get_world_maps). pace slow/normal/fast, terrain dominant (arctic, coastal, desert, forest, '
+        'grassland, hill, mountain, swamp, underdark, urban, waterborne), road (bonne route), mounted (montures). La distance '
+        'vient de l’échelle de la carte, sinon donnez distance_miles ; rpg-rules estime la durée. L’itinéraire est proposé : '
+        'validez-le ensuite avec decide_route. Un seul voyage à la fois (travel_in_progress). operation_id stable.'))
+    async def propose_route(session_id: UUID, operation_id: UUID,
+                            map_id: Annotated[str, Field(pattern=r'^map/[a-z0-9]+(?:[_-][a-z0-9]+)*$')], ctx: Context,
+                            waypoints: Annotated[list[dict], Field(max_length=30)] | None = None,
+                            to_place: Annotated[str, Field(pattern=r'^location/[a-z0-9]+(?:[_-][a-z0-9]+)*$')] | None = None,
+                            pace: Literal['slow', 'normal', 'fast'] = 'normal',
+                            terrain: Annotated[str, Field(pattern=r'^[a-z]{1,30}$')] | None = None,
+                            road: bool = False, mounted: bool = False,
+                            distance_miles: Annotated[float, Field(gt=0, le=100000)] | None = None,
+                            lang: Literal['en', 'fr'] = 'en') -> CallToolResult:
+        body = {'action': 'propose', 'operation_id': str(operation_id), 'map_id': map_id, 'waypoints': waypoints or [],
+                'pace': pace, 'road': road, 'mounted': mounted, 'lang': lang}
+        for key, value in (('to_place', to_place), ('terrain', terrain), ('distance_miles', distance_miles)):
+            if value is not None:
+                body[key] = value
+        return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/travel', body=body)
+
+    @server.tool(description=('Décider d’un itinéraire : decision validate (le voyage commence ; days seulement si rpg-rules ne '
+        'l’a pas estimé, ex. bateau), refuse (avec reason, l’explication montrée aux joueurs) ou stop (arrêter un voyage en '
+        'cours là où est le groupe, ex. rencontre). MJ courant + table:write ; operation_id stable.'))
+    async def decide_route(session_id: UUID, operation_id: UUID, route_id: Annotated[str, Field(pattern=r'^route/[0-9a-f-]{36}$')],
+                           decision: Literal['validate', 'refuse', 'stop'], ctx: Context,
+                           days: Annotated[int, Field(ge=1, le=365, strict=True)] | None = None,
+                           reason: Annotated[str, Field(min_length=1, max_length=500)] | None = None) -> CallToolResult:
+        body = {'action': decision, 'operation_id': str(operation_id), 'route_id': route_id}
+        for key, value in (('days', days), ('reason', reason)):
+            if value is not None:
+                body[key] = value
+        return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/travel', body=body)
+
+    @server.tool(description=('Jour suivant d’un voyage validé : l’horloge de jeu avance d’une journée (la dernière : le reste '
+        'du trajet), l’épingle du groupe avance d’autant ; status arrived à l’arrivée. MJ courant + table:write ; '
+        'operation_id stable.'))
+    async def advance_travel(session_id: UUID, operation_id: UUID, route_id: Annotated[str, Field(pattern=r'^route/[0-9a-f-]{36}$')],
+                             ctx: Context, lang: Literal['en', 'fr'] = 'en') -> CallToolResult:
+        return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/travel', body={
+            'action': 'advance', 'operation_id': str(operation_id), 'route_id': route_id, 'lang': lang})
+
     @server.tool(description=('Lister les états du système de règles de la partie (nom, texte, effets et fins décrits par '
         'rpg-rules) et la durée d’un round en secondes. Lecture pour tout participant.'))
     async def list_conditions(session_id: UUID, ctx: Context, lang: Literal['en', 'fr'] = 'en') -> CallToolResult:

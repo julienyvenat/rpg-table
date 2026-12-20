@@ -1,0 +1,346 @@
+"""Carte du monde, lot 2 (CDC « Carte du monde et voyages », MO-6 à MO-8) : position du groupe, trajet passé, itinéraire
+proposé puis validé par le MJ, durée selon les règles et horloge avancée jour par jour.
+
+- Le voyage appartient à la campagne, pas à la séance : la position et le trajet passé se retrouvent à la séance suivante
+  (table `TravelRecord`, comme les portes et l'exploration de `vision_store`). Coordonnées en fractions de l'image de la
+  carte du codex (`map/<slug>`), comme ses lieux.
+- MO-7 : un joueur ou le MJ propose un itinéraire (points cliqués, ou un lieu d'arrivée `to_place`) ; seul le MJ le valide
+  (le MJ IA reçoit un tour `travel_route` et tranche par l'outil MCP `decide_route`). Un joueur ne vise qu'une carte et un
+  lieu de sa projection (`projection=players`) : un lieu secret n'existe pas pour lui (404), rien ne le distingue d'un
+  lieu inconnu. Un itinéraire du MJ reste au MJ tant qu'il n'est pas validé.
+- MO-8 : la distance vient de l'échelle de la carte (largeur de l'image en miles, réglée par le MJ pour la campagne), ou
+  est donnée avec l'itinéraire ; rpg-rules l'estime (`estimate_duration`, rythme, terrain, bonne route, monture : paquet
+  1.12.0). Chaque « jour suivant » avance l'horloge de la table d'une journée (la dernière : le reste du trajet) et
+  l'épingle d'autant le long de l'itinéraire ; le trajet passé s'allonge (pointillés).
+"""
+import asyncio
+import math
+from typing import Annotated, Literal, Union
+from uuid import UUID, uuid4, uuid5
+
+from pydantic import Field, StrictBool, StrictInt
+from sqlalchemy import Column, JSON
+from sqlmodel import Field as SQLField, Session, SQLModel
+
+from rpg_table.errors import TableError
+from rpg_table.schemas import Strict
+
+DAY = 86400
+MAP = r'^map/[a-z0-9]+(?:[_-][a-z0-9]+)*$'
+PLACE = r'^location/[a-z0-9]+(?:[_-][a-z0-9]+)*$'
+ROUTE = r'^route/[0-9a-f-]{36}$'
+TRAIL = 500  # points gardés du trajet passé (les plus anciens tombent)
+POINTS = 30
+SHOWN = ('known', 'visited', 'heard')
+ESTIMATE = ('days', 'seconds', 'elapsed_seconds', 'pace', 'requested_pace', 'max_pace', 'terrain', 'road', 'mounted',
+            'miles_per_day', 'day_seconds', 'last_day_miles', 'last_day_seconds', 'rules')
+Fraction = Annotated[float, Field(ge=0, le=1, strict=False, allow_inf_nan=False)]
+
+
+class Point(Strict):
+    x: Fraction
+    y: Fraction
+
+
+class TravelPlace(Strict):
+    """Le MJ pose l'épingle du groupe (début de campagne, téléportation) ; le trajet passé repart de là."""
+    action: Literal['place']
+    operation_id: UUID
+    map_id: str = Field(pattern=MAP, max_length=120)
+    x: Fraction
+    y: Fraction
+
+
+class TravelScale(Strict):
+    """Échelle d'une carte pour la campagne : largeur de l'image en miles (null : la retirer)."""
+    action: Literal['scale']
+    operation_id: UUID
+    map_id: str = Field(pattern=MAP, max_length=120)
+    miles_across: float | None = Field(default=None, gt=0, le=100000, strict=False, allow_inf_nan=False)
+
+
+class TravelPropose(Strict):
+    action: Literal['propose']
+    operation_id: UUID
+    map_id: str = Field(pattern=MAP, max_length=120)
+    waypoints: list[Point] = Field(default_factory=list, max_length=POINTS)
+    to_place: str | None = Field(default=None, pattern=PLACE, max_length=200)
+    pace: Literal['slow', 'normal', 'fast'] = 'normal'
+    terrain: str | None = Field(default=None, pattern=r'^[a-z]{1,30}$')
+    road: StrictBool = False
+    mounted: StrictBool = False
+    distance_miles: float | None = Field(default=None, gt=0, le=100000, strict=False, allow_inf_nan=False)
+    lang: Literal['en', 'fr'] = 'en'
+
+
+class TravelDecide(Strict):
+    """`validate` / `refuse` un itinéraire proposé ; `stop` arrête un voyage en cours là où est le groupe. `days` : durée
+    décidée par le MJ quand les règles ne l'estiment pas (voie d'eau, moteur indisponible)."""
+    action: Literal['validate', 'refuse', 'stop']
+    operation_id: UUID
+    route_id: str = Field(pattern=ROUTE)
+    days: StrictInt | None = Field(default=None, ge=1, le=365)
+    reason: str | None = Field(default=None, min_length=1, max_length=500)
+
+
+class TravelAdvance(Strict):
+    """Jour suivant : l'horloge avance d'une journée de voyage, l'épingle d'autant."""
+    action: Literal['advance']
+    operation_id: UUID
+    route_id: str = Field(pattern=ROUTE)
+    lang: Literal['en', 'fr'] = 'en'
+
+
+TravelCommand = Annotated[Union[TravelPlace, TravelScale, TravelPropose, TravelDecide, TravelAdvance],
+                          Field(discriminator='action')]
+
+
+class TravelRecord(SQLModel, table=True):
+    """Voyage d'une campagne (CDC §9) : carte, position, trajet passé, échelles, itinéraire et progression."""
+    campaign_ref: str = SQLField(primary_key=True)
+    data: dict = SQLField(sa_column=Column(JSON, nullable=False))
+    revision: int = 0
+
+
+class TravelOperation(SQLModel, table=True):
+    campaign_ref: str = SQLField(primary_key=True)
+    actor_sub: str = SQLField(primary_key=True)
+    operation_id: str = SQLField(primary_key=True)
+    command_hash: str
+    response: dict = SQLField(sa_column=Column(JSON, nullable=False))
+
+
+def empty():
+    return {'map_id': None, 'position': None, 'trail': [], 'scales': {}, 'route': None}
+
+
+def view(data, revision, gm):
+    """Le MJ voit tout ; joueurs et télé, sans l'itinéraire du MJ pas encore validé (il peut viser un lieu secret)."""
+    result = {key: data.get(key) for key in empty()} | {'revision': revision}
+    route = result['route']
+    if not gm and route and route['status'] == 'proposed' and route['by'] != 'player':
+        result['route'] = None
+    return result
+
+
+def scaled(points, ratio):
+    """Points en unités de la largeur de l'image : x tel quel, y multiplié par hauteur / largeur."""
+    return [(x, y * ratio) for x, y in points]
+
+
+def length(points, ratio):
+    pts = scaled(points, ratio)
+    return sum(math.dist(a, b) for a, b in zip(pts, pts[1:]))
+
+
+def walk(points, ratio, fraction):
+    """Position à `fraction` de la longueur de l'itinéraire, et sommets dépassés depuis le départ."""
+    pts = scaled(points, ratio)
+    total = length(points, ratio)
+    target, run = total * max(0.0, min(1.0, fraction)), 0.0
+    passed = [points[0]]
+    for (a, b), (pa, pb) in zip(zip(pts, pts[1:]), zip(points, points[1:])):
+        step = math.dist(a, b)
+        if run + step >= target and step > 0:
+            t = (target - run) / step
+            return [round(pa[0] + (pb[0] - pa[0]) * t, 6), round(pa[1] + (pb[1] - pa[1]) * t, 6)], passed
+        run += step
+        passed.append(pb)
+    return list(points[-1]), passed
+
+
+class Travel:
+    def __init__(self, rooms):
+        self.rooms = rooms
+        self.locks = {}
+
+    @property
+    def store(self):
+        return self.rooms.store
+
+    def load(self, campaign):
+        with Session(self.store.engine) as db:
+            row = db.get(TravelRecord, campaign)
+            return (empty() | row.data, row.revision) if row else (empty(), 0)
+
+    async def get(self, actor, session_id, rid):
+        context = await self.rooms.hub.authorize(actor, session_id, rid, permission='read', running=False)
+        data, revision = self.load(context['campaign_ref'])
+        return view(data, revision, context['role'] == 'gm' and actor.get('token_use') != 'tv')
+
+    async def command(self, actor, session_id, command, rid):
+        from rpg_table.realtime import Room
+        from rpg_table.rules import digest
+        if actor.get('token_use') == 'tv':
+            raise TableError(403)
+        gm_only = command.action != 'propose'
+        context = await self.rooms.hub.authorize(actor, session_id, rid, permission='write' if gm_only else 'state', gm=gm_only)
+        gm = context['role'] == 'gm'
+        ai = actor.get('token_use') == 'service'
+        if (command.action in ('validate', 'refuse') and context['gm_type'] == 'ai' and not ai
+                and self.store.ai_control(session_id).get('controller') != 'human'):
+            raise TableError(409, code='ai_gm_decides')  # le MJ IA tranche, sauf si l'hôte a repris la main
+        campaign = context['campaign_ref']
+        command_hash = digest(command.model_dump(mode='json') | {'kind': 'travel'})
+        async with self.locks.setdefault(campaign, asyncio.Lock()):
+            with Session(self.store.engine) as db:
+                old = db.get(TravelOperation, (campaign, actor['sub'], str(command.operation_id)))
+                if old is not None:
+                    if old.command_hash != command_hash:
+                        raise TableError(409)
+                    return old.response
+            data, revision = self.load(campaign)
+            extra = {}
+            if command.action == 'place':
+                data.update(map_id=command.map_id, position=[command.x, command.y], trail=[[command.x, command.y]])
+            elif command.action == 'scale':
+                scales = dict(data['scales'])
+                if command.miles_across is None:
+                    scales.pop(command.map_id, None)
+                else:
+                    scales[command.map_id] = command.miles_across
+                data['scales'] = scales
+            elif command.action == 'propose':
+                data['route'] = await self.propose(actor, session_id, context, data, command, gm, ai, rid)
+            elif command.action == 'advance':
+                extra = await self.advance(actor, session_id, context, data, command, rid)
+            else:
+                self.decide(data, command)
+            revision += 1
+            response = view(data, revision, gm) | extra
+            with self.store.lock, Session(self.store.engine) as db:
+                self.store.transaction(db)
+                row = db.get(TravelRecord, campaign) or TravelRecord(campaign_ref=campaign, data={})
+                row.data, row.revision = data, revision
+                db.add(row)
+                db.add(TravelOperation(campaign_ref=campaign, actor_sub=actor['sub'], operation_id=str(command.operation_id),
+                                       command_hash=command_hash, response=response))
+                db.commit()
+            room = self.rooms.rooms.setdefault(session_id, Room())
+            await self.rooms.broadcast(room, {'v': 1, 'type': 'travel.updated', 'visibility': 'public',
+                                              'payload': view(data, revision, False), 'gm_payload': view(data, revision, True)})
+        if command.action == 'propose' and not gm and context['gm_type'] == 'ai':
+            await self.ai_turn(actor, session_id, context, command, data['route'], rid)
+        return response
+
+    async def cards(self, actor, session_id, rid, lang):
+        """Cartes de l'audience, telles que le codex les rend (projection des joueurs pour un joueur)."""
+        from rpg_table.world_map import WorldMap
+        return await WorldMap(self.rooms).cards(actor, session_id, rid, lang, 'default')
+
+    async def propose(self, actor, session_id, context, data, command, gm, ai, rid):
+        route = data.get('route')
+        if route and route['status'] == 'validated':
+            raise TableError(409, code='travel_in_progress')
+        card = next((c for c in await self.cards(actor, session_id, rid, command.lang) if c['id'] == command.map_id), None)
+        if card is None:
+            raise TableError(404)
+        points = [[p.x, p.y] for p in command.waypoints]
+        if command.to_place is not None:
+            place = next((p for p in card.get('places') or [] if p.get('location_id') == command.to_place
+                          and (gm or p.get('state') in SHOWN)), None)
+            if place is None or not all(isinstance(place.get(k), (int, float)) for k in ('x', 'y')):
+                raise TableError(404, code='unknown_place')
+            points.append([place['x'], place['y']])
+        if data['position'] and data['map_id'] == command.map_id:
+            points.insert(0, list(data['position']))
+        if len(points) < 2:
+            raise TableError(422, code='route_too_short')
+        width, height = card.get('width'), card.get('height')
+        ratio = height / width if isinstance(width, (int, float)) and isinstance(height, (int, float)) and width > 0 else 1
+        miles = command.distance_miles
+        if miles is None:
+            scale = data['scales'].get(command.map_id)
+            if not scale:
+                raise TableError(422, code='distance_required')
+            miles = round(length(points, ratio) * scale, 2)
+            if miles <= 0:
+                raise TableError(422, code='route_too_short')
+        activity = {'type': 'travel', 'pace': command.pace, 'distance_miles': miles} \
+            | ({'terrain': command.terrain} if command.terrain else {}) | ({'road': True} if command.road else {}) \
+            | ({'mounted': True} if command.mounted else {})
+        result = await self.rooms.resolver.gateway.resolve(context['edition_id'], {
+            'context': {'phase': 'out_of_combat', 'creatures': [{'id': 'clock'}]},
+            'action': {'kind': 'estimate_duration', 'activity': activity}}, command.lang, rid)
+        brick = next((e for e in result.get('effects') or [] if e.get('brick') == 'time.estimate'), None)
+        estimate = {k: brick[k] for k in ESTIMATE if k in brick} if result.get('outcome') == 'effects' and brick else None
+        if estimate is not None and not (type(estimate.get('days')) is int and type(estimate.get('elapsed_seconds')) is int):
+            estimate = None
+        referral = None if estimate else ((result.get('referral') or {}).get('reason') or 'not_estimated')
+        return {'id': 'route/' + str(uuid4()), 'status': 'proposed', 'by': 'ai' if ai else 'gm' if gm else 'player',
+                'author_sub': actor['sub'], 'map_id': command.map_id, 'points': points, 'ratio': ratio,
+                'pace': command.pace, 'terrain': command.terrain, 'road': command.road, 'mounted': command.mounted,
+                'distance_miles': miles, 'estimate': estimate, 'referral': referral,
+                'days': estimate['days'] if estimate else None, 'day': 0, 'fraction': 0.0}
+
+    def decide(self, data, command):
+        route = data.get('route')
+        if not route or route['id'] != command.route_id:
+            raise TableError(404)
+        wanted = 'validated' if command.action == 'stop' else 'proposed'
+        if route['status'] != wanted:
+            raise TableError(409, code='route_' + route['status'])
+        if command.action == 'validate':
+            days = command.days or route['days']
+            if not days:
+                raise TableError(422, code='days_required')
+            route.update(status='validated', days=days, reason=command.reason)
+            if data['map_id'] != route['map_id'] or not data['position']:
+                data.update(map_id=route['map_id'], position=list(route['points'][0]), trail=[list(route['points'][0])])
+        else:
+            data['route'] = None  # refusé, ou arrêté là où est le groupe (rencontre, changement d'avis)
+
+    async def advance(self, actor, session_id, context, data, command, rid):
+        from rpg_table.rules import ClockCommand
+        route = data.get('route')
+        if not route or route['id'] != command.route_id:
+            raise TableError(404)
+        if route['status'] != 'validated':
+            raise TableError(409, code='route_' + route['status'])
+        day, days, estimate = route['day'] + 1, route['days'], route['estimate']
+        last = day >= days
+        if last and estimate and route['days'] == estimate['days']:
+            seconds = estimate['elapsed_seconds'] - (days - 1) * DAY  # dernière journée : le reste du trajet
+        else:
+            seconds = DAY
+        if last:
+            fraction = 1.0
+        elif estimate and estimate.get('miles_per_day') and route['days'] == estimate['days']:
+            fraction = min(1.0, day * estimate['miles_per_day'] / route['distance_miles'])
+        else:
+            fraction = day / days
+        _, already = walk(route['points'], route['ratio'], route['fraction'])
+        position, passed = walk(route['points'], route['ratio'], fraction)
+        version = self.store.snapshot(session_id, context['campaign_ref'], role='gm')['version']
+        clock = await self.rooms.resolver.clock(actor, session_id, ClockCommand(
+            operation_id=uuid5(command.operation_id, 'travel-clock'), expected_version=version, seconds=seconds,
+            lang=command.lang), rid)
+        trail = list(data['trail']) + [list(p) for p in passed[len(already):]] + [position]
+        data.update(map_id=route['map_id'], position=position, trail=trail[-TRAIL:])
+        route.update(day=day, fraction=fraction, status='arrived' if last else 'validated')
+        return {'clock': clock.get('clock'), 'seconds': seconds}
+
+    async def ai_turn(self, actor, session_id, context, command, route, rid):
+        """MO-7 avec un MJ IA : il reçoit un tour pour valider ou refuser l'itinéraire du joueur (`decide_route`)."""
+        from rpg_table.actions import TravelRouteTurn
+        agents = getattr(self.rooms, 'agents', None)
+        if agents is None or self.store.ai_control(session_id).get('driver') == 'claude':
+            return
+        estimate = route['estimate'] or {}
+        words = {'fr': (f"Un joueur propose un itinéraire de {route['distance_miles']:g} miles au rythme {route['pace']}"
+                        + (f", environ {estimate['days']} jour(s)" if estimate.get('days') else '')
+                        + ". Validez-le avec decide_route s'il convient à l'histoire, sinon refusez en expliquant pourquoi."),
+                 'en': (f"A player proposes a {route['distance_miles']:g}-mile route at a {route['pace']} pace"
+                        + (f", about {estimate['days']} day(s)" if estimate.get('days') else '')
+                        + ". Validate it with decide_route if it suits the story, otherwise refuse and explain why.")}
+        character = next((p.get('character_ref') for p in context.get('participants') or []
+                          if p.get('user_id') == actor['sub'] and isinstance(p.get('character_ref'), str)), None)
+        if character is None:
+            return
+        turn = TravelRouteTurn(operation_id=uuid5(command.operation_id, 'travel-route-turn'),
+                               text=words[command.lang], character_ref=character,
+                               lang=command.lang, route_id=route['id'])
+        try:
+            await agents.enqueue(actor, session_id, turn, rid, visibility='gm')
+        except Exception:  # noqa: BLE001 - l'itinéraire est enregistré : jamais d'échec côté joueur
+            pass

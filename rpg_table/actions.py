@@ -41,6 +41,13 @@ class RangeRequestTurn(ActionCommand):
     range_request_id: str = InputField(pattern=r'^range-request/[0-9a-f-]{36}$')
 
 
+class TravelRouteTurn(ActionCommand):
+    """Server-made AI GM turn: a player proposes a travel route, the AI GM validates or refuses it (CDC Carte du monde,
+    MO-7) with the MCP tool `decide_route`. Never accepted from a client."""
+    trigger: Literal['travel_route'] = 'travel_route'
+    route_id: str = InputField(pattern=r'^route/[0-9a-f-]{36}$')
+
+
 class AgentLink(SQLModel, table=True):
     session_id: str = Field(primary_key=True)
     actor_sub: str
