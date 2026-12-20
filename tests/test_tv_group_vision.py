@@ -75,7 +75,8 @@ def test_the_screen_never_gets_what_the_gm_alone_sees(screen):
     la télé, seulement l'indicateur « le MJ lance les dés »."""
     live, tv, public, letter = screen
     ids = fogged_scene(live)
-    hidden = (ids['goblin'], ids['dragon'], letter)
+    sketch = str(uuid4())  # dessin privé du MJ
+    hidden = (ids['goblin'], ids['dragon'], letter, sketch)
     gm_view = live.client.get(path(live, 'state'), headers=auth(live)).json()
     assert {'GM_DRAGON', 'FOGGED_GOBLIN', 'GM_SECRET_CLUE', 'GM_SECRET_NOTES'} <= set(leaks(gm_view, 'GM_SECRET_CLUE', 'GM_SECRET_NOTES'))
     socket, first = connected(tv)
@@ -85,7 +86,7 @@ def test_the_screen_never_gets_what_the_gm_alone_sees(screen):
         assert 'notes' not in first and first['fog']['hidden'] == [{'x': 10, 'y': 0, 'w': 10, 'h': 12}]
         with live.client.websocket_connect(path(live), headers=auth(live), subprotocols=['rpg-table.v1']) as gm:
             resume(gm)
-            gm.send_json(command('drawing.create', {'drawing_id': str(uuid4()), 'shape': 'circle', 'visibility': 'private',
+            gm.send_json(command('drawing.create', {'drawing_id': sketch, 'shape': 'circle', 'visibility': 'private',
                                  'pinned': True, 'points': [{'x': 15, 'y': 8}, {'x': 17, 'y': 8}]}))
             assert until(gm, 'ack')
         secret_roll = {'operation_id': str(uuid4()), 'expression': '1d20+5', 'reason': 'GM_SECRET_ROLL', 'visibility': 'gm'}
@@ -110,14 +111,27 @@ def test_the_screen_never_gets_what_the_gm_alone_sees(screen):
     last = [event for event in seen if event['type'] == 'state.updated'][-1]['payload']['state']
     assert last['screen']['zoom'] == {'x': .8, 'y': .7, 'scale': 3}
     assert {t['name']['en'] for t in last['tokens']} == {'ALICE_HERO'}
+    # Une télé qui se reconnecte relit l'historique : il ne contient rien de plus.
+    socket, again = connected(tv)
+    try:
+        say(live, 'PUBLIC_AGAIN')
+        replayed = received(socket, 'PUBLIC_AGAIN')
+    finally:
+        socket.__exit__(None, None, None)
+    assert leaks([again, replayed], *hidden) == []
     # Les lectures REST de la télé, une à une : aucune n'en dit plus que le WebSocket (`party` lit les fiches, absentes
     # du faux service de ce test).
-    for suffix in ('state', 'events', 'chat', 'rolls', 'hidden-rolls?view=tv', 'drawings?view=tv', 'media?view=tv',
-                   'measures?view=tv', 'walls', 'vision/party', 'zones', 'private-messages', 'notebook',
-                   'presentation', 'recap', f'media/{letter}/file?view=tv'):
+    reads = {'state': 200, 'events': 200, 'chat': 200, 'rolls': 200, 'hidden-rolls?view=tv': 200, 'drawings?view=tv': 200,
+             'media?view=tv': 200, 'measures?view=tv': 200, 'zones': 200, 'walls': 403, 'vision/party': 403,
+             'private-messages': 403, 'notebook': 403, 'presentation': 403, 'recap': 404, f'media/{letter}/file?view=tv': 404}
+    for suffix, status in reads.items():
         response = tv.get(suffix)
-        assert response.status_code in (200, 401, 403, 404), (suffix, response.status_code)
+        assert response.status_code == status, (suffix, response.status_code)
         assert leaks(response.text, *hidden) == [], suffix
+    # Le MJ, lui, retrouve tout : les marqueurs cherchés existent bien.
+    gm_reads = ''.join(live.client.get(path(live, suffix), headers=auth(live)).text for suffix in ('events', 'drawings', 'hidden-rolls'))
+    assert {'GM_SECRET_ROLL', 'GM_SECRET_AMBUSH', 'GM_SECRET_WHISPER', 'GM_SECRET_TWIST'} <= set(
+        leaks(gm_reads, 'GM_SECRET_ROLL', 'GM_SECRET_AMBUSH', 'GM_SECRET_WHISPER', 'GM_SECRET_TWIST')) and sketch in gm_reads
 
 
 def vault_scene(live):
@@ -165,9 +179,10 @@ def test_a_gm_zoom_on_what_the_party_does_not_see_reveals_nothing(screen, mode):
     states = [event['payload']['state'] for event in seen if event['type'] == 'state.updated']
     assert states[-1]['screen']['zoom'] == {'x': .9, 'y': .5, 'scale': 3}
     assert all(cells(state, 18, 6) == '0' and cells(state, 17, 5) == '0' for state in states)
-    assert leaks(tv.get('state').text, ids['ogre']) == [] and leaks(tv.get('walls').text, 'gm-secret-door') == []
+    assert leaks(tv.get('state').text, ids['ogre'], 'gm-secret-door') == [] and tv.get('walls').status_code == 403
     # Le MJ, lui, voit l'ogre et la porte : le test porte bien sur ce qui est caché.
     assert set(leaks(live.client.get(path(live, 'state'), headers=auth(live)).json())) >= {'VAULT_OGRE'}
+    assert 'gm-secret-door' in live.client.get(path(live, 'walls'), headers=auth(live)).text
 
 
 def test_two_screens_receive_the_same_content(screen):
