@@ -98,6 +98,37 @@ révélée apparaît seule) ; aller d'une carte à l'autre ne fait aucun appel. 
 qu'elle ouvre et de sa carte parente sont préparées. L'ancienne carte reste à l'écran tant que la nouvelle n'est pas prête : jamais
 d'écran de chargement. Preuves : `tests/test_world_map.py` (par rôle) et `tests/test_world_map_browser.py` (390 px, télé, MJ, FR + EN).
 
+## Voyages (CDC Carte du monde et voyages, lot 2 : MO-6 à MO-8)
+
+Le voyage appartient à la **campagne** (tables `travelrecord` et `traveloperation`, créées au démarrage comme les autres
+tables additives) : la position du groupe et son trajet passé se retrouvent à la séance suivante. Coordonnées en fractions
+de l'image d'une carte du codex (`map/<slug>`), comme ses lieux. Code : `rpg_table/travel.py`, `frontend/src/components/Travel.tsx`.
+
+- `GET /api/v1/sessions/{id}/travel` : `{map_id, position, trail, scales, route, revision}`. Joueurs et télé : sans
+  l'itinéraire du MJ tant qu'il n'est pas validé (il peut viser un lieu secret).
+- `POST /api/v1/sessions/{id}/travel` (`operation_id` rejouable, même réponse ; même id avec un autre contenu : 409) :
+  - `propose` (joueur ou MJ) : `map_id`, `waypoints` `[{x, y}]` et/ou `to_place` (un lieu de la carte), `pace`
+    (`slow`/`normal`/`fast`), `terrain`, `road`, `mounted`, `distance_miles`. Le départ est la position du groupe sur cette
+    carte. La carte et le lieu sont cherchés dans la projection de l'appelant : pour un joueur, un lieu secret n'existe pas
+    (404 `unknown_place`, comme un lieu inconnu). La distance vient de l'échelle de la carte, sinon de `distance_miles`
+    (422 `distance_required`). rpg-rules estime la durée (`estimate_duration`, paquet 1.12.0 : rythme, terrain, bonne route,
+    monture) ; une voie d'eau est renvoyée au MJ (`estimate: null`, `referral`). Un voyage en cours : 409 `travel_in_progress`.
+  - MJ seul (403 pour un joueur) : `place` (`map_id`, `x`, `y` : l'épingle, le trajet passé repart de là), `scale`
+    (`miles_across` : largeur de l'image en miles pour la campagne, `null` la retire), `validate` (avec `days` si les
+    règles n'ont pas donné la durée), `refuse`, `stop` (arrête un voyage en cours là où est le groupe), `advance`.
+  - `advance` (« Jour suivant ») avance l'horloge de la table (`POST /clock`, mêmes expirations d'états) d'une journée de
+    24 h, et la dernière du reste du trajet (`elapsed_seconds` de l'estimation) ; l'épingle avance d'autant le long de
+    l'itinéraire (`miles_per_day` de rpg-rules), le trajet passé s'allonge ; `status: arrived` à l'arrivée.
+- Événement `travel.updated` à chaque changement (projection joueur pour les joueurs et la télé, vue complète pour le MJ).
+- MJ IA : un itinéraire proposé par un joueur lui part en tour `travel_route` (visible du MJ seul) ; il tranche par l'outil
+  MCP `decide_route`, l'hôte humain ne tranche pas à sa place (409 `ai_gm_decides`, sauf reprise en main). Outils MCP :
+  `get_world_maps`, `get_travel`, `place_party`, `propose_route`, `decide_route`, `advance_travel`.
+
+Écrans : épingle dorée du groupe et trajet passé en pointillés sur la carte du monde, pour tous (télé comprise) ;
+« Tracer un itinéraire » sur le téléphone et la tablette (clics sur la carte, un clic près d'un lieu vise ce lieu) ; le MJ
+valide, refuse, avance d'un jour, arrête, place le groupe et règle l'échelle. Preuves : `tests/test_travel.py` (par rôle,
+horloge jour par jour, lieu secret, MJ IA) et `tests/test_world_map_browser.py` (390 px et tablette, FR + EN).
+
 ## Changement de vue sans attente (CDC Accès rapide aux tables, lot 3 : ART-11 à ART-13)
 
 Narration, exploration et combat sont des vues d'une même table : un `state.updated` change `state.mode` et l'écran

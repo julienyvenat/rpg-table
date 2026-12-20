@@ -1,0 +1,135 @@
+/** Voyages sur la carte du monde (CDC Carte du monde et voyages, lot 2, MO-6 à MO-8) : épingle dorée du groupe, trajet
+ *  passé en pointillés, itinéraire tracé par un joueur ou le MJ, validé par le MJ seul, durée estimée par les règles et
+ *  « jour suivant » qui avance l'horloge. Le serveur ne relaie pas aux joueurs l'itinéraire du MJ avant sa validation. */
+import {useEffect,useMemo,useState} from 'react';
+import {api} from '../api';
+import {op} from '../modes';
+import type {Table} from '../hooks/useTable';
+
+type Lang='en'|'fr';
+export type Pt=[number,number];
+type Estimate={days:number;seconds:number;elapsed_seconds:number;pace?:string;requested_pace?:string;max_pace?:string;miles_per_day?:number};
+export type Route={id:string;status:'proposed'|'validated'|'arrived';by:'player'|'gm'|'ai';map_id:string;points:Pt[];pace:string;terrain:string|null;road:boolean;mounted:boolean;distance_miles:number;estimate:Estimate|null;referral:string|null;days:number|null;day:number;reason?:string|null};
+export type TravelView={map_id:string|null;position:Pt|null;trail:Pt[];scales:Record<string,number>;route:Route|null;revision:number};
+
+const PACES=['slow','normal','fast'] as const;
+const TERRAINS=['arctic','coastal','desert','forest','grassland','hill','mountain','swamp','underdark','urban','waterborne'] as const;
+export const TRAVEL_TEXT={
+  fr:{trace:'Tracer un itinéraire',place:'Placer le groupe',cancel:'Annuler',propose:'Proposer',proposeGm:'Proposer l’itinéraire',hint:'Cliquez les étapes sur la carte, jusqu’à l’arrivée.',placeHint:'Cliquez où se trouve le groupe.',
+    pace:'Rythme',paces:{slow:'Lent',normal:'Normal',fast:'Rapide'} as Record<string,string>,terrain:'Terrain',anyTerrain:'Sans précision',
+    terrains:{arctic:'Arctique',coastal:'Littoral',desert:'Désert',forest:'Forêt',grassland:'Plaine',hill:'Collines',mountain:'Montagnes',swamp:'Marais',underdark:'Outreterre',urban:'Urbain',waterborne:'Voie d’eau'} as Record<string,string>,
+    road:'Bonne route',mounted:'À cheval ou sur des montures',distance:'Distance (miles)',scale:'Échelle : largeur de la carte (miles)',saveScale:'Enregistrer',
+    validate:'Valider',refuse:'Refuser',next:'Jour suivant',stop:'Arrêter le voyage',days:'Durée décidée (jours)',
+    proposed:(who:string)=>`Itinéraire proposé par ${who}`,who:{player:'un joueur',gm:'le MJ',ai:'le MJ IA'} as Record<string,string>,waiting:'En attente de la décision du MJ.',
+    summary:(miles:number,days:number|null)=>`${miles.toLocaleString('fr')} miles${days?` · ${days} jour${days>1?'s':''}`:''}`,
+    onRoad:(day:number,days:number)=>`En route : jour ${day} sur ${days}`,arrived:'Le groupe est arrivé.',capped:(pace:string)=>`Rythme ramené à « ${pace} » par le terrain.`,
+    referral:'Les règles ne donnent pas la durée (bateau, moteur indisponible) : le MJ la décide.',error:'Action refusée',
+    errors:{distance_required:'Indiquez la distance : cette carte n’a pas d’échelle.',route_too_short:'Ajoutez au moins une étape.',travel_in_progress:'Un voyage est déjà en cours.',unknown_place:'Lieu inconnu.',days_required:'Indiquez la durée en jours.',ai_gm_decides:'Le MJ IA tranche cet itinéraire.'} as Record<string,string>},
+  en:{trace:'Trace a route',place:'Place the party',cancel:'Cancel',propose:'Propose',proposeGm:'Propose the route',hint:'Click each stop on the map, up to the destination.',placeHint:'Click where the party is.',
+    pace:'Pace',paces:{slow:'Slow',normal:'Normal',fast:'Fast'} as Record<string,string>,terrain:'Terrain',anyTerrain:'Unspecified',
+    terrains:{arctic:'Arctic',coastal:'Coastal',desert:'Desert',forest:'Forest',grassland:'Grassland',hill:'Hill',mountain:'Mountain',swamp:'Swamp',underdark:'Underdark',urban:'Urban',waterborne:'Waterborne'} as Record<string,string>,
+    road:'Good road',mounted:'Mounted',distance:'Distance (miles)',scale:'Scale: map width (miles)',saveScale:'Save',
+    validate:'Validate',refuse:'Refuse',next:'Next day',stop:'Stop the journey',days:'Duration decided (days)',
+    proposed:(who:string)=>`Route proposed by ${who}`,who:{player:'a player',gm:'the GM',ai:'the AI GM'} as Record<string,string>,waiting:'Waiting for the GM’s decision.',
+    summary:(miles:number,days:number|null)=>`${miles.toLocaleString('en')} miles${days?` · ${days} day${days>1?'s':''}`:''}`,
+    onRoad:(day:number,days:number)=>`On the road: day ${day} of ${days}`,arrived:'The party has arrived.',capped:(pace:string)=>`Pace lowered to “${pace}” by the terrain.`,
+    referral:'The rules do not give the duration (boat, engine unavailable): the GM decides it.',error:'Action refused',
+    errors:{distance_required:'Give the distance: this map has no scale.',route_too_short:'Add at least one stop.',travel_in_progress:'A journey is already under way.',unknown_place:'Unknown place.',days_required:'Give the duration in days.',ai_gm_decides:'The AI GM decides this route.'} as Record<string,string>},
+};
+
+/** Voyage de la campagne : lu au chargement, puis suivi par les événements `travel.updated` (révision la plus récente). */
+export function useTravel(table:Table|undefined,tv:boolean):TravelView|null{
+  const [loaded,setLoaded]=useState<TravelView|null>(null);
+  const base=table?.base;
+  useEffect(()=>{
+    if(!base)return;
+    let alive=true;
+    api(`${base}/travel`).then((value:TravelView)=>{if(alive)setLoaded(value);}).catch(()=>{});
+    return()=>{alive=false;};
+  },[base,tv]);
+  const events=table?.game.events;
+  return useMemo(()=>{
+    let best=loaded;
+    for(const event of events||[])if(event.type==='travel.updated'&&event.payload&&(!best||event.payload.revision>=best.revision))best=event.payload;
+    return best;
+  },[loaded,events]);
+}
+
+const line=(points:Pt[])=>points.map(p=>`${p[0]},${p[1]}`).join(' ');
+const pct=(value:number)=>`${Math.round(value*10000)/100}%`;
+
+/** Ce que tout le monde voit sur la carte : trajet passé en pointillés, itinéraire, épingle dorée. */
+export function TravelLayer({travel,mapId,draft}:{travel:TravelView|null;mapId:string;draft?:Pt[]}){
+  const here=travel&&travel.map_id===mapId;
+  const route=travel?.route&&travel.route.map_id===mapId&&travel.route.status!=='arrived'?travel.route:null;
+  return <>
+    <svg className="travel-layer" viewBox="0 0 1 1" preserveAspectRatio="none" aria-hidden="true">
+      {route&&<polyline className={'travel-route status-'+route.status} points={line(route.points)} vectorEffect="non-scaling-stroke"/>}
+      {here&&travel!.trail.length>1&&<polyline className="travel-trail" points={line(travel!.trail)} vectorEffect="non-scaling-stroke"/>}
+      {draft&&draft.length>0&&<polyline className="travel-draft" points={line(draft)} vectorEffect="non-scaling-stroke"/>}
+    </svg>
+    {here&&travel!.position&&<span className="party-pin world-party-pin" role="img" aria-label="Groupe" style={{left:pct(travel!.position[0]),top:pct(travel!.position[1])}}>
+      <svg viewBox="0 0 24 32" aria-hidden="true"><path d="M12 1C5.9 1 1 5.9 1 12c0 8.3 11 19 11 19s11-10.7 11-19C23 5.9 18.1 1 12 1z"/><circle cx="12" cy="12" r="4.5"/></svg></span>}
+  </>;
+}
+
+type Panel={table:Table;travel:TravelView|null;mapId:string;gm:boolean;lang:Lang;mode:null|'route'|'place';setMode:(mode:null|'route'|'place')=>void;draft:Pt[];setDraft:(points:Pt[])=>void};
+/** Commandes du voyage : tracer (joueur et MJ), placer, échelle, valider, refuser, jour suivant, arrêter (MJ). */
+export function TravelPanel({table,travel,mapId,gm,lang,mode,setMode,draft,setDraft}:Panel){
+  const t=TRAVEL_TEXT[lang];
+  const [pace,setPace]=useState('normal'),[terrain,setTerrain]=useState(''),[road,setRoad]=useState(false),[mounted,setMounted]=useState(false);
+  const [miles,setMiles]=useState(''),[days,setDays]=useState(''),[scale,setScale]=useState(''),[problem,setProblem]=useState('');
+  const scaled=Boolean(travel?.scales?.[mapId]);
+  useEffect(()=>{setScale(travel?.scales?.[mapId]?String(travel.scales[mapId]):'');},[travel?.scales,mapId]);
+  const send=async(body:Record<string,unknown>)=>{
+    setProblem('');
+    try{return await api(`${table.base}/travel`,{method:'POST',body:JSON.stringify({operation_id:op(),...body})},table.me?.csrf_token);}
+    catch(err){const code=(err as Error).message;setProblem(t.errors[code]||t.error);return null;}
+  };
+  const route=travel?.route||null;
+  const busy=route?.status==='validated';
+  const propose=async()=>{
+    const done=await send({action:'propose',map_id:mapId,waypoints:draft.map(([x,y])=>({x,y})),pace,road,mounted,lang,
+      ...(terrain?{terrain}:{}),...(miles?{distance_miles:Number(miles)}:{})});
+    if(done){setMode(null);setDraft([]);}
+  };
+  return <section className="travel-panel" aria-label={t.trace}>
+    {route&&<RouteStatus route={route} lang={lang}/>}
+    {gm&&route?.status==='proposed'&&<div className="controls">
+      {!route.estimate&&<label>{t.days} <input type="number" min={1} max={365} value={days} onChange={e=>setDays(e.target.value)}/></label>}
+      <button onClick={()=>send({action:'validate',route_id:route.id,...(days?{days:Number(days)}:{})})}>{t.validate}</button>
+      <button className="secondary" onClick={()=>send({action:'refuse',route_id:route.id})}>{t.refuse}</button></div>}
+    {gm&&busy&&<div className="controls">
+      <button onClick={()=>send({action:'advance',route_id:route!.id,lang})}>{t.next}</button>
+      <button className="secondary" onClick={()=>send({action:'stop',route_id:route!.id})}>{t.stop}</button></div>}
+    {mode==='route'?<div className="travel-form">
+      <p className="small muted">{t.hint}</p>
+      <label>{t.pace} <select value={pace} onChange={e=>setPace(e.target.value)}>{PACES.map(p=><option key={p} value={p}>{t.paces[p]}</option>)}</select></label>
+      <label>{t.terrain} <select value={terrain} onChange={e=>setTerrain(e.target.value)}><option value="">{t.anyTerrain}</option>{TERRAINS.map(v=><option key={v} value={v}>{t.terrains[v]}</option>)}</select></label>
+      <label><input type="checkbox" checked={road} onChange={e=>setRoad(e.target.checked)}/> {t.road}</label>
+      <label><input type="checkbox" checked={mounted} onChange={e=>setMounted(e.target.checked)}/> {t.mounted}</label>
+      {(!scaled||gm)&&<label>{t.distance} <input type="number" min={0.1} step="any" value={miles} onChange={e=>setMiles(e.target.value)}/></label>}
+      <div className="controls"><button disabled={!draft.length} onClick={propose}>{gm?t.proposeGm:t.propose}</button>
+        <button className="quiet" onClick={()=>{setMode(null);setDraft([]);}}>{t.cancel}</button></div></div>
+    :mode==='place'?<div className="controls"><p className="small muted">{t.placeHint}</p><button className="quiet" onClick={()=>setMode(null)}>{t.cancel}</button></div>
+    :<div className="controls">
+      {!busy&&<button className="secondary" onClick={()=>{setDraft([]);setMode('route');}}>{t.trace}</button>}
+      {gm&&!busy&&<button className="quiet" onClick={()=>setMode('place')}>{t.place}</button>}</div>}
+    {gm&&<form className="travel-scale" onSubmit={e=>{e.preventDefault();send({action:'scale',map_id:mapId,miles_across:scale?Number(scale):null});}}>
+      <label>{t.scale} <input type="number" min={0.1} step="any" value={scale} onChange={e=>setScale(e.target.value)}/></label>
+      <button className="quiet" type="submit">{t.saveScale}</button></form>}
+    {problem&&<p className="small error" role="alert">{problem}</p>}
+  </section>;
+}
+
+export function RouteStatus({route,lang}:{route:Route;lang:Lang}){
+  const t=TRAVEL_TEXT[lang];
+  const pace=route.estimate?.pace&&route.estimate.requested_pace?t.capped(t.paces[route.estimate.pace]||route.estimate.pace):null;
+  return <div className={'travel-status status-'+route.status} role="status">
+    {route.status==='proposed'&&<p><b>{t.proposed(t.who[route.by])}</b> · {t.summary(route.distance_miles,route.days)}<br/><span className="small muted">{t.waiting}</span></p>}
+    {route.status==='validated'&&<p><b>{t.onRoad(route.day,route.days||0)}</b> · {t.summary(route.distance_miles,route.days)}</p>}
+    {route.status==='arrived'&&<p><b>{t.arrived}</b></p>}
+    {pace&&<p className="small muted">{pace}</p>}
+    {route.status==='proposed'&&!route.estimate&&<p className="small muted">{t.referral}</p>}
+  </div>;
+}

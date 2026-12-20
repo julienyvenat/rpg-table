@@ -153,6 +153,14 @@ def test_a_player_cannot_name_a_secret_map_nor_place_the_party(trip):
     travel(live, 'alice', 403, action='scale', map_id='map/monde', miles_across=10)
     travel(live, 'alice', 422, action='propose', map_id='map/monde', waypoints=[{'x': 0.1, 'y': 0.1}],
            destination='location/ruines')  # aucun champ en plus
+    travel(live, 'alice', 404, action='propose', map_id='map/repaire', waypoints=[{'x': 0.1, 'y': 0.1}], distance_miles=5)
+    # Le MJ ne pose pas le groupe sur une carte cachée aux joueurs : son id leur partirait avec la position.
+    refused = travel(live, 'gm', 409, action='place', map_id='map/repaire', x=0.1, y=0.1)
+    assert refused['error']['code'] == 'map_hidden_from_players'
+    draft = travel(live, action='propose', map_id='map/repaire', waypoints=[{'x': 0.1, 'y': 0.1}, {'x': 0.5, 'y': 0.5}],
+                   distance_miles=5)['route']
+    travel(live, 'gm', 409, action='validate', route_id=draft['id'])
+    assert 'repaire' not in json.dumps(seen(live, 'alice'))
 
 
 def test_rules_drive_the_estimate_pace_terrain_mount_and_a_boat_goes_to_the_gm(trip):

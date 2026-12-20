@@ -91,7 +91,7 @@ function TvScreen({table}:{table:Table}){
       {subtitle&&<p className="subtitle" aria-live="polite">{subtitle}</p>}
     </main>}
     {mode==='exploration'&&<main className="tv-exploration">
-      <section className={'tv-map'+(snapshot.map.world_map?' tv-world':'')}>{snapshot.map.world_map?<WorldMap base={table.base} lang={table.lang} tv shared={snapshot.map.world_map} snapshot={snapshot}/>:<><Breadcrumb map={snapshot.map}/>{map}{fxCredit}</>}</section>
+      <section className={'tv-map'+(snapshot.map.world_map?' tv-world':'')}>{snapshot.map.world_map?<WorldMap table={table} base={table.base} lang={table.lang} tv shared={snapshot.map.world_map} snapshot={snapshot}/>:<><Breadcrumb map={snapshot.map}/>{map}{fxCredit}</>}</section>
       <aside className="tv-side">{scene&&<img className="tv-place" src={file(scene.media.asset_ref)} alt="Le lieu" decoding="async" fetchPriority="low"/>}
         {snapshot.elements.filter(e=>e.visibility==='public').slice(-4).map(e=><p key={e.id} className="found">◆ {e.label.fr||e.label.en}</p>)}
         {ambience&&!sound&&<p className="muted">Ambiance sonore disponible : activez le son.</p>}</aside>

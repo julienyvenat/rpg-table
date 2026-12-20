@@ -191,6 +191,8 @@ class Travel:
                     return old.response
             data, revision = self.load(campaign)
             extra = {}
+            if command.action in ('place', 'validate'):
+                await self.shown(actor, session_id, context, command, data, rid)
             if command.action == 'place':
                 data.update(map_id=command.map_id, position=[command.x, command.y], trail=[[command.x, command.y]])
             elif command.action == 'scale':
@@ -227,6 +229,18 @@ class Travel:
         """Cartes de l'audience, telles que le codex les rend (projection des joueurs pour un joueur)."""
         from rpg_table.world_map import WorldMap
         return await WorldMap(self.rooms).cards(actor, session_id, rid, lang, 'default')
+
+    async def shown(self, actor, session_id, context, command, data, rid):
+        """Le groupe n'est jamais posé sur une carte que les joueurs ne voient pas : son id (`map/<slug>`) leur serait
+        envoyé avec la position. Révéler d'abord la région, ou rester sur la carte parente."""
+        from rpg_table.world_map import WorldMap
+        route = data.get('route')
+        target = command.map_id if command.action == 'place' else route['map_id'] if route and route['id'] == command.route_id else None
+        if target is None:
+            return
+        cards = await WorldMap(self.rooms).cards(actor, session_id, rid, 'en', 'default', (context, True))
+        if not any(card['id'] == target for card in cards):
+            raise TableError(409, code='map_hidden_from_players')
 
     async def propose(self, actor, session_id, context, data, command, gm, ai, rid):
         route = data.get('route')

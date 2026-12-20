@@ -71,7 +71,7 @@ export function MapScreen({table,onClose,token,handle,fx=false}:{table:Table;onC
   const move=useCallback((value:any)=>{table.game.send('token.move',value);},[table.game.send]);
   return <div className="map-screen" role="dialog" aria-modal="true" aria-label="Carte de la table">
     <header className="bar"><h2>Carte de la table</h2><span className="muted small">{own?'Ce que voit votre personnage':'Même vue que la télé'}</span>{own&&<MyLight table={table} token={token}/>}<button className="quiet" onClick={onClose}>Fermer la carte</button></header>
-    {snapshot.mode==='exploration'&&snapshot.map.world_map?<WorldMap base={table.base} lang={table.lang} shared={snapshot.map.world_map} snapshot={snapshot}/>:<>{snapshot.mode==='exploration'&&<Breadcrumb map={snapshot.map}/>}
+    {snapshot.mode==='exploration'&&snapshot.map.world_map?<WorldMap table={table} base={table.base} lang={table.lang} shared={snapshot.map.world_map} snapshot={snapshot}/>:<>{snapshot.mode==='exploration'&&<Breadcrumb map={snapshot.map}/>}
     {own&&<DoorDialog doors={doors}/>}
     <div className="measure-tool">{measure.toolbar}{draw.toolbar}</div>
     <BattleMap snapshot={snapshot} session={table.session} subject={token?table.me!.subject:''} role="player" view={own?'default':'tv'} readonly lang={table.lang} move={move} zones={table.game.zones} handle={handle} fx={fx} door={own&&token?door:undefined}

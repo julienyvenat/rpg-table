@@ -5,7 +5,10 @@
  *  jusqu'à ce que la nouvelle soit prête. */
 import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import {api} from '../api';
+import {op} from '../modes';
 import type {Snapshot} from '../types';
+import type {Table} from '../hooks/useTable';
+import {TravelLayer,TravelPanel,useTravel,type Pt} from './Travel';
 
 type Lang='en'|'fr';
 type Place={name:string|null;x:number;y:number;state:string;approximate?:boolean;location_id?:string|null;known?:boolean};
@@ -80,9 +83,13 @@ export function KnownPlaces({places,lang}:{places:KnownPlace[];lang:Lang}){
     {places.length?<ul>{places.map(p=><li key={p.key}>◆ {p.name}{p.where&&<small className="muted"> · {p.where}</small>}</li>)}</ul>:<p className="muted">{t.none}</p>}</section>;
 }
 
-type Props={base:string;lang:Lang;tv?:boolean;gm?:boolean;shared:string|null;snapshot:Pick<Snapshot,'elements'>;onNavigate?:(map:AtlasMap,crumbs:AtlasMap[])=>void};
-export function WorldMap({base,lang,tv=false,gm=false,shared,snapshot,onNavigate}:Props){
+type Props={base:string;lang:Lang;tv?:boolean;gm?:boolean;shared:string|null;snapshot:Pick<Snapshot,'elements'>;onNavigate?:(map:AtlasMap,crumbs:AtlasMap[])=>void;table?:Table};
+export function WorldMap({base,lang,tv=false,gm=false,shared,snapshot,onNavigate,table}:Props){
   const t=TEXT[lang],atlas=useAtlas(base,lang,tv);
+  // Voyage (lot 2) : épingle et trajet pour tous ; tracer, placer et décider depuis un téléphone ou l'écran du MJ.
+  const travel=useTravel(table,tv);
+  const [mode,setMode]=useState<null|'route'|'place'>(null);
+  const [draft,setDraft]=useState<Pt[]>([]);
   // Le téléphone du joueur navigue seul ; le MJ pilote l'écran partagé (la télé le suit, elle n'a pas de clic).
   const [local,setLocal]=useState<string|null>(null);
   useEffect(()=>{setLocal(null);},[shared]);
@@ -113,6 +120,17 @@ export function WorldMap({base,lang,tv=false,gm=false,shared,snapshot,onNavigate
   const map=(shown&&real.items.find(m=>m.id===shown.map.id))||wanted;
   // Les zones et lieux relus (terre révélée) s'affichent sur l'image déjà prête, sans attendre une nouvelle image.
   const crumbs=crumbsOf(real,map);
+  const pick=(event:React.MouseEvent<HTMLDivElement>)=>{
+    const box=event.currentTarget.getBoundingClientRect();
+    let point:Pt=[Math.min(1,Math.max(0,(event.clientX-box.left)/box.width)),Math.min(1,Math.max(0,(event.clientY-box.top)/box.height))];
+    // Un clic près d'un lieu de la carte vise ce lieu (2 % de la largeur).
+    const near=map.places.find(p=>Math.hypot(p.x-point[0],(p.y-point[1])*map.height/map.width)<0.02);
+    if(near)point=[near.x,near.y];
+    point=[Math.round(point[0]*1e4)/1e4,Math.round(point[1]*1e4)/1e4];
+    if(mode==='place'){setMode(null);void api(`${base}/travel`,{method:'POST',body:JSON.stringify({operation_id:op(),action:'place',map_id:map.id,x:point[0],y:point[1]})},table?.me?.csrf_token).catch(()=>{});}
+    else setDraft([...draft,point].slice(-30));
+  };
+  const start=travel?.position&&travel.map_id===map.id?[travel.position]:[];
   return <section className={'world-map level-'+map.level} data-map={map.id} aria-label={t.title}>
     <nav className="breadcrumb" aria-label={t.crumbs}><ol>{crumbs.map((c,i)=>{
       const last=i===crumbs.length-1;
@@ -132,7 +150,10 @@ export function WorldMap({base,lang,tv=false,gm=false,shared,snapshot,onNavigate
         const at=a.c&&a.state!=='heard'?centroid(a.c):a.x!=null&&a.y!=null?[a.x,a.y]:null;
         return at&&(a.name||gm)?<span key={'l'+a.id} className={'area-label state-'+a.state} style={{left:pct(at[0]),top:pct(at[1])}}>{a.state==='heard'?'◌ ':''}{a.name||t.unknown}</span>:null;})}
       {map.places.map((p,i)=><span key={'p'+i} className={'world-place state-'+p.state+(p.approximate?' approximate':'')} style={{left:pct(p.x),top:pct(p.y)}}><i aria-hidden="true">◆</i>{p.name&&<b>{p.name}</b>}</span>)}
+      <TravelLayer travel={travel} mapId={map.id} draft={mode==='route'?[...start,...draft]:undefined}/>
+      {mode&&<div className="travel-capture" role="presentation" onClick={pick}/>}
     </div>
+    {table&&!tv&&<TravelPanel table={table} travel={travel} mapId={map.id} gm={gm} lang={lang} mode={mode} setMode={setMode} draft={draft} setDraft={setDraft}/>}
     {failed&&!shown?.url&&<p className="muted small" role="status">{t.unknown}</p>}
   </section>;
 }

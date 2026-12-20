@@ -416,3 +416,16 @@ article.undone p{text-decoration:line-through;opacity:.65}
 .tv-world{display:block}.tv-world .world-stage{width:min(100%,calc(78vh*var(--ratio,1.5)))}
 .known-places ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:.35rem;font:600 1.05rem var(--da-font-title)}.tv .known-places ul{font-size:1.6rem}
 .world-fallback{background:var(--da-surface)}
+/* Voyages (CDC Carte du monde, lot 2, MO-6 à MO-8) : trajet passé en pointillés, itinéraire, épingle dorée du groupe. */
+.world-stage .travel-layer{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible}
+.travel-layer polyline{fill:none;stroke-linecap:round;stroke-linejoin:round}
+.travel-trail{stroke:var(--da-gold);stroke-width:3;stroke-dasharray:2 7;filter:drop-shadow(0 1px 2px #000c)}
+.travel-route{stroke:#f3ead6;stroke-width:2.5;stroke-dasharray:10 6;opacity:.9}.travel-route.status-proposed{stroke:#9fb7d8;stroke-dasharray:4 6}
+.travel-draft{stroke:#9fb7d8;stroke-width:2.5;stroke-dasharray:4 5}
+.world-party-pin{position:absolute;z-index:4;width:28px;height:38px;transform:translate(-50%,-100%);pointer-events:none;color:var(--da-gold);filter:drop-shadow(0 3px 4px #000c)}
+.world-party-pin svg{width:100%;height:100%;display:block}.world-party-pin path{fill:currentColor;stroke:#16161a;stroke-width:1.2}.world-party-pin circle{fill:#16161a}
+.travel-capture{position:absolute;inset:0;z-index:5;cursor:crosshair}
+.travel-panel{display:grid;gap:.5rem;margin-top:.6rem}.travel-panel .controls{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center}
+.travel-form{display:grid;gap:.4rem}.travel-form label,.travel-scale label{display:flex;gap:.4rem;align-items:center;flex-wrap:wrap}
+.travel-scale{display:flex;gap:.5rem;align-items:center;flex-wrap:wrap}.travel-scale input,.travel-form input[type=number]{width:7rem}
+.travel-status{border-left:3px solid var(--da-gold);padding-left:.6rem}.travel-status p{margin:.2rem 0}
