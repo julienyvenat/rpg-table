@@ -527,7 +527,7 @@ def create_mcp(app_getter=None, *, transport='http') -> MCPServer:
                             road: bool = False, mounted: bool = False,
                             distance_miles: Annotated[float, Field(gt=0, le=100000)] | None = None,
                             lang: Literal['en', 'fr'] = 'en') -> CallToolResult:
-        body = {'action': 'propose', 'operation_id': str(operation_id), 'map_id': map_id, 'waypoints': waypoints or [],
+        body: dict[str, Any] = {'action': 'propose', 'operation_id': str(operation_id), 'map_id': map_id, 'waypoints': waypoints or [],
                 'pace': pace, 'road': road, 'mounted': mounted, 'lang': lang}
         for key, value in (('to_place', to_place), ('terrain', terrain), ('distance_miles', distance_miles)):
             if value is not None:
@@ -541,7 +541,7 @@ def create_mcp(app_getter=None, *, transport='http') -> MCPServer:
                            decision: Literal['validate', 'refuse', 'stop'], ctx: Context,
                            days: Annotated[int, Field(ge=1, le=365, strict=True)] | None = None,
                            reason: Annotated[str, Field(min_length=1, max_length=500)] | None = None) -> CallToolResult:
-        body = {'action': decision, 'operation_id': str(operation_id), 'route_id': route_id}
+        body: dict[str, Any] = {'action': decision, 'operation_id': str(operation_id), 'route_id': route_id}
         for key, value in (('days', days), ('reason', reason)):
             if value is not None:
                 body[key] = value
