@@ -2,12 +2,13 @@
 avec la projection joueur de la campagne et ne laisse sortir ni terre inconnue, ni lieu secret vers un joueur ou la télé
 (test par rôle) ; le MJ voit tout."""
 import copy
+import json
 
 import httpx
 import pytest
 
 from tests.test_agents import bridge  # noqa: F401 - fixture partagée (file des tours)
-from tests.test_rooms import auth, live, path  # noqa: F401 - fixture partagée (vrai hub)
+from tests.test_rooms import auth, live, path, resume, until  # noqa: F401 - fixture partagée (vrai hub)
 from tests.test_scenes import FakeCodex, table  # noqa: F401 - fixture partagée (codex simulé)
 
 SECRETS = ('TERRE_INCONNUE', 'LIEU_SECRET', 'MUR_SECRET', 'PROMPT_SECRET')
@@ -146,3 +147,108 @@ def test_the_language_reaches_the_codex(atlas):
     world(atlas.live, 'alice', lang='en')
     assert [c for c in atlas.codex.calls if c[1] == '/maps'][-1][2]['lang'] == 'en'
     assert world(atlas.live, 'alice', lang='de').status_code == 422
+
+
+# ---- Lot 4 : découverte progressive (MO-9, MO-12, MO-13) ----
+
+HEARD = {'location_id': 'location/ruines', 'x': 0.25, 'y': 0.25, 'name': 'Ruines de Karr', 'state': 'heard',
+         'approximate': True}
+
+
+@pytest.fixture
+def knowledge(atlas, monkeypatch):
+    """Le codex simulé note l'état d'un lieu pour la campagne ; la table demande pour cela un jeton `codex:reveal`."""
+    codex, scopes = atlas.codex, []
+    codex.knowledge, codex.refuse = {}, None
+    sources = atlas.scenes.sources
+    fake = sources._token
+
+    async def token(service, rid, **kwargs):
+        scopes.append(kwargs.get('scopes'))
+        return await fake(service, rid, **kwargs)
+    sources._token = token
+    handle = FakeCodex.__call__
+
+    def route(self, request):
+        url = request.url.path.removeprefix(self.base)
+        if request.method == 'PUT' and url.startswith('/place-knowledge/'):
+            body = json.loads(request.content)
+            self.calls.append(('PUT', url, dict(request.url.params), body))
+            if self.refuse:
+                return httpx.Response(self.refuse, json={})
+            self.knowledge[url.split('/')[-1]] = body['state']
+            return httpx.Response(200, json={'location_id': 'location/' + url.split('/')[-1], 'state': body['state'],
+                                             'campaign_ref': request.url.params['campaign_ref'], 'universe_id': 'universe/aria'})
+        return handle(self, request)
+    monkeypatch.setattr(FakeCodex, '__call__', route)
+    atlas.scopes = scopes
+    return atlas
+
+
+def note(live, slug, state, who='gm', **params):
+    return live.client.put(path(live, 'world-map/places/' + slug), headers=auth(live, who), json={'state': state},
+                           params=params)
+
+
+def test_the_gm_notes_a_heard_then_visited_place_through_the_codex_and_every_screen_refreshes(knowledge):
+    """MO-12 : le MJ note un lieu entendu (un PNJ en parle) puis visité (traversé) ; la table le relaie au codex avec sa
+    délégation `reveal` et prévient les écrans de relire la carte, sans rien dire du lieu dans le signal."""
+    live, codex = knowledge.live, knowledge.codex
+    with live.client.websocket_connect(path(live), headers=auth(live, 'alice'), subprotocols=['rpg-table.v1']) as socket:
+        resume(socket)
+        response = note(live, 'ruines', 'heard')
+        assert response.status_code == 200, response.text
+        assert response.json() == {'location_id': 'location/ruines', 'state': 'heard'}
+        event = until(socket, 'world_map.changed')
+        assert event['payload'] == {}
+    put = [c for c in codex.calls if c[0] == 'PUT'][-1]
+    assert put[1] == '/place-knowledge/ruines' and put[2]['campaign_ref'] and put[3] == {'state': 'heard'}
+    assert ['codex:reveal'] in knowledge.scopes
+    assert note(live, 'ruines', 'visited').json()['state'] == 'visited'
+    assert note(live, 'ruines', 'none').json()['state'] == 'none'
+    assert codex.knowledge == {'ruines': 'none'}
+
+
+@pytest.mark.parametrize('who, params', [('alice', {}), ('bob', {}), ('gm', {'view': 'tv'}), ('outsider', {})])
+def test_only_the_gm_reveals_a_place(knowledge, who, params):
+    live = knowledge.live
+    status = note(live, 'ruines', 'visited', who, **params).status_code
+    assert status in (403, 404, 422), status
+    assert not [c for c in knowledge.codex.calls if c[0] == 'PUT']
+
+
+def test_a_bad_place_or_state_is_refused_before_the_codex(knowledge):
+    live = knowledge.live
+    assert note(live, 'RUINES..', 'heard').status_code == 422
+    assert note(live, 'ruines', 'secret').status_code == 422
+    assert note(live, 'ruines', 'known').status_code == 422
+    assert not [c for c in knowledge.codex.calls if c[0] == 'PUT']
+
+
+@pytest.mark.parametrize('codex_status, status', [(404, 404), (422, 422), (403, 503), (500, 503)])
+def test_codex_refusals_become_clear_table_errors(knowledge, codex_status, status):
+    """Lieu absent (404), lieu réservé au MJ (422) ; une délégation sans `reveal` (campagne pas encore repréparée) ou un
+    codex en panne : 503, jamais un 403 qui ferait croire au MJ qu'il n'a pas le droit."""
+    knowledge.codex.refuse = codex_status
+    assert note(knowledge.live, 'ruines', 'heard').status_code == status
+
+
+def test_a_heard_place_reaches_players_named_and_approximate_never_with_gm_fields(atlas):
+    """MO-13 : un lieu entendu arrive flou et nommé, à l'emplacement approximatif que donne le codex ; la table ne relaie
+    jamais son identifiant ni l'état « connu au départ »."""
+    atlas.codex.maps['map/monde'] = WORLD | {'places': WORLD['places'] + [HEARD]}
+    for who, params in (('alice', {}), ('gm', {'view': 'tv'})):
+        places = world(atlas.live, who, **params).json()['items'][0]['places']
+        heard = next(p for p in places if p['state'] == 'heard')
+        assert heard == {'x': 0.25, 'y': 0.25, 'name': 'Ruines de Karr', 'state': 'heard', 'approximate': True}
+
+
+def test_the_ai_gm_reveals_a_place_with_the_same_mcp_tool_and_a_player_cannot(knowledge):
+    from tests.test_api_mcp_contract import call, failed, ok
+    live = knowledge.live
+    receipt = ok(call(live, 'set_place_knowledge', {'session_id': live.session_id, 'location_id': 'location/ruines',
+                                                    'state': 'heard'}))
+    assert receipt == {'location_id': 'location/ruines', 'state': 'heard'}
+    failed(call(live, 'set_place_knowledge', {'session_id': live.session_id, 'location_id': 'location/ruines',
+                                               'state': 'visited'}, 'alice'), 'forbidden')
+    assert knowledge.codex.knowledge == {'ruines': 'heard'}
