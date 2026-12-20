@@ -154,6 +154,21 @@ def test_malformed_signals_are_refused_before_anything_is_relayed(live):
         assert [e for e in drain(alice) if e['type'] == 'voice.signal'] == []
 
 
+def test_a_burst_of_signals_beyond_the_limit_is_dropped_and_the_game_goes_on(live):
+    """Chat vocal en panne, partie qui continue : une trame de trop est perdue, la WebSocket reste ouverte."""
+    with ExitStack() as stack:
+        alice, bob = stack.enter_context(socket(live, 'alice')), stack.enter_context(socket(live, 'bob'))
+        a, _ = join(alice), join(bob)
+        candidate = {'candidate': 'candidate:1 1 udp 1 192.0.2.8 50000 typ host', 'sdpMid': '0', 'sdpMLineIndex': 0}
+        for _ in range(300):
+            bob.send_json(command('voice.signal', to=a['peer_id'], kind='candidate', candidate=candidate))
+        assert [e['type'] for e in drain(bob)] == []  # ni erreur ni fermeture : le pong arrive
+        received = [e for e in drain(alice) if e['type'] == 'voice.signal']
+        assert 240 <= len(received) < 300
+        chat = ask(bob, 'chat.send', operation_id=str(uuid4()), text='La partie continue')
+        assert chat['type'] == 'ack', chat
+
+
 def test_leaving_or_disconnecting_updates_the_peers_and_eight_is_the_limit(live):
     """Jusqu'à 8 participants audio par partie (salon compté pour un) ; un départ libère sa place."""
     with ExitStack() as stack:
@@ -183,7 +198,7 @@ def last_peers(ws):
 
 def test_turn_credentials_are_signed_expiring_and_never_carry_the_secret(live):
     """CV-11 : relais hébergé ; identifiants éphémères à la façon de coturn (use-auth-secret), jamais le secret."""
-    settings = replace(live.app.state.settings, turn_urls=('turn:turn.jdr.example:3478?transport=udp', 'turns:turn.jdr.example:5349'),
+    settings = replace(live.app.state.settings, turn_urls=('turn:turn.jdr.example:3478?transport=udp', 'turn:turn.jdr.example:3478?transport=tcp'),
                        turn_secret=SECRET, turn_ttl_s=3600)
     assert SECRET not in repr(settings)
     live.app.state.rooms.voice_chat.settings = settings
@@ -192,7 +207,7 @@ def test_turn_credentials_are_signed_expiring_and_never_carry_the_secret(live):
         joined = join(alice)
         assert SECRET not in json.dumps(joined)
         [server] = joined['ice_servers']
-        assert server['urls'] == ['turn:turn.jdr.example:3478?transport=udp', 'turns:turn.jdr.example:5349']
+        assert server['urls'] == ['turn:turn.jdr.example:3478?transport=udp', 'turn:turn.jdr.example:3478?transport=tcp']
         expires, label = server['username'].split(':')
         assert label == joined['peer_id'] and started + 3600 <= int(expires) <= int(time()) + 3600
         expected = base64.b64encode(hmac.new(SECRET.encode(), server['username'].encode(), hashlib.sha1).digest()).decode()
@@ -206,6 +221,7 @@ def test_turn_credentials_are_signed_expiring_and_never_carry_the_secret(live):
     {'turn_urls': ('https://relay.example',), 'turn_secret': SECRET},
     {'turn_urls': ('turn:relay.example:3478',), 'turn_secret': SECRET, 'turn_ttl_s': 30},
     {'turn_urls': ('turn:user@relay.example:3478',), 'turn_secret': SECRET},
+    {'turn_urls': ('turns:relay.example:5349',), 'turn_secret': SECRET},  # le relais tourne sans TLS
 ])
 def test_turn_settings_are_checked(values):
     with pytest.raises(ValueError):

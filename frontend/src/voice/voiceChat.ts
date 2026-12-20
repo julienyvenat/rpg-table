@@ -35,18 +35,20 @@ export class VoiceChat{
       try{this.stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true},video:false});this.mic='on';}
       catch(error){this.mic=(error as DOMException)?.name==='NotAllowedError'?'denied':'unavailable';}
     }
-    if(this.status!=='joining')return;  // quitté pendant la demande de micro
+    if(this.status!=='joining'){this.release();return;}  // quitté pendant la demande de micro : on le rend tout de suite
     if(!this.send('voice.join',{}))this.status='failed';
     this.changed();
   }
 
   stop(){
+    this.release();
     if(this.status==='off')return;
     if(this.status==='on'||this.status==='joining')this.send('voice.leave',{});
-    this.status='off';this.close();
-    for(const track of this.stream?.getTracks()||[])track.stop();
-    this.stream=null;this.mic='unknown';this.changed();
+    this.status='off';this.close();this.mic='unknown';this.changed();
   }
+
+  /** Rend le micro au navigateur (son voyant s'éteint) : en quittant, et dès que le chat vocal est plein ou en panne. */
+  private release(){for(const track of this.stream?.getTracks()||[])track.stop();this.stream=null;}
 
   /** État de chaque connexion, pour l'écran : `connected` quand le son passe. */
   state(peer:string){return this.links.get(peer)?.pc.connectionState||'new';}
@@ -64,7 +66,7 @@ export class VoiceChat{
       return;
     }
     if(this.status==='off')return;
-    if(type==='error'){this.status=detail==='voice_full'?'full':'failed';this.close();this.changed();return;}
+    if(type==='error'){this.status=detail==='voice_full'?'full':'failed';this.close();this.release();this.changed();return;}
     if(type==='voice.joined'){this.self=String(detail?.peer_id||'');this.ice=Array.isArray(detail?.ice_servers)?detail.ice_servers:[];this.status='on';this.sync(detail?.peers);return;}
     if(type==='voice.peers'){if(this.self)this.sync(detail?.peers);return;}
     if(type==='voice.signal')await this.signal(detail);

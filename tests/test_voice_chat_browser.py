@@ -16,9 +16,13 @@ from tests.test_modes_browser import ALICE, GM, SESSION, Table, server, state  #
 sync_api = pytest.importorskip('playwright.sync_api')
 BOB = 'user/bob'
 
-# Chaque RTCPeerConnection de la page, pour lire ses statistiques (le code de la table n'expose rien).
+# Chaque RTCPeerConnection et chaque micro ouvert par la page, pour lire leurs statistiques et leur état (le code de la
+# table n'expose rien).
 RECORD = """(() => {const Base = window.RTCPeerConnection; window.voicePcs = [];
-window.RTCPeerConnection = class extends Base {constructor(...args) {super(...args); window.voicePcs.push(this);}};})();"""
+window.RTCPeerConnection = class extends Base {constructor(...args) {super(...args); window.voicePcs.push(this);}};
+const open = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices); window.voiceStreams = [];
+navigator.mediaDevices.getUserMedia = async constraints => {const stream = await open(constraints); window.voiceStreams.push(stream); return stream;};})();"""
+RELEASED = "window.voiceStreams.length > 0 && window.voiceStreams.every(s => s.getTracks().every(t => t.readyState === 'ended'))"
 REFUSE = """navigator.mediaDevices.getUserMedia = () => Promise.reject(new DOMException('Permission denied', 'NotAllowedError'));"""
 STATS = """async () => {const out = [];
 for (const pc of window.voicePcs) {if (pc.connectionState === 'closed') continue;
@@ -46,8 +50,8 @@ def browser():
 class Relay:
     """La signalisation de la table, réduite à l'adressage : qui est entré, et chaque trame à son seul destinataire."""
 
-    def __init__(self):
-        self.peers, self.order, self.delivered = {}, [], []
+    def __init__(self, capacity=8):
+        self.peers, self.order, self.delivered, self.capacity = {}, [], [], capacity
 
     def listing(self):
         return [{'peer_id': ident, 'kind': self.peers[ident][1], 'subject': self.peers[ident][2]} for ident in self.order]
@@ -60,6 +64,8 @@ class Relay:
                 if command['type'] == 'resume':
                     ws.send(json.dumps(reply | {'type': 'session.ready', 'payload': {'role': screen.role}}))
                     ws.send(json.dumps({'v': 1, 'type': 'state.snapshot', 'payload': screen.snapshot}))
+                elif command['type'] == 'voice.join' and len(self.peers) >= self.capacity:
+                    ws.send(json.dumps(reply | {'type': 'error', 'payload': {'error': {'code': 'voice_full', 'message': 'State changed', 'details': []}}}))
                 elif command['type'] == 'voice.join':
                     ident = str(uuid4())
                     self.peers[ident] = (ws, kind, subject)
@@ -82,7 +88,7 @@ def open_screen(browser, server, relay, who, *, tv=False, refuse=False):
     context = browser.new_context(viewport={'width': 1280, 'height': 720} if tv else {'width': 390, 'height': 844}, permissions=['microphone'])
     context.add_init_script(RECORD + (REFUSE if refuse else ''))
     page = context.new_page()
-    screen = Table(page, 'player', GM if tv else who, state('exploration'))
+    screen = Table(page, 'player', GM if tv else who, state('exploration'), **({'tv': True} if tv else {}))
     screen.role, screen.snapshot = 'player', state('exploration')
     relay.attach(screen, 'tv' if tv else 'player', None if tv else who)
     page.goto(f'{server}/sessions/{SESSION}' + ('/tv' if tv else ''))
@@ -117,9 +123,10 @@ def test_two_remote_players_and_the_room_tv_hear_each_other(browser, server):
         assert screen.errors == []
     # Chaque trame est allée à un participant du chat vocal, jamais à son auteur.
     assert relay.delivered and all(sender != to and to in relay.peers for sender, to, _ in relay.delivered)
-    # Quitter : la connexion se ferme, le micro est rendu.
+    # Quitter : la connexion se ferme, le micro est rendu (son voyant s'éteint).
     alice.page.get_by_role('button', name='Quitter le chat vocal').click()
     assert alice.page.evaluate("window.voicePcs.every(pc => pc.connectionState === 'closed')")
+    assert alice.page.evaluate(RELEASED)
     assert alice.page.locator('audio[data-voice-peer]').count() == 0
     for screen in (alice, bob, tv):
         screen.page.context.close()
@@ -136,6 +143,19 @@ def test_refused_microphone_still_hears_the_table_and_the_game_goes_on(browser, 
     alice.page.wait_for_timeout(1000)
     assert all(r['packets'] == 0 for r in alice.page.evaluate(STATS))  # rien ne vient d'un micro refusé
     # La partie continue : l'écran de Bob reste en direct, sans erreur de partie.
+    assert bob.page.locator('.connection.live').is_visible() and bob.errors == []
+    for screen in (alice, bob):
+        screen.page.context.close()
+
+
+def test_full_voice_chat_gives_the_microphone_back_and_the_game_goes_on(browser, server):
+    """Neuvième écran (ici, le deuxième d'un chat vocal limité à un) : message clair, micro rendu, partie en direct."""
+    relay = Relay(capacity=1)
+    alice = open_screen(browser, server, relay, ALICE)
+    alice.page.locator('.voice-chat small', has_text='Chat vocal : vous êtes seul').wait_for()
+    bob = open_screen(browser, server, relay, BOB)
+    bob.page.locator('.voice-chat small', has_text='Chat vocal complet (8 participants)').wait_for()
+    assert bob.page.evaluate(RELEASED)
     assert bob.page.locator('.connection.live').is_visible() and bob.errors == []
     for screen in (alice, bob):
         screen.page.context.close()

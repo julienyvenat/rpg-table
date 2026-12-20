@@ -64,8 +64,9 @@ class Settings:
         if self.turn_urls and len(self.turn_secret or '') < 32:
             raise ValueError('The TURN relay needs its shared secret (32 characters at least)')
         for url in self.turn_urls:
-            if not re.fullmatch(r'turns?:[A-Za-z0-9.-]+(:\d{1,5})?(\?transport=(udp|tcp))?', url):
-                raise ValueError('TURN URL must be turn(s):host[:port][?transport=udp|tcp]')
+            # `turn:` seulement : le relais de la plateforme tourne sans TLS (le son est déjà chiffré DTLS-SRTP).
+            if not re.fullmatch(r'turn:[A-Za-z0-9.-]+(:\d{1,5})?(\?transport=(udp|tcp))?', url):
+                raise ValueError('TURN URL must be turn:host[:port][?transport=udp|tcp]')
         if type(self.turn_ttl_s) is not int or not 600 <= self.turn_ttl_s <= 86400:
             raise ValueError('TURN credential lifetime must be an integer between 600 and 86400 seconds')
 

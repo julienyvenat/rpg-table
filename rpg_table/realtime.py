@@ -1112,12 +1112,9 @@ class Rooms:
             except (ValueError, TypeError):
                 pass
             raise TableError(400) from None
-        if command.type == 'voice.signal':
-            # Signalisation WebRTC : une rafale de candidats ICE vers chaque pair à l'entrée dans le chat vocal.
-            self.take(self.voice_rates, actor['sub'], 240, 60)
-        elif command.type in LIVE_FRAMES:
+        if command.type in LIVE_FRAMES:
             self.rate_preview(actor['sub'])
-        else:
+        elif command.type != 'voice.signal':  # débit propre, compté par le chat vocal (rpg_table.voice_chat)
             self.rate(actor['sub'])
         return command
 

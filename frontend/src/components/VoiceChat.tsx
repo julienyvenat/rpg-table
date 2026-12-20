@@ -27,11 +27,13 @@ export function useVoiceChat(table:Table){
 export function VoiceChatButton({table,tv=false}:{table:Table;tv?:boolean}){
   const chat=useVoiceChat(table),text=TEXT[table.lang as Lang]||TEXT.fr;
   const active=chat.status==='on'||chat.status==='joining';
+  const label=active?text.leave:tv?text.tv:text.join;
   const note=chat.status==='full'?text.full:chat.status==='failed'?text.failed:chat.status==='joining'?text.joining
     :chat.status==='on'?(chat.mic==='denied'?text.denied:chat.mic==='unavailable'?text.unavailable:text.count(chat.peers.length)):'';
   return <span className="voice-chat" data-voice={chat.status} data-mic={chat.mic}>
-    <button className="quiet small" aria-pressed={active} disabled={!table.game.connected&&!active}
-      onClick={()=>{if(active)chat.stop();else void chat.start();}}>{active?text.leave:tv?text.tv:text.join}</button>
+    {/* Libellé court : l'en-tête est déjà plein sur tablette ; la phrase complète reste le nom accessible. */}
+    <button className="quiet small" aria-pressed={active} disabled={!table.game.connected&&!active} aria-label={label} title={label}
+      onClick={()=>{if(active)chat.stop();else void chat.start();}}>{active?'🎙️ ✕':'🎙️'}</button>
     {note&&<small role="status">{note}</small>}
   </span>;
 }

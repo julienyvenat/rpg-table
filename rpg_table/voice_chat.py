@@ -93,6 +93,12 @@ class VoiceChat:
         return {'peer_id': peer.voice}
 
     async def signal(self, peer, room, signal):
+        try:
+            # Une rafale de candidats ICE vers chaque pair à l'entrée ; au-delà, la trame est perdue sans couper la
+            # WebSocket (chat vocal en panne, partie qui continue).
+            self.rooms.take(self.rooms.voice_rates, peer.actor['sub'], 240, 60)
+        except TableError:
+            return
         if peer.voice is None:
             raise TableError(403)
         target = room.voice.get(str(signal.to))

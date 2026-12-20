@@ -43,7 +43,8 @@ Commandes :
 - `voice.signal` `{to, kind, sdp?, candidate?}` : `to` est le `peer_id` du destinataire ; `kind` vaut `offer` ou
   `answer` (avec `sdp`, 30 000 caractères au plus) ou `candidate` (avec `candidate {candidate, sdpMid?,
   sdpMLineIndex?}`). Aucun ack ; une trame mal formée reçoit `validation_error`. Seau de débit propre (rafale 240,
-  60 par seconde) : la rafale de candidats ICE à l'entrée ne touche pas le chat ni les déplacements.
+  60 par seconde) : la rafale de candidats ICE à l'entrée ne touche pas le chat ni les déplacements ; au-delà, la
+  trame est perdue sans erreur ni fermeture de la WebSocket (la partie continue).
 
 Événements, tous éphémères (sans `seq`, jamais rejoués) :
 
@@ -53,7 +54,8 @@ Commandes :
 - `voice.signal` (au seul destinataire) : `{from, kind, sdp | candidate}`.
 
 Négociation côté navigateur : à chaque `voice.peers`, l'écran dont le `peer_id` est le plus petit (ordre des chaînes)
-envoie l'offre ; l'autre répond. Deux offres ne se croisent donc jamais. Une reprise de la WebSocket (`session.ready`)
+envoie l'offre ; l'autre répond. Deux offres ne se croisent donc jamais. Le micro est rendu au navigateur (voyant éteint) en quittant, et dès que le chat vocal est plein ou en panne ; la télé
+ne montre le bouton que si elle est appairée. Une reprise de la WebSocket (`session.ready`)
 fait rentrer l'écran de nouveau, avec un nouveau `peer_id` ; les autres ferment l'ancienne connexion à la liste suivante.
 
 ## Identifiants TURN
@@ -67,13 +69,18 @@ jamais : `voice.joined.ice_servers` contient
   "username": "<expiration unix>:<peer_id>", "credential": "<base64 HMAC-SHA1(secret, username)>"}]
 ```
 
-- `TABLE_TURN_URLS` : URL `turn:` ou `turns:` séparées par des virgules (`hôte[:port][?transport=udp|tcp]`).
+- `TABLE_TURN_URLS` : URL `turn:` séparées par des virgules (`hôte[:port][?transport=udp|tcp]`) ; pas de `turns:`,
+  le relais tourne sans TLS (le son est déjà chiffré DTLS-SRTP, TCP couvre les réseaux qui bloquent l'UDP).
 - `TABLE_TURN_SECRET` : secret partagé avec coturn (32 caractères au moins), obligatoire avec les URL ; seul, il ne
   fait rien.
 - `TABLE_TURN_TTL_S` : durée de validité, 8 h par défaut (600 à 86 400 s). Passé ce délai, coturn refuse de prolonger
   l'allocation ; une reprise de la WebSocket redonne des identifiants neufs.
 
 Sans `TABLE_TURN_URLS`, `ice_servers` est vide : connexions directes seulement (même réseau, développement).
+
+Limites connues du lot 0 : une connexion qui passe encore par le relais au bout de la durée des identifiants (8 h) se
+coupe sans reprise automatique, et une connexion en échec (`failed`) n'est pas relancée : quitter puis rejoindre le chat
+vocal (ou recharger la page) la rétablit. Le repli propre à l'écrit sur connexion faible est le lot 4.
 
 ## Tests
 
@@ -83,7 +90,8 @@ Sans `TABLE_TURN_URLS`, `ice_servers` est vide : connexions directes seulement (
   dans les journaux.
 - `tests/test_voice_chat_browser.py` (Chromium, faux micro `--use-fake-device-for-media-stream`) : deux joueurs à
   distance et la télé s'entendent (paquets et énergie audio reçus sur chaque connexion, délai réseau et tampon sous
-  300 ms) ; micro refusé, l'écran entend la table sans rien envoyer et la partie reste en direct.
+  300 ms), micro rendu en quittant ; micro refusé, l'écran entend la table sans rien envoyer ; chat vocal plein, message
+  clair et micro rendu ; la partie reste en direct dans tous les cas.
 
 Lots suivants du CDC : réglages, indicateur de parole et baisse de la musique (lot 1), échanges privés joueur ↔ MJ
 (lot 2), retranscription pour le MJ IA (lot 3), repli à l'écrit sur connexion faible (lot 4), recette (lot 5).
