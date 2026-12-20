@@ -242,6 +242,17 @@ mode : il est donc **commun à tous les écrans de la partie** (lot 2) et **relu
   (marquée « privée » si besoin ; aucune n'est choisie d'office, une pause sans choix reste sombre), montrer comme image, carte ou document, légende, mise en pause avec l'image choisie,
   retour au suivi ; zoom ×1,5, ×2 ou ×3 centré d'un toucher sur l'aperçu. Télé : `ScreenStage` dans `Tv.tsx`.
 
+### Écran salle : vision combinée du groupe (CDC Écran salle, lot 3)
+
+**ES-9.** Une télé appairée n'a pas de compte : le serveur la traite toujours en audience publique (rôle `player`, sans
+sujet) et, sur une carte à murs, lui applique la **vision combinée du groupe** (MV-8). Elle ne reçoit donc, en REST comme
+en WebSocket, ni ce que le MJ voit à travers son brouillard, ni un jeton, un élément ou une porte secrète cachés, ni un
+jet caché (seulement l'indicateur `gm.rolling`), ni une image privée non montrée, ni les notes, messages privés et
+dessins privés du MJ. Le **zoom** du MJ (`state.screen.zoom`) n'est qu'un agrandissement, dans la télé, de cette vue déjà
+filtrée : zoomer sur une zone que le groupe ne voit pas grossit le noir, il ne demande rien de plus au serveur. Toutes les
+télés d'une partie reçoivent le même état et les mêmes événements. Tests par rôle : `tests/test_tv_group_vision.py`
+(vrai hub, vraie télé par cookie ; ignorés en CI faute de dépôt rpg-hub voisin, à lancer en local).
+
 ## Commandes MJ (REST, WS, MCP)
 
 Toutes exigent `table:write`, le MJ courant, `operation_id` stable et
