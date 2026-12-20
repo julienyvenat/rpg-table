@@ -66,9 +66,12 @@ def test_a_drawn_encounter_on_day_two_stops_the_journey_then_it_resumes_and_the_
     assert 'Brigands' not in json.dumps(events) and DRAW not in json.dumps(events)
     # La scène se joue ; le voyage ne repart qu'à la reprise, par le MJ.
     travel(live, 'gm', 409, action='advance', route_id=route)
+    busy = travel(live, 'alice', 409, action='propose', map_id='map/monde', waypoints=[{'x': 0.2, 'y': 0.2}], distance_miles=10)
+    assert busy['error']['code'] == 'travel_in_progress'  # le voyage arrêté n'est pas remplacé
     travel(live, 'alice', 403, action='resume', route_id=route)
     resumed = travel(live, action='resume', route_id=route)
     assert resumed['route']['status'] == 'validated' and clock(live) == start + DAY + DAY // 2
+    assert 'encounter' not in seen(live)['route'] or seen(live)['route']['encounter'] is None
     rest = travel(live, action='advance', route_id=route)  # le reste du 2e jour
     assert rest['route']['day'] == 2 and clock(live) == start + 2 * DAY
     assert rest['position'] == pytest.approx([0.1 + 0.4 * 2 / 3, 0.4], abs=1e-5)
@@ -126,6 +129,15 @@ def test_halts_are_checked(trip):
     travel(live, 'gm', 409, action='plan', route_id=route, day=1, at=0.3, label='Passé')
     travel(live, action='halt', route_id=route, at=0.75)
     assert clock(live) == start + 3 * DAY // 4
+    # Une rencontre prévue plus tôt que l'arrêt du MJ ce jour-là ne se déclenchera plus : elle est retirée.
+    travel(live, action='resume', route_id=route)
+    travel(live, action='plan', route_id=route, day=2, at=0.25, label='Dépassée')
+    travel(live, action='advance', route_id=route)
+    assert seen(live)['route']['planned'] == [{'day': 2, 'at': 0.25, 'label': 'Dépassée'}]
+    travel(live, action='halt', route_id=route, at=0.2)
+    travel(live, action='resume', route_id=route)
+    later = travel(live, action='halt', route_id=route, at=0.5)
+    assert later['route']['planned'] == [] and later['route']['encounter']['source'] == 'gm'
     stopped = travel(live, action='stop', route_id=route)
     assert stopped['route'] is None and stopped['decision']['status'] == 'stopped'
 

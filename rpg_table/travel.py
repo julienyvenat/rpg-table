@@ -266,7 +266,7 @@ class Travel:
                 extra = await self.halt(actor, session_id, context, data, command, command.at, encounter, rid)
                 data['route']['halt_reason'] = command.reason
             elif command.action == 'resume':
-                self.route(data, command.route_id, 'halted').update(status='validated', halt_reason=None)
+                self.route(data, command.route_id, 'halted').update(status='validated', halt_reason=None, encounter=None)
             elif command.action == 'plan':
                 self.plan(data, command)
             else:
@@ -307,7 +307,7 @@ class Travel:
 
     async def propose(self, actor, session_id, context, data, command, gm, ai, rid):
         route = data.get('route')
-        if route and route['status'] == 'validated':
+        if route and route['status'] in ('validated', 'halted'):
             raise TableError(409, code='travel_in_progress')
         if not gm and route and route['status'] == 'proposed':
             raise TableError(409, code='route_pending')  # le MJ tranche d'abord l'itinéraire en attente
@@ -445,6 +445,8 @@ class Travel:
         extra = await self.move(actor, session_id, context, data, route, spent - (route.get('spent') or 0),
                                 begin + (end - begin) * at, command.operation_id, getattr(command, 'lang', 'en'), rid)
         route.update(status='halted', spent=spent, at=at, encounter=encounter | {'day': day, 'at': at})
+        # Une rencontre prévue plus tôt dans la journée et dépassée par un arrêt du MJ ne se déclenchera plus.
+        route['planned'] = [p for p in route.get('planned') or [] if (p['day'], p['at']) > (day, at)]
         return extra
 
     async def encounter(self, session_id, command):
@@ -462,7 +464,9 @@ class Travel:
 
     def plan(self, data, command):
         route = self.route(data, command.route_id, 'proposed', 'validated')
-        if command.day > (route['days'] or 0):
+        if not route['days']:
+            raise TableError(422, code='days_required')  # bateau : la durée vient de la validation
+        if command.day > route['days']:
             raise TableError(422, code='day_after_arrival')
         if command.day <= route['day'] or command.day == route['day'] + 1 and command.at <= (route.get('at') or 0.0):
             raise TableError(409, code='moment_passed')
