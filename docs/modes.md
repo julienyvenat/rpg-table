@@ -98,6 +98,57 @@ révélée apparaît seule) ; aller d'une carte à l'autre ne fait aucun appel. 
 qu'elle ouvre et de sa carte parente sont préparées. L'ancienne carte reste à l'écran tant que la nouvelle n'est pas prête : jamais
 d'écran de chargement. Preuves : `tests/test_world_map.py` (par rôle) et `tests/test_world_map_browser.py` (390 px, télé, MJ, FR + EN).
 
+## Voyages (CDC Carte du monde et voyages, lot 2 : MO-6 à MO-8)
+
+Le voyage appartient à la **campagne** (tables `travelrecord` et `traveloperation`, créées au démarrage comme les autres
+tables additives) : la position du groupe et son trajet passé se retrouvent à la séance suivante. Coordonnées en fractions
+de l'image d'une carte du codex (`map/<slug>`), comme ses lieux. Code : `rpg_table/travel.py`, `frontend/src/components/Travel.tsx`.
+
+- `GET /api/v1/sessions/{id}/travel` : `{map_id, position, trail, scales, route, decision, revision}`. Joueurs et télé :
+  sans l'itinéraire du MJ tant qu'il n'est pas validé (il peut viser un lieu secret), sans `author_sub`, et seulement
+  l'échelle des cartes où le groupe est ou va (l'id d'une carte cachée ne sort pas). `decision` : le dernier refus ou arrêt
+  d'un itinéraire que les joueurs ont vu, et sa raison, montrés à tous jusqu'au prochain itinéraire.
+- `POST /api/v1/sessions/{id}/travel` (`operation_id` rejouable, même réponse ; même id avec un autre contenu : 409) :
+  - `propose` (joueur ou MJ) : `map_id`, `waypoints` `[{x, y}]` et/ou `to_place` (un lieu de la carte), `pace`
+    (`slow`/`normal`/`fast`), `terrain`, `road`, `mounted`, `distance_miles`. Le départ est la position du groupe sur cette
+    carte. La carte et le lieu sont cherchés dans la projection de l'appelant : pour un joueur, un lieu secret n'existe pas
+    (404 `unknown_place`, comme un lieu inconnu). La distance vient de l'échelle de la carte, sinon de `distance_miles`
+    (422 `distance_required`). rpg-rules estime la durée (`estimate_duration`, paquet 1.12.0 : rythme, terrain, bonne route,
+    monture) ; une voie d'eau est renvoyée au MJ (`estimate: null`, `referral`). Un voyage en cours : 409 `travel_in_progress` ; un joueur face à un
+    itinéraire déjà en attente : 409 `route_pending` (le MJ tranche d'abord). Moins d'un mile : une étape, l'horloge avance
+    de la durée estimée.
+  - `withdraw` : l'auteur d'un itinéraire en attente le retire (joueur compris ; 404 pour un autre).
+  - MJ seul (403 pour un joueur) : `place` (`map_id`, `x`, `y` : l'épingle, le trajet passé repart de là), `scale`
+    (`miles_across` : largeur de l'image en miles pour la campagne, `null` la retire), `validate` (avec `days` si les
+    règles n'ont pas donné la durée), `refuse`, `stop` (arrête un voyage en cours là où est le groupe), `advance`.
+  - `advance` (« Jour suivant ») avance l'horloge de la table (`POST /clock`, mêmes expirations d'états) d'une journée de
+    24 h, et la dernière du reste du trajet (`elapsed_seconds` de l'estimation) ; l'épingle avance d'autant le long de
+    l'itinéraire (`miles_per_day` de rpg-rules), le trajet passé s'allonge ; `status: arrived` à l'arrivée.
+- Événement `travel.updated` à chaque changement (projection joueur pour les joueurs et la télé, vue complète pour le MJ).
+- MJ IA : un itinéraire proposé par un joueur lui part en tour `travel_route` (visible du MJ seul) ; il tranche par l'outil
+  MCP `decide_route`, l'hôte humain ne tranche pas à sa place (409 `ai_gm_decides`, sauf reprise en main). Outils MCP :
+  `get_world_maps`, `get_travel`, `place_party`, `propose_route`, `decide_route`, `advance_travel`, `halt_travel`,
+  `resume_travel`, `plan_travel_encounter`.
+
+Rencontres en route (lot 3 : MO-10, MO-11), MJ seul (humain depuis le panneau du voyage, MJ IA par MCP) :
+
+- `halt` (`route_id`, `at` : moment de la journée en cours, 0 < at < 1 ; `reason` : phrase dite aux joueurs ; `label`,
+  `ref`, `draw_id` : la rencontre, MJ seul) arrête le voyage validé : l'horloge avance jusqu'à l'heure de la rencontre
+  (`at` × la journée en cours), l'épingle jusqu'à sa position, `status: halted`. `draw_id` reprend un tirage du MJ dans
+  ses tables aléatoires (404 s'il n'existe pas). Un moment déjà passé de la journée : 409 `moment_passed`.
+- `resume` : `halted` → `validated` ; le `advance` suivant ne compte que le reste de la journée entamée, l'horloge totale
+  du voyage reste celle de l'estimation (plus le temps joué pendant la scène). `stop` abandonne aussi un voyage arrêté.
+- `plan` (`route_id`, `day`, `at`, `label`, `ref`) : rencontre prévue par le scénario sur un tronçon ; le jour venu,
+  `advance` s'arrête à son heure (`encounter.source: scenario`) au lieu de finir la journée. 20 au plus par itinéraire.
+- `route.encounter` (rencontre en cours) et `route.planned` ne sortent jamais vers un joueur ni la télé (vue et
+  `travel.updated`) : ils ne voient que l'arrêt, sa position et `halt_reason`.
+
+Écrans : épingle dorée du groupe et trajet passé en pointillés sur la carte du monde, pour tous (télé comprise) ;
+« Tracer un itinéraire » sur le téléphone et la tablette (clics sur la carte, un clic près d'un lieu vise ce lieu) ; le MJ
+valide, refuse, avance d'un jour, arrête, place le groupe et règle l'échelle. Preuves : `tests/test_travel.py` (par rôle,
+horloge jour par jour, lieu secret, MJ IA), `tests/test_travel_encounters.py` (rencontre au 2e jour, rencontre prévue,
+rien de la rencontre chez les joueurs, MCP) et `tests/test_world_map_browser.py` (390 px et tablette, FR + EN).
+
 Découverte progressive (CDC Carte du monde, lot 4 : MO-9, MO-12 à MO-15) :
 
 - `PUT /api/v1/sessions/{id}/world-map/places/{location_slug}` `{state: heard|visited|none}` (outil MCP `set_place_knowledge`) :
@@ -252,6 +303,21 @@ dessins privés du MJ. Le **zoom** du MJ (`state.screen.zoom`) n'est qu'un agran
 filtrée : zoomer sur une zone que le groupe ne voit pas grossit le noir, il ne demande rien de plus au serveur. Toutes les
 télés d'une partie reçoivent le même état et les mêmes événements. Tests par rôle : `tests/test_tv_group_vision.py`
 (vrai hub, vraie télé par cookie ; ignorés en CI faute de dépôt rpg-hub voisin, à lancer en local).
+
+### Écran salle : plusieurs écrans et reconnexion (CDC Écran salle, lot 2)
+
+- **Plusieurs écrans** : une partie accepte autant de rattachements que l'hôte en fait (une télé et un
+  vidéoprojecteur, par exemple). Chaque écran a son cookie, son code et son rattachement ; tous reçoivent le
+  même flux public (`view=tv`) et passent ensemble d'un mode à l'autre. Détacher l'un (`DELETE …/tv-pairings/{id}`)
+  ferme ses WebSockets (4401) et ne touche pas les autres.
+- **Reconnexion automatique** : le rattachement (cookie de la télé, `browser_tv_device`) est gardé dans la base de la
+  table, pas dans la mémoire du service. Un redémarrage du service (ou une coupure qui ferme la liaison) ferme la WebSocket ; `useGameWebSocket` reprend
+  seul (essai toutes les 1 à 2,5 s, tout de suite au retour du réseau), renvoie `resume` avec le dernier `seq`
+  et reçoit l'instantané courant. L'écran reste affiché avec « Connexion perdue » pendant la coupure, sans
+  nouveau code. Seul un 1008 ou 4401 (détachement, fin de partie) renvoie sur `/tv`.
+- Preuves : `tests/test_tv_pairing.py` (deux télés, même instantané, détachement isolé) et
+  `tests/test_tv_browser.py` (deux contextes de navigateur : bascule de mode visible sur les deux, détachement d'un
+  seul écran, redémarrage du service).
 
 ## Commandes MJ (REST, WS, MCP)
 

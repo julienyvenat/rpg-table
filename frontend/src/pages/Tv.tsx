@@ -1,5 +1,6 @@
 /** Shared TV (dark): map, battlemap, scene images and ambience. Always the public projection (view=tv). */
 import {HealthLight} from '../components/HealthLight';
+import {VoiceChatButton} from '../components/VoiceChat';
 import {useEffect,useRef,useState} from 'react';
 import {BattleMap} from '../components/BattleMap';
 import {useNextView} from '../hooks/useNextView';
@@ -82,7 +83,7 @@ function TvScreen({table}:{table:Table}){
   return <div className={'screen tv mode-'+mode}>
     <header className="tv-bar"><ModePill mode={mode}/>{snapshot.scene?.title&&<h1>{snapshot.scene.title}</h1>}
       <button className="quiet" aria-pressed={sound} onClick={()=>{if(!sound)mixer.enable(true);/* iOS : le son ne démarre que dans le geste */setSound(!sound);}}>{sound?'Couper le son':voice.available?'Activer le son et la voix':'Activer le son'}</button>
-      {sound&&voice.available&&voice.source&&<small className="voice-source" role="status">{voice.source==='piper'?'Voix : Piper':'Voix du navigateur (secours)'}</small>}<HealthLight health={game.health} lang={table.lang}/></header>
+      {sound&&voice.available&&voice.source&&<small className="voice-source" role="status">{voice.source==='piper'?'Voix : Piper':'Voix du navigateur (secours)'}</small>}{table.context?.tv&&<VoiceChatButton table={table} tv/>/* le salon : la télé appairée seulement */}<HealthLight health={game.health} lang={table.lang}/></header>
     <ConnectionLost table={table}/>
     <TurnPause events={game.events} snapshot={snapshot} lang={table.lang}/>
     {/* ES-7 : la vue suit le mode de la table ; ES-8 : le MJ impose une image, zoome ou met en pause. */}
@@ -95,7 +96,7 @@ function TvScreen({table}:{table:Table}){
       {subtitle&&<p className="subtitle" aria-live="polite">{subtitle}</p>}
     </main>}
     {mode==='exploration'&&<main className="tv-exploration">
-      <section className={'tv-map'+(snapshot.map.world_map?' tv-world':'')}>{snapshot.map.world_map?<WorldMap base={table.base} lang={table.lang} tv shared={snapshot.map.world_map} snapshot={snapshot}/>:<><Breadcrumb map={snapshot.map}/>{map}{fxCredit}</>}</section>
+      <section className={'tv-map'+(snapshot.map.world_map?' tv-world':'')}>{snapshot.map.world_map?<WorldMap table={table} base={table.base} lang={table.lang} tv shared={snapshot.map.world_map} snapshot={snapshot}/>:<><Breadcrumb map={snapshot.map}/>{map}{fxCredit}</>}</section>
       <aside className="tv-side">{scene&&<img className="tv-place" src={file(scene.media.asset_ref)} alt="Le lieu" decoding="async" fetchPriority="low"/>}
         {snapshot.elements.filter(e=>e.visibility==='public').slice(-4).map(e=><p key={e.id} className="found">◆ {e.label.fr||e.label.en}</p>)}
         {ambience&&!sound&&<p className="muted">Ambiance sonore disponible : activez le son.</p>}</aside>

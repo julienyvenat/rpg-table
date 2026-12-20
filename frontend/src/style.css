@@ -86,6 +86,7 @@ option.out-of-range{color:#8a8a94}.range-line{margin:.2rem 0 .6rem}.range-ask{di
 .audio-ask h2{color:var(--private);margin-top:0}.audio-toggle{color:var(--private);border-color:var(--private)}
 .event .reply{color:var(--private);border-color:var(--private);margin-top:.2rem}
 .voice-source{color:var(--muted);font-size:.85rem}
+.voice-fallback{position:fixed;top:.5rem;left:.5rem;right:.5rem;z-index:40;max-width:32rem;margin-inline:auto;display:grid;gap:.5rem;background:var(--da-surface-2);border:1px solid var(--da-gold);border-radius:var(--da-radius);padding:.6rem}.voice-fallback .guided{margin:0}
 .host-title{color:var(--gold)}.host-panel .status b.ok{color:var(--ok)}.host-panel .status b.ko{color:var(--danger)}
 .notes dt{color:var(--muted);font-size:.85rem;margin-top:.5rem}.notes dd{margin:0;white-space:pre-wrap}
 
@@ -433,6 +434,19 @@ article.undone p{text-decoration:line-through;opacity:.65}
 .tv-world{display:block}.tv-world .world-stage{width:min(100%,calc(78vh*var(--ratio,1.5)))}
 .known-places ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:.35rem;font:600 1.05rem var(--da-font-title)}.tv .known-places ul{font-size:1.6rem}
 .world-fallback{background:var(--da-surface)}
+/* Voyages (CDC Carte du monde, lot 2, MO-6 à MO-8) : trajet passé en pointillés, itinéraire, épingle dorée du groupe. */
+.world-stage .travel-layer{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible}
+.travel-layer polyline{fill:none;stroke-linecap:round;stroke-linejoin:round}
+.travel-trail{stroke:var(--da-gold);stroke-width:3;stroke-dasharray:2 7;filter:drop-shadow(0 1px 2px #000c)}
+.travel-route{stroke:#f3ead6;stroke-width:2.5;stroke-dasharray:10 6;opacity:.9}.travel-route.status-proposed{stroke:#9fb7d8;stroke-dasharray:4 6}
+.travel-draft{stroke:#9fb7d8;stroke-width:2.5;stroke-dasharray:4 5}
+.world-party-pin{position:absolute;z-index:4;width:28px;height:38px;transform:translate(-50%,-100%);pointer-events:none;color:var(--da-gold);filter:drop-shadow(0 3px 4px #000c)}
+.world-party-pin svg{width:100%;height:100%;display:block}.world-party-pin path{fill:currentColor;stroke:#16161a;stroke-width:1.2}.world-party-pin circle{fill:#16161a}
+.travel-capture{position:absolute;inset:0;z-index:5;cursor:crosshair}
+.travel-panel{display:grid;gap:.5rem;margin-top:.6rem}.travel-panel .controls{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center}
+.travel-form{display:grid;gap:.4rem}.travel-form label,.travel-scale label{display:flex;gap:.4rem;align-items:center;flex-wrap:wrap}
+.travel-scale{display:flex;gap:.5rem;align-items:center;flex-wrap:wrap}.travel-scale input,.travel-form input[type=number]{width:7rem}
+.travel-status{border-left:3px solid var(--da-gold);padding-left:.6rem}.travel-status p{margin:.2rem 0}
 /* Écran salle, lot 1 (ES-8) : image imposée par le MJ, zoom sur une zone, pause ; le zoom ne déborde jamais de l'écran. */
 .tv-stage{flex:1;display:flex;min-height:0;overflow:hidden}.tv-stage>.tv-zoom{flex:1;display:flex;flex-direction:column}.tv-stage>.tv-zoom>main{flex:1}
 .tv-zoom{transition:transform .35s ease}.tv-shown{display:flex;flex-direction:column;align-items:center;justify-content:center;overflow:hidden;background:#0e0e11}
@@ -445,3 +459,22 @@ article.undone p{text-decoration:line-through;opacity:.65}
 .screen-console .screen-preview{position:relative;display:block;width:100%;aspect-ratio:16/9;padding:0;overflow:hidden;background:#16161a;border:1px solid var(--gold);color:var(--muted)}
 .screen-console .screen-preview img{width:100%;height:100%;object-fit:contain}.screen-aim{position:absolute;width:18px;height:18px;margin:-9px 0 0 -9px;border:3px solid var(--gold);border-radius:50%}
 @media (prefers-reduced-motion:reduce){.tv-zoom{transition:none}}
+/* Chat vocal, lot 2 : échanges privés à la voix, en bas de l’écran (au-dessus des onglets du mobile) pour ne pas allonger l’en-tête. */
+.voice-private{position:fixed;left:.75rem;bottom:calc(56px + .75rem);z-index:30;display:flex;flex-wrap:wrap;gap:.4rem;align-items:center;max-width:calc(100vw - 1.5rem);
+  padding:.4rem .6rem;border:1px solid var(--private);border-radius:.6rem;background:var(--panel);box-shadow:0 2px 8px #0003}
+.voice-private .hold{color:var(--private);border-color:var(--private);touch-action:none;user-select:none;-webkit-user-select:none}
+.voice-private .hold[aria-pressed="true"]{background:var(--private);color:#fff}
+/* Chat vocal, lot 1 : dock flottant (micro, appuyer pour parler, réglages) et panneau des personnes. */
+.voice-dock{position:fixed;right:.5rem;bottom:4.5rem;z-index:40;display:flex;align-items:center;gap:.3rem;flex-wrap:wrap;justify-content:flex-end;max-width:calc(100vw - 1rem);padding:.25rem;border:1px solid #4a4955;border-radius:.6rem;background:#1d1d22}
+.voice-dock[data-speaking="true"]{border-color:#e9c983}
+.voice-dock small{color:#e9c983}
+.voice-hold{min-height:44px;padding:.3rem .8rem;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+.voice-hold[data-held="true"]{background:#e9c983;color:#1d1d22}
+.voice-panel{flex-basis:100%;display:grid;gap:.4rem;max-height:50vh;overflow:auto;padding:.4rem;min-width:min(20rem,calc(100vw - 2rem))}
+.voice-panel ul{list-style:none;margin:0;padding:0;display:grid;gap:.4rem}
+.voice-panel li{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap}
+.voice-panel li .voice-name{flex:1 1 6rem}
+.voice-panel input[type=range]{flex:1 1 6rem;min-height:44px}
+.voice-dot{width:.7rem;height:.7rem;border-radius:50%;background:#4a4955;flex:none}
+.voice-panel li[data-speaking="true"] .voice-dot{background:#7bd88f;box-shadow:0 0 0 3px #7bd88f55}
+.voice-panel li[data-muted="true"] .voice-name{opacity:.7}

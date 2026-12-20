@@ -369,6 +369,9 @@ class Agents:
         elif trigger == 'range_request':
             # « Demander au MJ » (MD-14) : gm-agents tranche la demande d'exception de portée selon les règles.
             body.update(trigger=trigger, range_request_id=action.payload['range_request_id'])
+        elif trigger == 'travel_route':
+            # Itinéraire proposé par un joueur (CDC Carte du monde, MO-7) : gm-agents le valide ou le refuse.
+            body.update(trigger=trigger, route_id=action.payload['route_id'])
         guard = getattr(self.rooms, 'guard', None)
         if guard is not None and action.kind == 'action' and trigger not in ('correction', 'correction_forced'):
             # Garde-fous (GF-9, GF-14) : instantané d'avant le tour, et carte X jouée depuis le tour précédent.
