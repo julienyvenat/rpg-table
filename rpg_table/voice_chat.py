@@ -47,6 +47,11 @@ class Quality(Strict):
     state: Literal['ok', 'weak', 'lost']
 
 
+class Mute(Strict):
+    peer_id: UUID
+    muted: bool = Field(strict=True)
+
+
 def ice_servers(settings, label, now=None):
     """Identifiants éphémères du relais (coturn `use-auth-secret`) : `<expiration>:<pair>` signé HMAC-SHA1 par le secret
     partagé ; seuls l'identifiant et sa signature partent au navigateur."""
@@ -67,7 +72,8 @@ class VoiceChat:
 
     def peers(self, room):
         return [{'peer_id': ident, 'kind': kind_of(peer), 'subject': None if peer.view == 'tv' else peer.actor['sub'],
-                 'quality': peer.voice_quality}
+                 'quality': peer.voice_quality,
+                 'muted': peer.view != 'tv' and peer.actor['sub'] in room.voice_muted}
                 for ident, peer in room.voice.items()]
 
     async def announce(self, room):
@@ -86,6 +92,8 @@ class VoiceChat:
             return None
         if kind == 'voice.quality':
             return await self.quality(peer, room, Quality.model_validate(payload))
+        if kind == 'voice.mute':
+            return await self.mute(peer, room, Mute.model_validate(payload))
         if payload:
             raise TableError(422)
         if kind == 'voice.leave':
@@ -105,6 +113,18 @@ class VoiceChat:
             'peer_id': peer.voice, 'ice_servers': ice_servers(self.settings, peer.voice), 'peers': self.peers(room)}})
         await self.announce(room)
         return {'peer_id': peer.voice}
+
+    async def mute(self, peer, room, mute):
+        """CV-3 : le MJ coupe (ou rend) le micro d'un joueur. Le son passe de navigateur à navigateur : la table ne peut que
+        le dire à tous, et chaque écran coupe alors ce joueur chez lui. Tenu par compte, pour qu'un retour ne le lève pas."""
+        if peer.voice is None or peer.actor.get('token_use') != 'user' or peer.role != 'gm':
+            raise TableError(403)
+        target = room.voice.get(str(mute.peer_id))
+        if target is None or kind_of(target) != 'player':
+            raise TableError(422)  # parti entre-temps, télé ou MJ ; pas un 404 : la WebSocket le prendrait pour une partie disparue
+        (room.voice_muted.add if mute.muted else room.voice_muted.discard)(target.actor['sub'])
+        await self.announce(room)
+        return {}
 
     async def signal(self, peer, room, signal):
         if peer.voice is None:

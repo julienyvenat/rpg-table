@@ -1,4 +1,4 @@
-# Chat vocal (CDC Chat vocal, lots 0, 2 et 4)
+# Chat vocal (CDC Chat vocal, lots 0, 1, 2 et 4)
 
 Les joueurs à distance parlent et entendent la table en direct (CV-1) ; la télé du salon, micro et son, compte comme un
 participant (CV-2). Le son passe directement d'un navigateur à l'autre en WebRTC, sans rien installer, avec un relais
@@ -43,6 +43,11 @@ Commandes :
 - `voice.quality` `{state}` (lot 4) : `state` vaut `ok`, `weak` ou `lost`. L'écran dit que sa connexion est trop faible
   (`weak`) ou coupée (`lost`) ; `ack {}`. Refusé (`forbidden`) hors du chat vocal ; tout autre champ ou état est une
   `validation_error`. L'état n'est ni stocké ni journalisé et repart à `ok` quand l'écran quitte puis rejoint.
+- `voice.mute` `{peer_id, muted}` (lot 1, CV-3) : le **MJ humain**, entré dans le chat vocal, coupe (`muted: true`) ou rend
+  (`false`) le micro d'un **joueur**. `forbidden` pour tout autre écran (joueur, télé, service) : un joueur ne coupe
+  personne, pas même lui-même ; `validation_error` pour la télé, un MJ ou un pair parti. Ack `{}`. La coupure est tenue
+  **par compte** tant que la partie est ouverte : quitter puis rejoindre, ou recharger la page, ne la lève pas. Le son
+  passe de navigateur à navigateur : la table ne peut que l'annoncer, et chaque écran la fait respecter (voir Réglages).
 - `voice.signal` `{to, kind, sdp?, candidate?}` : `to` est le `peer_id` du destinataire ; `kind` vaut `offer` ou
   `answer` (avec `sdp`, 30 000 caractères au plus) ou `candidate` (avec `candidate {candidate, sdpMid?,
   sdpMLineIndex?}`). Aucun ack ; une trame mal formée reçoit `validation_error`. Seau de débit propre (rafale 240,
@@ -52,14 +57,37 @@ Commandes :
 Événements, tous éphémères (sans `seq`, jamais rejoués) :
 
 - `voice.joined` (à l'écran qui entre seulement) : `{peer_id, ice_servers, peers}`.
-- `voice.peers` (à tous les écrans de la partie) : `{peers: [{peer_id, kind, subject, quality}]}`, `subject` nul pour la
-  télé, `quality` valant `ok`, `weak` ou `lost`. Envoyé à chaque entrée, sortie ou changement d'état (CV-13). Le `peer_id` est tiré au hasard à chaque entrée ; il ne dit rien du compte.
+- `voice.peers` (à tous les écrans de la partie) : `{peers: [{peer_id, kind, subject, quality, muted}]}`, `subject` nul pour la
+  télé, `quality` valant `ok`, `weak` ou `lost`, `muted` vrai quand le MJ a coupé ce joueur (`false` pour la télé et le MJ). Envoyé à chaque entrée, sortie ou changement d'état (CV-13). Le `peer_id` est tiré au hasard à chaque entrée ; il ne dit rien du compte.
 - `voice.signal` (au seul destinataire) : `{from, kind, sdp | candidate}`.
 
 Négociation côté navigateur : à chaque `voice.peers`, l'écran dont le `peer_id` est le plus petit (ordre des chaînes)
 envoie l'offre ; l'autre répond. Deux offres ne se croisent donc jamais. Le micro est rendu au navigateur (voyant éteint) en quittant, et dès que le chat vocal est plein ou en panne ; la télé
 ne montre le bouton que si elle est appairée. Une reprise de la WebSocket (`session.ready`)
 fait rentrer l'écran de nouveau, avec un nouveau `peer_id` ; les autres ferment l'ancienne connexion à la liste suivante.
+
+## Réglages (lot 1)
+
+Tout se passe sur l'appareil, dans un dock flottant (micro, « appuyer pour parler », réglages) et un panneau de
+personnes. Rien n'est enregistré côté serveur : seuls les volumes et le mode « appuyer pour parler » restent dans le
+navigateur (`localStorage` : `rpg-table.voice.volumes`, `rpg-table.voice.push-to-talk`).
+
+- **Couper son micro (CV-3).** Un bouton coupe ou rend le micro. Coupé, la piste n'est plus envoyée à aucun pair
+  (`replaceTrack(null)` : aucun paquet ne part, ce n'est pas du silence transmis) ; le micro reste ouvert pour le
+  voyant du navigateur tant qu'on est dans le chat vocal.
+- **Le MJ coupe un joueur (CV-3).** Par `voice.mute`. Le joueur coupé voit « Le MJ a coupé votre micro », son bouton est
+  désactivé, la touche et « appuyer pour parler » n'ouvrent rien ; chaque autre écran coupe en plus ce flux chez lui
+  (`audio.muted`) et le marque « micro coupé par le MJ ». Le MJ rend la parole d'un geste.
+- **Volume par personne (CV-4).** Un curseur par personne (0–100 %), qui ne règle que le flux de cette personne sur cet
+  appareil ; clé : le compte (`tv` pour la télé), pas l'identifiant de pair tiré à chaque entrée.
+- **Appuyer pour parler (CV-6).** Case « Appuyer pour parler » : la piste ne part que tant que la touche **V** ou le
+  bouton « Maintenir pour parler » est tenu (clavier ; tactile à 390 px, cible de 44 px au moins). La touche est
+  ignorée dans un champ de saisie et relâchée si la page perd le focus.
+- **Indicateur de parole (CV-7).** Détection de niveau (`AnalyserNode`, niveau efficace > 0,02, maintien 400 ms) sur
+  chaque flux reçu et sur son propre micro quand il envoie ; un point s'allume à côté du nom (et la bordure du dock).
+  Une personne coupée n'est jamais « en train de parler ». Le contenu du son n'est pas lu.
+- **Baisse de la musique (CV-5).** Tant que quelqu'un parle, l'appareil appelle `mixer.voiceStart()` (puis `voiceEnd()`),
+  le même ducking que PA-7 (`DUCK_GAIN`, voir [ambiance](ambiance.md)) ; la musique remonte après un court maintien.
 
 ## Échanges privés à la voix (lot 2, CV-8, CV-9)
 
@@ -152,4 +180,10 @@ le son.
   qui dure, `failed`) : audio coupé, message guidé FR et EN, saisie au premier plan et utilisable, autres écrans
   informés, reconnexion manuelle ; une mauvaise mesure isolée ou une coupure brève ne coupent rien.
 
-Lots suivants du CDC : réglages, indicateur de parole et baisse de la musique (lot 1), retranscription pour le MJ IA (lot 3), recette (lot 5). Le repli à l'écrit sur connexion faible est livré (lot 4).
+- `tests/test_voice_chat.py::test_only_the_gm_mutes_a_player_…` : le MJ coupe un joueur, tout autre écran (joueur, télé)
+  est refusé, la coupure survit à un retour, rien n'est enregistré.
+- `tests/test_voice_chat_browser.py` (lot 1) : micro coupé → aucune piste ni paquet ; appuyer pour parler au clavier et
+  au doigt à 390 px ; indicateur de parole et volume par personne enregistré localement ; la musique baisse puis remonte ;
+  le MJ coupe un joueur, qui le voit et ne peut pas rouvrir son micro.
+
+Lots suivants du CDC : retranscription pour le MJ IA (lot 3), recette (lot 5). Le repli à l'écrit sur connexion faible est livré (lot 4).

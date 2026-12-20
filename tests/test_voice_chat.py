@@ -282,3 +282,44 @@ def test_turn_settings_from_env(monkeypatch):
     # Relais coupé (profil compose `turn` absent) : le secret seul ne fait rien, la table démarre sans relais.
     monkeypatch.setenv('TABLE_TURN_URLS', '')
     assert Settings.from_env().turn_urls == ()
+
+
+def find(peers, ident):
+    return next(p for p in peers if p['peer_id'] == ident)
+
+
+def test_only_the_gm_mutes_a_player_and_it_holds_until_the_gm_lifts_it(live):
+    """CV-3 : le MJ coupe le micro d'un joueur ; un joueur ne coupe personne ; la coupure survit à un retour dans le chat."""
+    before = events(live)
+    with ExitStack() as stack:
+        alice, bob, gm = (stack.enter_context(socket(live, who)) for who in ('alice', 'bob', 'gm'))
+        room = tv_socket(stack, paired_tv(live))
+        a, b, g, t = join(alice), join(bob), join(gm), join(room)
+        assert all(p['muted'] is False for p in g['peers'])
+        # Un joueur ne coupe ni un autre joueur, ni lui-même (ni la télé) : rien ne change pour personne.
+        for who, target in ((alice, b), (alice, a), (bob, a), (bob, t)):
+            answer = ask(who, 'voice.mute', peer_id=target['peer_id'], muted=True)
+            assert answer['type'] == 'error' and answer['payload']['error']['code'] == 'forbidden', answer
+        for screen in (alice, bob, gm, room):
+            assert all(p['muted'] is False for p in (last_peers(screen) or []))
+        # La télé ne coupe pas non plus ; le MJ ne coupe ni la télé, ni un MJ, ni un inconnu.
+        assert ask(room, 'voice.mute', peer_id=a['peer_id'], muted=True)['payload']['error']['code'] == 'forbidden'
+        assert ask(gm, 'voice.mute', peer_id=t['peer_id'], muted=True)['payload']['error']['code'] == 'validation_error'
+        assert ask(gm, 'voice.mute', peer_id=g['peer_id'], muted=True)['payload']['error']['code'] == 'validation_error'
+        assert ask(gm, 'voice.mute', peer_id=str(uuid4()), muted=True)['payload']['error']['code'] == 'validation_error'
+        assert ask(gm, 'voice.mute', peer_id=a['peer_id'], muted='yes')['payload']['error']['code'] == 'validation_error'
+        # Le MJ coupe Alice : tous les écrans, la télé comprise, le savent ; seule Alice est concernée.
+        assert ask(gm, 'voice.mute', peer_id=a['peer_id'], muted=True)['type'] == 'ack'
+        for screen in (alice, bob, room):  # (le MJ, lui, a lu ces trames en attendant son ack)
+            peers = last_peers(screen)
+            assert [(p['peer_id'] == a['peer_id'], p['muted']) for p in peers if p['muted']] == [(True, True)]
+        # Elle quitte puis revient (nouveau pair, ou rechargement de la page) : toujours coupée, tant que le MJ n'a rien levé.
+        assert ask(alice, 'voice.leave')['type'] == 'ack'
+        again = join(alice)
+        assert find(again['peers'], again['peer_id'])['muted'] is True
+        assert ask(gm, 'voice.mute', peer_id=again['peer_id'], muted=False)['type'] == 'ack'
+        assert find(last_peers(bob), again['peer_id'])['muted'] is False
+        # Rien n'est enregistré : la coupure est éphémère, sans événement de la partie.
+        assert ask(gm, 'voice.mute', peer_id=b['peer_id'], muted=True)['type'] == 'ack'
+        assert find(last_peers(alice), b['peer_id'])['muted'] is True
+    assert events(live) == before

@@ -53,7 +53,7 @@ return out;}"""
 def browser():
     with sync_api.sync_playwright() as p:
         try:
-            instance = p.chromium.launch(headless=True, args=['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'])
+            instance = p.chromium.launch(headless=True, args=['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--autoplay-policy=no-user-gesture-required'])
         except Exception as error:  # Missing system libraries or browser download.
             pytest.skip(f'Chromium unavailable: {error}')
         yield instance
@@ -75,7 +75,7 @@ class Relay:
     """La signalisation de la table, réduite à l'adressage : qui est entré, et chaque trame à son seul destinataire."""
 
     def __init__(self, capacity=8):
-        self.peers, self.order, self.delivered, self.capacity, self.log = {}, [], [], capacity, []
+        self.peers, self.order, self.delivered, self.capacity, self.log, self.muted = {}, [], [], capacity, [], set()
         self.quality, self.reported = {}, []
 
     def announce(self):
@@ -83,8 +83,8 @@ class Relay:
             other.send(json.dumps({'v': 1, 'type': 'voice.peers', 'payload': {'peers': self.listing()}}))
 
     def listing(self):
-        return [{'peer_id': ident, 'kind': self.peers[ident][1], 'subject': self.peers[ident][2],
-                 'quality': self.quality.get(ident, 'ok')} for ident in self.order]
+        return [{'peer_id': ident, 'kind': self.peers[ident][1], 'subject': self.peers[ident][2], 'quality': self.quality.get(ident, 'ok'),
+                 'muted': self.peers[ident][2] in self.muted} for ident in self.order]
 
     def attach(self, screen, kind, subject):
         def socket(raw_ws):
@@ -119,6 +119,13 @@ class Relay:
                     self.order = [i for i in self.order if i != ident]
                     ws.send(json.dumps(reply | {'type': 'ack', 'payload': {}}))
                     self.announce()
+                elif command['type'] == 'voice.mute':
+                    # Comme la table : seul le MJ coupe un joueur ; tenu par compte, annoncé à tous.
+                    target = self.peers[command['payload']['peer_id']]
+                    if kind == 'gm' and target[1] == 'player':
+                        (self.muted.add if command['payload']['muted'] else self.muted.discard)(target[2])
+                        ws.send(json.dumps(reply | {'type': 'ack', 'payload': {}}))
+                        self.announce()
                 elif command['type'] == 'voice.signal':
                     sender = next(i for i, value in self.peers.items() if value[0] is ws)
                     body = command['payload']
@@ -314,4 +321,147 @@ def test_high_round_trip_and_jitter_count_as_weak(browser, server):
     assert bob.page.evaluate(RELEASED)
     alice.page.locator('.voice-chat small', has_text='connexion trop faible').wait_for(timeout=10000)
     for screen in (alice, bob):
+        screen.page.context.close()
+
+
+# Piste publique seulement (première transceiver) : la piste privée joueur ↔ MJ (lot 2) reste ouverte et muette hors échange.
+SENDERS = "window.voicePcs.filter(pc => pc.connectionState !== 'closed').map(pc => { const s = pc.getTransceivers()[0].sender; return s.track ? s.track.readyState : null })"
+
+
+def packets_sent(page):
+    return sum(r['sent'] for r in page.evaluate(STATS))
+
+
+def settled(page, count=2):
+    """Les connexions sont établies et le son passe ; rend la page pour enchaîner."""
+    heard(page, count)
+    return page
+
+
+def test_muting_the_microphone_stops_sending_and_unmuting_resumes(browser, server):
+    """CV-3 : un geste coupe le micro ; plus aucune piste n'est envoyée (aucun paquet), et un geste le rend."""
+    relay = Relay()
+    alice, bob = open_screen(browser, server, relay, ALICE), open_screen(browser, server, relay, BOB)
+    settled(alice.page, 1), settled(bob.page, 1)
+    assert alice.page.evaluate(SENDERS) == ['live']
+    alice.page.get_by_role('button', name='Couper mon micro').click()
+    alice.page.wait_for_function(f'JSON.stringify({SENDERS}) === \'[null]\'')
+    before = (packets_sent(alice.page), sum(r['packets'] for r in bob.page.evaluate(STATS)))
+    alice.page.wait_for_timeout(1200)
+    assert (packets_sent(alice.page), sum(r['packets'] for r in bob.page.evaluate(STATS)))[0] - before[0] <= 2  # rien ne part
+    assert sum(r['packets'] for r in bob.page.evaluate(STATS)) - before[1] <= 5  # et Bob ne reçoit plus rien de neuf
+    assert alice.page.locator('.voice-dock [aria-pressed=true]').count() == 1
+    alice.page.get_by_role('button', name='Réactiver mon micro').click()
+    alice.page.wait_for_function(f'JSON.stringify({SENDERS}) === \'["live"]\'')
+    deadline = monotonic() + 10
+    while packets_sent(alice.page) - before[0] < 20:
+        assert monotonic() < deadline
+        alice.page.wait_for_timeout(200)
+    assert alice.errors == [] and bob.errors == []
+
+def test_push_to_talk_by_key_and_by_touch_at_390_px(browser, server):
+    """CV-6 : « appuyer pour parler » ; la piste ne part que tant que la touche ou le bouton est tenu (clavier, tactile 390 px)."""
+    relay = Relay()
+    alice, bob = open_screen(browser, server, relay, ALICE), open_screen(browser, server, relay, BOB)
+    settled(alice.page, 1)
+    assert alice.page.viewport_size['width'] == 390
+    alice.page.get_by_role('button', name='Réglages du chat vocal').click()
+    alice.page.get_by_label('Appuyer pour parler').check()
+    alice.page.wait_for_function(f'JSON.stringify({SENDERS}) === \'[null]\'')
+    assert alice.page.evaluate("JSON.parse(localStorage.getItem('rpg-table.voice.push-to-talk'))") is True
+    # Clavier : V tenu.
+    alice.page.locator('body').click(position={'x': 5, 'y': 400})
+    alice.page.keyboard.down('v')
+    alice.page.wait_for_function(f'JSON.stringify({SENDERS}) === \'["live"]\'')
+    alice.page.keyboard.up('v')
+    alice.page.wait_for_function(f'JSON.stringify({SENDERS}) === \'[null]\'')
+    # Tactile : le bouton tenu, au doigt (événements tactiles), à 390 px sans débordement.
+    hold = alice.page.get_by_role('button', name='Maintenir pour parler (touche V)')
+    box = hold.bounding_box()
+    assert box['height'] >= 44 and box['x'] >= 0 and box['x'] + box['width'] <= 390, box
+    finger = {'x': box['x'] + box['width'] / 2, 'y': box['y'] + box['height'] / 2}
+    cdp = alice.page.context.new_cdp_session(alice.page)
+    cdp.send('Input.dispatchTouchEvent', {'type': 'touchStart', 'touchPoints': [finger]})
+    alice.page.wait_for_function(f'JSON.stringify({SENDERS}) === \'["live"]\'')
+    cdp.send('Input.dispatchTouchEvent', {'type': 'touchEnd', 'touchPoints': []})
+    alice.page.wait_for_function(f'JSON.stringify({SENDERS}) === \'[null]\'')
+    # Rien n'a été envoyé hors des deux prises de parole : le réglage se retire d'un geste.
+    alice.page.get_by_label('Appuyer pour parler').uncheck()
+    alice.page.wait_for_function(f'JSON.stringify({SENDERS}) === \'["live"]\'')
+    assert alice.errors == [] and bob.errors == []
+
+def test_who_speaks_is_shown_and_the_volume_per_person_is_kept_on_this_device(browser, server):
+    """CV-7, CV-4 : indicateur de parole par détection de niveau ; volume par personne, enregistré localement seulement."""
+    relay = Relay()
+    alice, bob = open_screen(browser, server, relay, ALICE), open_screen(browser, server, relay, BOB)
+    settled(alice.page, 1), settled(bob.page, 1)
+    bob.page.get_by_role('button', name='Réglages du chat vocal').click()
+    row = bob.page.locator('.voice-panel li', has_text='Lyra')
+    bob.page.locator('.voice-panel li[data-speaking=true]', has_text='Lyra').wait_for(timeout=10000)  # le bip du faux micro d'Alice
+    bob.page.locator('.voice-panel li[data-speaking=true]', has_text='Vous').wait_for(timeout=10000)  # le faux micro bipe par intervalles
+    # Volume : le curseur de Lyra règle son flux chez Bob, et rien d'autre ; enregistré dans cet appareil.
+    row.get_by_label('Volume de Lyra').fill('30')
+    assert bob.page.evaluate("document.querySelector('audio[data-voice-peer]').volume") == pytest.approx(.3)
+    assert bob.page.evaluate("JSON.parse(localStorage.getItem('rpg-table.voice.volumes'))") == {ALICE: .3}
+    assert alice.page.evaluate("localStorage.getItem('rpg-table.voice.volumes')") is None
+    assert all(f['payload'].get('volume') is None for f in bob.sent) and relay.delivered
+    # Alice coupe son micro : l'indicateur s'éteint chez Bob.
+    alice.page.get_by_role('button', name='Couper mon micro').click()
+    bob.page.wait_for_function("![...document.querySelectorAll('.voice-panel li[data-speaking=true]')].some(li => li.textContent.includes('Lyra'))", timeout=5000)
+    # Alice se réécoute elle-même : sa propre ligne n'a pas de curseur.
+    alice.page.get_by_role('button', name='Réglages du chat vocal').click()
+    assert alice.page.locator('.voice-panel li', has_text='Vous').locator('input[type=range]').count() == 0
+    for screen in (alice, bob):
+        screen.page.context.close()
+
+
+def test_the_music_ducks_when_a_player_speaks_and_comes_back(browser, server):
+    """CV-5 : comme PA-7, la musique de cet appareil baisse quand un joueur parle, puis remonte quand il se tait."""
+    relay = Relay()
+    alice, bob = open_screen(browser, server, relay, ALICE), open_screen(browser, server, relay, BOB)
+    bob.page.evaluate('window.rpgAmbiance.enable(true)')
+    settled(alice.page, 1), settled(bob.page, 1)
+    bob.page.wait_for_function('window.rpgAmbiance.probe().ducking.voices >= 1', timeout=10000)
+    bob.page.wait_for_function('window.rpgAmbiance.probe().gains.duck < 0.27', timeout=3000)  # DUCK_GAIN 0,25
+    # Tout le monde se tait : la musique remonte.
+    for screen in (alice, bob):
+        screen.page.get_by_role('button', name='Couper mon micro').click()
+    bob.page.wait_for_function('window.rpgAmbiance.probe().ducking.voices === 0', timeout=5000)
+    bob.page.wait_for_function('window.rpgAmbiance.probe().gains.duck > 0.9', timeout=5000)
+    for screen in (alice, bob):
+        screen.page.context.close()
+
+
+def test_the_gm_mutes_a_player_who_sees_it_and_cannot_reopen_the_microphone(browser, server):
+    """CV-3 : le MJ coupe Alice ; elle le voit, ne peut pas se réactiver, plus rien ne part ni ne s'entend, jusqu'à ce que le MJ lève."""
+    relay = Relay()
+    alice = open_screen(browser, server, relay, ALICE)
+    gm = open_screen(browser, server, relay, GM, gm=True)
+    bob = open_screen(browser, server, relay, BOB)
+    settled(alice.page, 2), settled(bob.page, 2)
+    gm.page.get_by_role('button', name='Réglages du chat vocal').click()
+    assert bob.page.get_by_role('button', name='Réglages du chat vocal').count() == 1
+    bob.page.get_by_role('button', name='Réglages du chat vocal').click()
+    assert bob.page.get_by_role('button', name='Couper le micro de Lyra').count() == 0  # un joueur ne coupe personne
+    gm.page.get_by_role('button', name='Couper le micro de Lyra').click()
+    alice.page.get_by_role('button', name='Le MJ a coupé votre micro').wait_for()
+    assert alice.page.get_by_role('button', name='Le MJ a coupé votre micro').is_disabled()
+    alice.page.wait_for_function(f'JSON.stringify({SENDERS}) === \'[null,null]\'')
+    # Bob ne l'entend plus chez lui (son flux est coupé), et le voit.
+    bob.page.wait_for_function("[...document.querySelectorAll('audio[data-voice-peer]')].filter(a => a.muted).length === 1")
+    bob.page.locator('.voice-panel li[data-muted=true]', has_text='micro coupé par le MJ').wait_for()
+    # Elle ne peut pas contourner : ni la touche, ni le réglage « appuyer pour parler ».
+    alice.page.get_by_role('button', name='Réglages du chat vocal').click()
+    alice.page.get_by_label('Appuyer pour parler').check()
+    alice.page.keyboard.down('v')
+    alice.page.wait_for_timeout(500)
+    assert alice.page.evaluate(SENDERS) == [None, None]
+    alice.page.keyboard.up('v')
+    gm.page.get_by_role('button', name='Rendre la parole à Lyra').click()
+    alice.page.wait_for_function("!document.querySelector('.voice-dock [aria-label=\"Le MJ a coupé votre micro\"]')")
+    alice.page.get_by_label('Appuyer pour parler').uncheck()
+    alice.page.wait_for_function(f'JSON.stringify({SENDERS}) === \'["live","live"]\'')
+    bob.page.wait_for_function("[...document.querySelectorAll('audio[data-voice-peer]')].every(a => !a.muted)")
+    assert alice.errors == [] and bob.errors == [] and gm.errors == []
+    for screen in (alice, bob, gm):
         screen.page.context.close()

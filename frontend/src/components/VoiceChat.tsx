@@ -3,6 +3,7 @@
  *  Lot 2 : maintenir « Parler au MJ » (joueur) ou le nom d'un joueur (MJ) pour un échange privé à la voix. */
 import {useEffect,useMemo,useState,type ReactNode} from 'react';
 import {VoiceChat} from '../voice/voiceChat';
+import type {VoicePeer} from '../voice/voiceChat';
 import type {Table} from '../hooks/useTable';
 import {GuidedMessage} from './GuidedMessage';
 
@@ -15,7 +16,11 @@ const TEXT={
     toPlayer:(name:string)=>`Parler en privé à ${name} (maintenir)`,noGm:'Le MJ n’est pas dans le chat vocal.',
     privateOn:'En privé : seul votre interlocuteur vous entend.',recording:'Enregistré sur cet appareil pour le MJ IA…',
     clip:'Extrait gardé sur cet appareil pour le MJ IA (pas encore envoyé).',player:'Joueur',
-    reconnect:'Reconnecter le chat vocal',writing:(names:string[])=>`${names.join(', ')} : connexion trop faible, ${names.length>1?'suivent':'suit'} à l’écrit.`,someone:'Un participant'},
+    reconnect:'Reconnecter le chat vocal',writing:(names:string[])=>`${names.join(', ')} : connexion trop faible, ${names.length>1?'suivent':'suit'} à l’écrit.`,someone:'Un participant',
+    mute:'Couper mon micro',unmute:'Réactiver mon micro',byGm:'Le MJ a coupé votre micro',settings:'Réglages du chat vocal',push:'Appuyer pour parler',
+    hold:'Maintenir pour parler (touche V)',you:'Vous',gm:'MJ',room:'Salon',playerN:(n:number)=>`Joueur ${n}`,speaking:'parle',
+    volume:(n:string)=>`Volume de ${n}`,gmMute:(n:string)=>`Couper le micro de ${n}`,gmUnmute:(n:string)=>`Rendre la parole à ${n}`,mutedByGm:'micro coupé par le MJ',
+    noMic:'Pas de micro : vous écoutez seulement'},
   en:{join:'Join voice chat',tv:'Turn on the room microphone and sound',leave:'Leave voice chat',joining:'Joining voice chat…',
     count:(n:number)=>n<=1?'Voice chat: only you':`Voice chat: ${n} participants`,denied:'Microphone refused: you hear the table, the game goes on in writing.',
     unavailable:'No microphone: you hear the table, the game goes on in writing.',full:'Voice chat full (8 participants): the game goes on in writing.',
@@ -23,7 +28,11 @@ const TEXT={
     toPlayer:(name:string)=>`Talk privately to ${name} (hold)`,noGm:'The GM is not in the voice chat.',
     privateOn:'Private: only the person you talk to hears you.',recording:'Recording on this device for the AI GM…',
     clip:'Clip kept on this device for the AI GM (not sent yet).',player:'Player',
-    reconnect:'Reconnect voice chat',writing:(names:string[])=>`${names.join(', ')}: connection too weak, ${names.length>1?'are':'is'} following in writing.`,someone:'A participant'},
+    reconnect:'Reconnect voice chat',writing:(names:string[])=>`${names.join(', ')}: connection too weak, ${names.length>1?'are':'is'} following in writing.`,someone:'A participant',
+    mute:'Mute my microphone',unmute:'Unmute my microphone',byGm:'The GM muted your microphone',settings:'Voice chat settings',push:'Push to talk',
+    hold:'Hold to talk (V key)',you:'You',gm:'GM',room:'Room',playerN:(n:number)=>`Player ${n}`,speaking:'speaking',
+    volume:(n:string)=>`Volume of ${n}`,gmMute:(n:string)=>`Mute ${n}’s microphone`,gmUnmute:(n:string)=>`Let ${n} speak again`,mutedByGm:'muted by the GM',
+    noMic:'No microphone: you can only listen'},
 };
 
 /** Bouton à maintenir : souris, doigt (390 px) ou clavier (Espace, Entrée). Le relâchement est suivi sur toute la fenêtre,
@@ -77,7 +86,57 @@ export function VoiceChatButton({table,tv=false}:{table:Table;tv?:boolean}){
       <GuidedMessage id={chat.quality==='lost'?'voice_lost':'voice_weak'} lang={table.lang as Lang}/>
       <button type="button" className="da-button" onClick={()=>{void chat.reconnect();}}>{text.reconnect}</button>
     </div>}
+    {chat.status==='on'&&!fallback&&<VoiceDock chat={chat} table={table} text={text}/>}
   </span>;
+}
+
+/** Touche tenue pour parler (CV-6) : hors d'un champ de saisie, relâchée si la page perd le focus. */
+function useHoldKey(chat:VoiceChat,enabled:boolean){
+  useEffect(()=>{
+    if(!enabled)return;
+    const typing=(target:EventTarget|null)=>target instanceof HTMLElement&&(target.isContentEditable||['INPUT','TEXTAREA','SELECT'].includes(target.tagName));
+    const down=(event:KeyboardEvent)=>{if(event.code==='KeyV'&&!event.repeat&&!event.ctrlKey&&!event.metaKey&&!event.altKey&&!typing(event.target))chat.hold(true);};
+    const up=(event:KeyboardEvent)=>{if(event.code==='KeyV')chat.hold(false);};
+    const release=()=>chat.hold(false);
+    window.addEventListener('keydown',down);window.addEventListener('keyup',up);window.addEventListener('blur',release);
+    return()=>{window.removeEventListener('keydown',down);window.removeEventListener('keyup',up);window.removeEventListener('blur',release);chat.hold(false);};
+  },[chat,enabled]);
+}
+
+function VoiceDock({chat,table,text}:{chat:VoiceChat;table:Table;text:typeof TEXT.fr}){
+  const [open,setOpen]=useState(false);
+  const gm=table.context?.role==='gm'&&!table.context.tv;
+  useHoldKey(chat,chat.pushToTalk&&chat.mic==='on');
+  const canSpeak=chat.mic==='on',byGm=chat.mutedByGm;
+  const names=(peer:VoicePeer)=>{
+    if(peer.peer_id===chat.self)return text.you;
+    if(peer.kind==='tv')return text.room;
+    if(peer.kind==='gm')return text.gm;
+    const character=table.party?.characters.find(c=>c.owner_sub===peer.subject)?.name;
+    return character||text.playerN(Math.max(1,chat.peers.filter(p=>p.kind==='player').findIndex(p=>p.peer_id===peer.peer_id)+1));
+  };
+  const micLabel=byGm?text.byGm:chat.selfMuted?text.unmute:text.mute;
+  return <div className="voice-dock" data-speaking={chat.speaking.size>0} data-sending={chat.sending}>
+    {canSpeak&&<button className="quiet small" aria-pressed={chat.selfMuted||byGm} disabled={byGm} aria-label={micLabel} title={micLabel}
+      onClick={()=>chat.setMuted(!chat.selfMuted)}>{chat.selfMuted||byGm?'🔇':'🎤'}</button>}
+    {canSpeak&&chat.pushToTalk&&!byGm&&<button className="voice-hold small" aria-label={text.hold} title={text.hold} data-held={chat.talking}
+      onPointerDown={event=>{try{event.currentTarget.setPointerCapture(event.pointerId);}catch{/* pointeur synthétique : sans capture, on relâche au pointercancel */}chat.hold(true);}}
+      onPointerUp={()=>chat.hold(false)} onPointerCancel={()=>chat.hold(false)} onContextMenu={event=>event.preventDefault()}>{text.hold.split(' (')[0]}</button>}
+    <button className="quiet small" aria-expanded={open} aria-label={text.settings} title={text.settings} onClick={()=>setOpen(!open)}>🎚️</button>
+    {byGm&&<small role="status">{text.byGm}</small>}
+    {open&&<div className="voice-panel" role="group" aria-label={text.settings}>
+      {canSpeak?<label className="voice-push"><input type="checkbox" checked={chat.pushToTalk} onChange={event=>chat.setPushToTalk(event.target.checked)}/> {text.push}</label>:<small>{text.noMic}</small>}
+      <ul>{chat.peers.map(peer=>{
+        const name=names(peer),mine=peer.peer_id===chat.self;
+        return <li key={peer.peer_id} data-speaking={chat.speaking.has(peer.peer_id)} data-muted={Boolean(peer.muted)}>
+          <span className="voice-dot" aria-hidden="true"/>
+          <span className="voice-name">{name}{chat.speaking.has(peer.peer_id)&&<span className="sr-only"> ({text.speaking})</span>}{peer.muted&&<small> · {text.mutedByGm}</small>}</span>
+          {!mine&&<input type="range" min="0" max="100" step="5" value={Math.round(chat.volumeOf(peer)*100)} aria-label={text.volume(name)}
+            onChange={event=>chat.setVolume(peer,Number(event.target.value)/100)}/>}
+          {gm&&peer.kind==='player'&&<button className="secondary small" onClick={()=>chat.mute(peer,!peer.muted)}>{peer.muted?text.gmUnmute(name):text.gmMute(name)}</button>}
+        </li>;})}</ul>
+    </div>}
+  </div>;
 }
 
 /** Échanges privés à la voix (CV-8, CV-9) : le joueur vers le MJ, le MJ vers un joueur ; jamais la télé. */
