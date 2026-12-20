@@ -193,7 +193,7 @@ function QuickActions({scope,act,busy}:{scope:string;act:(text:string)=>Promise<
   const [text,setText]=useKept(scope,'action','',value=>typeof value==='string');
   return <section className="panel"><h2>Que faites-vous ?</h2>
     <div className="quick">{QUICK.map(([name,phrase])=><button key={name} className="secondary" disabled={busy} onClick={()=>phrase.endsWith(' ')?setText(phrase):act(phrase)}>{name}</button>)}</div>
-    <form onSubmit={async e=>{e.preventDefault();if(await act(text))setText('');}}><label>Décrire mon action<textarea rows={2} maxLength={2000} required value={text} onChange={e=>setText(e.target.value)}/></label><button disabled={busy||!text.trim()}>Agir</button></form>
+    <form onSubmit={async e=>{e.preventDefault();if(await act(text))setText('');}}><label>Décrire mon action<textarea data-written-input rows={2} maxLength={2000} required value={text} onChange={e=>setText(e.target.value)}/></label><button disabled={busy||!text.trim()}>Agir</button></form>
   </section>;
 }
 

@@ -1,4 +1,4 @@
-# Chat vocal (CDC Chat vocal, lots 0 et 2)
+# Chat vocal (CDC Chat vocal, lots 0, 2 et 4)
 
 Les joueurs à distance parlent et entendent la table en direct (CV-1) ; la télé du salon, micro et son, compte comme un
 participant (CV-2). Le son passe directement d'un navigateur à l'autre en WebRTC, sans rien installer, avec un relais
@@ -40,6 +40,9 @@ Commandes :
 - `voice.join` `{}` : entrer dans le chat vocal. Réponse privée `voice.joined`, puis `ack {peer_id}`. Rejouer
   `voice.join` en étant déjà entré redonne `voice.joined` avec le même `peer_id` et de nouveaux identifiants TURN.
 - `voice.leave` `{}` : sortir ; `ack {}`. Fermer la WebSocket fait sortir aussi.
+- `voice.quality` `{state}` (lot 4) : `state` vaut `ok`, `weak` ou `lost`. L'écran dit que sa connexion est trop faible
+  (`weak`) ou coupée (`lost`) ; `ack {}`. Refusé (`forbidden`) hors du chat vocal ; tout autre champ ou état est une
+  `validation_error`. L'état n'est ni stocké ni journalisé et repart à `ok` quand l'écran quitte puis rejoint.
 - `voice.signal` `{to, kind, sdp?, candidate?}` : `to` est le `peer_id` du destinataire ; `kind` vaut `offer` ou
   `answer` (avec `sdp`, 30 000 caractères au plus) ou `candidate` (avec `candidate {candidate, sdpMid?,
   sdpMLineIndex?}`). Aucun ack ; une trame mal formée reçoit `validation_error`. Seau de débit propre (rafale 240,
@@ -49,8 +52,8 @@ Commandes :
 Événements, tous éphémères (sans `seq`, jamais rejoués) :
 
 - `voice.joined` (à l'écran qui entre seulement) : `{peer_id, ice_servers, peers}`.
-- `voice.peers` (à tous les écrans de la partie) : `{peers: [{peer_id, kind, subject}]}`, `subject` nul pour la télé.
-  Envoyé à chaque entrée ou sortie. Le `peer_id` est tiré au hasard à chaque entrée ; il ne dit rien du compte.
+- `voice.peers` (à tous les écrans de la partie) : `{peers: [{peer_id, kind, subject, quality}]}`, `subject` nul pour la
+  télé, `quality` valant `ok`, `weak` ou `lost`. Envoyé à chaque entrée, sortie ou changement d'état (CV-13). Le `peer_id` est tiré au hasard à chaque entrée ; il ne dit rien du compte.
 - `voice.signal` (au seul destinataire) : `{from, kind, sdp | candidate}`.
 
 Négociation côté navigateur : à chaque `voice.peers`, l'écran dont le `peer_id` est le plus petit (ordre des chaînes)
@@ -99,9 +102,34 @@ jamais : `voice.joined.ice_servers` contient
 
 Sans `TABLE_TURN_URLS`, `ice_servers` est vide : connexions directes seulement (même réseau, développement).
 
-Limites connues du lot 0 : une connexion qui passe encore par le relais au bout de la durée des identifiants (8 h) se
-coupe sans reprise automatique, et une connexion en échec (`failed`) n'est pas relancée : quitter puis rejoindre le chat
-vocal (ou recharger la page) la rétablit. Le repli propre à l'écrit sur connexion faible est le lot 4.
+Limite connue : une connexion qui passe encore par le relais au bout de la durée des identifiants (8 h) se coupe ; le
+repli à l'écrit ci-dessous la rattrape, la reconnexion manuelle donne des identifiants neufs.
+
+## Connexion trop faible : repli à l'écrit (lot 4, CV-13)
+
+Le navigateur mesure lui-même sa connexion (`frontend/src/voice/quality.ts`, `VoiceChat.measure`) : une mesure toutes les
+2 s, par connexion, avec `getStats` (paquets reçus et perdus, gigue, aller-retour de la paire ICE retenue) et l'état de la
+connexion ICE. Rien n'est envoyé à la table que le verdict.
+
+| Verdict | Condition |
+|---|---|
+| `weak` | **toutes** les connexions qui portent du son sont mauvaises **3 mesures de suite** (6 s) : perte ≥ 15 % des paquets depuis la mesure précédente (10 paquets au moins, ou plus aucun paquet reçu alors qu'il en venait), gigue ≥ 100 ms, ou aller-retour ≥ 800 ms |
+| `lost` | toutes les connexions sont coupées : ICE `failed` (tout de suite), ou `disconnected` depuis 5 s sans retour |
+| `ok` | le reste ; une mesure bonne remet le compte à zéro (hystérésis : une mauvaise mesure isolée, une coupure de moins de 5 s ne changent rien) |
+
+Une seule connexion mauvaise parmi d'autres ne suffit pas : c'est le pair qui est en difficulté, et c'est à lui de se
+couper. Les seuils sont des constantes (`THRESHOLDS`), pas des réglages.
+
+Au verdict `weak` ou `lost`, l'écran : ferme toutes ses connexions audio, rend le micro (voyant éteint), envoie
+`voice.quality`, affiche un **message guidé** (cas `voice_weak` ou `voice_lost`, FR et EN, registre clair), met la
+**saisie écrite au premier plan** (premier champ `data-written-input` visible : l'action du joueur ou le message de
+la table) et propose **Reconnecter le chat vocal**. Il reste dans le chat vocal pour que les autres le sachent : tous
+les écrans reçoivent `voice.peers` avec son `quality`, ferment leur connexion vers lui, n'en ouvrent plus, et affichent
+« *Nom* : connexion trop faible, suit à l'écrit » (le nom du personnage s'il est connu, « Un participant » sinon) ; la
+télé du salon le montre aussi. Le reste du chat vocal continue. La reconnexion manuelle quitte puis rejoint (micro
+redemandé, nouveau `peer_id`, état `ok`) ; il n'y a pas de reprise automatique du son, pour ne pas alterner entre
+voix et écrit sur une connexion instable. La partie ne dépend jamais du chat vocal : aucune action, aucun tour n'attend
+le son.
 
 ## Tests
 
@@ -118,4 +146,10 @@ vocal (ou recharger la page) la rétablit. Le repli propre à l'écrit sur conne
   300 ms), micro rendu en quittant ; micro refusé, l'écran entend la table sans rien envoyer ; chat vocal plein, message
   clair et micro rendu ; la partie reste en direct dans tous les cas.
 
-Lots suivants du CDC : réglages, indicateur de parole et baisse de la musique (lot 1), retranscription pour le MJ IA (lot 3), repli à l'écrit sur connexion faible (lot 4), recette (lot 5).
+- `tests/test_voice_chat.py::test_a_weak_connection_*` : `voice.quality` diffusé à tous les écrans (joueurs, MJ, télé),
+  refusé hors du chat vocal et au spectateur, validé, remis à `ok` en rejoignant, rien d'enregistré.
+- `tests/test_voice_chat_browser.py` (lot 4) : statistiques simulées (perte, aller-retour) et ICE coupé (`disconnected`
+  qui dure, `failed`) : audio coupé, message guidé FR et EN, saisie au premier plan et utilisable, autres écrans
+  informés, reconnexion manuelle ; une mauvaise mesure isolée ou une coupure brève ne coupent rien.
+
+Lots suivants du CDC : réglages, indicateur de parole et baisse de la musique (lot 1), retranscription pour le MJ IA (lot 3), recette (lot 5). Le repli à l'écrit sur connexion faible est livré (lot 4).

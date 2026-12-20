@@ -32,7 +32,7 @@ X_CARD_RECHECK = 60
 
 class Command(Strict):
     v: StrictInt = Field(ge=1, le=1)
-    type: Literal['resume', 'ping', 'chat.send', 'state.replace', 'roll.request', 'map.update', 'token.create', 'token.update', 'token.delete', 'token.move', 'combat.start', 'combat.next', 'combat.end', 'combat.end_turn', 'combat.spend', 'mode.set', 'fog.update', 'element.create', 'element.update', 'element.delete', 'notes.update', 'action.submit', 'action.cancel', 'narration.publish', 'consult.request', 'hidden_roll.create', 'hidden_roll.roll', 'hidden_roll.resolve', 'hidden_roll.reveal', 'hidden_roll.cancel', 'zone.preview', 'timing', 'x_card.play', 'walls.update', 'vision.explore', 'ambiance.set', 'terrain.update', 'light.toggle', 'door.update', 'door.use', 'loot.open', 'loot.claim', 'loot.coins', 'loot.ready', 'loot.resolve', 'loot.assign', 'market.open', 'market.set', 'market.close', 'market.haggle', 'market.trade', 'effects.set', 'effects.replay', 'ambiance.audio', 'ambiance.sfx', 'pointer.show', 'drawing.stroke', 'drawing.create', 'drawing.pin', 'drawing.delete', 'drawing.show', 'drawing.clear', 'screen.set', 'voice.join', 'voice.leave', 'voice.signal']
+    type: Literal['resume', 'ping', 'chat.send', 'state.replace', 'roll.request', 'map.update', 'token.create', 'token.update', 'token.delete', 'token.move', 'combat.start', 'combat.next', 'combat.end', 'combat.end_turn', 'combat.spend', 'mode.set', 'fog.update', 'element.create', 'element.update', 'element.delete', 'notes.update', 'action.submit', 'action.cancel', 'narration.publish', 'consult.request', 'hidden_roll.create', 'hidden_roll.roll', 'hidden_roll.resolve', 'hidden_roll.reveal', 'hidden_roll.cancel', 'zone.preview', 'timing', 'x_card.play', 'walls.update', 'vision.explore', 'ambiance.set', 'terrain.update', 'light.toggle', 'door.update', 'door.use', 'loot.open', 'loot.claim', 'loot.coins', 'loot.ready', 'loot.resolve', 'loot.assign', 'market.open', 'market.set', 'market.close', 'market.haggle', 'market.trade', 'effects.set', 'effects.replay', 'ambiance.audio', 'ambiance.sfx', 'pointer.show', 'drawing.stroke', 'drawing.create', 'drawing.pin', 'drawing.delete', 'drawing.show', 'drawing.clear', 'screen.set', 'voice.join', 'voice.leave', 'voice.signal', 'voice.quality']
     request_id: UUID
     payload: dict
 
@@ -74,6 +74,8 @@ class Peer:
     latency_ms: int | None = None
     # Chat vocal (lot 0) : identifiant de cet écran dans le chat vocal de la partie, tant qu'il y est.
     voice: str | None = None
+    # Chat vocal (lot 4) : état de la connexion de cet écran, annoncé aux autres (« ok », « weak » ou « lost »).
+    voice_quality: str = 'ok'
 
     def audience(self, role):
         """Projection role and subject; the TV view is always a public, subject-less audience."""

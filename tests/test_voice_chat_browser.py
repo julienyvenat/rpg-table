@@ -1,4 +1,5 @@
-"""Chat vocal, lot 0 dans un vrai Chromium : deux joueurs à distance et la télé du salon s'entendent (CV-1, CV-2, CV-11).
+"""Chat vocal, lots 0 et 4 dans un vrai Chromium : deux joueurs à distance et la télé du salon s'entendent (CV-1, CV-2,
+CV-11) ; connexion trop faible ou coupée, l'audio se coupe proprement et le joueur continue à l'écrit (CV-13).
 
 Bundle construit, faux micro de Chromium (`--use-fake-device-for-media-stream`, un bip continu) ; l'API et la WebSocket
 de la table sont scriptées comme dans test_modes_browser.py, et la signalisation y est relayée comme le fait la table
@@ -23,6 +24,17 @@ window.RTCPeerConnection = class extends Base {constructor(...args) {super(...ar
 const open = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices); window.voiceStreams = [];
 navigator.mediaDevices.getUserMedia = async constraints => {const stream = await open(constraints); window.voiceStreams.push(stream); return stream;};})();"""
 RELEASED = "window.voiceStreams.length > 0 && window.voiceStreams.every(s => s.getTracks().every(t => t.readyState === 'ended'))"
+# Statistiques simulées : par défaut celles du navigateur ; `window.voiceFake = {loss: 0.4}` fait perdre 40 % des paquets,
+# `{rtt: 1.5}` allonge l'aller-retour, `{jitter: .3}` la gigue ; `{state: 'disconnected'|'failed'}` coupe l'ICE.
+FAKE = """(() => {const real = RTCPeerConnection.prototype.getStats; const count = new WeakMap();
+RTCPeerConnection.prototype.getStats = async function(...args) {const fake = window.voiceFake; const report = await real.apply(this, args);
+  if (!fake || fake.loss === undefined && fake.rtt === undefined && fake.jitter === undefined) return report;
+  const n = (count.get(this) || {received: 0, lost: 0}); n.received += fake.loss === 1 ? 0 : 50; n.lost += Math.round(50 * (fake.loss || 0)); count.set(this, n);
+  const rows = [{type: 'inbound-rtp', kind: 'audio', packetsReceived: n.received, packetsLost: n.lost, jitter: fake.jitter || 0},
+    {type: 'candidate-pair', nominated: true, state: 'succeeded', currentRoundTripTime: fake.rtt || .01}];
+  return {forEach: callback => rows.forEach(callback)};};})();"""
+CUT = """state => {for (const pc of window.voicePcs) {Object.defineProperty(pc, 'connectionState', {value: state, configurable: true});
+  pc.dispatchEvent(new Event('connectionstatechange'));}}"""
 REFUSE = """navigator.mediaDevices.getUserMedia = () => Promise.reject(new DOMException('Permission denied', 'NotAllowedError'));"""
 STATS = """async () => {const out = [];
 for (const pc of window.voicePcs) {if (pc.connectionState === 'closed') continue;
@@ -64,9 +76,15 @@ class Relay:
 
     def __init__(self, capacity=8):
         self.peers, self.order, self.delivered, self.capacity, self.log = {}, [], [], capacity, []
+        self.quality, self.reported = {}, []
+
+    def announce(self):
+        for other, *_ in self.peers.values():
+            other.send(json.dumps({'v': 1, 'type': 'voice.peers', 'payload': {'peers': self.listing()}}))
 
     def listing(self):
-        return [{'peer_id': ident, 'kind': self.peers[ident][1], 'subject': self.peers[ident][2]} for ident in self.order]
+        return [{'peer_id': ident, 'kind': self.peers[ident][1], 'subject': self.peers[ident][2],
+                 'quality': self.quality.get(ident, 'ok')} for ident in self.order]
 
     def attach(self, screen, kind, subject):
         def socket(raw_ws):
@@ -88,36 +106,43 @@ class Relay:
                     self.order.append(ident)
                     ws.send(json.dumps({'v': 1, 'type': 'voice.joined', 'payload': {'peer_id': ident, 'ice_servers': [], 'peers': self.listing()}}))
                     ws.send(json.dumps(reply | {'type': 'ack', 'payload': {'peer_id': ident}}))
-                    for other, *_ in self.peers.values():
-                        other.send(json.dumps({'v': 1, 'type': 'voice.peers', 'payload': {'peers': self.listing()}}))
-                elif command['type'] == 'voice.leave':
+                    self.announce()
+                elif command['type'] == 'voice.quality':
                     ident = next(i for i, value in self.peers.items() if value[0] is ws)
-                    del self.peers[ident]
-                    self.order.remove(ident)
+                    self.quality[ident] = command['payload']['state']
+                    self.reported.append((ident, command['payload']['state']))
                     ws.send(json.dumps(reply | {'type': 'ack', 'payload': {}}))
-                    for other, *_ in self.peers.values():
-                        other.send(json.dumps({'v': 1, 'type': 'voice.peers', 'payload': {'peers': self.listing()}}))
+                    self.announce()
+                elif command['type'] == 'voice.leave':
+                    ident = next((i for i, value in self.peers.items() if value[0] is ws), None)
+                    self.peers.pop(ident, None), self.quality.pop(ident, None)
+                    self.order = [i for i in self.order if i != ident]
+                    ws.send(json.dumps(reply | {'type': 'ack', 'payload': {}}))
+                    self.announce()
                 elif command['type'] == 'voice.signal':
                     sender = next(i for i, value in self.peers.items() if value[0] is ws)
                     body = command['payload']
                     target = self.peers[body['to']][0]
                     self.delivered.append((sender, body['to'], body['kind']))
                     target.send(json.dumps({'v': 1, 'type': 'voice.signal', 'payload': {'from': sender, **{k: v for k, v in body.items() if k != 'to'}}}))
+                elif command['type'] != 'ping':
+                    screen.sent.append(command)
             raw_ws.on_message(message)
         screen.page.route_web_socket('**/ws', socket)
 
 
-def open_screen(browser, server, relay, who, *, tv=False, gm=False, refuse=False, **context_overrides):
+def open_screen(browser, server, relay, who, *, tv=False, gm=False, refuse=False, lang='fr', **context_overrides):
     wide = tv or gm
     context = browser.new_context(viewport={'width': 1280, 'height': 720} if wide else {'width': 390, 'height': 844}, permissions=['microphone'])
-    context.add_init_script(RECORD + (REFUSE if refuse else ''))
+    context.add_init_script(RECORD + FAKE + (REFUSE if refuse else ''))
     page = context.new_page()
     role = 'gm' if gm else 'player'
     screen = Table(page, role, GM if tv else who, state('exploration', gm=gm), **({'tv': True} if tv else {}), **context_overrides)
     screen.role, screen.snapshot = role, state('exploration', gm=gm)
     relay.attach(screen, 'tv' if tv else role, None if tv else who)
-    page.goto(f'{server}/sessions/{SESSION}' + ('/tv' if tv else ''))
-    page.get_by_role('button', name='Activer le micro et le son du salon' if tv else 'Rejoindre le chat vocal').click()
+    page.goto(f'{server}/sessions/{SESSION}' + ('/tv' if tv else '') + ('?lang=en' if lang == 'en' else ''))
+    names = ('Turn on the room microphone and sound', 'Join voice chat') if lang == 'en' else ('Activer le micro et le son du salon', 'Rejoindre le chat vocal')
+    page.get_by_role('button', name=names[0] if tv else names[1]).click()
     return screen
 
 
@@ -182,5 +207,111 @@ def test_full_voice_chat_gives_the_microphone_back_and_the_game_goes_on(browser,
     bob.page.locator('.voice-chat small', has_text='Chat vocal complet (8 participants)').wait_for()
     assert bob.page.evaluate(RELEASED)
     assert bob.page.locator('.connection.live').is_visible() and bob.errors == []
+    for screen in (alice, bob):
+        screen.page.context.close()
+
+
+def settled_in_writing(screen, case):
+    """Audio coupé proprement, message guidé, saisie écrite au premier plan, reconnexion proposée ; la partie continue."""
+    page = screen.page
+    page.locator(f'.voice-fallback [data-case="{case}"]').wait_for(timeout=20000)
+    assert page.locator('audio[data-voice-peer]').count() == 0  # plus aucune connexion
+    assert page.evaluate("window.voicePcs.every(pc => pc.signalingState === 'closed')")  # (connectionState est simulé ici)
+    assert page.evaluate(RELEASED)  # le micro est rendu : son voyant s'éteint
+    focused = page.evaluate("document.activeElement && document.activeElement.hasAttribute('data-written-input')")
+    assert focused, ('la saisie écrite doit avoir le focus', page.evaluate("[document.activeElement.outerHTML.slice(0, 200), document.querySelectorAll('[data-written-input]').length, document.querySelectorAll('textarea').length]"))
+    # La saisie n'est pas masquée par le message.
+    assert page.evaluate("""() => {const box = document.querySelector('[data-written-input]').getBoundingClientRect();
+        return document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2).hasAttribute('data-written-input');}""")
+    assert page.get_by_role('button', name='Reconnecter le chat vocal').is_visible()
+    assert page.locator('.connection.live').is_visible() and screen.errors == []
+    # Le joueur écrit : rien ne bloque.
+    page.locator('[data-written-input]').fill('Je continue par écrit.')
+    page.get_by_role('button', name='Agir').click()
+    assert screen.command('chat.send')['payload']['text'] == 'Je continue par écrit.'
+
+
+def test_weak_connection_cuts_the_audio_and_the_player_goes_on_in_writing_then_reconnects(browser, server):
+    """CV-13 : perte de paquets élevée, de façon durable → repli à l'écrit ; les autres voient l'état ; reconnexion manuelle."""
+    relay = Relay()
+    alice = open_screen(browser, server, relay, ALICE)
+    bob = open_screen(browser, server, relay, BOB)
+    tv = open_screen(browser, server, relay, None, tv=True)
+    for screen in (alice, bob, tv):
+        heard(screen.page, 2)
+    # Une mesure mauvaise isolée ne coupe rien (hystérésis) : le son continue.
+    alice.page.evaluate('window.voiceFake = {loss: .5}')
+    alice.page.wait_for_timeout(2500)
+    alice.page.evaluate('window.voiceFake = null')
+    alice.page.wait_for_timeout(6500)
+    assert alice.page.locator('.voice-fallback').count() == 0 and relay.reported == []
+    # Dégradation durable : Alice coupe son audio et passe à l'écrit.
+    alice.page.evaluate('window.voiceFake = {loss: .5}')
+    settled_in_writing(alice, 'voice_weak')
+    assert 'trop faible pour la voix' in alice.page.locator('.voice-fallback').inner_text()
+    assert [state for _, state in relay.reported] == ['weak']
+    # Les autres voient l'état de ce joueur et ferment la connexion vers lui ; le reste du chat vocal continue (Bob ↔ télé).
+    for screen in (bob, tv):
+        screen.page.locator('.voice-chat small', has_text='connexion trop faible').wait_for(timeout=10000)
+        screen.page.wait_for_function("window.voicePcs.filter(pc => pc.connectionState !== 'closed').length === 1")
+        assert screen.errors == [] and (screen is tv or screen.page.locator('.connection.live').is_visible())
+    heard(bob.page, 1)
+    # Reconnexion manuelle : micro redemandé, nouvelle connexion, plus de message.
+    alice.page.evaluate('window.voiceFake = null')
+    alice.page.get_by_role('button', name='Reconnecter le chat vocal').click()
+    alice.page.locator('.voice-chat small', has_text='Chat vocal : 3 participants').wait_for(timeout=10000)
+    heard(alice.page, 2)
+    assert alice.page.locator('.voice-fallback').count() == 0
+    for screen in (alice, bob, tv):
+        screen.page.context.close()
+
+
+def test_a_cut_ice_connection_falls_back_to_writing_in_english(browser, server):
+    """CV-13 : ICE coupé (« disconnected » qui dure) → même repli, message en anglais ; une coupure brève se rétablit seule."""
+    relay = Relay()
+    alice = open_screen(browser, server, relay, ALICE, lang='en')
+    bob = open_screen(browser, server, relay, BOB)
+    heard(alice.page, 1)
+    # Coupure brève : l'ICE revient avant 5 s, rien ne change.
+    alice.page.evaluate(CUT, 'disconnected')
+    alice.page.wait_for_timeout(2500)
+    alice.page.evaluate(CUT, 'connected')
+    alice.page.wait_for_timeout(5000)
+    assert alice.page.locator('.voice-fallback').count() == 0
+    # Coupure qui dure.
+    alice.page.evaluate(CUT, 'disconnected')
+    alice.page.locator('.voice-fallback [data-case="voice_lost"]').wait_for(timeout=20000)
+    assert 'The connection dropped' in alice.page.locator('.voice-fallback').inner_text()
+    assert alice.page.get_by_role('button', name='Reconnect voice chat').is_visible()
+    assert alice.page.evaluate(RELEASED) and alice.page.locator('audio[data-voice-peer]').count() == 0
+    assert [state for _, state in relay.reported] == ['lost']
+    assert alice.page.evaluate("document.activeElement.hasAttribute('data-written-input')")
+    bob.page.locator('.voice-chat small', has_text='connexion trop faible').wait_for(timeout=10000)
+    assert bob.page.locator('.connection.live').is_visible() and alice.errors == [] and bob.errors == []
+    for screen in (alice, bob):
+        screen.page.context.close()
+
+
+def test_failed_ice_falls_back_at_once(browser, server):
+    relay = Relay()
+    alice = open_screen(browser, server, relay, ALICE)
+    bob = open_screen(browser, server, relay, BOB)
+    heard(alice.page, 1)
+    alice.page.evaluate(CUT, 'failed')
+    settled_in_writing(alice, 'voice_lost')
+    for screen in (alice, bob):
+        screen.page.context.close()
+
+
+def test_high_round_trip_and_jitter_count_as_weak(browser, server):
+    relay = Relay()
+    alice = open_screen(browser, server, relay, ALICE)
+    bob = open_screen(browser, server, relay, BOB)
+    heard(alice.page, 1)
+    # Aller-retour trop haut, de façon durable : repli de Bob ; Alice le voit.
+    bob.page.evaluate('window.voiceFake = {rtt: 1.5}')
+    bob.page.locator('.voice-fallback [data-case="voice_weak"]').wait_for(timeout=20000)
+    assert bob.page.evaluate(RELEASED)
+    alice.page.locator('.voice-chat small', has_text='connexion trop faible').wait_for(timeout=10000)
     for screen in (alice, bob):
         screen.page.context.close()

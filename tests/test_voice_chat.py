@@ -195,6 +195,47 @@ def test_leaving_or_disconnecting_updates_the_peers_and_eight_is_the_limit(live)
             raise AssertionError('Closed tabs still in the voice chat')
 
 
+def quality_of(peers, ident):
+    return next(p['quality'] for p in peers if p['peer_id'] == ident)
+
+
+def test_a_weak_connection_is_told_to_everyone_without_leaving_and_resets_on_rejoin(live):
+    """CV-13 : l'écran dont la connexion est trop faible le dit ; les autres (MJ, télé, joueurs) voient son état."""
+    before = events(live)
+    tv = paired_tv(live)
+    with ExitStack() as stack:
+        alice, bob, gm = (stack.enter_context(socket(live, who)) for who in ('alice', 'bob', 'gm'))
+        room = tv_socket(stack, tv)
+        a, b = join(alice), join(bob)
+        assert all(p['quality'] == 'ok' for p in b['peers'])
+        # Pas encore dans le chat vocal : refusé.
+        assert ask(gm, 'voice.quality', state='weak')['payload']['error']['code'] == 'forbidden'
+        for state in ('', 'bad', None, 1):
+            assert ask(alice, 'voice.quality', state=state)['payload']['error']['code'] == 'validation_error'
+        assert ask(alice, 'voice.quality', state='weak', extra=1)['payload']['error']['code'] == 'validation_error'
+        assert ask(alice, 'voice.quality', state='weak')['type'] == 'ack'
+        for screen in (bob, gm, room):
+            assert quality_of(last_peers(screen), a['peer_id']) == 'weak'
+        # Elle reste dans le chat vocal (reconnexion manuelle possible) et un rejeu identique n'annonce rien de plus.
+        assert ask(alice, 'voice.quality', state='weak')['type'] == 'ack'
+        assert last_peers(bob) is None
+        assert ask(alice, 'voice.quality', state='lost')['type'] == 'ack'
+        assert quality_of(last_peers(bob), a['peer_id']) == 'lost'
+        # Quitter puis rejoindre (reconnexion manuelle) : l'état repart à « ok ».
+        assert ask(alice, 'voice.leave')['type'] == 'ack'
+        again = join(alice)
+        assert quality_of(again['peers'], again['peer_id']) == 'ok'
+        assert quality_of(last_peers(bob), again['peer_id']) == 'ok'
+        assert b['peer_id'] != again['peer_id']
+    assert events(live) == before  # rien n'est enregistré
+
+
+def test_a_spectator_or_a_service_cannot_report_a_quality(live):
+    with ExitStack() as stack:
+        spectator = stack.enter_context(socket(live, 'gm', view='tv'))
+        assert ask(spectator, 'voice.quality', state='weak')['payload']['error']['code'] == 'forbidden'
+
+
 def last_peers(ws):
     frames = [e for e in drain(ws) if e['type'] == 'voice.peers']
     return frames[-1]['payload']['peers'] if frames else None

@@ -4,6 +4,7 @@
 import {useEffect,useMemo,useState,type ReactNode} from 'react';
 import {VoiceChat} from '../voice/voiceChat';
 import type {Table} from '../hooks/useTable';
+import {GuidedMessage} from './GuidedMessage';
 
 type Lang='en'|'fr';
 const TEXT={
@@ -13,14 +14,16 @@ const TEXT={
     failed:'Chat vocal indisponible : la partie continue à l’écrit.',toGm:'Parler au MJ',toGmHold:'Parler au MJ en privé (maintenir)',
     toPlayer:(name:string)=>`Parler en privé à ${name} (maintenir)`,noGm:'Le MJ n’est pas dans le chat vocal.',
     privateOn:'En privé : seul votre interlocuteur vous entend.',recording:'Enregistré sur cet appareil pour le MJ IA…',
-    clip:'Extrait gardé sur cet appareil pour le MJ IA (pas encore envoyé).',player:'Joueur'},
+    clip:'Extrait gardé sur cet appareil pour le MJ IA (pas encore envoyé).',player:'Joueur',
+    reconnect:'Reconnecter le chat vocal',writing:(names:string[])=>`${names.join(', ')} : connexion trop faible, ${names.length>1?'suivent':'suit'} à l’écrit.`,someone:'Un participant'},
   en:{join:'Join voice chat',tv:'Turn on the room microphone and sound',leave:'Leave voice chat',joining:'Joining voice chat…',
     count:(n:number)=>n<=1?'Voice chat: only you':`Voice chat: ${n} participants`,denied:'Microphone refused: you hear the table, the game goes on in writing.',
     unavailable:'No microphone: you hear the table, the game goes on in writing.',full:'Voice chat full (8 participants): the game goes on in writing.',
     failed:'Voice chat unavailable: the game goes on in writing.',toGm:'Talk to the GM',toGmHold:'Talk privately to the GM (hold)',
     toPlayer:(name:string)=>`Talk privately to ${name} (hold)`,noGm:'The GM is not in the voice chat.',
     privateOn:'Private: only the person you talk to hears you.',recording:'Recording on this device for the AI GM…',
-    clip:'Clip kept on this device for the AI GM (not sent yet).',player:'Player'},
+    clip:'Clip kept on this device for the AI GM (not sent yet).',player:'Player',
+    reconnect:'Reconnect voice chat',writing:(names:string[])=>`${names.join(', ')}: connection too weak, ${names.length>1?'are':'is'} following in writing.`,someone:'A participant'},
 };
 
 /** Bouton à maintenir : souris, doigt (390 px) ou clavier (Espace, Entrée). Le relâchement est suivi sur toute la fenêtre,
@@ -53,15 +56,27 @@ export function useVoiceChat(table:Table){
 export function VoiceChatButton({table,tv=false}:{table:Table;tv?:boolean}){
   const chat=useVoiceChat(table),text=TEXT[table.lang as Lang]||TEXT.fr;
   const active=chat.status==='on'||chat.status==='joining';
+  const fallback=chat.status==='on'&&chat.quality!=='ok';
+  // Le joueur ne voit ni code ni jargon : un message guidé, le texte au premier plan (CV-13). La télé n'a pas de saisie.
+  useEffect(()=>{
+    if(!fallback)return;
+    const input=[...document.querySelectorAll<HTMLTextAreaElement>('textarea[data-written-input]')].find(item=>item.offsetParent)||null;
+    input?.scrollIntoView({block:'center'});input?.focus();
+  },[fallback]);
+  const names=chat.peers.filter(p=>p.peer_id!==chat.self&&p.quality&&p.quality!=='ok').map(p=>table.party?.characters.find(c=>c.owner_sub===p.subject)?.name||text.someone);
   const label=active?text.leave:tv?text.tv:text.join;
   const note=chat.status==='full'?text.full:chat.status==='failed'?text.failed:chat.status==='joining'?text.joining
-    :chat.status==='on'?(chat.mic==='denied'?text.denied:chat.mic==='unavailable'?text.unavailable:text.count(chat.peers.length)):'';
+    :chat.status==='on'?(names.length?text.writing(names):chat.mic==='denied'?text.denied:chat.mic==='unavailable'?text.unavailable:text.count(chat.peers.length)):'';
   return <span className="voice-chat" data-voice={chat.status} data-mic={chat.mic}>
     {/* Libellé court : l'en-tête est déjà plein sur tablette ; la phrase complète reste le nom accessible. */}
     <button className="quiet small" aria-pressed={active} disabled={!table.game.connected&&!active} aria-label={label} title={label}
       onClick={()=>{if(active)chat.stop();else void chat.start();}}>{active?'🎙️ ✕':'🎙️'}</button>
-    {note&&<small role="status">{note}</small>}
-    {chat.status==='on'&&chat.mic==='on'&&!tv&&<PrivateTalk table={table} chat={chat} text={text}/>}
+    {note&&!fallback&&<small role="status">{note}</small>}
+    {chat.status==='on'&&chat.mic==='on'&&!fallback&&!tv&&<PrivateTalk table={table} chat={chat} text={text}/>}
+    {fallback&&<div className="voice-fallback" data-quality={chat.quality}>
+      <GuidedMessage id={chat.quality==='lost'?'voice_lost':'voice_weak'} lang={table.lang as Lang}/>
+      <button type="button" className="da-button" onClick={()=>{void chat.reconnect();}}>{text.reconnect}</button>
+    </div>}
   </span>;
 }
 

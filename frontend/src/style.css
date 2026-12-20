@@ -86,6 +86,7 @@ option.out-of-range{color:#8a8a94}.range-line{margin:.2rem 0 .6rem}.range-ask{di
 .audio-ask h2{color:var(--private);margin-top:0}.audio-toggle{color:var(--private);border-color:var(--private)}
 .event .reply{color:var(--private);border-color:var(--private);margin-top:.2rem}
 .voice-source{color:var(--muted);font-size:.85rem}
+.voice-fallback{position:fixed;top:.5rem;left:.5rem;right:.5rem;z-index:40;max-width:32rem;margin-inline:auto;display:grid;gap:.5rem;background:var(--da-surface-2);border:1px solid var(--da-gold);border-radius:var(--da-radius);padding:.6rem}.voice-fallback .guided{margin:0}
 .host-title{color:var(--gold)}.host-panel .status b.ok{color:var(--ok)}.host-panel .status b.ko{color:var(--danger)}
 .notes dt{color:var(--muted);font-size:.85rem;margin-top:.5rem}.notes dd{margin:0;white-space:pre-wrap}
 

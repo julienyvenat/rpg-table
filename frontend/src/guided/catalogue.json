@@ -24,6 +24,10 @@
       "text": {"fr": "Le temps se suspend, le temps qu’un héros revienne parmi nous.", "en": "Time stands still while a hero finds their way back to us."},
       "host_text": {"fr": "Un joueur s’est déconnecté pendant son tour : le tour attend son retour, puis passe tout seul.", "en": "A player got disconnected during their turn: the turn waits for them, then moves on by itself."}},
 
+    "voice_weak": {"register": "clear", "codes": [],
+      "text": {"fr": "Ta connexion est trop faible pour la voix : le son est coupé, tu continues par écrit.", "en": "Your connection is too weak for voice: the sound is off, you carry on in writing."}},
+    "voice_lost": {"register": "clear", "codes": [],
+      "text": {"fr": "La connexion s’est coupée : le son est coupé, tu continues par écrit. Tu peux reconnecter le chat vocal.", "en": "The connection dropped: the sound is off, you carry on in writing. You can reconnect voice chat."}},
     "gm_silent": {"register": "clear", "codes": [], "actions": ["retry", "relief", "human_gm"],
       "text": {"fr": "Le MJ IA ne répond plus. L’hôte s’en occupe : ton message et la table sont gardés.", "en": "The AI GM is not answering. The host is on it: your message and the table are kept."},
       "host_text": {"fr": "Le MJ IA ne répond plus. Choisis comment la partie continue.", "en": "The AI GM is not answering. Choose how the game goes on."}},

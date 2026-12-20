@@ -2,13 +2,16 @@
  *  Maillage : une connexion par autre participant (8 au plus, la télé du salon comptée pour un), le son chiffré par le
  *  navigateur (DTLS-SRTP). La table ne fait que passer offres, réponses et candidats ICE (`voice.signal`), chacun à un
  *  seul écran ; le relais TURN de la plateforme sert aux connexions difficiles. Rien n'est enregistré. Micro refusé :
- *  on écoute la table sans parler, la partie continue. Contrat : docs/voice-chat.md.
+ *  on écoute la table sans parler, la partie continue. Lot 4 (CV-13) : connexion trop faible ou coupée, l'audio se coupe
+ *  proprement (connexions fermées, micro rendu) et le joueur continue à l'écrit ; les autres le savent. Contrat : docs/voice-chat.md.
  *  Lot 2 (CV-8, CV-9) : chaque connexion joueur ↔ MJ porte une seconde piste, privée, négociée avec la première et muette ;
  *  maintenir « Parler au MJ » (ou, côté MJ, « parler à un joueur ») ouvre cette piste et coupe la piste publique vers tous.
  *  Rien ne passe par la table pendant l'échange : ni trame, ni indicateur. */
 import type {VoiceFeed} from '../hooks/useGameWebSocket';
+import {INTERVAL_MS,QualityMonitor} from './quality';
+import type {LinkStats,Quality} from './quality';
 
-export type VoicePeer={peer_id:string;kind:'tv'|'gm'|'player';subject:string|null};
+export type VoicePeer={peer_id:string;kind:'tv'|'gm'|'player';subject:string|null;quality?:Quality};
 export type VoiceStatus='off'|'joining'|'on'|'full'|'failed';
 export type MicState='unknown'|'on'|'denied'|'unavailable';
 // `secret` : piste privée de la connexion joueur ↔ MJ (copie du micro, muette hors échange) et son lecteur.
@@ -28,10 +31,14 @@ export class VoiceChat{
   clip:Blob|null=null;
   private publicWas=true;
   private recorder:MediaRecorder|null=null;
+  /** Repli à l'écrit (CV-13) : `weak` (perte, gigue ou aller-retour) ou `lost` (ICE coupé) ; seule une reconnexion y met fin. */
+  quality:Quality='ok';
   private ice:RTCIceServer[]=[];
   private links=new Map<string,Link>();
   private stream:MediaStream|null=null;
   private listeners=new Set<()=>void>();
+  private judge=new QualityMonitor();
+  private timer:ReturnType<typeof setInterval>|null=null;
   constructor(private feed:VoiceFeed,private send:Send){}
 
   /** Suit les trames de la table ; le retour quitte le chat vocal et cesse de les suivre. */
@@ -56,7 +63,39 @@ export class VoiceChat{
     this.release();
     if(this.status==='off')return;
     if(this.status==='on'||this.status==='joining')this.send('voice.leave',{});
-    this.status='off';this.close();this.mic='unknown';this.changed();
+    this.status='off';this.close();this.quality='ok';this.mic='unknown';this.changed();
+  }
+
+  /** Reconnexion manuelle (CV-13) : on quitte puis on rejoint, micro redemandé ; l'état repart à « ok ». */
+  async reconnect(){this.stop();await this.start();}
+
+  /** Connexion trop faible ou coupée : l'audio s'arrête proprement (connexions fermées, micro rendu, voyant éteint), le
+   *  joueur reste dans le chat vocal pour le dire aux autres, et continue à l'écrit. Jamais de blocage de la partie. */
+  private fallback(state:'weak'|'lost'){
+    if(this.status!=='on'||this.quality!=='ok')return;
+    this.quality=state;this.unwatch();this.stopRecording();this.closeLinks();this.release();
+    this.send('voice.quality',{state});this.changed();
+  }
+
+  private watch(){if(!this.timer)this.timer=setInterval(()=>{void this.measure();},INTERVAL_MS);}
+  private unwatch(){if(this.timer)clearInterval(this.timer);this.timer=null;this.judge=new QualityMonitor();}
+  private async measure(){
+    if(this.status!=='on'||this.quality!=='ok')return;
+    const rows:Record<string,LinkStats>={};
+    for(const [id,{pc}] of this.links){
+      const row:LinkStats={state:pc.connectionState,received:0,lost:0,jitter:null,rtt:null};
+      try{
+        (await pc.getStats()).forEach((stat:any)=>{
+          // Une connexion joueur ↔ MJ porte aussi la piste privée (lot 2) : on additionne les pistes reçues.
+          if(stat.type==='inbound-rtp'&&stat.kind==='audio'){row.received+=stat.packetsReceived||0;row.lost+=stat.packetsLost||0;if(typeof stat.jitter==='number')row.jitter=Math.max(row.jitter??0,stat.jitter);}
+          if(stat.type==='candidate-pair'&&stat.nominated&&stat.state==='succeeded'&&typeof stat.currentRoundTripTime==='number')row.rtt=stat.currentRoundTripTime;
+        });
+      }catch{/* statistiques indisponibles : cette connexion n'est pas jugée */}
+      rows[id]=row;
+    }
+    if(this.status!=='on'||this.quality!=='ok')return;
+    const verdict=this.judge.round(rows,Date.now());
+    if(verdict!=='ok')this.fallback(verdict);
   }
 
   /** Rend le micro au navigateur (son voyant s'éteint) : en quittant, et dès que le chat vocal est plein ou en panne. */
@@ -107,7 +146,8 @@ export class VoiceChat{
   /** État de chaque connexion, pour l'écran : `connected` quand le son passe. */
   state(peer:string){return this.links.get(peer)?.pc.connectionState||'new';}
 
-  private close(){this.stopRecording();for(const id of [...this.links.keys()])this.drop(id);this.peers=[];this.self='';}
+  private closeLinks(){for(const id of [...this.links.keys()])this.drop(id);}
+  private close(){this.stopRecording();this.unwatch();this.closeLinks();this.peers=[];this.self='';}
   private drop(id:string){
     const link=this.links.get(id);if(!link)return;
     link.pc.close();link.audio.srcObject=null;link.audio.remove();this.links.delete(id);
@@ -122,8 +162,11 @@ export class VoiceChat{
       return;
     }
     if(this.status==='off')return;
-    if(type==='error'){this.status=detail==='voice_full'?'full':'failed';this.close();this.release();this.changed();return;}
-    if(type==='voice.joined'){this.self=String(detail?.peer_id||'');this.ice=Array.isArray(detail?.ice_servers)?detail.ice_servers:[];this.status='on';this.sync(detail?.peers);return;}
+    if(type==='error'){this.status=detail==='voice_full'?'full':'failed';this.close();this.quality='ok';this.release();this.changed();return;}
+    if(type==='voice.joined'){this.self=String(detail?.peer_id||'');this.ice=Array.isArray(detail?.ice_servers)?detail.ice_servers:[];this.status='on';
+      if(this.quality!=='ok')this.send('voice.quality',{state:this.quality});  // reprise de la WebSocket pendant un repli : la table l'a oublié
+      else this.watch();
+      this.sync(detail?.peers);return;}
     if(type==='voice.peers'){if(this.self)this.sync(detail?.peers);return;}
     if(type==='voice.signal')await this.signal(detail);
   }
@@ -133,7 +176,9 @@ export class VoiceChat{
     const present=new Set(this.peers.map(p=>p.peer_id));
     for(const id of [...this.links.keys()])if(!present.has(id))this.drop(id);
     // Un seul côté propose, celui dont l'identifiant est le plus petit : jamais deux offres croisées.
-    for(const peer of this.peers)if(peer.peer_id!==this.self&&!this.links.has(peer.peer_id)&&this.self<peer.peer_id)void this.offer(peer.peer_id);
+    // Pas de connexion vers un écran en repli à l'écrit, ni depuis un écran qui l'est lui-même.
+    for(const peer of this.peers)if(peer.quality&&peer.quality!=='ok')this.drop(peer.peer_id);
+    if(this.quality==='ok')for(const peer of this.peers)if(peer.peer_id!==this.self&&!this.links.has(peer.peer_id)&&(peer.quality||'ok')==='ok'&&this.self<peer.peer_id)void this.offer(peer.peer_id);
     this.changed();
   }
 
@@ -152,7 +197,7 @@ export class VoiceChat{
       }
       audio.srcObject=event.streams[0]||new MediaStream([event.track]);void audio.play().catch(()=>{});
     };
-    pc.onconnectionstatechange=()=>this.changed();
+    pc.onconnectionstatechange=()=>{this.changed();if(pc.connectionState==='failed')void this.measure();};
     return link;
   }
 
@@ -187,7 +232,7 @@ export class VoiceChat{
   }
 
   private async signal(signal:any){
-    if(!signal||typeof signal.from!=='string'||signal.from===this.self)return;
+    if(!signal||typeof signal.from!=='string'||signal.from===this.self||this.quality!=='ok')return;
     try{
       if(signal.kind==='offer'){
         const link=this.link(signal.from),pc=link.pc;
