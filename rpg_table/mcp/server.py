@@ -565,6 +565,44 @@ def create_mcp(app_getter=None, *, transport='http') -> MCPServer:
         return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/travel', body={
             'action': 'advance', 'operation_id': str(operation_id), 'route_id': route_id, 'lang': lang})
 
+    @server.tool(description=('Rencontre en route : arrêter le voyage validé au moment at (fraction de la journée en cours, '
+        'ex. 0.5 = midi) ; l’horloge avance jusqu’à l’heure de la rencontre, l’épingle jusqu’à sa position, status halted. '
+        'reason : la phrase dite aux joueurs (facultative) ; label, ref (ex. codex:encounter/<slug>) et draw_id (tirage d’une '
+        'table aléatoire) restent au MJ. Reprendre ensuite avec resume_travel. MJ courant + table:write ; operation_id stable.'))
+    async def halt_travel(session_id: UUID, operation_id: UUID, route_id: Annotated[str, Field(pattern=r'^route/[0-9a-f-]{36}$')],
+                          at: Annotated[float, Field(gt=0, lt=1)], ctx: Context,
+                          reason: Annotated[str, Field(min_length=1, max_length=500)] | None = None,
+                          label: Annotated[str, Field(min_length=1, max_length=300)] | None = None,
+                          ref: Annotated[str, Field(min_length=1, max_length=200)] | None = None,
+                          draw_id: Annotated[str, Field(pattern=r'^draw/[0-9a-f-]{36}$')] | None = None,
+                          lang: Literal['en', 'fr'] = 'en') -> CallToolResult:
+        body: dict[str, Any] = {'action': 'halt', 'operation_id': str(operation_id), 'route_id': route_id, 'at': at, 'lang': lang}
+        for key, value in (('reason', reason), ('label', label), ('ref', ref), ('draw_id', draw_id)):
+            if value is not None:
+                body[key] = value
+        return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/travel', body=body)
+
+    @server.tool(description=('Reprendre un voyage arrêté par une rencontre (status halted → validated) ; advance_travel finit '
+        'ensuite la journée entamée. MJ courant + table:write ; operation_id stable.'))
+    async def resume_travel(session_id: UUID, operation_id: UUID, route_id: Annotated[str, Field(pattern=r'^route/[0-9a-f-]{36}$')],
+                            ctx: Context) -> CallToolResult:
+        return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/travel', body={
+            'action': 'resume', 'operation_id': str(operation_id), 'route_id': route_id})
+
+    @server.tool(description=('Prévoir une rencontre du scénario sur un tronçon de l’itinéraire : le jour day du voyage (1 = le '
+        'premier), au moment at de la journée ; ce jour-là, advance_travel s’arrête à son heure (status halted). label et ref '
+        'restent au MJ. MJ courant + table:write ; operation_id stable.'))
+    async def plan_travel_encounter(session_id: UUID, operation_id: UUID,
+                                    route_id: Annotated[str, Field(pattern=r'^route/[0-9a-f-]{36}$')],
+                                    day: Annotated[int, Field(ge=1, le=365, strict=True)], at: Annotated[float, Field(gt=0, lt=1)],
+                                    label: Annotated[str, Field(min_length=1, max_length=300)], ctx: Context,
+                                    ref: Annotated[str, Field(min_length=1, max_length=200)] | None = None) -> CallToolResult:
+        body: dict[str, Any] = {'action': 'plan', 'operation_id': str(operation_id), 'route_id': route_id, 'day': day, 'at': at,
+                                'label': label}
+        if ref is not None:
+            body['ref'] = ref
+        return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/travel', body=body)
+
     @server.tool(description=('Lister les états du système de règles de la partie (nom, texte, effets et fins décrits par '
         'rpg-rules) et la durée d’un round en secondes. Lecture pour tout participant.'))
     async def list_conditions(session_id: UUID, ctx: Context, lang: Literal['en', 'fr'] = 'en') -> CallToolResult:

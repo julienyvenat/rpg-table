@@ -1,6 +1,8 @@
 /** Voyages sur la carte du monde (CDC Carte du monde et voyages, lot 2, MO-6 à MO-8) : épingle dorée du groupe, trajet
  *  passé en pointillés, itinéraire tracé par un joueur ou le MJ, validé par le MJ seul, durée estimée par les règles et
- *  « jour suivant » qui avance l'horloge. Le serveur ne relaie pas aux joueurs l'itinéraire du MJ avant sa validation. */
+ *  « jour suivant » qui avance l'horloge. Le serveur ne relaie pas aux joueurs l'itinéraire du MJ avant sa validation.
+ *  Lot 3 (MO-10, MO-11) : le MJ arrête le voyage pour une rencontre (tirée dans ses tables ou prévue par le scénario) à
+ *  un moment de la journée, puis le reprend ; ce qui a été tiré ou prévu n'arrive qu'au MJ. */
 import {useEffect,useMemo,useState} from 'react';
 import {api} from '../api';
 import {op} from '../modes';
@@ -9,10 +11,12 @@ import type {Table} from '../hooks/useTable';
 type Lang='en'|'fr';
 export type Pt=[number,number];
 type Estimate={days:number;seconds:number;elapsed_seconds:number;pace?:string;requested_pace?:string;max_pace?:string;miles_per_day?:number};
-export type Route={id:string;status:'proposed'|'validated'|'arrived';by:'player'|'gm'|'ai';map_id:string;points:Pt[];pace:string;terrain:string|null;road:boolean;mounted:boolean;distance_miles:number;estimate:Estimate|null;referral:string|null;days:number|null;day:number;reason?:string|null};
+type Encounter={source:'table'|'scenario'|'gm';label?:string;ref?:string;day:number;at:number};
+export type Route={id:string;status:'proposed'|'validated'|'halted'|'arrived';by:'player'|'gm'|'ai';map_id:string;points:Pt[];pace:string;terrain:string|null;road:boolean;mounted:boolean;distance_miles:number;estimate:Estimate|null;referral:string|null;days:number|null;day:number;reason?:string|null;halt_reason?:string|null;encounter?:Encounter;planned?:{day:number;at:number;label:string}[]};
 export type TravelView={map_id:string|null;position:Pt|null;trail:Pt[];scales:Record<string,number>;route:Route|null;decision?:{route_id:string;status:'refused'|'stopped';reason:string|null}|null;revision:number};
 
 const PACES=['slow','normal','fast'] as const;
+const MOMENTS=[0.25,0.5,0.75] as const;
 const TERRAINS=['arctic','coastal','desert','forest','grassland','hill','mountain','swamp','underdark','urban','waterborne'] as const;
 export const TRAVEL_TEXT={
   fr:{trace:'Tracer un itinéraire',place:'Placer le groupe',cancel:'Annuler',propose:'Proposer',proposeGm:'Proposer l’itinéraire',hint:'Cliquez les étapes sur la carte, jusqu’à l’arrivée.',placeHint:'Cliquez où se trouve le groupe.',
@@ -25,7 +29,10 @@ export const TRAVEL_TEXT={
     onRoad:(day:number,days:number)=>`En route : jour ${day} sur ${days}`,arrived:'Le groupe est arrivé.',capped:(pace:string)=>`Rythme ramené à « ${pace} » par le terrain.`,
     referral:'Les règles ne donnent pas la durée (bateau, moteur indisponible) : le MJ la décide.',error:'Action refusée',
     party:'Le groupe',withdraw:'Retirer ma proposition',refused:'Itinéraire refusé par le MJ.',stopped:'Le voyage s’arrête ici.',
-    errors:{not_found:'Seul son auteur peut retirer cette proposition.',route_pending:'Un itinéraire attend déjà la décision du MJ.',map_hidden_from_players:'Les joueurs ne voient pas cette carte.',distance_required:'Indiquez la distance : cette carte n’a pas d’échelle.',route_too_short:'Ajoutez au moins une étape.',travel_in_progress:'Un voyage est déjà en cours.',unknown_place:'Lieu inconnu.',days_required:'Indiquez la durée en jours.',ai_gm_decides:'Le MJ IA tranche cet itinéraire.'} as Record<string,string>},
+    halt:'Rencontre en route',halted:(day:number)=>`Voyage arrêté : rencontre au jour ${day}`,resume:'Reprendre le voyage',moment:'Moment',
+    moments:{0.25:'Matin',0.5:'Midi',0.75:'Soir'} as Record<string,string>,said:'Phrase aux joueurs (facultative)',note:'Rencontre (MJ seul)',
+    plan:'Prévoir une rencontre',planDay:'Jour',planned:'Rencontres prévues (MJ seul)',gmOnly:'MJ seul',
+    errors:{moment_passed:'Ce moment de la journée est déjà passé.',day_after_arrival:'Le voyage est fini avant ce jour.',too_many_encounters:'Trop de rencontres prévues.',not_found:'Seul son auteur peut retirer cette proposition.',route_pending:'Un itinéraire attend déjà la décision du MJ.',map_hidden_from_players:'Les joueurs ne voient pas cette carte.',distance_required:'Indiquez la distance : cette carte n’a pas d’échelle.',route_too_short:'Ajoutez au moins une étape.',travel_in_progress:'Un voyage est déjà en cours.',unknown_place:'Lieu inconnu.',days_required:'Indiquez la durée en jours.',ai_gm_decides:'Le MJ IA tranche cet itinéraire.'} as Record<string,string>},
   en:{trace:'Trace a route',place:'Place the party',cancel:'Cancel',propose:'Propose',proposeGm:'Propose the route',hint:'Click each stop on the map, up to the destination.',placeHint:'Click where the party is.',
     pace:'Pace',paces:{slow:'Slow',normal:'Normal',fast:'Fast'} as Record<string,string>,terrain:'Terrain',anyTerrain:'Unspecified',
     terrains:{arctic:'Arctic',coastal:'Coastal',desert:'Desert',forest:'Forest',grassland:'Grassland',hill:'Hill',mountain:'Mountain',swamp:'Swamp',underdark:'Underdark',urban:'Urban',waterborne:'Waterborne'} as Record<string,string>,
@@ -36,7 +43,10 @@ export const TRAVEL_TEXT={
     onRoad:(day:number,days:number)=>`On the road: day ${day} of ${days}`,arrived:'The party has arrived.',capped:(pace:string)=>`Pace lowered to “${pace}” by the terrain.`,
     referral:'The rules do not give the duration (boat, engine unavailable): the GM decides it.',error:'Action refused',
     party:'The party',withdraw:'Withdraw my proposal',refused:'Route refused by the GM.',stopped:'The journey stops here.',
-    errors:{not_found:'Only its author can withdraw this proposal.',route_pending:'A route is already waiting for the GM’s decision.',map_hidden_from_players:'The players do not see this map.',distance_required:'Give the distance: this map has no scale.',route_too_short:'Add at least one stop.',travel_in_progress:'A journey is already under way.',unknown_place:'Unknown place.',days_required:'Give the duration in days.',ai_gm_decides:'The AI GM decides this route.'} as Record<string,string>},
+    halt:'Encounter on the road',halted:(day:number)=>`Journey stopped: encounter on day ${day}`,resume:'Resume the journey',moment:'Time',
+    moments:{0.25:'Morning',0.5:'Midday',0.75:'Evening'} as Record<string,string>,said:'Line for the players (optional)',note:'Encounter (GM only)',
+    plan:'Plan an encounter',planDay:'Day',planned:'Planned encounters (GM only)',gmOnly:'GM only',
+    errors:{moment_passed:'That time of day has already passed.',day_after_arrival:'The journey ends before that day.',too_many_encounters:'Too many planned encounters.',not_found:'Only its author can withdraw this proposal.',route_pending:'A route is already waiting for the GM’s decision.',map_hidden_from_players:'The players do not see this map.',distance_required:'Give the distance: this map has no scale.',route_too_short:'Add at least one stop.',travel_in_progress:'A journey is already under way.',unknown_place:'Unknown place.',days_required:'Give the duration in days.',ai_gm_decides:'The AI GM decides this route.'} as Record<string,string>},
 };
 
 /** Voyage de la campagne : lu au chargement, puis suivi par les événements `travel.updated` (révision la plus récente). */
@@ -81,6 +91,7 @@ export function TravelPanel({table,travel,mapId,gm,lang,mode,setMode,draft,setDr
   const t=TRAVEL_TEXT[lang];
   const [pace,setPace]=useState('normal'),[terrain,setTerrain]=useState(''),[road,setRoad]=useState(false),[mounted,setMounted]=useState(false);
   const [miles,setMiles]=useState(''),[days,setDays]=useState(''),[scale,setScale]=useState(''),[problem,setProblem]=useState('');
+  const [moment,setMoment]=useState('0.5'),[said,setSaid]=useState(''),[note,setNote]=useState(''),[planDay,setPlanDay]=useState('');
   const scaled=Boolean(travel?.scales?.[mapId]);
   useEffect(()=>{setScale(travel?.scales?.[mapId]?String(travel.scales[mapId]):'');},[travel?.scales,mapId]);
   const send=async(body:Record<string,unknown>)=>{
@@ -107,6 +118,23 @@ export function TravelPanel({table,travel,mapId,gm,lang,mode,setMode,draft,setDr
     {gm&&busy&&<div className="controls">
       <button onClick={()=>send({action:'advance',route_id:route!.id,lang})}>{t.next}</button>
       <button className="secondary" onClick={()=>send({action:'stop',route_id:route!.id})}>{t.stop}</button></div>}
+    {gm&&(busy||route?.status==='proposed')&&<form className="travel-form travel-encounter" onSubmit={async e=>{
+      e.preventDefault();
+      const common={route_id:route!.id,at:Number(moment),...(note?{label:note}:{})};
+      const done=planDay?await send({action:'plan',day:Number(planDay),...common,label:note||t.halt})
+        :await send({action:'halt',...common,lang,...(said?{reason:said}:{})});
+      if(done){setSaid('');setNote('');setPlanDay('');}
+    }}>
+      <label>{t.moment} <select value={moment} onChange={e=>setMoment(e.target.value)}>{MOMENTS.map(m=><option key={m} value={m}>{t.moments[m]}</option>)}</select></label>
+      <label>{t.planDay} <input type="number" min={1} max={route!.days||365} placeholder={busy?String(route!.day+1):''} value={planDay} onChange={e=>setPlanDay(e.target.value)}/></label>
+      <label>{t.note} <input value={note} maxLength={300} onChange={e=>setNote(e.target.value)}/></label>
+      {!planDay&&<label>{t.said} <input value={said} maxLength={500} onChange={e=>setSaid(e.target.value)}/></label>}
+      <div className="controls"><button type="submit" disabled={!busy&&!planDay}>{planDay?t.plan:t.halt}</button></div></form>}
+    {gm&&route?.status==='halted'&&<div className="controls">
+      <button onClick={()=>send({action:'resume',route_id:route.id})}>{t.resume}</button>
+      <button className="secondary" onClick={()=>send({action:'stop',route_id:route.id})}>{t.stop}</button></div>}
+    {gm&&route?.planned?.length?<ul className="small muted travel-planned" aria-label={t.planned}>{route.planned.map((p,i)=>
+      <li key={i}>{t.planDay} {p.day} · {t.moments[p.at]||p.at} · {p.label}</li>)}</ul>:null}
     {mode==='route'?<div className="travel-form">
       <p className="small muted">{t.hint}</p>
       <label>{t.pace} <select value={pace} onChange={e=>setPace(e.target.value)}>{PACES.map(p=><option key={p} value={p}>{t.paces[p]}</option>)}</select></label>
@@ -133,6 +161,8 @@ export function RouteStatus({route,lang}:{route:Route;lang:Lang}){
   return <div className={'travel-status status-'+route.status} role="status">
     {route.status==='proposed'&&<p><b>{t.proposed(t.who[route.by])}</b> · {t.summary(route.distance_miles,route.days)}<br/><span className="small muted">{t.waiting}</span></p>}
     {route.status==='validated'&&<p><b>{t.onRoad(route.day,route.days||0)}</b> · {t.summary(route.distance_miles,route.days)}</p>}
+    {route.status==='halted'&&<p><b>{t.halted(route.day+1)}</b>{route.halt_reason?` ${route.halt_reason}`:''}
+      {route.encounter?.label&&<><br/><span className="small muted">{t.gmOnly} : {route.encounter.label}</span></>}</p>}
     {route.status==='arrived'&&<p><b>{t.arrived}</b></p>}
     {pace&&<p className="small muted">{pace}</p>}
     {route.status==='proposed'&&!route.estimate&&<p className="small muted">{t.referral}</p>}
