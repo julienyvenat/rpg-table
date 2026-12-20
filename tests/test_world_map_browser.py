@@ -176,6 +176,107 @@ def test_a_universe_without_map_lists_the_known_places(server, browser):
     assert not table.errors, table.errors
 
 
+# ---------------------------------------------------------------- voyages (lot 2, MO-6 à MO-8)
+
+ROUTE = 'route/' + '0' * 8 + '-0000-4000-8000-' + '0' * 12
+
+
+class Trip:
+    """Route `travel` scriptée : la vue du voyage renvoyée à l'écran, et les commandes envoyées."""
+
+    def __init__(self, page, view):
+        self.view, self.sent = view, []
+        page.route('**/travel', self.handle)
+
+    def handle(self, route):
+        if route.request.method == 'POST':
+            self.sent.append(route.request.post_data_json)
+        route.fulfill(status=200, content_type='application/json', body=json.dumps(self.view))
+
+
+def travel_view(**extra):
+    return {'map_id': 'map/monde', 'position': [0.2, 0.4], 'trail': [[0.1, 0.4], [0.2, 0.4]], 'scales': {}, 'route': None,
+            'revision': 3} | extra
+
+
+def test_player_sees_the_golden_pin_and_trail_and_proposes_a_route(server, browser):
+    page = browser.new_page(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True)
+    table = Table(page, 'player', ALICE, world_state())
+    Atlas(page, [MONDE, VAL])
+    trip = Trip(page, travel_view())
+    page.goto(f'{server}/sessions/{SESSION}')
+    page.get_by_role('button', name='Voir la carte').first.click()
+    page.locator('.world-map[data-map="map/monde"] img').wait_for()
+    pin = page.locator('.world-party-pin')
+    pin.wait_for()
+    assert pin.get_attribute('style') == 'left: 20%; top: 40%;'
+    assert page.locator('.travel-trail').get_attribute('points') == '0.1,0.4 0.2,0.4'
+    # Le joueur trace : un clic près de Port-Brume vise le lieu ; la carte n'a pas d'échelle, il donne la distance.
+    page.get_by_role('button', name='Tracer un itinéraire').click()
+    stage = page.locator('.world-stage').bounding_box()
+    page.mouse.click(stage['x'] + stage['width'] * 0.615, stage['y'] + stage['height'] * 0.305)
+    assert page.locator('.travel-draft').get_attribute('points') == '0.2,0.4 0.62,0.3'
+    page.get_by_label('Distance (miles)').fill('72')
+    page.get_by_role('button', name='Proposer', exact=True).click()
+    for _ in range(40):
+        if trip.sent:
+            break
+        page.wait_for_timeout(50)
+    [sent] = trip.sent
+    assert {k: v for k, v in sent.items() if k != 'operation_id'} == {
+        'action': 'propose', 'map_id': 'map/monde', 'waypoints': [{'x': 0.62, 'y': 0.3}], 'pace': 'normal', 'road': False,
+        'mounted': False, 'lang': 'fr', 'distance_miles': 72}
+    route = {'id': ROUTE, 'status': 'proposed', 'by': 'player', 'map_id': 'map/monde', 'points': [[0.2, 0.4], [0.62, 0.3]],
+             'pace': 'normal', 'terrain': None, 'road': False, 'mounted': False, 'distance_miles': 72,
+             'estimate': {'days': 3, 'seconds': 86400, 'elapsed_seconds': 201600}, 'referral': None, 'days': 3, 'day': 0}
+    table.push('travel.updated', travel_view(route=route, revision=4), 5)
+    page.get_by_role('status').filter(has_text='Itinéraire proposé par un joueur').wait_for()
+    assert page.get_by_text('72 miles · 3 jours').is_visible()
+    # Un joueur ne valide jamais : aucun bouton de décision chez lui.
+    assert page.get_by_role('button', name='Valider').count() == 0
+    table.shot('travel-player-proposed')
+    # Refusé par le MJ : le tracé disparaît, la raison reste à l'écran.
+    table.push('travel.updated', travel_view(decision={'route_id': ROUTE, 'status': 'refused', 'reason': 'Le pont est tombé.'},
+                                             revision=5), 6)
+    page.get_by_role('status').filter(has_text='Itinéraire refusé par le MJ. Le pont est tombé.').wait_for()
+    assert page.locator('.travel-route').count() == 0
+    assert not table.errors, table.errors
+
+
+def test_gm_validates_then_moves_the_party_one_day(server, browser):
+    page = browser.new_page(viewport={'width': 1280, 'height': 900})
+    route = {'id': ROUTE, 'status': 'proposed', 'by': 'player', 'map_id': 'map/monde', 'points': [[0.2, 0.4], [0.62, 0.3]],
+             'pace': 'normal', 'terrain': None, 'road': False, 'mounted': False, 'distance_miles': 72,
+             'estimate': {'days': 3, 'seconds': 86400, 'elapsed_seconds': 201600}, 'referral': None, 'days': 3, 'day': 0}
+    table = Table(page, 'gm', GM, world_state(gm=True))
+    Atlas(page, [EN_MONDE, EN_VAL])
+    trip = Trip(page, travel_view(route=route))
+    page.goto(f'{server}/sessions/{SESSION}?lang=en')
+    page.locator('.world-map[data-map="map/monde"]').wait_for()
+    page.get_by_role('status').filter(has_text='Route proposed by a player').wait_for()
+    page.get_by_role('button', name='Validate').click()
+    for _ in range(40):
+        if trip.sent:
+            break
+        page.wait_for_timeout(50)
+    assert trip.sent[-1]['action'] == 'validate' and trip.sent[-1]['route_id'] == ROUTE
+    table.push('travel.updated', travel_view(route=route | {'status': 'validated'}, revision=4), 5)
+    page.get_by_role('button', name='Next day').click()
+    for _ in range(40):
+        if len(trip.sent) > 1:
+            break
+        page.wait_for_timeout(50)
+    assert trip.sent[-1]['action'] == 'advance' and trip.sent[-1]['lang'] == 'en'
+    moved = travel_view(position=[0.34, 0.37], trail=[[0.1, 0.4], [0.2, 0.4], [0.34, 0.37]],
+                        route=route | {'status': 'validated', 'day': 1}, revision=5)
+    table.push('travel.updated', moved, 6)
+    page.get_by_text('On the road: day 1 of 3').wait_for()
+    assert page.locator('.world-party-pin').get_attribute('style') == 'left: 34%; top: 37%;'
+    assert page.locator('.travel-route').count() == 1
+    table.shot('travel-gm-on-the-road')
+    assert not table.errors, table.errors
+
+
 # ---- Lot 4 (MO-9, MO-12 à MO-15) : lieux entendus, gestes du MJ, épingles du joueur ----
 
 RUINES = {'x': 0.3, 'y': 0.8, 'name': 'Ruines de Karr', 'state': 'heard', 'approximate': True}
