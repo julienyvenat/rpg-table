@@ -255,6 +255,9 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
     from rpg_table.random_tables import attach_random_tables
     attach_random_tables(app, rooms, actor, query, scenes)  # bouton de tirage du MJ (CDC Tables aléatoires, lot 3)
 
+    from rpg_table.world_map import attach_world_map
+    attach_world_map(app, rooms, actor, query)  # mappemonde et cartes du codex (CDC Carte du monde, lot 1)
+
     from rpg_table.npc_speech import NpcVoices, attach_npc_speech
     rooms.npc_voices = NpcVoices(rooms, scenes, app.state.voice)
     attach_npc_speech(app, rooms, actor, query, rooms.npc_voices)
