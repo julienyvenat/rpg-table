@@ -1,6 +1,7 @@
 /** Chat vocal, lot 0 : rejoindre ou quitter le chat vocal de la partie (joueur, MJ, télé du salon). Le navigateur demande
- *  le micro au moment du geste ; refusé, on écoute la table et la partie continue à l'écrit. */
-import {useEffect,useMemo,useState} from 'react';
+ *  le micro au moment du geste ; refusé, on écoute la table et la partie continue à l'écrit.
+ *  Lot 2 : maintenir « Parler au MJ » (joueur) ou le nom d'un joueur (MJ) pour un échange privé à la voix. */
+import {useEffect,useMemo,useState,type ReactNode} from 'react';
 import {VoiceChat} from '../voice/voiceChat';
 import type {Table} from '../hooks/useTable';
 
@@ -9,12 +10,29 @@ const TEXT={
   fr:{join:'Rejoindre le chat vocal',tv:'Activer le micro et le son du salon',leave:'Quitter le chat vocal',joining:'Connexion au chat vocal…',
     count:(n:number)=>n<=1?'Chat vocal : vous êtes seul':`Chat vocal : ${n} participants`,denied:'Micro refusé : vous entendez la table, la partie continue à l’écrit.',
     unavailable:'Aucun micro : vous entendez la table, la partie continue à l’écrit.',full:'Chat vocal complet (8 participants) : la partie continue à l’écrit.',
-    failed:'Chat vocal indisponible : la partie continue à l’écrit.'},
+    failed:'Chat vocal indisponible : la partie continue à l’écrit.',toGm:'Parler au MJ',toGmHold:'Parler au MJ en privé (maintenir)',
+    toPlayer:(name:string)=>`Parler en privé à ${name} (maintenir)`,noGm:'Le MJ n’est pas dans le chat vocal.',
+    privateOn:'En privé : seul votre interlocuteur vous entend.',recording:'Enregistré sur cet appareil pour le MJ IA…',
+    clip:'Extrait gardé sur cet appareil pour le MJ IA (pas encore envoyé).',player:'Joueur'},
   en:{join:'Join voice chat',tv:'Turn on the room microphone and sound',leave:'Leave voice chat',joining:'Joining voice chat…',
     count:(n:number)=>n<=1?'Voice chat: only you':`Voice chat: ${n} participants`,denied:'Microphone refused: you hear the table, the game goes on in writing.',
     unavailable:'No microphone: you hear the table, the game goes on in writing.',full:'Voice chat full (8 participants): the game goes on in writing.',
-    failed:'Voice chat unavailable: the game goes on in writing.'},
+    failed:'Voice chat unavailable: the game goes on in writing.',toGm:'Talk to the GM',toGmHold:'Talk privately to the GM (hold)',
+    toPlayer:(name:string)=>`Talk privately to ${name} (hold)`,noGm:'The GM is not in the voice chat.',
+    privateOn:'Private: only the person you talk to hears you.',recording:'Recording on this device for the AI GM…',
+    clip:'Clip kept on this device for the AI GM (not sent yet).',player:'Player'},
 };
+
+/** Bouton à maintenir : souris, doigt (390 px) ou clavier (Espace, Entrée) ; relâcher, sortir ou perdre le focus arrête. */
+function Hold({label,disabled,start,stop,children}:{label:string;disabled?:boolean;start:()=>boolean;stop:()=>void;children:ReactNode}){
+  const [held,setHeld]=useState(false);
+  const down=()=>{if(!held&&start())setHeld(true);};
+  const up=()=>{if(held){stop();setHeld(false);}};
+  return <button className="quiet small hold" aria-pressed={held} disabled={disabled} aria-label={label} title={label}
+    onPointerDown={event=>{event.currentTarget.setPointerCapture?.(event.pointerId);down();}} onPointerUp={up} onPointerCancel={up} onLostPointerCapture={up}
+    onKeyDown={event=>{if((event.key===' '||event.key==='Enter')&&!event.repeat){event.preventDefault();down();}}}
+    onKeyUp={event=>{if(event.key===' '||event.key==='Enter')up();}} onBlur={up} onContextMenu={event=>event.preventDefault()}>{children}</button>;
+}
 
 export function useVoiceChat(table:Table){
   const {voice,voiceSend}=table.game;
@@ -35,5 +53,24 @@ export function VoiceChatButton({table,tv=false}:{table:Table;tv?:boolean}){
     <button className="quiet small" aria-pressed={active} disabled={!table.game.connected&&!active} aria-label={label} title={label}
       onClick={()=>{if(active)chat.stop();else void chat.start();}}>{active?'🎙️ ✕':'🎙️'}</button>
     {note&&<small role="status">{note}</small>}
+    {chat.status==='on'&&chat.mic==='on'&&!tv&&<PrivateTalk table={table} chat={chat} text={text}/>}
   </span>;
+}
+
+/** Échanges privés à la voix (CV-8, CV-9) : le joueur vers le MJ, le MJ vers un joueur ; jamais la télé. */
+function PrivateTalk({table,chat,text}:{table:Table;chat:VoiceChat;text:typeof TEXT.fr}){
+  const context=table.context!,reachable=chat.privatePeers();
+  const nameOf=(subject:string|null)=>table.party?.characters.find(c=>c.owner_sub===subject)?.name||text.player;
+  const holding=chat.privateTo.length>0||chat.recording;
+  const status=chat.recording?text.recording:holding?text.privateOn:chat.clip?text.clip:'';
+  if(context.role==='gm')return reachable.length?<span className="voice-private">
+    {reachable.map(peer=><Hold key={peer.peer_id} label={text.toPlayer(nameOf(peer.subject))} start={()=>chat.talkPrivately([peer.peer_id])} stop={()=>chat.endPrivate()}>
+      🔒 {nameOf(peer.subject)}</Hold>)}
+    {holding&&<small role="status">{text.privateOn}</small>}</span>:null;
+  // Avec un MJ IA, le geste enregistre l'extrait sur l'appareil (sa retranscription est le lot 3) ; rien ne part.
+  const ai=context.gm_type==='ai';
+  return <span className="voice-private">
+    <Hold label={text.toGmHold} disabled={!ai&&!reachable.length} start={()=>ai?chat.recordForAi():chat.talkPrivately(reachable.map(p=>p.peer_id))} stop={()=>chat.endPrivate()}>
+      🔒 {text.toGm}</Hold>
+    {!ai&&!reachable.length?<small>{text.noGm}</small>:status&&<small role="status">{status}</small>}</span>;
 }

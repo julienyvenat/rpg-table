@@ -458,3 +458,8 @@ article.undone p{text-decoration:line-through;opacity:.65}
 .screen-console .screen-preview{position:relative;display:block;width:100%;aspect-ratio:16/9;padding:0;overflow:hidden;background:#16161a;border:1px solid var(--gold);color:var(--muted)}
 .screen-console .screen-preview img{width:100%;height:100%;object-fit:contain}.screen-aim{position:absolute;width:18px;height:18px;margin:-9px 0 0 -9px;border:3px solid var(--gold);border-radius:50%}
 @media (prefers-reduced-motion:reduce){.tv-zoom{transition:none}}
+/* Chat vocal, lot 2 : échanges privés à la voix, en bas de l’écran (au-dessus des onglets du mobile) pour ne pas allonger l’en-tête. */
+.voice-private{position:fixed;left:.75rem;bottom:calc(56px + .75rem);z-index:30;display:flex;flex-wrap:wrap;gap:.4rem;align-items:center;max-width:calc(100vw - 1.5rem);
+  padding:.4rem .6rem;border:1px solid var(--private);border-radius:.6rem;background:var(--panel);box-shadow:0 2px 8px #0003}
+.voice-private .hold{color:var(--private);border-color:var(--private);touch-action:none;user-select:none;-webkit-user-select:none}
+.voice-private .hold[aria-pressed="true"]{background:var(--private);color:#fff}
