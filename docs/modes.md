@@ -253,6 +253,21 @@ filtrée : zoomer sur une zone que le groupe ne voit pas grossit le noir, il ne 
 télés d'une partie reçoivent le même état et les mêmes événements. Tests par rôle : `tests/test_tv_group_vision.py`
 (vrai hub, vraie télé par cookie ; ignorés en CI faute de dépôt rpg-hub voisin, à lancer en local).
 
+### Écran salle : plusieurs écrans et reconnexion (CDC Écran salle, lot 2)
+
+- **Plusieurs écrans** : une partie accepte autant de rattachements que l'hôte en fait (une télé et un
+  vidéoprojecteur, par exemple). Chaque écran a son cookie, son code et son rattachement ; tous reçoivent le
+  même flux public (`view=tv`) et passent ensemble d'un mode à l'autre. Détacher l'un (`DELETE …/tv-pairings/{id}`)
+  ferme ses WebSockets (4401) et ne touche pas les autres.
+- **Reconnexion automatique** : le rattachement (cookie de la télé, `browser_tv_device`) est gardé dans la base de la
+  table, pas dans la mémoire du service. Un redémarrage du service (ou une coupure qui ferme la liaison) ferme la WebSocket ; `useGameWebSocket` reprend
+  seul (essai toutes les 1 à 2,5 s, tout de suite au retour du réseau), renvoie `resume` avec le dernier `seq`
+  et reçoit l'instantané courant. L'écran reste affiché avec « Connexion perdue » pendant la coupure, sans
+  nouveau code. Seul un 1008 ou 4401 (détachement, fin de partie) renvoie sur `/tv`.
+- Preuves : `tests/test_tv_pairing.py` (deux télés, même instantané, détachement isolé) et
+  `tests/test_tv_browser.py` (deux contextes de navigateur : bascule de mode visible sur les deux, détachement d'un
+  seul écran, redémarrage du service).
+
 ## Commandes MJ (REST, WS, MCP)
 
 Toutes exigent `table:write`, le MJ courant, `operation_id` stable et
