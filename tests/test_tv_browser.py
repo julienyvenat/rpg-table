@@ -57,18 +57,34 @@ def table(tmp_path):
         return {'name': names[ref]}
     app.state.sources.character = character
     app.state.store.create(session, CAMPAIGN)
-    server = uvicorn.Server(uvicorn.Config(app, host='127.0.0.1', port=port, log_level='error', access_log=False))
-    thread = threading.Thread(target=server.run, daemon=True)
-    thread.start()
-    deadline = monotonic() + 10
-    while not server.started and monotonic() < deadline:
-        sleep(.02)
-    assert server.started
+    run = SimpleNamespace(server=None, thread=None)
+
+    def start(application):
+        run.server = uvicorn.Server(uvicorn.Config(application, host='127.0.0.1', port=port, log_level='error', access_log=False))
+        run.thread = threading.Thread(target=run.server.run, daemon=True)
+        run.thread.start()
+        deadline = monotonic() + 10
+        while not run.server.started and monotonic() < deadline:
+            sleep(.02)
+        assert run.server.started
+
+    def stop():
+        run.server.should_exit = True
+        run.thread.join(10)
+
+    def restart():
+        """Redémarrage du service (ES-11) : même base, même port ; les WebSocket ouvertes sont coupées."""
+        stop()
+        fresh = create_app(Settings(database_url='sqlite:///' + str(tmp_path / 'table.sqlite'), development=True,
+            allowed_origins=(origin,), hub_origin='http://127.0.0.1:9'))
+        fresh.state.hub.request, fresh.state.hub.membership, fresh.state.identity.verify = request, membership, verify
+        fresh.state.sources.character = character
+        start(fresh)
+    start(app)
     host = httpx.Client(base_url=origin + f'/api/v1/sessions/{session}', headers={'Authorization': 'Bearer host-token'}, trust_env=False)
-    yield SimpleNamespace(origin=origin, session=session, host=host, context=context, names=names)
+    yield SimpleNamespace(origin=origin, session=session, host=host, context=context, names=names, stop=stop, restart=restart)
     host.close()
-    server.should_exit = True
-    thread.join(10)
+    stop()
 
 
 @pytest.fixture
@@ -142,3 +158,78 @@ def test_waiting_tv_goes_back_to_a_new_code_when_the_game_is_closed(table, brows
     fresh = page.locator('.tv-code').inner_text()
     assert len(fresh) == 6 and fresh != code
     assert table.host.get('/tv-pairings').json() == {'items': []}
+
+
+def pair(table, browser):
+    """Une télé de plus : nouvel appareil (contexte de navigateur, donc cookie propre), rattaché à la partie."""
+    context = browser.new_context(viewport={'width': 1280, 'height': 720})
+    page = context.new_page()
+    page.goto(table.origin + '/tv')
+    code = page.locator('.tv-code').inner_text()
+    attached = table.host.post('/tv-pairings', json={'code': code})
+    assert attached.status_code == 201, attached.text
+    page.wait_for_url(f'{table.origin}/sessions/{table.session}/tv', timeout=15000)
+    page.locator('.tv-bar .mode-pill').wait_for(timeout=15000)
+    return context, page, attached.json()['id']
+
+
+def switch(table, mode):
+    version = table.host.get('/state').json()['version']
+    done = table.host.post('/mode', json={'operation_id': str(uuid4()), 'expected_version': version, 'mode': mode})
+    assert done.status_code == 200, done.text
+
+
+def test_two_screens_show_the_same_view_and_detaching_one_keeps_the_other(table, browser):
+    """ES-10 : télé et vidéoprojecteur affichent la même chose ; détacher l'un ne coupe pas l'autre."""
+    first, tv, first_id = pair(table, browser)
+    second, projector, second_id = pair(table, browser)
+    assert {p['id'] for p in table.host.get('/tv-pairings').json()['items']} == {first_id, second_id}
+    for mode, label in (('exploration', 'Exploration'), ('combat', 'Combat'), ('narration', 'Narration')):
+        switch(table, mode)
+        started = monotonic()
+        tv.locator('.tv-bar .mode-pill', has_text=label).wait_for(timeout=5000)
+        projector.locator('.tv-bar .mode-pill', has_text=label).wait_for(timeout=5000)
+        assert monotonic() - started < 2
+    switch(table, 'exploration')
+    assert table.host.delete('/tv-pairings/' + first_id).status_code == 204
+    tv.wait_for_url(table.origin + '/tv', timeout=15000)
+    assert projector.url == f'{table.origin}/sessions/{table.session}/tv'
+    switch(table, 'combat')
+    projector.locator('.tv-bar .mode-pill', has_text='Combat').wait_for(timeout=5000)
+    assert [p['id'] for p in table.host.get('/tv-pairings').json()['items']] == [second_id]
+    first.close()
+    second.close()
+
+
+def test_screens_reconnect_alone_after_a_service_restart_without_new_code(table, browser):
+    """ES-11 : coupure du service, les deux écrans reviennent seuls, avec l'état courant, sans nouveau code."""
+    first, tv, first_id = pair(table, browser)
+    second, projector, second_id = pair(table, browser)
+    switch(table, 'exploration')
+    tv.locator('.tv-bar .mode-pill', has_text='Exploration').wait_for(timeout=5000)
+    table.stop()
+    tv.locator('.connection-lost').wait_for(timeout=10000)
+    table.restart()
+    for page in (tv, projector):
+        page.locator('.connection-lost').wait_for(state='detached', timeout=15000)
+        page.locator('.tv-bar .mode-pill', has_text='Exploration').wait_for(timeout=5000)
+        assert page.url == f'{table.origin}/sessions/{table.session}/tv' and not page.locator('.tv-code').count()
+    switch(table, 'combat')  # et la table les pilote de nouveau
+    for page in (tv, projector):
+        page.locator('.tv-bar .mode-pill', has_text='Combat').wait_for(timeout=5000)
+    assert {p['id'] for p in table.host.get('/tv-pairings').json()['items']} == {first_id, second_id}
+    first.close()
+    second.close()
+
+
+def test_a_screen_reconnects_after_a_network_cut_without_pairing_again(table, browser):
+    """ES-11 : coupure réseau du navigateur (hors ligne puis retour) ; l'état changé pendant la coupure est repris."""
+    context, tv, _ = pair(table, browser)
+    context.set_offline(True)
+    tv.evaluate("window.dispatchEvent(new Event('offline'))")
+    switch(table, 'exploration')
+    context.set_offline(False)
+    tv.evaluate("window.dispatchEvent(new Event('online'))")
+    tv.locator('.tv-bar .mode-pill', has_text='Exploration').wait_for(timeout=15000)
+    assert tv.url == f'{table.origin}/sessions/{table.session}/tv' and not tv.locator('.tv-code').count()
+    context.close()

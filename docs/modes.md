@@ -207,6 +207,21 @@ télé n'est acceptée par MCP. Les télés vivent dans la base privée du navig
 (`browser.sqlite`, table `browser_tv_device`) ; `tablepreparation.tv_code` reste en base
 sans être exposé (pas de migration).
 
+## Plusieurs écrans et reconnexion (CDC Écran salle, ES-10, ES-11)
+
+- **Plusieurs écrans** : une partie accepte autant de rattachements que l'hôte en fait (une télé et un
+  vidéoprojecteur, par exemple). Chaque écran a son cookie, son code et son rattachement ; tous reçoivent le
+  même flux public (`view=tv`) et passent ensemble d'un mode à l'autre. Détacher l'un (`DELETE …/tv-pairings/{id}`)
+  ferme ses WebSockets (4401) et ne touche pas les autres.
+- **Reconnexion automatique** : X, dans la base de la table, pas dans
+  la mémoire du service. Une coupure réseau ou un redémarrage ferme la WebSocket ; `useGameWebSocket` reprend
+  seul (essai toutes les 1 à 2,5 s, tout de suite au retour du réseau), renvoie `resume` avec le dernier `seq`
+  et reçoit l'instantané courant. L'écran reste affiché avec « Connexion perdue » pendant la coupure, sans
+  nouveau code. Seul un 1008 ou 4401 (détachement, fin de partie) renvoie sur `/tv`.
+- Preuves : `tests/test_tv_pairing.py` (deux télés, même instantané, détachement isolé) et
+  `tests/test_tv_browser.py` (deux contextes de navigateur : bascule de mode visible sur les deux, détachement d'un
+  seul écran, redémarrage du service, coupure hors ligne puis retour).
+
 ## Commandes MJ (REST, WS, MCP)
 
 Toutes exigent `table:write`, le MJ courant, `operation_id` stable et
