@@ -485,11 +485,6 @@ def project_vision(result: dict, view: dict):
                            'y': token['y'], 'size': size, 'visibility': 'public', 'asset_ref': None,
                            'identified': False, 'perception': 'spotted'}
                           | ({'altitude_m': token['altitude_m']} if token.get('altitude_m') else {}))
-    hidden = {t['id'] for t in result['tokens']} - {t['id'] for t in tokens}
-    for token in tokens:
-        if token.get('rules') and hidden:
-            # A condition names its source creature (`source`, keys, instances): blanked when it is not perceived.
-            token['rules'] = unname(token['rules'], hidden)
     result['tokens'] = tokens
     result['elements'] = [element for element in result['elements']
                           if element.get('x') is None or explored[element['y'], element['x']]]
@@ -579,6 +574,12 @@ def project_state(state: dict, role: str, view: dict | None = None):
                                     if str(t.get('source_ref', '')).startswith('characters:')]
                 result['elements'] = [e for e in result['elements'] if e.get('x') is None]
                 result['vision'] = {'cells': '0' * (result['map']['width'] * result['map']['height'])}
+        hidden = {t['id'] for t in state.get('tokens', [])} - {t['id'] for t in result['tokens']}
+        for token in result['tokens']:
+            if token.get('rules') and hidden:
+                # A condition names creatures (`source`, keys, instances, `applied_turn`): blanked when GM-only, under
+                # the fog or out of sight (YVE-433).
+                token['rules'] = unname(token['rules'], hidden)
         if terrain is not None:
             project_terrain(result, terrain['cells'])
         for token in result['tokens']:

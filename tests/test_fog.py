@@ -24,6 +24,25 @@ def test_projection_hides_creatures_under_fog_but_never_the_party():
     assert len(project_state(state, 'gm')['tokens']) == 4
 
 
+def test_a_condition_never_names_a_creature_the_player_does_not_see():
+    """YVE-433: without walls too, a condition posed during a GM-only creature's turn (`applied_turn`), or by a creature
+    under the fog (`source`), does not give its id away to players."""
+    hidden, fogged, hero = ('token/' + str(uuid4()) for _ in range(3))
+    state = State.model_validate({'map': {'width': 10, 'height': 10}, 'fog': fog((3, 3, 2, 2)), 'tokens': [
+        {'id': hidden, 'source_ref': 'codex:npc/wrecker', 'name': {'en': 'WRECKER'}, 'x': 8, 'y': 8, 'visibility': 'gm'},
+        {'id': fogged, 'source_ref': 'codex:npc/lurker', 'name': {'en': 'LURKER'}, 'x': 4, 'y': 4, 'visibility': 'public'},
+        {'id': hero, 'source_ref': 'characters:character/hero', 'name': {'en': 'HERO'}, 'x': 1, 'y': 1, 'visibility': 'public'},
+    ]}).model_dump(mode='json')
+    instance = f'condition/poisoned@{fogged}'
+    state['tokens'][2]['rules'] = {'conditions': [{'id': 'condition/poisoned', 'instance': instance, 'source': fogged,
+        'applied_round': 1, 'applied_turn': hidden}], 'condition_meta': {instance: {'condition': 'condition/poisoned',
+        'source': fogged, 'visibility': 'known'}}, 'hit_points': None, 'usages': {}, 'concentrating_on': None}
+    player = project_state(state, 'player')
+    assert hidden not in str(player) and fogged not in str(player)
+    assert [c['id'] for c in player['tokens'][0]['rules']['conditions']] == ['condition/poisoned']  # the condition stays
+    assert hidden in str(project_state(state, 'gm'))
+
+
 def test_fog_must_fit_the_map_and_is_clipped_when_the_map_shrinks():
     import pytest
     with pytest.raises(ValueError):
