@@ -143,11 +143,13 @@ class WorldMap:
         from rpg_table.realtime import Room
         scenes = self.rooms.scenes
         context = await scenes.hub.authorize(actor, session, rid, permission='write', gm=True)
-        if ai_actor(actor) and context.get('gm_type') != 'ai':
-            raise TableError(409, code='human_gm_present')  # devant un MJ humain, c'est lui qui note ce que sait le groupe
+        ai = ai_actor(actor)
+        if ai and (context.get('gm_type') != 'ai' or self.rooms.store.ai_control(session).get('controller') == 'human'):
+            # Devant un MJ humain, ou quand l'hôte a repris la main, c'est lui qui note ce que sait le groupe.
+            raise TableError(409, code='human_gm_present')
         try:
-            if state == 'heard' and await self.current(context, slug, rid) == 'visited':
-                # Un PNJ reparle d'un lieu déjà traversé : il reste visité (seul « none » remet à zéro).
+            if ai and state == 'heard' and await self.current(context, slug, rid) == 'visited':
+                # Un PNJ reparle d'un lieu déjà traversé : il reste visité. Le MJ humain, lui, choisit ce qu'il note.
                 return {'location_id': 'location/' + slug, 'state': 'visited'}
             await scenes.codex_write('PUT', '/place-knowledge/' + slug, context, rid, {'state': state},
                                      scopes=('codex:read', 'codex:reveal'))

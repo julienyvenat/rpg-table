@@ -212,16 +212,28 @@ def test_the_gm_notes_a_heard_then_visited_place_through_the_codex_and_every_scr
     assert codex.knowledge == {'ruines': 'none'}
 
 
-def test_a_visited_place_heard_of_again_stays_visited(knowledge):
-    """Un PNJ reparle d'un lieu déjà traversé : il ne redevient pas flou (le codex écraserait l'état) ; « none » reste la
-    seule remise à zéro."""
+def test_a_visited_place_heard_of_again_by_the_ai_gm_stays_visited(knowledge, monkeypatch):
+    """Un PNJ du MJ IA reparle d'un lieu déjà traversé : il ne redevient pas flou (le codex écraserait l'état). Le MJ
+    humain, lui, note ce qu'il choisit ; « none » reste la remise à zéro."""
+    import asyncio
+    from rpg_table.world_map import WorldMap
     live, codex = knowledge.live, knowledge.codex
     visited = {'location_id': 'location/ruines', 'x': 0.2, 'y': 0.2, 'name': 'Ruines', 'state': 'visited', 'known': False}
     codex.maps['map/monde'] = WORLD | {'places': WORLD['places'] + [visited]}
+    hub = live.app.state.hub
+    original = hub.authorize
+
+    async def authorize(*args, **kwargs):
+        return {'campaign_ref': 'campaign/x', 'universe_ref': 'codex:universe/aria', 'role': 'gm', 'gm_type': 'ai'}
+    monkeypatch.setattr(hub, 'authorize', authorize)
+    service = {'sub': 'service/gm-agents', 'token_use': 'service'}
     puts = len([c for c in codex.calls if c[0] == 'PUT'])
-    assert note(live, 'ruines', 'heard').json() == {'location_id': 'location/ruines', 'state': 'visited'}
+    kept = asyncio.run(WorldMap(live.app.state.rooms).knowledge(service, live.session_id, 'ruines', 'heard', 'rid'))
+    assert kept == {'location_id': 'location/ruines', 'state': 'visited'}
     assert len([c for c in codex.calls if c[0] == 'PUT']) == puts
-    assert note(live, 'ruines', 'none').json()['state'] == 'none'
+    monkeypatch.setattr(hub, 'authorize', original)
+    assert note(live, 'ruines', 'heard').json()['state'] == 'heard'  # le MJ humain : écrit tel quel
+    assert codex.knowledge['ruines'] == 'heard'
 
 
 def test_the_ai_gm_does_not_note_places_in_a_human_gm_game(knowledge, monkeypatch):
@@ -243,6 +255,11 @@ def test_the_ai_gm_does_not_note_places_in_a_human_gm_game(knowledge, monkeypatc
     assert refused.value.status == 409 and refused.value.code == 'human_gm_present'
     assert not [c for c in codex.calls if c[0] == 'PUT']
     assert run('ai') == {'location_id': 'location/ruines', 'state': 'visited'}
+    # L'hôte reprend la main sur une table à MJ IA : même refus.
+    monkeypatch.setattr(rooms.store, 'ai_control', lambda session: {'controller': 'human', 'suspended': True})
+    with pytest.raises(TableError) as taken:
+        run('ai')
+    assert taken.value.code == 'human_gm_present'
 
 
 @pytest.mark.parametrize('who', ['alice', 'bob', 'outsider'])
