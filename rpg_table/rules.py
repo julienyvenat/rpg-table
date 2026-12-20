@@ -999,6 +999,31 @@ class Resolver:
             data = await self.gateway.resolve(edition, request, command.lang, rid)
         return data, request, events, server_rolls
 
+    def typed_rolls(self, session_id, context, actor, command, data, visibility_of):
+        """Real dice (JU-16, JU-17): a d20 test that rpg-rules settled with the dice the player typed leaves a roll of the
+        table, as the table's own dice do: it reaches the TV and the journal (source `manual`) and can be corrected (JU-15).
+        An unreadable roll never blocks the resolution: rpg-rules stays the authority."""
+        from rpg_table.dice import RollCommand
+        events = []
+        for effect in data.get('effects') or []:
+            if not isinstance(effect, dict) or effect.get('brick') != 'outcome.d20_test':
+                continue
+            dice, modifier, roll_id = effect.get('dice'), effect.get('modifier'), effect.get('roll_id')
+            if not (isinstance(dice, list) and dice and all(type(d) is int for d in dice) and type(modifier) is int and isinstance(roll_id, str)):
+                continue
+            mode = {'advantage': ' adv', 'disadvantage': ' dis'}.get(effect.get('mode'), '') if len(dice) == 2 else ''
+            receipt = RollCommand(operation_id=uuid5(command.operation_id, 'typed:' + roll_id),
+                expression='1d20' + (f'{modifier:+d}' if modifier else '') + mode,
+                visibility=visibility_of({'id': roll_id, 'creature': effect.get('creature')}),
+                reason=((command.action.get('label') or command.action['kind']) + ' · ' + roll_id)[:200], lang=command.lang, entered=dice)
+            try:
+                event, created = self.store.roll(session_id, context['campaign_ref'], actor['sub'], receipt)
+            except (TableError, ValueError):
+                continue
+            if created:
+                events.append(event)
+        return events
+
     async def short_dice(self, edition, request, lang, rid, trace):
         """Real dice refused: replay the round trips with the player's dice to find a roll that needs more dice than
         entered (advantage, disadvantage: ET-5). Its answer asks for the missing dice; None if that is not the cause."""
@@ -1196,9 +1221,12 @@ class Resolver:
             hidden = {t['id'] for t in state['tokens'] if t['visibility'] == 'gm'}
             secret_keys, _ = secrets(current)
             trace = {}
+            visibility_of = (lambda roll: 'gm' if command.visibility == 'gm' or roll.get('creature') in hidden
+                             or secret_keys.roll(roll) else 'public')
             data, request, roll_events, server_rolls = await self.run(state, context, request, command, actor, session_id, rid,
-                visibility_of=lambda roll: 'gm' if command.visibility == 'gm' or roll.get('creature') in hidden
-                or secret_keys.roll(roll) else 'public', trace=trace)
+                visibility_of=visibility_of, trace=trace)
+            if command.dice == 'manual':
+                roll_events += self.typed_rolls(session_id, context, actor, command, data, visibility_of)
             if system and (data.get('referral') or {}).get('reason') == 'rules_unavailable':
                 # Not recorded: the next replay of its cause tries the fall again (its dice keep their operation ids).
                 # Any other referral goes to the GM's queue, as for any resolution.

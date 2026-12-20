@@ -128,6 +128,16 @@ def roll_view(row):
     return {'v': 1, 'type': 'roll.result', 'event_id': row.id, 'seq': row.seq,
         'created_at': row.created_at, 'payload': row.payload}
 
+
+def correction_view(row, correction):
+    """The corrected roll as a live event of its own (its own id, so a screen that knows the roll still takes it)."""
+    return {'v': 1, 'type': 'roll.corrected', 'event_id': correction['event_id'], 'seq': row.seq,
+        'created_at': correction['at'], 'payload': row.payload}
+
+
+# What passes a turn (JU-15): after one of these a player can no longer correct a roll, only the GM can.
+TURN_CHANGES = {'combat.start', 'combat.next', 'combat.end_turn', 'combat.end'}
+
 def state_view(row, role, vision=None):
     return project_event({'v': 1, 'type': 'state.updated', 'event_id': row.id, 'seq': row.seq,
         'created_at': row.created_at, 'payload': row.payload}, role, vision=vision)
@@ -558,6 +568,56 @@ class Store(ActionStore, HiddenRollStore, VisionStore):
             db.add_all([room, row, JournalDelivery(event_id=ident, session_id=session_id, entry=entry)])
             db.commit()
             return roll_view(row), True
+
+    def correct_roll(self, session_id, campaign, actor_sub, role, ident, command):
+        """Replace the faces of a real-dice roll (JU-15): its author before the turn passes, the GM at any time.
+
+        The roll takes a new sequence number, so a screen that reconnects gets the corrected result; the old result and who
+        corrected it stay in `corrections`, and the journal notes the correction in an entry of its own."""
+        operation = str(command.operation_id)
+        with self.lock, Session(self.engine) as db:
+            self.transaction(db)
+            room = db.get(RoomRecord, session_id)
+            row = db.get(RollRecord, ident)
+            if room is None or room.campaign_ref != campaign or row is None or row.session_id != session_id \
+                    or (row.visibility != 'public' and role != 'gm'):
+                raise TableError(404)
+            payload = row.payload
+            done = next((c for c in payload.get('corrections', []) if c['operation_id'] == operation), None)
+            if done:
+                if done['entered'] != command.entered:
+                    raise TableError(409)
+                return correction_view(row, done), False
+            if role != 'gm' and row.actor_sub != actor_sub:
+                raise TableError(403)
+            if payload.get('source') != 'manual':
+                raise TableError(422)
+            first_seq = payload.get('rolled_seq', row.seq)
+            if role != 'gm' and any((event.payload.get('change') or {}).get('type') in TURN_CHANGES for event in db.exec(
+                    select(StateEvent).where(StateEvent.session_id == session_id, StateEvent.seq > first_seq))):
+                raise TableError(403, code='turn_passed')
+            self.require_running(db, session_id)
+            result = evaluate(parse(payload['expression']), entered=command.entered)
+            by = 'gm' if role == 'gm' else 'player'
+            note = str(uuid4())
+            correction = {'operation_id': operation, 'event_id': note, 'by': by, 'actor_sub': actor_sub, 'entered': command.entered,
+                'previous_dice': payload['dice'], 'previous_total': payload['total'],
+                'at': datetime.now(timezone.utc).isoformat().replace('+00:00', 'Z')}
+            updated = payload | result | {'rolled_seq': first_seq, 'corrections': payload.get('corrections', []) + [correction]}
+            room.seq += 1
+            row.seq, row.payload = room.seq, updated
+            fr = command.lang == 'fr'
+            who = ('le MJ' if fr else 'the GM') if by == 'gm' else ('le joueur' if fr else 'the player')
+            text = (f"Correction du jet par {who} · {updated.get('reason') or updated['expression']} : "
+                f"{payload['total']} → {updated['total']}") if fr else (
+                f"Roll corrected by {who} · {updated.get('reason') or updated['expression']}: {payload['total']} → {updated['total']}")
+            entry = {'event_id': note, 'type': 'roll', 'text': text, 'visibility': row.visibility,
+                'data': {'corrects': payload['roll_id'], 'by': by, 'source': 'manual', 'actor_sub': row.actor_sub,
+                    'corrected_by': actor_sub, 'expression': updated['expression'], 'previous_total': payload['total'],
+                    'total': updated['total'], 'dice': updated['dice'], 'source_ref': 'table:table/' + session_id}}
+            db.add_all([room, row, JournalDelivery(event_id=note, session_id=session_id, entry=entry)])
+            db.commit()
+            return correction_view(row, correction), True
 
     def rolls(self, session_id, role='player', limit=50, offset=0):
         with self.lock, Session(self.engine) as db:

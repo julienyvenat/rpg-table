@@ -14,6 +14,7 @@ import {TurnEconomy} from '../components/TurnEconomy';
 import {Gate} from '../components/Gate';
 import {WaitingLine,useSceneStage} from '../components/PreparedScenes';
 import {TableRolls} from '../components/HiddenRolls';
+import {TvRolls} from '../components/RollDisplay';
 import {TvRandomDraw} from '../components/RandomTables';
 import {AiIndicator,useAiControl} from '../components/HostConsole';
 import {GmSilence} from '../components/GuidedMessage';
@@ -111,6 +112,7 @@ function TvScreen({table}:{table:Table}){
     {ambiance.credit&&<small className="credit">♪ {ambiance.credit}</small>}
     {mode!=='narration'&&<WaitingLine events={game.events} className="subtitle waiting"/>}
     <TableRolls table={table} rolls={rolls} nameOf={nameOf} tv/>
+    <TvRolls events={game.events} lang={table.lang} nameOf={nameOf} since={snapshot.last_seq}/>
     <TvRandomDraw events={game.events}/>
     <footer className="tv-party"><PartyBar table={table} compact/></footer>
     {me&&<span className="sr-only">Connecté en tant que {me.subject}</span>}
