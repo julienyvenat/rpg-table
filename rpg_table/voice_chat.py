@@ -42,6 +42,11 @@ class Signal(Strict):
         return self
 
 
+class Quality(Strict):
+    """CV-13 : « weak » (perte, gigue ou aller-retour trop hauts) ou « lost » (ICE coupé) ; l'écran a coupé l'audio."""
+    state: Literal['ok', 'weak', 'lost']
+
+
 def ice_servers(settings, label, now=None):
     """Identifiants éphémères du relais (coturn `use-auth-secret`) : `<expiration>:<pair>` signé HMAC-SHA1 par le secret
     partagé ; seuls l'identifiant et sa signature partent au navigateur."""
@@ -61,7 +66,8 @@ class VoiceChat:
         self.rooms, self.settings = rooms, settings
 
     def peers(self, room):
-        return [{'peer_id': ident, 'kind': kind_of(peer), 'subject': None if peer.view == 'tv' else peer.actor['sub']}
+        return [{'peer_id': ident, 'kind': kind_of(peer), 'subject': None if peer.view == 'tv' else peer.actor['sub'],
+                 'quality': peer.voice_quality}
                 for ident, peer in room.voice.items()]
 
     async def announce(self, room):
@@ -78,6 +84,8 @@ class VoiceChat:
                 return None
             await self.signal(peer, room, Signal.model_validate(payload))
             return None
+        if kind == 'voice.quality':
+            return await self.quality(peer, room, Quality.model_validate(payload))
         if payload:
             raise TableError(422)
         if kind == 'voice.leave':
@@ -91,7 +99,7 @@ class VoiceChat:
         if peer.voice is None:
             if len(room.voice) >= MAX_PEERS:
                 raise TableError(409, code='voice_full')
-            peer.voice = str(uuid4())
+            peer.voice, peer.voice_quality = str(uuid4()), 'ok'
             room.voice[peer.voice] = peer
         await self.rooms.queue(peer, {'v': 1, 'type': 'voice.joined', 'transient': True, 'payload': {
             'peer_id': peer.voice, 'ice_servers': ice_servers(self.settings, peer.voice), 'peers': self.peers(room)}})
@@ -111,7 +119,17 @@ class VoiceChat:
             body['sdp'] = signal.sdp
         await self.rooms.queue(target, {'v': 1, 'type': 'voice.signal', 'transient': True, 'payload': body})
 
+    async def quality(self, peer, room, quality):
+        """Connexion trop faible (CV-13) : l'écran a coupé son audio et suit à l'écrit ; les autres le savent par
+        `voice.peers` (ils ferment leur connexion vers lui), il reste dans le chat vocal et peut se reconnecter."""
+        if peer.voice is None:
+            raise TableError(403)
+        if peer.voice_quality != quality.state:
+            peer.voice_quality = quality.state
+            await self.announce(room)
+        return {}
+
     async def leave(self, peer, room):
         if peer.voice is not None and room.voice.pop(peer.voice, None) is not None:
-            peer.voice = None
+            peer.voice, peer.voice_quality = None, 'ok'
             await self.announce(room)
