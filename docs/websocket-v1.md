@@ -58,6 +58,7 @@ aussi à l'auteur et dédupliqué. Un ack perdu ne justifie pas un nouvel effet.
 | combat.spend | opération/version, token_id, resource, used ; propriétaire du PJ ou MJ ; state.updated |
 | mode.set | opération/version,mode ; state.updated (change.type mode.set) |
 | effects.set | MJ humain ; opération/version, `enabled` et/ou `reduced` ; state.updated (change.type effects.set) |
+| screen.set | MJ humain ; opération/version, `mode` follow/show/pause, `content?`, `zoom?` (état entier de l'écran salle, voir [modes](modes.md#écran-salle--suivi-automatique-et-pilotage-par-le-mj-cdc-écran-salle-lot-1)) ; state.updated (change.type screen.set) |
 | effects.replay | MJ humain ; objet vide ; ack `{event_id}` et `fx.played` rejoué (`payload.replay: true`) |
 | fog.update / notes.update | opération/version, champs fournis ; state.updated |
 | walls.update / vision.explore | MJ ; murs de la carte (`walls` ou `source`) / mémoire d'exploration ; state.updated projeté par vision (voir [vision](vision.md)) |
