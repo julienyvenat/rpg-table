@@ -84,6 +84,8 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
     from rpg_table.drawings import Drawings
     drawings = Drawings(rooms)
     rooms.drawings = drawings
+    from rpg_table.voice_chat import VoiceChat
+    rooms.voice_chat = VoiceChat(rooms, settings)  # Chat vocal, lot 0 : signalisation WebRTC et identifiants TURN
     from rpg_table.ranges import Ranges
     ranges = Ranges(rooms)
     rooms.ranges = ranges

@@ -96,6 +96,20 @@ export class DrawingFeed{
   shown(){const now=Date.now();return [...this.items.values()].filter(i=>i.until>now).map(i=>i.drawing).reverse();}
   reset(){this.items.clear();this.color=null;this.emit({kind:'clear',id:'*'});}
 }
+/** Chat vocal (lot 0) : trames `voice.*` de la table, hors de la liste d'événements et de l'état React, et réponses
+ *  (ack, erreur) aux commandes du chat vocal, qui ne touchent jamais l'erreur de la partie. `ready` : WebSocket (re)prise. */
+export class VoiceFeed{
+  target=new EventTarget();
+  requests=new Set<string>();
+  emit(type:string,detail:unknown){this.target.dispatchEvent(new CustomEvent('voice',{detail:{type,detail}}));}
+  track(id:string){this.requests.add(id);if(this.requests.size>500)this.requests.delete(this.requests.values().next().value!);}
+  owns(id:unknown){return typeof id==='string'&&this.requests.delete(id);}
+  subscribe(listener:(type:string,detail:any)=>void){
+    const handler=(event:globalThis.Event)=>{const {type,detail}=(event as CustomEvent).detail;listener(type,detail);};
+    this.target.addEventListener('voice',handler);
+    return()=>this.target.removeEventListener('voice',handler);
+  }
+}
 /** onExpire (1008 close, or 4401 when the host detaches a TV) resolves whether the socket may reconnect: a transient outage keeps the presence. */
 export function useGameWebSocket(session:string,enabled:boolean,onExpire:()=>boolean|void|Promise<boolean|void>,lang:'en'|'fr'='fr',view:'default'|'tv'='default',subject?:string){
   const [online,setOnline]=useState<string[]>([]);
@@ -107,6 +121,7 @@ export function useGameWebSocket(session:string,enabled:boolean,onExpire:()=>boo
   const zones=useRef(new ZoneFeed());
   const measures=useRef(new MeasureFeed());
   const drawings=useRef(new DrawingFeed());
+  const voice=useRef(new VoiceFeed());
   const socket=useRef<WebSocket|null>(null),sequence=useRef(0),pending=useRef(new Map<string,any>()),seen=useRef(new Set<string>()),expire=useRef(onExpire);
   expire.current=onExpire;
   useEffect(()=>{
@@ -127,7 +142,9 @@ export function useGameWebSocket(session:string,enabled:boolean,onExpire:()=>boo
           const event:Event=JSON.parse(message.data);
           if(event.v!==1)return;
           if(event.type==='state.snapshot'){stateReceived();drawings.current.replace(Array.isArray(event.payload?.drawings)?event.payload.drawings:[]);setSnapshot(withDisplayDefaults(event.payload));return;}
-          if(event.type==='session.ready'){drawings.current.color=typeof event.payload?.drawing_color==='string'?event.payload.drawing_color:null;for(const command of pending.current.values())ws.send(JSON.stringify(command));return;}
+          if(event.type==='session.ready'){drawings.current.color=typeof event.payload?.drawing_color==='string'?event.payload.drawing_color:null;for(const command of pending.current.values())ws.send(JSON.stringify(command));voice.current.emit('ready',null);return;}
+          if(voice.current.owns(event.request_id)){if(event.type==='error')voice.current.emit('error',event.payload?.error?.code||'request_failed');return;}
+          if(event.type.startsWith('voice.')){voice.current.emit(event.type,event.payload);return;}
           if(event.type==='ack'){pending.current.delete(event.request_id||'');return;}
           if(event.type==='error'){pending.current.delete(event.request_id||'');setError(event.payload?.error?.code||'request_failed');return;}
           if(event.type==='presence.updated'){setOnline(Array.isArray(event.payload.subjects)?event.payload.subjects.filter((v:unknown)=>typeof v==='string'):[]);setStandIn(typeof event.payload.stand_in==='string'?event.payload.stand_in:null);return;}
@@ -164,5 +181,7 @@ export function useGameWebSocket(session:string,enabled:boolean,onExpire:()=>boo
   const send=useCallback((type:string,payload:Record<string,unknown>)=>{const ws=socket.current;if(!ws||ws.readyState!==WebSocket.OPEN){setError('connection_required');return false;}if(pending.current.size>=100){setError('connection_required');return false;}const command={v:1,type,request_id:crypto.randomUUID(),payload};pending.current.set(command.request_id,command);ws.send(JSON.stringify(command));return true;},[]);
   // Fire-and-forget frames (live zone templates): never queued for replay, never acknowledged by the table.
   const transient=useCallback((type:string,payload:Record<string,unknown>)=>{const ws=socket.current;if(!ws||ws.readyState!==WebSocket.OPEN||ws.bufferedAmount>65536)return false;ws.send(JSON.stringify({v:1,type,request_id:crypto.randomUUID(),payload}));return true;},[]);
-  return {connected,snapshot,events,online,standIn,error,setError,send,setSnapshot,transient,zones:zones.current,measures:measures.current,drawings:drawings.current,health};
+  // Chat vocal : commandes hors de la file de reprise (une reprise rejoint de nouveau), réponses gardées pour le chat vocal.
+  const voiceSend=useCallback((type:string,payload:Record<string,unknown>)=>{const ws=socket.current;if(!ws||ws.readyState!==WebSocket.OPEN)return false;const id=crypto.randomUUID();voice.current.track(id);ws.send(JSON.stringify({v:1,type,request_id:id,payload}));return true;},[]);
+  return {connected,snapshot,events,online,standIn,error,setError,send,setSnapshot,transient,zones:zones.current,measures:measures.current,drawings:drawings.current,health,voice:voice.current,voiceSend};
 }

@@ -1,5 +1,6 @@
 /** GM tablet: the same three modes, omniscient (whole map, hidden elements, every statistic). */
 import {HealthLight} from '../components/HealthLight';
+import {VoiceChatButton} from '../components/VoiceChat';
 import {GameSwitcher} from '../components/GameSwitcher';
 import {keptScope,useKept,useKeptScroll} from '../hooks/useKept';
 import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
@@ -122,6 +123,7 @@ export function GmView({table}:{table:Table}){
       <a className="quiet link" href={`/sessions/${session}/tv`} target="_blank" rel="noopener">Ouvrir l’écran TV</a>
       <a className="quiet link" href={`/sessions/${session}/screen`} target="_blank" rel="noopener">Écran de présentation</a>
       <FxSettings fx={staging.fx}><SessionEffects table={table}/></FxSettings>
+      <VoiceChatButton table={table}/>
       <span className={'connection '+(game.connected?'live':'')}>{game.connected?'En direct':'En attente'}</span>
       <HealthLight health={game.health} lang={table.lang}/>
     </header>

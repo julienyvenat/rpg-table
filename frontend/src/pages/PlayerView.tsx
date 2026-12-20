@@ -1,5 +1,6 @@
 /** Phone-first player screen (390 px): no big map, one mode at a time, chosen by the GM. */
 import {HealthLight} from '../components/HealthLight';
+import {VoiceChatButton} from '../components/VoiceChat';
 import {useEffect,useRef,useState} from 'react';
 import type {ReactNode} from 'react';
 import {GameClock} from '../components/RulesPanel';
@@ -104,6 +105,7 @@ export function PlayerView({table}:{table:Table}){
     <header className="bar"><GameSwitcher session={table.session} lang={table.lang}/><h1 className="table-name">{context!.name}</h1><ModePill mode={mode}/><GameClock table={table}/>
       {audio.enabled!==null&&<button className="quiet small audio-toggle" aria-pressed={audio.enabled} onClick={()=>audio.set(!audio.enabled)} title="Audio privé : oreillette ou jeu à distance">{audio.enabled?'🎧 Audio privé':'🔇 Texte seul'}</button>}
       <FxSettings fx={staging.fx}><HelpSettings help={help}/></FxSettings>
+      <VoiceChatButton table={table}/>
       <span className={'connection '+(game.connected?'live':'')}>{game.connected?'En direct':'En attente'}</span><HealthLight health={game.health} lang={table.lang}/></header>
     {view==='map'&&<MapScreen table={table} token={own} handle={mapHandle} fx={staging.fx.visual&&!staging.reduced} onClose={()=>setView(null)}/>}
     {view==='zone'&&own&&<ZonePad table={table} caster={own.id} spells={spells} onClose={()=>setView(null)}/>}
