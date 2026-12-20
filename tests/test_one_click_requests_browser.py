@@ -51,7 +51,9 @@ def test_requested_perception_lights_the_sheet_button_and_takes_the_real_dice(se
     page.goto(f'{server}/sessions/{SESSION}')
     panel = fiche(page)
     panel.get_by_role('status').filter(has_text='Le MJ demande : Perception').wait_for()
+    # The request comes with the hidden rolls, the sheet's buttons with /roll-options: wait for the button, not the notice.
     lit = panel.locator('button.roll-button.requested')
+    lit.wait_for()
     assert lit.count() == 1 and 'Perception' in lit.inner_text()
     # The reminder says where to answer; in real-die mode it also takes the die.
     page.get_by_role('region', name='Jets du MJ').get_by_text('ou touche le bouton allumé de ta fiche', exact=False).wait_for()
@@ -105,6 +107,7 @@ def test_secret_request_the_player_taps_or_the_gm_rolls_the_real_die(server, bro
     assert rolls.get_by_role('button', name='Lancer les dés').count() == 0
     sheet = fiche(real)
     sheet.get_by_text('Jet secret au vrai dé : le MJ lance ton dé.', exact=False).wait_for()
+    sheet.locator('button.roll-button', has_text='Perception').wait_for()  # the sheet's buttons are there, none lit
     assert sheet.locator('button.roll-button.requested').count() == 0
     assert not other.errors, other.errors
     real.close()
