@@ -75,9 +75,9 @@ class TravelPropose(Strict):
 
 
 class TravelDecide(Strict):
-    """`validate` / `refuse` un itinéraire proposé ; `stop` arrête un voyage en cours là où est le groupe. `days` : durée
+    """`validate` / `refuse` un itinéraire proposé (`withdraw` : son auteur le retire, joueur compris) ; `stop` arrête un voyage en cours là où est le groupe. `days` : durée
     décidée par le MJ quand les règles ne l'estiment pas (voie d'eau, moteur indisponible)."""
-    action: Literal['validate', 'refuse', 'stop']
+    action: Literal['validate', 'refuse', 'stop', 'withdraw']
     operation_id: UUID
     route_id: str = Field(pattern=ROUTE)
     days: StrictInt | None = Field(default=None, ge=1, le=365)
@@ -180,7 +180,7 @@ class Travel:
         from rpg_table.rules import digest
         if actor.get('token_use') == 'tv':
             raise TableError(403)
-        gm_only = command.action != 'propose'
+        gm_only = command.action not in ('propose', 'withdraw')
         context = await self.rooms.hub.authorize(actor, session_id, rid, permission='write' if gm_only else 'state', gm=gm_only)
         gm = context['role'] == 'gm'
         ai = actor.get('token_use') == 'service'
@@ -215,7 +215,7 @@ class Travel:
             elif command.action == 'advance':
                 extra = await self.advance(actor, session_id, context, data, command, rid)
             else:
-                self.decide(data, command)
+                self.decide(data, command, actor['sub'])
             revision += 1
             response = view(data, revision, gm) | extra
             with self.store.lock, Session(self.store.engine) as db:
@@ -298,9 +298,9 @@ class Travel:
                 # Moins d'un mile : 0 journée pour les règles, une étape (la dernière) pour la table.
                 'days': max(1, estimate['days']) if estimate else None, 'day': 0, 'fraction': 0.0}
 
-    def decide(self, data, command):
+    def decide(self, data, command, sub):
         route = data.get('route')
-        if not route or route['id'] != command.route_id:
+        if not route or route['id'] != command.route_id or command.action == 'withdraw' and route.get('author_sub') != sub:
             raise TableError(404)
         wanted = 'validated' if command.action == 'stop' else 'proposed'
         if route['status'] != wanted:
@@ -316,8 +316,10 @@ class Travel:
         else:
             # Refusé, ou arrêté là où est le groupe (rencontre, changement d'avis) : la raison est montrée à tous.
             data['route'] = None
-            data['decision'] = {'route_id': route['id'], 'status': 'refused' if command.action == 'refuse' else 'stopped',
-                                'reason': command.reason}
+            # Montrée seulement pour un itinéraire que les joueurs ont vu : jamais pour un brouillon du MJ ni un retrait.
+            seen = route['by'] == 'player' or route['status'] == 'validated'
+            data['decision'] = None if command.action == 'withdraw' or not seen else {'route_id': route['id'], 'status': 'refused' if command.action == 'refuse' else 'stopped',
+                                                                                      'reason': command.reason}
 
     async def advance(self, actor, session_id, context, data, command, rid):
         from rpg_table.rules import ClockCommand
@@ -359,12 +361,12 @@ class Travel:
         estimate = route['estimate'] or {}
         words = {'fr': (f"Un joueur propose un itinéraire de {route['distance_miles']:g} miles au rythme {PACE_FR[route['pace']]}"
                         + (f", environ {estimate['days']} jour(s)" if estimate.get('days') else '')
-                        + (" Les règles ne donnent pas sa durée (voie d'eau) : si vous le validez, donnez days." if route['referral'] else '')
-                        + ". Validez-le avec decide_route s'il convient à l'histoire, sinon refusez en expliquant pourquoi."),
+                        + ". " + ("Les règles n'en donnent pas la durée : si vous le validez, donnez days. " if route['referral'] else '')
+                        + "Validez-le avec decide_route s'il convient à l'histoire, sinon refusez en expliquant pourquoi."),
                  'en': (f"A player proposes a {route['distance_miles']:g}-mile route at a {route['pace']} pace"
                         + (f", about {estimate['days']} day(s)" if estimate.get('days') else '')
-                        + (" The rules do not give its duration (waterborne): if you validate it, give days." if route['referral'] else '')
-                        + ". Validate it with decide_route if it suits the story, otherwise refuse and explain why.")}
+                        + ". " + ("The rules give no duration: if you validate it, give days. " if route['referral'] else '')
+                        + "Validate it with decide_route if it suits the story, otherwise refuse and explain why.")}
         character = next((p.get('character_ref') for p in context.get('participants') or []
                           if p.get('user_id') == actor['sub'] and isinstance(p.get('character_ref'), str)), None)
         if character is None:

@@ -107,7 +107,7 @@ de l'image d'une carte du codex (`map/<slug>`), comme ses lieux. Code : `rpg_tab
 - `GET /api/v1/sessions/{id}/travel` : `{map_id, position, trail, scales, route, decision, revision}`. Joueurs et télé :
   sans l'itinéraire du MJ tant qu'il n'est pas validé (il peut viser un lieu secret), sans `author_sub`, et seulement
   l'échelle des cartes où le groupe est ou va (l'id d'une carte cachée ne sort pas). `decision` : le dernier refus ou arrêt
-  et sa raison, montrés à tous jusqu'au prochain itinéraire.
+  d'un itinéraire que les joueurs ont vu, et sa raison, montrés à tous jusqu'au prochain itinéraire.
 - `POST /api/v1/sessions/{id}/travel` (`operation_id` rejouable, même réponse ; même id avec un autre contenu : 409) :
   - `propose` (joueur ou MJ) : `map_id`, `waypoints` `[{x, y}]` et/ou `to_place` (un lieu de la carte), `pace`
     (`slow`/`normal`/`fast`), `terrain`, `road`, `mounted`, `distance_miles`. Le départ est la position du groupe sur cette
@@ -117,6 +117,7 @@ de l'image d'une carte du codex (`map/<slug>`), comme ses lieux. Code : `rpg_tab
     monture) ; une voie d'eau est renvoyée au MJ (`estimate: null`, `referral`). Un voyage en cours : 409 `travel_in_progress` ; un joueur face à un
     itinéraire déjà en attente : 409 `route_pending` (le MJ tranche d'abord). Moins d'un mile : une étape, l'horloge avance
     de la durée estimée.
+  - `withdraw` : l'auteur d'un itinéraire en attente le retire (joueur compris ; 404 pour un autre).
   - MJ seul (403 pour un joueur) : `place` (`map_id`, `x`, `y` : l'épingle, le trajet passé repart de là), `scale`
     (`miles_across` : largeur de l'image en miles pour la campagne, `null` la retire), `validate` (avec `days` si les
     règles n'ont pas donné la durée), `refuse`, `stop` (arrête un voyage en cours là où est le groupe), `advance`.

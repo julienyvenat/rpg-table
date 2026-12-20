@@ -285,3 +285,15 @@ def test_review_follow_ups_scales_refusal_pending_and_short_trips(trip):
     start = clock(live)
     done = travel(live, action='advance', route_id=short['route']['id'])
     assert done['route']['status'] == 'arrived' and clock(live) == start + 528
+
+
+def test_the_author_withdraws_a_proposal_and_a_gm_draft_refusal_stays_with_the_gm(trip):
+    live = trip.live
+    travel(live, action='place', map_id='map/monde', x=0.1, y=0.4)
+    mine = travel(live, 'alice', action='propose', map_id='map/monde', waypoints=[{'x': 0.5, 'y': 0.4}], distance_miles=10)['route']
+    travel(live, 'bob', 404, action='withdraw', route_id=mine['id'])  # seul l'auteur retire sa proposition
+    gone = travel(live, 'alice', action='withdraw', route_id=mine['id'])
+    assert gone['route'] is None and gone['decision'] is None
+    draft = travel(live, action='propose', map_id='map/monde', to_place='location/ruines', distance_miles=10)['route']
+    travel(live, action='refuse', route_id=draft['id'], reason='Pas vers les ruines.')
+    assert seen(live, 'alice')['decision'] is None and 'ruines' not in json.dumps(seen(live, 'alice'))

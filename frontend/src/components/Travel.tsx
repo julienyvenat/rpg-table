@@ -24,8 +24,8 @@ export const TRAVEL_TEXT={
     summary:(miles:number,days:number|null)=>`${miles.toLocaleString('fr')} miles${days?` · ${days} jour${days>1?'s':''}`:''}`,
     onRoad:(day:number,days:number)=>`En route : jour ${day} sur ${days}`,arrived:'Le groupe est arrivé.',capped:(pace:string)=>`Rythme ramené à « ${pace} » par le terrain.`,
     referral:'Les règles ne donnent pas la durée (bateau, moteur indisponible) : le MJ la décide.',error:'Action refusée',
-    party:'Le groupe',refused:'Itinéraire refusé par le MJ.',stopped:'Le voyage s’arrête ici.',
-    errors:{route_pending:'Un itinéraire attend déjà la décision du MJ.',map_hidden_from_players:'Les joueurs ne voient pas cette carte.',distance_required:'Indiquez la distance : cette carte n’a pas d’échelle.',route_too_short:'Ajoutez au moins une étape.',travel_in_progress:'Un voyage est déjà en cours.',unknown_place:'Lieu inconnu.',days_required:'Indiquez la durée en jours.',ai_gm_decides:'Le MJ IA tranche cet itinéraire.'} as Record<string,string>},
+    party:'Le groupe',withdraw:'Retirer ma proposition',refused:'Itinéraire refusé par le MJ.',stopped:'Le voyage s’arrête ici.',
+    errors:{not_found:'Seul son auteur peut retirer cette proposition.',route_pending:'Un itinéraire attend déjà la décision du MJ.',map_hidden_from_players:'Les joueurs ne voient pas cette carte.',distance_required:'Indiquez la distance : cette carte n’a pas d’échelle.',route_too_short:'Ajoutez au moins une étape.',travel_in_progress:'Un voyage est déjà en cours.',unknown_place:'Lieu inconnu.',days_required:'Indiquez la durée en jours.',ai_gm_decides:'Le MJ IA tranche cet itinéraire.'} as Record<string,string>},
   en:{trace:'Trace a route',place:'Place the party',cancel:'Cancel',propose:'Propose',proposeGm:'Propose the route',hint:'Click each stop on the map, up to the destination.',placeHint:'Click where the party is.',
     pace:'Pace',paces:{slow:'Slow',normal:'Normal',fast:'Fast'} as Record<string,string>,terrain:'Terrain',anyTerrain:'Unspecified',
     terrains:{arctic:'Arctic',coastal:'Coastal',desert:'Desert',forest:'Forest',grassland:'Grassland',hill:'Hill',mountain:'Mountain',swamp:'Swamp',underdark:'Underdark',urban:'Urban',waterborne:'Waterborne'} as Record<string,string>,
@@ -35,8 +35,8 @@ export const TRAVEL_TEXT={
     summary:(miles:number,days:number|null)=>`${miles.toLocaleString('en')} miles${days?` · ${days} day${days>1?'s':''}`:''}`,
     onRoad:(day:number,days:number)=>`On the road: day ${day} of ${days}`,arrived:'The party has arrived.',capped:(pace:string)=>`Pace lowered to “${pace}” by the terrain.`,
     referral:'The rules do not give the duration (boat, engine unavailable): the GM decides it.',error:'Action refused',
-    party:'The party',refused:'Route refused by the GM.',stopped:'The journey stops here.',
-    errors:{route_pending:'A route is already waiting for the GM’s decision.',map_hidden_from_players:'The players do not see this map.',distance_required:'Give the distance: this map has no scale.',route_too_short:'Add at least one stop.',travel_in_progress:'A journey is already under way.',unknown_place:'Unknown place.',days_required:'Give the duration in days.',ai_gm_decides:'The AI GM decides this route.'} as Record<string,string>},
+    party:'The party',withdraw:'Withdraw my proposal',refused:'Route refused by the GM.',stopped:'The journey stops here.',
+    errors:{not_found:'Only its author can withdraw this proposal.',route_pending:'A route is already waiting for the GM’s decision.',map_hidden_from_players:'The players do not see this map.',distance_required:'Give the distance: this map has no scale.',route_too_short:'Add at least one stop.',travel_in_progress:'A journey is already under way.',unknown_place:'Unknown place.',days_required:'Give the duration in days.',ai_gm_decides:'The AI GM decides this route.'} as Record<string,string>},
 };
 
 /** Voyage de la campagne : lu au chargement, puis suivi par les événements `travel.updated` (révision la plus récente). */
@@ -102,6 +102,8 @@ export function TravelPanel({table,travel,mapId,gm,lang,mode,setMode,draft,setDr
       {!route.estimate&&<label>{t.days} <input type="number" min={1} max={365} value={days} onChange={e=>setDays(e.target.value)}/></label>}
       <button onClick={()=>send({action:'validate',route_id:route.id,...(days?{days:Number(days)}:{})})}>{t.validate}</button>
       <button className="secondary" onClick={()=>send({action:'refuse',route_id:route.id})}>{t.refuse}</button></div>}
+    {!gm&&route?.status==='proposed'&&route.by==='player'&&<div className="controls">
+      <button className="quiet" onClick={()=>send({action:'withdraw',route_id:route.id})}>{t.withdraw}</button></div>}
     {gm&&busy&&<div className="controls">
       <button onClick={()=>send({action:'advance',route_id:route!.id,lang})}>{t.next}</button>
       <button className="secondary" onClick={()=>send({action:'stop',route_id:route!.id})}>{t.stop}</button></div>}
