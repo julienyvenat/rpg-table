@@ -109,3 +109,16 @@ def test_a_hidden_condition_stays_secret_when_its_bare_key_is_known_on_another_c
     events = live.client.get(path(live, 'events'), headers=auth(live, 'alice')).json()['items']
     ended = [x for e in events if (e['payload'].get('change') or {}).get('type') == 'rules.turn' for x in e['payload']['change'].get('ended', [])]
     assert not any(x.get('creature') == goblin for x in ended)
+
+
+def test_a_public_resolution_never_names_a_gm_only_target_to_the_table(live):
+    """YVE-440: without walls, `rules.resolved` keeps no mention of a GM-only creature, not even in the action."""
+    hero, dragon, goblin = setup(live, RollRules())
+    with live.client.websocket_connect(path(live), headers=auth(live, 'bob'), subprotocols=['rpg-table.v1']) as bob:
+        resume(bob)
+        response = live.client.post(path(live, 'resolve'), headers=auth(live), json=operation(state(live)['version']) | {
+            'action': {'kind': 'attack_roll', 'rollers': [{'creature': goblin, 'modifier': 3}], 'target': dragon, 'ac': 12},
+            'lang': 'fr', 'visibility': 'public'})
+        assert response.status_code == 200, response.text
+        seen = until(bob, 'rules.resolved')
+    assert dragon not in json.dumps(seen), seen

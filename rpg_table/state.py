@@ -745,6 +745,10 @@ def audience_event(event: dict, role: str, subject: str | None = None, vision=No
                                if isinstance(e, dict) and not e.get('hidden')]
         if role != 'gm' and isinstance(change, dict) and change.get('type') in ('conditions.revealed', 'conditions.changed', 'rules.applied') and change.get('hidden'):
             result['payload']['change'] = {'type': change['type']}
+        unseen = {t['id'] for t in state.get('tokens', [])} - visible if role != 'gm' and isinstance(change, dict) else set()
+        if unseen:
+            # Any other mention (`token_id`, `posed`, `instance`, `removed`…) of a GM-only or fogged token, walls or not (YVE-440).
+            result['payload']['change'] = scrub(result['payload']['change'], unseen)
     elif role != 'gm' and event.get('type') == 'agent.effect.applied':
         data = result['payload']['data']
         result['payload']['data'] = {key: value for key, value in data.items() if key in ('effect_id', 'kind', 'target')}
