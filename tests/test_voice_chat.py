@@ -11,7 +11,7 @@ import json
 import logging
 from contextlib import ExitStack
 from dataclasses import replace
-from time import time
+from time import monotonic, time
 from uuid import uuid4
 
 import pytest
@@ -160,11 +160,15 @@ def test_a_burst_of_signals_beyond_the_limit_is_dropped_and_the_game_goes_on(liv
         alice, bob = stack.enter_context(socket(live, 'alice')), stack.enter_context(socket(live, 'bob'))
         a, _ = join(alice), join(bob)
         candidate = {'candidate': 'candidate:1 1 udp 1 192.0.2.8 50000 typ host', 'sdpMid': '0', 'sdpMLineIndex': 0}
+        started = monotonic()
         for _ in range(300):
             bob.send_json(command('voice.signal', to=a['peer_id'], kind='candidate', candidate=candidate))
         assert [e['type'] for e in drain(bob)] == []  # ni erreur ni fermeture : le pong arrive
+        allowed = 240 + 60 * (monotonic() - started)  # la rafale, plus ce que le seau a regagné pendant l'envoi
         received = [e for e in drain(alice) if e['type'] == 'voice.signal']
-        assert 240 <= len(received) < 300
+        assert 240 <= len(received) <= min(300, allowed)
+        if allowed < 299:
+            assert len(received) < 300
         chat = ask(bob, 'chat.send', operation_id=str(uuid4()), text='La partie continue')
         assert chat['type'] == 'ack', chat
 
