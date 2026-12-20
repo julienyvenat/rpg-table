@@ -66,9 +66,9 @@ def test_player_talks_privately_to_the_gm_and_nobody_else_hears_or_sees_it(brows
     assert energy(gm.page)[f'private:{a}'] < SILENT
 
     talk.hover()
+    seen = len(relay.log)
     alice.page.mouse.down()  # au doigt ou à la souris : maintenir
     alice.page.locator('.voice-private small', has_text='En privé').wait_for()
-    seen = len(relay.log)
     heard_by = {name: energy(screen.page) for name, screen in (('gm', gm), ('bob', bob), ('tv', tv))}
     assert heard_by['gm'][f'private:{a}'] > LOUD, heard_by  # le MJ l'entend
     assert heard_by['gm'][a] < SILENT, heard_by  # sur la seule piste privée : la publique est coupée, pas baissée
@@ -92,9 +92,9 @@ def test_gm_talks_privately_to_one_player_with_the_keyboard(browser, server):
     a, b, g = peer_of(relay, ALICE), peer_of(relay, BOB), peer_of(relay, GM)
     talk = gm.page.get_by_role('button', name='Parler en privé à Lyra (maintenir)')
     talk.focus()
+    seen = len(relay.log)
     gm.page.keyboard.down(' ')
     gm.page.locator('.voice-private small', has_text='En privé').wait_for()
-    seen = len(relay.log)
     heard_by = {name: energy(screen.page) for name, screen in (('alice', alice), ('bob', bob), ('tv', tv))}
     assert heard_by['alice'][f'private:{g}'] > LOUD and heard_by['alice'][g] < SILENT, heard_by
     assert heard_by['bob'][g] < SILENT and heard_by['tv'][g] < SILENT, heard_by
@@ -104,6 +104,26 @@ def test_gm_talks_privately_to_one_player_with_the_keyboard(browser, server):
     gm.page.locator('.voice-private small', has_text='En privé').wait_for(state='detached')
     assert relay.log[seen:] == []
     assert energy(bob.page)[g] > LOUD and energy(alice.page)[f'private:{g}'] < SILENT
+    for screen in (gm, alice, bob, tv):
+        assert screen.errors == []
+        screen.page.context.close()
+
+
+def test_the_public_track_stays_cut_until_release_when_the_listener_leaves(browser, server):
+    """Le MJ parle à Alice, qui quitte le chat vocal en pleine phrase : Bob et la télé n'entendent pas la suite (§11)."""
+    relay, gm, alice, bob, tv = table(browser, server)
+    a, g = peer_of(relay, ALICE), peer_of(relay, GM)
+    gm.page.get_by_role('button', name='Parler en privé à Lyra (maintenir)').hover()
+    gm.page.mouse.down()
+    gm.page.locator('.voice-private small', has_text='En privé').wait_for()
+    alice.page.get_by_role('button', name='Quitter le chat vocal').click()
+    gm.page.locator(f'audio[data-voice-peer="{a}"]').wait_for(state='detached')
+    # Le bouton d'Alice a disparu sous le pointeur ; le MJ parle toujours : la piste publique reste coupée.
+    assert energy(bob.page)[g] < SILENT and energy(tv.page)[g] < SILENT
+    gm.page.mouse.move(5, 5)
+    gm.page.mouse.up()  # relâcher, où que soit le pointeur
+    gm.page.locator('.voice-private small', has_text='En privé').wait_for(state='detached')
+    assert energy(bob.page)[g] > LOUD and energy(tv.page)[g] > LOUD
     for screen in (gm, alice, bob, tv):
         assert screen.errors == []
         screen.page.context.close()
@@ -119,9 +139,9 @@ def test_with_an_ai_gm_the_clip_stays_on_the_device(browser, server):
     a = peer_of(relay, ALICE)
     talk = alice.page.get_by_role('button', name='Parler au MJ en privé (maintenir)')
     talk.hover()
+    seen = len(relay.log)
     alice.page.mouse.down()
     alice.page.locator('.voice-private small', has_text='Enregistré sur cet appareil').wait_for()
-    seen = len(relay.log)
     assert energy(bob.page)[a] < SILENT
     alice.page.mouse.up()
     alice.page.locator('.voice-private small', has_text='Extrait gardé sur cet appareil').wait_for()

@@ -23,15 +23,23 @@ const TEXT={
     clip:'Clip kept on this device for the AI GM (not sent yet).',player:'Player'},
 };
 
-/** Bouton à maintenir : souris, doigt (390 px) ou clavier (Espace, Entrée) ; relâcher, sortir ou perdre le focus arrête. */
-function Hold({label,disabled,start,stop,children}:{label:string;disabled?:boolean;start:()=>boolean;stop:()=>void;children:ReactNode}){
-  const [held,setHeld]=useState(false);
-  const down=()=>{if(!held&&start())setHeld(true);};
-  const up=()=>{if(held){stop();setHeld(false);}};
-  return <button className="quiet small hold" aria-pressed={held} disabled={disabled} aria-label={label} title={label}
-    onPointerDown={event=>{event.currentTarget.setPointerCapture?.(event.pointerId);down();}} onPointerUp={up} onPointerCancel={up} onLostPointerCapture={up}
-    onKeyDown={event=>{if((event.key===' '||event.key==='Enter')&&!event.repeat){event.preventDefault();down();}}}
-    onKeyUp={event=>{if(event.key===' '||event.key==='Enter')up();}} onBlur={up} onContextMenu={event=>event.preventDefault()}>{children}</button>;
+/** Bouton à maintenir : souris, doigt (390 px) ou clavier (Espace, Entrée). Le relâchement est suivi sur toute la fenêtre,
+ *  même si le bouton disparaît entre-temps (interlocuteur parti, reconnexion) : relâcher où que soit le pointeur, ou
+ *  quitter la fenêtre, arrête ; rien d'autre. */
+const RELEASE=['pointerup','pointercancel','keyup','blur'];
+function Hold({label,pressed,disabled,start,stop,children}:{label:string;pressed:boolean;disabled?:boolean;start:()=>boolean;stop:()=>void;children:ReactNode}){
+  const down=()=>{
+    if(pressed||!start())return;
+    const end=(event:Event)=>{
+      if(event instanceof KeyboardEvent&&event.key!==' '&&event.key!=='Enter'||event.type==='blur'&&event.target!==window)return;
+      for(const type of RELEASE)window.removeEventListener(type,end,true);
+      stop();
+    };
+    for(const type of RELEASE)window.addEventListener(type,end,true);
+  };
+  return <button className="quiet small hold" aria-pressed={pressed} disabled={disabled} aria-label={label} title={label}
+    onPointerDown={down} onKeyDown={event=>{if((event.key===' '||event.key==='Enter')&&!event.repeat){event.preventDefault();down();}}}
+    onContextMenu={event=>event.preventDefault()}>{children}</button>;
 }
 
 export function useVoiceChat(table:Table){
@@ -61,16 +69,16 @@ export function VoiceChatButton({table,tv=false}:{table:Table;tv?:boolean}){
 function PrivateTalk({table,chat,text}:{table:Table;chat:VoiceChat;text:typeof TEXT.fr}){
   const context=table.context!,reachable=chat.privatePeers();
   const nameOf=(subject:string|null)=>table.party?.characters.find(c=>c.owner_sub===subject)?.name||text.player;
-  const holding=chat.privateTo.length>0||chat.recording;
+  const holding=chat.holding;
   const status=chat.recording?text.recording:holding?text.privateOn:chat.clip?text.clip:'';
   if(context.role==='gm')return reachable.length?<span className="voice-private">
-    {reachable.map(peer=><Hold key={peer.peer_id} label={text.toPlayer(nameOf(peer.subject))} start={()=>chat.talkPrivately([peer.peer_id])} stop={()=>chat.endPrivate()}>
+    {reachable.map(peer=><Hold key={peer.peer_id} label={text.toPlayer(nameOf(peer.subject))} pressed={chat.privateTo.includes(peer.peer_id)} start={()=>chat.talkPrivately([peer.peer_id])} stop={()=>chat.endPrivate()}>
       🔒 {nameOf(peer.subject)}</Hold>)}
     {holding&&<small role="status">{text.privateOn}</small>}</span>:null;
   // Avec un MJ IA, le geste enregistre l'extrait sur l'appareil (sa retranscription est le lot 3) ; rien ne part.
   const ai=context.gm_type==='ai';
   return <span className="voice-private">
-    <Hold label={text.toGmHold} disabled={!ai&&!reachable.length} start={()=>ai?chat.recordForAi():chat.talkPrivately(reachable.map(p=>p.peer_id))} stop={()=>chat.endPrivate()}>
+    <Hold label={text.toGmHold} pressed={holding} disabled={!ai&&!reachable.length} start={()=>ai?chat.recordForAi():chat.talkPrivately(reachable.map(p=>p.peer_id))} stop={()=>chat.endPrivate()}>
       🔒 {text.toGm}</Hold>
     {!ai&&!reachable.length?<small>{text.noGm}</small>:status&&<small role="status">{status}</small>}</span>;
 }

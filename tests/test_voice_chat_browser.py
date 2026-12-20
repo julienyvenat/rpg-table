@@ -90,6 +90,13 @@ class Relay:
                     ws.send(json.dumps(reply | {'type': 'ack', 'payload': {'peer_id': ident}}))
                     for other, *_ in self.peers.values():
                         other.send(json.dumps({'v': 1, 'type': 'voice.peers', 'payload': {'peers': self.listing()}}))
+                elif command['type'] == 'voice.leave':
+                    ident = next(i for i, value in self.peers.items() if value[0] is ws)
+                    del self.peers[ident]
+                    self.order.remove(ident)
+                    ws.send(json.dumps(reply | {'type': 'ack', 'payload': {}}))
+                    for other, *_ in self.peers.values():
+                        other.send(json.dumps({'v': 1, 'type': 'voice.peers', 'payload': {'peers': self.listing()}}))
                 elif command['type'] == 'voice.signal':
                     sender = next(i for i, value in self.peers.items() if value[0] is ws)
                     body = command['payload']

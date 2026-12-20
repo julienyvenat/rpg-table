@@ -22,6 +22,8 @@ export class VoiceChat{
   self='';
   /** Pairs à qui l'on parle en privé en ce moment (vide hors échange). */
   privateTo:string[]=[];
+  /** Bouton maintenu : la piste publique reste coupée jusqu'au relâchement, même si l'interlocuteur part entre-temps. */
+  holding=false;
   /** MJ IA : dernier extrait enregistré sur cet appareil, jamais envoyé ici (sa retranscription est le lot 3). */
   clip:Blob|null=null;
   private publicWas=true;
@@ -70,45 +72,47 @@ export class VoiceChat{
    *  de chaque pair visé reçoit le micro. Aucune trame ne part : les autres écrans et la télé ne voient rien changer. */
   talkPrivately(to:string[]){
     const track=this.stream?.getAudioTracks()[0];
-    if(!track||this.status!=='on'||this.privateTo.length||this.recorder)return false;
+    if(!track||this.status!=='on'||this.holding)return false;
     const secrets=to.map(id=>this.links.get(id)?.secret?.track).filter((t):t is MediaStreamTrack=>Boolean(t));
     if(!secrets.length)return false;
     this.publicWas=track.enabled;track.enabled=false;
     for(const secret of secrets)secret.enabled=true;
-    this.privateTo=[...to];this.changed();return true;
+    this.privateTo=[...to];this.holding=true;this.changed();return true;
   }
 
   /** MJ IA : le même geste enregistre l'extrait sur cet appareil (piste publique coupée de même), sans rien envoyer. */
   recordForAi(){
     const track=this.stream?.getAudioTracks()[0];
-    if(!track||this.status!=='on'||this.privateTo.length||this.recorder||typeof MediaRecorder==='undefined')return false;
+    if(!track||this.status!=='on'||this.holding||typeof MediaRecorder==='undefined')return false;
     const copy=track.clone(),chunks:Blob[]=[];copy.enabled=true;
     try{this.recorder=new MediaRecorder(new MediaStream([copy]));}catch{copy.stop();return false;}
     this.recorder.ondataavailable=event=>{if(event.data.size)chunks.push(event.data);};
     this.recorder.onstop=()=>{copy.stop();this.clip=chunks.length?new Blob(chunks,{type:chunks[0].type}):null;this.changed();};
     this.publicWas=track.enabled;track.enabled=false;
-    this.recorder.start();this.changed();return true;
+    this.recorder.start();this.holding=true;this.changed();return true;
   }
 
-  /** Relâcher : piste privée muette de nouveau, piste publique rétablie comme avant l'échange. */
+  /** Relâcher : piste privée muette de nouveau, piste publique rétablie comme avant l'échange. Seul le relâchement du
+   *  bouton (ou la sortie du chat vocal) l'appelle : un interlocuteur parti ne rouvre jamais la piste publique. */
   endPrivate(){
-    if(!this.privateTo.length&&!this.recorder)return;
+    if(!this.holding)return;
     for(const link of this.links.values())if(link.secret?.track)link.secret.track.enabled=false;
-    if(this.recorder){if(this.recorder.state!=='inactive')this.recorder.stop();this.recorder=null;}
+    this.stopRecording();
     const track=this.stream?.getAudioTracks()[0];if(track)track.enabled=this.publicWas;
-    this.privateTo=[];this.changed();
+    this.privateTo=[];this.holding=false;this.changed();
   }
+  private stopRecording(){if(this.recorder){if(this.recorder.state!=='inactive')this.recorder.stop();this.recorder=null;}}
   get recording(){return this.recorder!==null;}
 
   /** État de chaque connexion, pour l'écran : `connected` quand le son passe. */
   state(peer:string){return this.links.get(peer)?.pc.connectionState||'new';}
 
-  private close(){for(const id of [...this.links.keys()])this.drop(id);this.peers=[];this.self='';}
+  private close(){this.stopRecording();for(const id of [...this.links.keys()])this.drop(id);this.peers=[];this.self='';}
   private drop(id:string){
     const link=this.links.get(id);if(!link)return;
     link.pc.close();link.audio.srcObject=null;link.audio.remove();this.links.delete(id);
     if(link.secret){link.secret.track?.stop();link.secret.audio.srcObject=null;link.secret.audio.remove();}
-    if(this.privateTo.includes(id)){const rest=this.privateTo.filter(peer=>peer!==id);if(rest.length)this.privateTo=rest;else this.endPrivate();}
+    this.privateTo=this.privateTo.filter(peer=>peer!==id);
   }
 
   private async receive(type:string,detail:any){
@@ -161,6 +165,7 @@ export class VoiceChat{
   /** Copie muette du micro pour la piste privée d'une connexion : ouverte seulement pendant l'échange. */
   private secretTrack(id:string,link:Link){
     const track=this.stream?.getAudioTracks()[0];if(!track)return null;
+    link.secret?.track?.stop();  // une nouvelle offre sur la même connexion : l'ancienne copie est rendue
     const copy=track.clone();copy.enabled=false;
     link.secret={track:copy,audio:link.secret?.audio||this.player(id,true)};
     return copy;

@@ -61,7 +61,8 @@ fait rentrer l'écran de nouveau, avec un nouveau `peer_id` ; les autres ferment
 ## Échanges privés à la voix (lot 2, CV-8, CV-9)
 
 Le joueur maintient « 🔒 Parler au MJ » : seul le MJ l'entend. Le MJ maintient le nom d'un joueur : seul ce joueur
-l'entend. Relâcher (ou sortir du bouton, perdre le focus) rétablit le canal public. Souris, doigt (390 px) ou clavier
+l'entend. Relâcher (où que soit le pointeur) ou quitter la fenêtre rétablit le canal public ; rien d'autre ne le rétablit : si
+l'interlocuteur part ou si la connexion reprend pendant l'échange, la piste publique reste coupée jusqu'au relâchement. Souris, doigt (390 px) ou clavier
 (Espace, Entrée). Le bouton n'apparaît que micro ouvert, jamais sur la télé ; sans MJ dans le chat vocal, il est grisé.
 
 - **Canal séparé** (risque §11 « échange privé entendu par erreur ») : chaque connexion joueur ↔ MJ, et seulement elle
