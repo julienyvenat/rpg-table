@@ -7,7 +7,8 @@ import {op} from '../modes';
 
 export function useTable(view:'default'|'tv'='default'){
   const session=location.pathname.split('/')[2],base=`/api/v1/sessions/${session}`;
-  const [lang,setLang]=useState<'en'|'fr'>('fr');
+  // `?lang=en` : écrans en anglais (français par défaut).
+  const [lang,setLang]=useState<'en'|'fr'>(()=>new URLSearchParams(location.search).get('lang')==='en'?'en':'fr');
   const [me,setMe]=useState<Me|null>(null),[context,setContext]=useState<Context|null>(null),[error,setError]=useState(''),[expired,setExpired]=useState(false),[loading,setLoading]=useState(true),[busy,setBusy]=useState(false);
   const [party,setParty]=useState<Party|null>(null),[publications,setPublications]=useState<Publication[]>([]),[pending,setPending]=useState<PendingImage[]>([]);
   const expire=useCallback(()=>{setExpired(true);setError('unauthorized');},[]);

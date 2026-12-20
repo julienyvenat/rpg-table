@@ -37,6 +37,9 @@ class Map(Strict):
     kind: Literal['world', 'region', 'place'] | None = None
     path: list[Annotated[str, StringConstraints(strict=True, strip_whitespace=True, min_length=1, max_length=80)]] = Field(
         default_factory=list, max_length=3)
+    # Carte du monde (CDC Carte du monde, lot 1) : carte du codex que les écrans montrent à la place du plateau
+    # d'exploration (`map/<slug>`, ou `world` : la carte du monde de l'univers, sinon ses lieux connus) ; absent = le plateau. Publique : le groupe sait où il se trouve.
+    world_map: str | None = Field(default=None, pattern=r'^(world|map/[a-z0-9]+(?:[_-][a-z0-9]+)*)$', max_length=120)
 
     @model_serializer(mode='wrap')
     def omit_default_grid(self, handler):
@@ -48,6 +51,8 @@ class Map(Strict):
             value.pop('kind', None)
         if not value.get('path'):
             value.pop('path', None)
+        if value.get('world_map') is None:
+            value.pop('world_map', None)
         return value
 
 

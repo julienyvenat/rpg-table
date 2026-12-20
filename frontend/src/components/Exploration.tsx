@@ -24,10 +24,16 @@ export function MapLevel({snapshot,send}:{snapshot:Snapshot;send:(type:string,pa
     const names=path.map(p=>p.trim()).filter(Boolean);
     send('map.update',{map:{...rest,...(kind?{kind}:{}),...(names.length?{path:names}:{})}});
   };
+  // Carte du monde (CDC Carte du monde, lot 1) : la même vue pour toute la table, le plateau revient d'un clic.
+  const toggleWorld=()=>{
+    const {kind:_k,path:_p,world_map:_w,...rest}=map;
+    send('map.update',{map:map.world_map?{...rest,...(kind?{kind}:{}),...(map.path?.length?{path:map.path}:{})}:{...rest,world_map:'world',kind:'world',path:map.path?.length?map.path:undefined}});
+  };
   return <section className="panel map-level"><h2>Carte d’exploration</h2>
     <label>Type de carte<select value={kind} onChange={e=>setKind(e.target.value as MapKind|'')}>{KINDS.map(([value,text])=><option key={value} value={value}>{text}</option>)}</select></label>
     <div className="fields three">{LEVELS.map((level,i)=><label key={level}>{level}<input value={path[i]} maxLength={80} onChange={e=>setPath(path.map((p,j)=>j===i?e.target.value:p))}/></label>)}</div>
-    <div className="controls"><button className="secondary" onClick={apply}>Appliquer</button></div>
-    <p className="muted small">Le fil d’Ariane et le type de carte sont visibles des joueurs et de la TV.</p>
+    <div className="controls"><button className="secondary" onClick={apply}>Appliquer</button>
+      <button className="secondary" aria-pressed={Boolean(map.world_map)} onClick={toggleWorld}>{map.world_map?'Revenir au plateau':'Montrer la carte du monde'}</button></div>
+    <p className="muted small">Le fil d’Ariane et le type de carte sont visibles des joueurs et de la TV. La carte du monde remplace le plateau d’exploration sur tous les écrans ; sans carte dans l’univers, elle montre la liste des lieux connus.</p>
   </section>;
 }

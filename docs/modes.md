@@ -75,11 +75,34 @@ encore d'outil MCP pour modifier la carte : niveau et fil d'Ariane se règlent d
 REST/WS. Preuves : `tests/test_exploration_map.py` (modèle, projection par rôle), `tests/test_exploration_browser.py`
 (TV et vue MJ, captures dans `docs/proofs/da-lot2/` ; l'image « peinte » des captures est synthétique).
 
+## Carte du monde (CDC Carte du monde et voyages, lot 1 : MO-1 à MO-4, MO-16)
+
+`state.map.world_map` (public, absent par défaut) fait montrer aux écrans, en exploration, la carte du codex à la place du plateau :
+`map/<slug>` pour une carte précise, `world` pour la carte du monde de l'univers (sans carte, la liste des lieux connus : lieux
+placés sur les cartes visibles, puis lieux publics du plateau). Le MJ règle la vue dans « Carte d'exploration » (« Montrer la
+carte du monde » / « Revenir au plateau ») ; un clic de sa part sur une région envoie `map.update` avec `world_map`, `kind` (le niveau de la
+carte) et `path` (le fil d'Ariane) : la télé et les joueurs suivent. Le joueur peut aussi ouvrir une région sur son téléphone
+(« Voir la carte ») sans changer l'écran des autres ; il retrouve la vue partagée quand le MJ la change. Texte en français, ou en anglais avec `?lang=en`.
+
+Lecture (`rpg_table/world_map.py`, contrat du codex : `docs/universe-maps.md` du codex, inchangé) :
+
+- `GET /api/v1/sessions/{id}/world-map?lang=&view=` : les cartes visibles (`items`, avec `places` et `areas`) et la carte du monde
+  (`world`). Joueurs et télé (`view=tv`, ou compte du MJ sur la télé) : `projection=players` côté codex, liste blanche de champs
+  côté table ; une terre inconnue ou un lieu secret n'est jamais relayé (ni nom, ni contour, ni position). Le MJ : vue complète, avec
+  l'état de chaque lieu et zone ; jamais murs, lumières ni origine d'import.
+- `GET /api/v1/sessions/{id}/world-map/{slug}/image?size=512|1024|2048&view=` : l'image, voilée côté serveur par le codex hors des
+  terres connues pour les joueurs et la télé (MO-2) ; `no-store`. Le téléphone demande 1024 px, les grands écrans 2048.
+
+Passage sans attente (MO-16) : la liste de toutes les cartes est lue une fois (relue toutes les 20 s, sans clignoter : une terre
+révélée apparaît seule) ; aller d'une carte à l'autre ne fait aucun appel. Dès qu'une carte est affichée, les images des cartes
+qu'elle ouvre et de sa carte parente sont préparées. L'ancienne carte reste à l'écran tant que la nouvelle n'est pas prête : jamais
+d'écran de chargement. Preuves : `tests/test_world_map.py` (par rôle) et `tests/test_world_map_browser.py` (390 px, télé, MJ, FR + EN).
+
 ## Changement de vue sans attente (CDC Accès rapide aux tables, lot 3 : ART-11 à ART-13)
 
 Narration, exploration et combat sont des vues d'une même table : un `state.updated` change `state.mode` et l'écran
 suit dans la page ouverte, sur la même connexion WebSocket, sans rechargement ni écran de chargement (objectif : moins
-d'une seconde). La carte du monde n'est pas encore une vue de la table (CDC à rédiger) ; elle reprendra ces règles.
+d'une seconde). La carte du monde en est une aussi (section suivante) et suit ces règles.
 
 **Vue suivante préparée** (`frontend/src/hooks/useNextView.ts`, tablette MJ et TV) : tant que la vue courante n'affiche pas
 la carte (narration), le navigateur demande à l'avance le fichier de la carte et les portraits des pions, à la même
