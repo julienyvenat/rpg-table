@@ -127,12 +127,27 @@ de l'image d'une carte du codex (`map/<slug>`), comme ses lieux. Code : `rpg_tab
 - Événement `travel.updated` à chaque changement (projection joueur pour les joueurs et la télé, vue complète pour le MJ).
 - MJ IA : un itinéraire proposé par un joueur lui part en tour `travel_route` (visible du MJ seul) ; il tranche par l'outil
   MCP `decide_route`, l'hôte humain ne tranche pas à sa place (409 `ai_gm_decides`, sauf reprise en main). Outils MCP :
-  `get_world_maps`, `get_travel`, `place_party`, `propose_route`, `decide_route`, `advance_travel`.
+  `get_world_maps`, `get_travel`, `place_party`, `propose_route`, `decide_route`, `advance_travel`, `halt_travel`,
+  `resume_travel`, `plan_travel_encounter`.
+
+Rencontres en route (lot 3 : MO-10, MO-11), MJ seul (humain depuis le panneau du voyage, MJ IA par MCP) :
+
+- `halt` (`route_id`, `at` : moment de la journée en cours, 0 < at < 1 ; `reason` : phrase dite aux joueurs ; `label`,
+  `ref`, `draw_id` : la rencontre, MJ seul) arrête le voyage validé : l'horloge avance jusqu'à l'heure de la rencontre
+  (`at` × la journée en cours), l'épingle jusqu'à sa position, `status: halted`. `draw_id` reprend un tirage du MJ dans
+  ses tables aléatoires (404 s'il n'existe pas). Un moment déjà passé de la journée : 409 `moment_passed`.
+- `resume` : `halted` → `validated` ; le `advance` suivant ne compte que le reste de la journée entamée, l'horloge totale
+  du voyage reste celle de l'estimation (plus le temps joué pendant la scène). `stop` abandonne aussi un voyage arrêté.
+- `plan` (`route_id`, `day`, `at`, `label`, `ref`) : rencontre prévue par le scénario sur un tronçon ; le jour venu,
+  `advance` s'arrête à son heure (`encounter.source: scenario`) au lieu de finir la journée. 20 au plus par itinéraire.
+- `route.encounter` (rencontre en cours) et `route.planned` ne sortent jamais vers un joueur ni la télé (vue et
+  `travel.updated`) : ils ne voient que l'arrêt, sa position et `halt_reason`.
 
 Écrans : épingle dorée du groupe et trajet passé en pointillés sur la carte du monde, pour tous (télé comprise) ;
 « Tracer un itinéraire » sur le téléphone et la tablette (clics sur la carte, un clic près d'un lieu vise ce lieu) ; le MJ
 valide, refuse, avance d'un jour, arrête, place le groupe et règle l'échelle. Preuves : `tests/test_travel.py` (par rôle,
-horloge jour par jour, lieu secret, MJ IA) et `tests/test_world_map_browser.py` (390 px et tablette, FR + EN).
+horloge jour par jour, lieu secret, MJ IA), `tests/test_travel_encounters.py` (rencontre au 2e jour, rencontre prévue,
+rien de la rencontre chez les joueurs, MCP) et `tests/test_world_map_browser.py` (390 px et tablette, FR + EN).
 
 Découverte progressive (CDC Carte du monde, lot 4 : MO-9, MO-12 à MO-15) :
 

@@ -485,11 +485,6 @@ def project_vision(result: dict, view: dict):
                            'y': token['y'], 'size': size, 'visibility': 'public', 'asset_ref': None,
                            'identified': False, 'perception': 'spotted'}
                           | ({'altitude_m': token['altitude_m']} if token.get('altitude_m') else {}))
-    hidden = {t['id'] for t in result['tokens']} - {t['id'] for t in tokens}
-    for token in tokens:
-        if token.get('rules') and hidden:
-            # A condition names its source creature (`source`, keys, instances): blanked when it is not perceived.
-            token['rules'] = unname(token['rules'], hidden)
     result['tokens'] = tokens
     result['elements'] = [element for element in result['elements']
                           if element.get('x') is None or explored[element['y'], element['x']]]
@@ -607,6 +602,12 @@ def project_state(state: dict, role: str, view: dict | None = None):
                     # An absolute expiry would reveal the hidden clock and the state's duration.
                     token['rules']['conditions'] = [{k: v for k, v in condition.items() if k != 'expires_at'}
                         for condition in token['rules']['conditions']]
+        hidden = {t['id'] for t in state.get('tokens', [])} - {t['id'] for t in result['tokens']}
+        for token in result['tokens']:
+            if token.get('rules') and hidden:
+                # A condition names creatures (`source`, keys, instances, `applied_turn`): blanked when GM-only, under
+                # the fog or out of sight (YVE-433). Only now: blanked keys may merge, the secret ones are already gone.
+                token['rules'] = unname(token['rules'], hidden)
         anonymous = set()
         for token in result['tokens']:
             if not token.get('identified', True) and not token['source_ref'].startswith('characters:'):
@@ -747,6 +748,10 @@ def audience_event(event: dict, role: str, subject: str | None = None, vision=No
                                if isinstance(e, dict) and not e.get('hidden')]
         if role != 'gm' and isinstance(change, dict) and change.get('type') in ('conditions.revealed', 'conditions.changed', 'rules.applied') and change.get('hidden'):
             result['payload']['change'] = {'type': change['type']}
+        unseen = {t['id'] for t in state.get('tokens', [])} - visible if role != 'gm' and isinstance(change, dict) else set()
+        if unseen:
+            # Any other mention (`token_id`, `posed`, `instance`, `removed`…) of a GM-only or fogged token, walls or not (YVE-440).
+            result['payload']['change'] = scrub(result['payload']['change'], unseen)
     elif role != 'gm' and event.get('type') == 'agent.effect.applied':
         data = result['payload']['data']
         result['payload']['data'] = {key: value for key, value in data.items() if key in ('effect_id', 'kind', 'target')}

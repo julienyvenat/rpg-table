@@ -277,6 +277,56 @@ def test_gm_validates_then_moves_the_party_one_day(server, browser):
     assert not table.errors, table.errors
 
 
+def test_gm_stops_the_journey_for_an_encounter_then_resumes_and_the_player_sees_only_the_halt(server, browser):
+    """Lot 3 (MO-10, MO-11) : le MJ arrête le voyage à midi du 2e jour pour la rencontre tirée, puis le reprend ; le
+    téléphone du joueur montre l'arrêt et la phrase du MJ, jamais la rencontre."""
+    route = {'id': ROUTE, 'status': 'validated', 'by': 'player', 'map_id': 'map/monde', 'points': [[0.2, 0.4], [0.62, 0.3]],
+             'pace': 'normal', 'terrain': None, 'road': False, 'mounted': False, 'distance_miles': 72,
+             'estimate': {'days': 3, 'seconds': 86400, 'elapsed_seconds': 201600}, 'referral': None, 'days': 3, 'day': 1}
+    page = browser.new_page(viewport={'width': 1280, 'height': 900})
+    table = Table(page, 'gm', GM, world_state(gm=True))
+    Atlas(page, [MONDE, VAL])
+    trip = Trip(page, travel_view(route=route))
+    page.goto(f'{server}/sessions/{SESSION}')
+    page.get_by_text('En route : jour 1 sur 3').wait_for()
+    page.get_by_label('Rencontre (MJ seul)').fill('Brigands au gué')
+    page.get_by_label('Phrase aux joueurs (facultative)').fill('Des silhouettes au gué…')
+    page.get_by_role('button', name='Rencontre en route', exact=True).click()
+    for _ in range(40):
+        if trip.sent:
+            break
+        page.wait_for_timeout(50)
+    assert {k: v for k, v in trip.sent[-1].items() if k != 'operation_id'} == {
+        'action': 'halt', 'route_id': ROUTE, 'at': 0.5, 'label': 'Brigands au gué', 'reason': 'Des silhouettes au gué…',
+        'lang': 'fr'}
+    halted = route | {'status': 'halted', 'halt_reason': 'Des silhouettes au gué…'}
+    table.push('travel.updated', travel_view(route=halted | {'encounter': {'source': 'gm', 'label': 'Brigands au gué', 'day': 2,
+                                                                           'at': 0.5}}, revision=4), 5)
+    page.get_by_role('status').filter(has_text='Voyage arrêté : rencontre au jour 2 Des silhouettes au gué…').wait_for()
+    assert page.get_by_text('MJ seul : Brigands au gué').is_visible()
+    assert page.get_by_role('button', name='Jour suivant').count() == 0
+    table.shot('travel-gm-encounter')
+    page.get_by_role('button', name='Reprendre le voyage').click()
+    for _ in range(40):
+        if len(trip.sent) > 1:
+            break
+        page.wait_for_timeout(50)
+    assert trip.sent[-1]['action'] == 'resume' and trip.sent[-1]['route_id'] == ROUTE
+    assert not table.errors, table.errors
+
+    phone = browser.new_page(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True)
+    player = Table(phone, 'player', ALICE, world_state())
+    Atlas(phone, [MONDE, VAL])
+    Trip(phone, travel_view(route=halted))
+    phone.goto(f'{server}/sessions/{SESSION}')
+    phone.get_by_role('button', name='Voir la carte').first.click()
+    phone.get_by_role('status').filter(has_text='Voyage arrêté : rencontre au jour 2').wait_for()
+    assert phone.get_by_text('Des silhouettes au gué…').is_visible()
+    assert phone.get_by_role('button', name='Reprendre le voyage').count() == 0 and 'Brigands' not in phone.content()
+    player.shot('travel-player-encounter')
+    assert not player.errors, player.errors
+
+
 # ---- Lot 4 (MO-9, MO-12 à MO-15) : lieux entendus, gestes du MJ, épingles du joueur ----
 
 RUINES = {'x': 0.3, 'y': 0.8, 'name': 'Ruines de Karr', 'state': 'heard', 'approximate': True}
