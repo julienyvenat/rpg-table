@@ -121,6 +121,17 @@ joueur et la partie ; le hub ajoute l'heure. Réponse 202, et l'écran affiche �
 sans promettre de réponse. Le signalement n'apparaît que dans la page santé du hub, reliée aux journaux du moment
 (rpg-hub `docs/health.md`) ; aucun événement de la table ne le diffuse.
 
+**Capteur de bugs (v1.1, ME-17 à ME-20).** En ouvrant le formulaire, l'écran prend une capture de la page telle que la
+personne la voit (`html-to-image`, JPEG d'environ 2 millions de pixels au plus), la montre et la joint sauf si la case
+« Joindre une capture de mon écran » est décochée. Il envoie aussi `state` = `{viewport: {width, height, ratio}, browser,
+errors, events}` (`frontend/src/bugReport.ts`) : les 20 dernières erreurs (statut, code et identifiant de requête des
+appels en échec, trames `error` du WebSocket, erreurs JavaScript) et les 30 derniers événements de la partie, **leur type
+seul**, jamais leur contenu. La table refuse tout autre champ (422), ajoute sa version (`RPG_VERSION`) et transmet ; le
+hub vérifie la capture (`data:image/png|jpeg|webp;base64,`, signature du type, 2 Mo au plus), repasse l'état au filet
+anti-secrets et rend un numéro : la réponse devient `{status: 'sent', number}` et l'écran affiche « Signalement n° 42 ».
+Une capture de joueur ne montre que sa page, qui ne reçoit que ce que voit son personnage ; celle d'un écran de MJ peut
+montrer des secrets : comme tout signalement, seule la session navigateur de l'admin l'ouvre.
+
 ## Lot 2 : images et voix, reconnexion, pause du tour (ME-12 à ME-14)
 
 **Image en échec.** Le MJ peut diffuser une image de scène par son job rpg-media, fini ou non (`POST /media` avec

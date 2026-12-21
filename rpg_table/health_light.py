@@ -6,6 +6,8 @@ premier, avant `session.ready`. Le hub ne donne que le niveau, la phrase FR + EN
 de la page admin.
 Hub injoignable ou réponse illisible : « état inconnu », jamais un faux vert."""
 import asyncio
+import os
+import re
 from contextlib import suppress
 from copy import deepcopy
 from typing import Literal
@@ -76,11 +78,37 @@ class HealthLight:
 
 
 # ---- « Signaler un problème » (CDC Messages d'erreur guidés, lot 4 : ME-8 à ME-10) ----
+SAFE = r'^[A-Za-z0-9_.:/+@-]{1,100}$'
+
+
+class Viewport(Strict):
+    width: int = Field(ge=0, le=20000)
+    height: int = Field(ge=0, le=20000)
+    ratio: float = Field(ge=0, le=16)
+
+
+class Entry(Strict):
+    at: str = Field(pattern=r'^[0-9T:.+Z-]{10,40}$')
+    text: str = Field(max_length=300)
+
+
+class ScreenState(Strict):
+    """État technique de l'écran (v1.1, ME-17) : taille, navigateur, dernières erreurs (codes) et derniers événements
+    (types, jamais leur contenu). La version n'en fait pas partie : la table donne la sienne."""
+    viewport: Viewport | None = None
+    browser: str = Field(default='', max_length=300)
+    errors: list[Entry] = Field(default_factory=list, max_length=20)
+    events: list[Entry] = Field(default_factory=list, max_length=30)
+
+
 class ReportCommand(Strict):
-    """Envoyé par l'écran : quel écran, une phrase facultative, l'identifiant de sa dernière requête en échec."""
+    """Envoyé par l'écran : quel écran, une phrase facultative, l'identifiant de sa dernière requête en échec ; v1.1 :
+    la capture de l'écran (absente si décochée, ME-18) et son état technique."""
     screen: Literal['player', 'gm', 'host']
     text: str = Field(default='', max_length=1000)
-    request_id: str | None = Field(default=None, pattern=r'^[A-Za-z0-9_.:/+@-]{1,100}$')
+    request_id: str | None = Field(default=None, pattern=SAFE)
+    capture: str | None = Field(default=None, max_length=2_800_000, pattern=r'^data:image/(png|jpeg|webp);base64,')
+    state: ScreenState | None = None
     operation_id: UUID | None = None  # toute mutation de l'interface en porte un ; inutile ici
 
 
@@ -92,5 +120,11 @@ async def report(hub, actor, session, command, rid):
     await hub.authorize(actor, session, rid, permission='read', running=False)
     body = {'screen': command.screen, 'text': command.text, 'session_id': 'session/' + session,
             'user_id': actor['sub']} | ({'request_id': command.request_id} if command.request_id else {})
-    await hub.request('POST', '/api/v1/reports', rid, json=body, keep=(404, 429))
-    return {'status': 'sent'}
+    if command.capture is not None:
+        body['capture'] = command.capture  # le hub vérifie que c'est bien l'image annoncée
+    if command.state is not None:
+        version = os.environ.get('RPG_VERSION') or ''
+        body['state'] = command.state.model_dump() | ({'version': version} if re.fullmatch(SAFE, version) else {})
+    sent = await hub.request('POST', '/api/v1/reports', rid, json=body, keep=(404, 422, 429))
+    number = sent.get('number') if isinstance(sent, dict) else None
+    return {'status': 'sent'} | ({'number': number} if isinstance(number, int) else {})
