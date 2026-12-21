@@ -23,7 +23,9 @@ class TvPairing(Strict):
 HEADERS = {'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff'}
 # Play pages. `media-src data:`: PixiJS probes how the browser uploads a transparent video with a tiny `data:` clip
 # (combat visual effects, lot 2); a media URL runs no code. No `unsafe-eval`: PixiJS uses its static polyfills.
-CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob:; media-src 'self' blob: data:; "
+# `img-src data:`: the problem report's screen capture (guided messages v1.1, ME-17) draws the page through a
+# `data:image/svg+xml` image and previews the JPEG it gets; an image runs no code.
+CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src 'self' blob: data:; "
        "connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self' ")
 
 

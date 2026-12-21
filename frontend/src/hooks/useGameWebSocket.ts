@@ -3,6 +3,7 @@ import {useEffect,useRef,useState,useCallback} from 'react';
 import type {Event,Snapshot} from '../types';
 import type {HealthStatus} from '../components/HealthLight';
 import {stateReceived} from '../timings';
+import {noteError,noteEvent} from '../bugReport';
 /** Display fields postdate older servers (and test doubles): a snapshot always carries them. */
 export function withDisplayDefaults(state:any):Snapshot{
   const fog=Array.isArray(state?.fog)?{enabled:false,revealed:[],hidden:state.fog}:{enabled:false,revealed:[],hidden:[],...(state?.fog||{})};
@@ -140,6 +141,7 @@ export function useGameWebSocket(session:string,enabled:boolean,onExpire:()=>boo
         if(stopped||socket.current!==ws)return;
         try{
           const event:Event=JSON.parse(message.data);
+          if(event.type==='error')noteError(`${event.payload?.error?.code||'request_failed'} ${event.request_id||''}`.trim());else if(event.type!=='pong')noteEvent(String(event.type));
           if(event.v!==1)return;
           if(event.type==='state.snapshot'){stateReceived();drawings.current.replace(Array.isArray(event.payload?.drawings)?event.payload.drawings:[]);setSnapshot(withDisplayDefaults(event.payload));return;}
           if(event.type==='session.ready'){drawings.current.color=typeof event.payload?.drawing_color==='string'?event.payload.drawing_color:null;for(const command of pending.current.values())ws.send(JSON.stringify(command));voice.current.emit('ready',null);return;}
