@@ -179,6 +179,7 @@ def test_after_the_session_ended_members_can_read_it_and_nobody_writes_any_more(
         body = response.json()
         assert [m['text'] for m in body['items']] == [SECRET] and body['readable'] is True
         assert body['items'][0]['author_role'] == 'observer' and 'TABLE_TALK' not in response.text
+        assert 'actor_sub' not in body['items'][0] and watcher.user.id not in response.text, who  # ni compte ni sujet
     refused = say(watcher, 'TROP_TARD')
     assert refused.status_code == 409 and refused.json()['error']['code'] == 'session_ended'
     # Sur la télé, toujours rien, même après la séance.

@@ -991,7 +991,11 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
         if not context.get('observer') and not ended:
             raise TableError(403, code='observer_chat_closed')
         keep = (lambda at: witnessed(principal, at)) if context.get('observer') else None
-        return store.observer_history(str(ident), before_seq=before_seq, limit=limit, keep=keep) | {'readable': ended}
+        page = store.observer_history(str(ident), before_seq=before_seq, limit=limit, keep=keep)
+        if not context.get('observer'):
+            # Les membres lisent « un observateur » : le compte du hub d'un observateur ne leur est jamais donné.
+            page['items'] = [{key: value for key, value in item.items() if key != 'actor_sub'} for item in page['items']]
+        return page | {'readable': ended}
 
     @app.post('/api/v1/sessions/{ident}/observer-chat')
     async def observer_chat(ident: UUID, body: ObserverSay, request: Request):

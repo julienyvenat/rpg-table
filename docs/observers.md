@@ -63,7 +63,8 @@ Un canal à part, **pas** un message de la table : ses lignes sont dans leur pro
 `rpg_table/observer_chat.py`), hors de `ChatEvent`. Aucun chemin qui lit le chat (événements, historiques `GET /chat`,
 messages privés, journal du hub, résumé de fin de séance, console de l'hôte, MJ IA) ne peut donc le renvoyer. Une ligne :
 auteur (`actor_sub`, jamais le client), séance, texte, date ; elle prend un `seq` de la séance, comme tout événement
-(une lacune dans la suite des `seq` d'un joueur ne dit que « il s'est passé quelque chose », comme un jet du MJ).
+(une lacune dans la suite des `seq` d'un joueur ne dit que « il s'est passé quelque chose », comme un jet du MJ ; limite
+assumée, jamais le contenu).
 
 | | pendant la séance | séance terminée (`ended`) |
 |---|---|---|
@@ -75,7 +76,8 @@ auteur (`actor_sub`, jamais le client), séance, texte, date ; elle prend un `se
   observateur admis, par son navigateur seulement (Bearer et MCP : 403). Rejouer la même opération renvoie la même
   ligne ; le même identifiant avec un autre texte : 409. Réponse `{operation_id, event_id, seq}`.
 - `GET /api/v1/sessions/{id}/observer-chat?limit=&before_seq=` : `{items, next_before_seq, readable}` ; `readable` dit que
-  la séance est terminée. Un observateur ne reçoit rien d'antérieur à son admission (OB-11).
+  la séance est terminée. Un observateur ne reçoit rien d'antérieur à son admission (OB-11). Les membres qui le relisent
+  ne reçoivent ni `actor_sub` ni aucun autre identifiant d'observateur (« Un observateur »).
 - WebSocket : commande `observer_chat.send` (même corps), seule commande d'écriture d'un observateur ; refusée à tout
   autre (`forbidden`). Événement `observer_chat.message`, envoyé aux seuls pairs observateurs (filtre à la diffusion et
   à la livraison) et rejoué à la reprise ; `project_event` le refuse pour tout autre public.

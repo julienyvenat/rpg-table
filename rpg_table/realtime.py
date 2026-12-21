@@ -255,6 +255,12 @@ class Rooms:
                 await peer.socket.close(code=1013 if error.status in (429,503) else 1008)
 
     async def broadcast(self, room, event):
+        if str(event.get('type', '')).startswith('observer_chat.'):
+            # Chat des observateurs (OB-8) : aux seuls pairs observateurs, avant tout réveil (Claude MJ, pauses, ambiance).
+            for peer in tuple(room.peers):
+                if '_observer' in peer.actor:
+                    await self.queue(peer, event)
+            return
         signal = getattr(room, 'claude_signal', None)
         if signal is not None:
             signal.set()  # réveille l'outil d'attente de Claude MJ (claude_gm.py)
@@ -271,10 +277,6 @@ class Rooms:
             if session_id is not None:
                 ambiance.poke(session_id, (event.get('payload') or {}).get('state'))
         for peer in tuple(room.peers):
-            if str(event.get('type', '')).startswith('observer_chat.'):
-                if '_observer' in peer.actor:  # jamais le MJ, un joueur ni la télé, même sans la garde du sender
-                    await self.queue(peer, event)
-                continue
             if event.get('type') in ('roll.result', 'roll.corrected') and event['payload']['visibility'] == 'gm' and (peer.role != 'gm' or peer.view == 'tv'):
                 # JC-3 / IA-4: the table only learns that the GM is rolling, never the roll itself.
                 if event['type'] == 'roll.result':
