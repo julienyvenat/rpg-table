@@ -409,12 +409,13 @@ class Browser:
 
     async def actor(self, request):
         # La requête (méthode, chemin, vue) suit l'acteur : un observateur n'a que les lectures de la télé (hub.OBSERVER_READS).
-        route = (request.method, request.url.path, request.query_params.get('view'))
+        route = (request.method, request.scope.get('path'), request.query_params.get('view'))
         if request.headers.get('authorization') is not None:
             if request.headers.get('origin') is not None or request.headers.get('cookie'):
                 raise TableError(401)
             from rpg_table.auth import bearer
-            return await self.identity.verify(bearer(request.headers)) | {'_route': route}
+            # Jeton Bearer (API, MCP rejoué en REST) : jamais de route d'observateur, qui ne lit que par son navigateur.
+            return await self.identity.verify(bearer(request.headers))
         if not request.cookies.get(self.cookie) and request.cookies.get(self.tv_cookie):
             tv = request.cookies[self.tv_cookie]
             actor = self.tv_principal(tv)

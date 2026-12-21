@@ -200,6 +200,9 @@ class Hub:
             raise TableError(503) from None
         if permission != 'read' or gm or not observer_read(actor.get('_route')):
             raise TableError(403)
+        if context['session']['state'] == 'closed':
+            # Une séance close est le passé de la campagne (OB-11) : le contrôle du hub vaut pour toute la campagne.
+            raise TableError(404)
         if running and context['session']['state'] != 'running':
             raise TableError(409)
         await self.validate_local(actor)

@@ -11,6 +11,10 @@ CDC « JDR 4.0 - CDC Rôle observateur » v1.0 (OB-1, OB-2, OB-11, §7). Le hub 
   de la session navigateur ou du jeton vérifié, jamais du client.
 - 200 (réponse vérifiée : `role: "observer"`, même sujet, même séance, même campagne, `admitted_at` lisible) → contexte
   `role: "player"`, `observer: true`. 404 → refus (socket fermée en 1008). Toute autre réponse → 503.
+- Le contrôle du hub vaut pour toute la campagne : une séance **close** (le passé) répond 404 à l'observateur.
+  L'admission se faisant au début d'une séance, tout ce qu'une séance en cours ou à venir contient date de sa présence.
+- Il ne lit que par son navigateur (cookie de session de la table) : avec son jeton en Bearer (API, MCP rejoué en REST)
+  ou en WebSocket Bearer, aucune route d'observateur ne s'ouvre (403).
 - Retiré ou refusé par le hub : la lecture suivante répond 404 ; sa WebSocket se ferme au plus tard au ping suivant
   (25 s) ou au prochain événement livré.
 - Un observateur n'a ni présence ni place : sa WebSocket s'ouvre sans présence autorisée. Un membre (MJ, joueur) sans
@@ -26,7 +30,7 @@ présent (`presence.updated`) et ne devient jamais le remplaçant de l'hôte.
 **Rien d'antérieur à son admission (OB-11)** : à la reprise WebSocket, les événements (chat, jets, journal, état) créés
 avant `admitted_at` ne sont pas rejoués ; les jets cachés clos avant l'admission sont retirés (une demande encore
 ouverte reste, comme sur la télé). Des médias publiés avant l'admission, seule la dernière publication de chaque sorte
-(l'image ou l'ambiance que la télé montre encore) est listée et lisible. L'instantané de l'état courant est celui de la
+de scène et d'ambiance (ce que la télé montre encore) est listée et lisible ; ni voix ni document d'avant. L'instantané de l'état courant est celui de la
 télé, document montré à l'écran par le MJ compris (ES-8).
 
 Le navigateur de l'observateur ouvre le lien de la partie (`table_url` du hub) ; `browser-context` répond
@@ -43,7 +47,10 @@ ralliement de la télé (lien du salon, joueurs connectés).
   `ambiance/library`, `ambiance/tracks/{piste}`. Toute autre route, toute écriture → 403.
 - **WebSocket** : `resume`, `ping`, `timing` seulement (`OBSERVER_COMMANDS`) ; toute autre commande (chat, jet, dessin,
   pointeur, mesure, carte X, jets cachés, chat vocal, jetons, butin, marché…) → erreur `forbidden`, socket ouverte.
-- **MCP** : refusé (403).
+- **MCP** : refusé (403), comme toute requête Bearer d'un observateur.
+
+Décision (OB-1 contre OB-11) : la carte du monde (lieux entendus ou visités) et le trajet du groupe sont montrés comme sur
+la télé ; ils font partie de l'état affiché, pas de l'historique de la partie (chat, journal, jets).
 
 Une route ajoutée plus tard est donc fermée à l'observateur tant qu'elle n'est pas inscrite dans `OBSERVER_READS`.
 

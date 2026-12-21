@@ -168,12 +168,13 @@ class MediaEvents:
 
     def witnessed(self,session,actor):
         """Publications publiques qu'un observateur peut lister (OB-11) : celles d'après son admission, et la dernière de
-        chaque sorte, que la télé montre encore ; jamais l'historique d'avant."""
+        scène et d'ambiance, que la télé montre encore ; jamais l'historique d'avant (ni voix, ni document)."""
         from rpg_table.hub import witnessed
         rows,_=self.publications(session,'player',limit=10000)
         latest={}
         for row in rows: latest.setdefault(row.payload.get('kind'),row.id)
-        return [row for row in rows if witnessed(actor,row.created_at) or latest.get(row.payload.get('kind'))==row.id]
+        return [row for row in rows if witnessed(actor,row.created_at)
+                or row.payload.get('kind') in ('scene','ambience') and latest.get(row.payload.get('kind'))==row.id]
 
     async def listing(self,actor,session,rid,limit,offset,view='default'):
         context=await self.context(actor,session,rid)

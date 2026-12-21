@@ -40,8 +40,10 @@ def test_observer_lands_on_the_tv_view_with_a_banner_and_no_controls(table, brow
     context = browser.new_context(viewport={'width': 1280, 'height': 720})
     context.add_cookies([watch(table)])
     page = context.new_page()
-    errors = []
+    errors, beats = [], []
     page.on('pageerror', lambda error: errors.append(str(error)))
+    page.on('request', lambda request: beats.append(request.url) if request.url.endswith('/heartbeat') else None)
+    page.clock.install()
     page.goto(f'{table.origin}/sessions/{table.session}')
     page.wait_for_url(f'{table.origin}/sessions/{table.session}/tv', timeout=15000)
     page.locator('.tv-bar .mode-pill').wait_for(timeout=15000)
@@ -49,6 +51,10 @@ def test_observer_lands_on_the_tv_view_with_a_banner_and_no_controls(table, brow
     # Ni chat, ni dés, ni carte X, ni « Corriger », ni chat vocal : l'écran de la télé, rien de plus.
     assert page.locator('textarea, input[type=text], .x-card, .voice-chat').count() == 0
     shot(page, 'observer-tv')
+    # Pas de présence à entretenir : après plus de 30 s, aucun heartbeat, et l'écran reste sur la partie.
+    page.clock.run_for(65000)
+    page.wait_for_timeout(500)
+    assert beats == [] and page.locator('.observer-badge').is_visible()
     page.goto(f'{table.origin}/sessions/{table.session}/tv?lang=en')
     page.locator('.observer-badge').wait_for(timeout=15000)
     assert page.locator('.observer-badge').inner_text() == 'You are watching this game'

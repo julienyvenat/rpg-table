@@ -1141,7 +1141,7 @@ class Rooms:
                     return
                 actor = await self.browser.websocket_actor(socket, session_id)
             else:
-                actor = await self.identity.verify(bearer(socket.headers)) | {'_route': ('WS', f'/api/v1/sessions/{session_id}/ws', None)}
+                actor = await self.identity.verify(bearer(socket.headers))
             context = await self.hub.authorize(actor, session_id, request_id(), permission='read')
             from rpg_table.auth import scope
             scope(actor, 'read')

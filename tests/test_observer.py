@@ -161,10 +161,10 @@ def test_observer_rest_reads_are_the_tv_ones_and_never_the_past(live, monkeypatc
         response = watcher.get(suffix)
         assert response.status_code == 403, (suffix, response.status_code)
         assert not [s for s in (*SECRETS, 'PUBLIC_HELLO') if s in response.text], suffix
-    # Avec son jeton du hub en Bearer : mêmes droits.
+    # Avec son jeton du hub en Bearer (API, MCP rejoué en REST) : rien, l'observateur ne lit que par son navigateur.
     bearer = {'Authorization': 'Bearer ' + watcher.token}
-    assert live.client.get(path(live, 'events'), headers=bearer).status_code == 403
-    assert live.client.get(path(live, 'media?view=tv'), headers=bearer).status_code == 200
+    for suffix in ('events', 'media?view=tv', 'travel', 'conditions/catalog'):
+        assert live.client.get(path(live, suffix), headers=bearer).status_code == 403, suffix
 
 
 def test_observer_does_nothing_over_rest_websocket_and_mcp(live):
@@ -190,11 +190,12 @@ def test_observer_does_nothing_over_rest_websocket_and_mcp(live):
         socket.send_json(command('ping', {}))
         assert until(socket, 'pong')
     assert 'OBSERVER_WRITES' not in live.client.get(path(live, 'events'), headers=auth(live)).text
-    call = {'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': {'name': 'get_table_state',
-        'arguments': {'session_id': live.session_id}}}
-    response = live.client.post('/mcp', headers=MCP_HEADERS | {'Authorization': 'Bearer ' + watcher.token, 'Host': '127.0.0.1'},
-                                json=call)
-    assert response.status_code == 200 and response.json()['result']['isError'], response.text
+    for tool in ('get_table_state', 'get_travel'):
+        call = {'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': {'name': tool,
+            'arguments': {'session_id': live.session_id}}}
+        response = live.client.post('/mcp', headers=MCP_HEADERS | {'Authorization': 'Bearer ' + watcher.token,
+                                                                   'Host': '127.0.0.1'}, json=call)
+        assert response.status_code == 200 and response.json()['result']['isError'], (tool, response.text)
     assert live.client.post(path(live, 'chat'), headers={'Authorization': 'Bearer ' + watcher.token},
                             json={'operation_id': str(uuid4()), 'text': 'OBSERVER_WRITES'}).status_code == 403
 
@@ -286,3 +287,20 @@ def test_observer_media_list_has_what_the_tv_shows_and_no_earlier_history(live):
     tv = Tv(live)
     assert attach(live, tv.code).status_code == 201
     assert tv.get('media?view=tv').json()['total'] == 3  # la télé garde l'historique public de la partie
+
+
+def test_observer_never_opens_a_closed_session_and_sees_shared_measures(live):
+    """OB-11 : le contrôle du hub vaut pour la campagne ; une séance close (le passé) reste fermée. OB-1 : les règles
+    partagées, comme sur la télé, jamais les mesures privées."""
+    from tests.test_tv_pairing import hub_session
+    watcher = Watcher(live)
+    for shared, who in ((True, 'alice'), (False, 'bob')):
+        response = live.client.post(path(live, 'measures'), headers=auth(live, who), json={'measure_id': str(uuid4()),
+                                    'points': points((0, 0), (2, 2)), 'shared': shared, 'lang': 'fr'})
+        assert response.status_code == 200, response.text
+    listed = watcher.get('measures?view=tv')
+    assert listed.status_code == 200, listed.text
+    assert [m['shared'] for m in listed.json()['items']] == [True]
+    hub_session(live, state='closed')
+    for suffix in ('browser-context', 'media?view=tv', 'measures?view=tv'):
+        assert watcher.get(suffix).status_code == 404, suffix

@@ -203,7 +203,8 @@ class Measures:
 
     async def list(self, actor, session_id, rid, view='default'):
         """Mesures partagées, et les siennes ; la télé (ou `view=tv`) ne reçoit que les partagées."""
-        if actor.get('token_use') == 'tv':
+        # Vue de la télé (télé appairée, observateur, ou écran qui la demande) : les partagées seules, en simple lecture.
+        if actor.get('token_use') == 'tv' or view == 'tv':
             view = 'tv'
             await self.rooms.hub.authorize(actor, session_id, rid, permission='read')
         else:
