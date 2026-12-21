@@ -31,7 +31,7 @@ from rpg_table.mcp.server import create_mcp
 from rpg_table.realtime import Rooms, Chat, deliver_outbox
 from rpg_table.store import Store
 from rpg_table.state import Update
-from rpg_table.dice import RollCommand
+from rpg_table.dice import RollCommand, RollCorrection
 from rpg_table.drawings import GmPointer
 from rpg_table.battlemap import MapPatch, FogPatch, TokenCreate, TokenPatch, Versioned, Move
 from rpg_table.combat import Start, Spend
@@ -46,7 +46,7 @@ from rpg_table.rules import RulesCommand, ReferralDecision, ClockCommand, Condit
 from rpg_table.measures import Measure
 from rpg_table.ranges import RangeAsk, RangeCheck, RangeDecision
 from rpg_table.one_click import DiceModeUpdate
-from rpg_table.table_modes import PlayerDrawingSet, RangeRequestsSet
+from rpg_table.table_modes import PlayerDrawingSet, RangeRequestsSet, ScreenSet
 from rpg_table.zones import Apply, Cancel, MoveZone, Placement, Reveal, Submit, TemplateQuery
 
 def create_app(settings: Settings | None = None, *, hub_transport=None, identity_transport=None, sources=None, bridge_transport=None) -> FastAPI:
@@ -84,6 +84,8 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
     from rpg_table.drawings import Drawings
     drawings = Drawings(rooms)
     rooms.drawings = drawings
+    from rpg_table.voice_chat import VoiceChat
+    rooms.voice_chat = VoiceChat(rooms, settings)  # Chat vocal, lot 0 : signalisation WebRTC et identifiants TURN
     from rpg_table.ranges import Ranges
     ranges = Ranges(rooms)
     rooms.ranges = ranges
@@ -501,6 +503,11 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
     @app.patch('/api/v1/sessions/{ident}/effects')
     async def effects_set(ident: UUID, body: EffectsSet, request: Request):
         return await display_command(ident, body, request, 'effects.set')
+
+    # Écran salle (lot 1, ES-8) : le MJ impose une image, une carte ou un document, zoome, met en pause ou rend le suivi.
+    @app.put('/api/v1/sessions/{ident}/screen')
+    async def screen_set(ident: UUID, body: ScreenSet, request: Request):
+        return await display_command(ident, body, request, 'screen.set')
 
     @app.post('/api/v1/sessions/{ident}/effects/replay')
     async def effects_replay(ident: UUID, request: Request):
@@ -973,6 +980,11 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
     async def roll(ident: UUID, body: RollCommand, request: Request):
         query(request, set())
         return await rooms.roll(await actor(request), str(ident), body, request.state.request_id)
+
+    @app.post('/api/v1/sessions/{ident}/rolls/{roll}/correction')
+    async def roll_correction(ident: UUID, roll: UUID, body: RollCorrection, request: Request):
+        query(request, set())
+        return await rooms.correct_roll(await actor(request), str(ident), str(roll), body, request.state.request_id)
 
     @app.get('/api/v1/sessions/{ident}/rolls')
     async def rolls(ident: UUID, request: Request, lang: Literal['en', 'fr'] = 'en',

@@ -1,5 +1,6 @@
 /** Phone-first player screen (390 px): no big map, one mode at a time, chosen by the GM. */
 import {HealthLight} from '../components/HealthLight';
+import {VoiceChatButton} from '../components/VoiceChat';
 import {useEffect,useRef,useState} from 'react';
 import type {ReactNode} from 'react';
 import {GameClock} from '../components/RulesPanel';
@@ -104,6 +105,7 @@ export function PlayerView({table}:{table:Table}){
     <header className="bar"><GameSwitcher session={table.session} lang={table.lang}/><h1 className="table-name">{context!.name}</h1><ModePill mode={mode}/><GameClock table={table}/>
       {audio.enabled!==null&&<button className="quiet small audio-toggle" aria-pressed={audio.enabled} onClick={()=>audio.set(!audio.enabled)} title="Audio privé : oreillette ou jeu à distance">{audio.enabled?'🎧 Audio privé':'🔇 Texte seul'}</button>}
       <FxSettings fx={staging.fx}><HelpSettings help={help}/></FxSettings>
+      <VoiceChatButton table={table}/>
       <span className={'connection '+(game.connected?'live':'')}>{game.connected?'En direct':'En attente'}</span><HealthLight health={game.health} lang={table.lang}/></header>
     {view==='map'&&<MapScreen table={table} token={own} handle={mapHandle} fx={staging.fx.visual&&!staging.reduced} onClose={()=>setView(null)}/>}
     {view==='zone'&&own&&<ZonePad table={table} caster={own.id} spells={spells} onClose={()=>setView(null)}/>}
@@ -191,7 +193,7 @@ function QuickActions({scope,act,busy}:{scope:string;act:(text:string)=>Promise<
   const [text,setText]=useKept(scope,'action','',value=>typeof value==='string');
   return <section className="panel"><h2>Que faites-vous ?</h2>
     <div className="quick">{QUICK.map(([name,phrase])=><button key={name} className="secondary" disabled={busy} onClick={()=>phrase.endsWith(' ')?setText(phrase):act(phrase)}>{name}</button>)}</div>
-    <form onSubmit={async e=>{e.preventDefault();if(await act(text))setText('');}}><label>Décrire mon action<textarea rows={2} maxLength={2000} required value={text} onChange={e=>setText(e.target.value)}/></label><button disabled={busy||!text.trim()}>Agir</button></form>
+    <form onSubmit={async e=>{e.preventDefault();if(await act(text))setText('');}}><label>Décrire mon action<textarea data-written-input rows={2} maxLength={2000} required value={text} onChange={e=>setText(e.target.value)}/></label><button disabled={busy||!text.trim()}>Agir</button></form>
   </section>;
 }
 

@@ -46,6 +46,8 @@ def atlas(table, monkeypatch):
             if url == '/maps':
                 items = []
                 for card in self.maps.values():
+                    if not full and card.get('visibility') == 'gm':
+                        continue  # carte du MJ : absente de la projection des joueurs
                     item = copy.deepcopy(card)
                     if full and card['id'] == 'map/monde':
                         item['places'] += GM_ONLY['places']

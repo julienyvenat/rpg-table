@@ -1,5 +1,6 @@
 /** GM tablet: the same three modes, omniscient (whole map, hidden elements, every statistic). */
 import {HealthLight} from '../components/HealthLight';
+import {VoiceChatButton} from '../components/VoiceChat';
 import {GameSwitcher} from '../components/GameSwitcher';
 import {keptScope,useKept,useKeptScroll} from '../hooks/useKept';
 import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
@@ -22,6 +23,7 @@ import {InitiativeBar} from '../components/InitiativeBar';
 import {TurnEconomy} from '../components/TurnEconomy';
 import {PresentationView} from '../components/PresentationView';
 import {PresentationConsole} from '../components/PresentationConsole';
+import {ScreenConsole} from '../components/RoomScreen';
 import {Prepared} from '../components/PreparedScenes';
 import {Upcoming} from '../components/Upcoming';
 import {RandomTablesPanel} from '../components/RandomTables';
@@ -121,6 +123,7 @@ export function GmView({table}:{table:Table}){
       <a className="quiet link" href={`/sessions/${session}/tv`} target="_blank" rel="noopener">Ouvrir l’écran TV</a>
       <a className="quiet link" href={`/sessions/${session}/screen`} target="_blank" rel="noopener">Écran de présentation</a>
       <FxSettings fx={staging.fx}><SessionEffects table={table}/></FxSettings>
+      <VoiceChatButton table={table}/>
       <span className={'connection '+(game.connected?'live':'')}>{game.connected?'En direct':'En attente'}</span>
       <HealthLight health={game.health} lang={table.lang}/>
     </header>
@@ -134,6 +137,7 @@ export function GmView({table}:{table:Table}){
       <CampaignMemory table={table}/>
       {!host&&<QuickBar table={table} players={players} send={send} audio={audio}/>}
       <AmbianceConsole table={table}/>
+      <ScreenConsole table={table}/>
       <GmHiddenRolls table={table} rolls={rolls} players={players} host={host}/>
       {!host&&<RandomTablesPanel table={table}/>}
       <LootPanel table={table} loot={loot} gm nameOf={ref=>table.party?.characters.find(c=>c.ref===ref)?.name||choices.names[ref]||ref.slice(-8)}/>
@@ -151,7 +155,7 @@ export function GmView({table}:{table:Table}){
         <div className="column"><section className="panel"><h2>État des joueurs</h2><PartyBar table={table}/></section>{!host&&<TimePanel table={table}/>}{pose}{feed}</div>
       </div>}
       {mode==='exploration'&&<div className="columns">
-        <div className="column">{snapshot.map.world_map?<WorldMap base={table.base} lang={table.lang} gm shared={snapshot.map.world_map} snapshot={snapshot} onNavigate={host?undefined:goTo} csrf={host?undefined:table.me?.csrf_token}/>:<><Breadcrumb map={snapshot.map}/>{map}</>}<GmZones table={table} readonly={host}/><ActiveZones table={table} zones={active.zones} gm readonly={host} onMove={setMoving}/><VisionControls table={table} readonly={host}/>{!host&&<><MapLevel snapshot={snapshot} send={send}/><Fog snapshot={snapshot} send={send}/></>}</div>
+        <div className="column">{snapshot.map.world_map?<WorldMap table={table} base={table.base} lang={table.lang} gm shared={snapshot.map.world_map} snapshot={snapshot} onNavigate={host?undefined:goTo} csrf={host?undefined:table.me?.csrf_token}/>:<><Breadcrumb map={snapshot.map}/>{map}</>}<GmZones table={table} readonly={host}/><ActiveZones table={table} zones={active.zones} gm readonly={host} onMove={setMoving}/><VisionControls table={table} readonly={host}/>{!host&&<><MapLevel snapshot={snapshot} send={send}/><Fog snapshot={snapshot} send={send}/></>}</div>
         <div className="column"><Elements snapshot={snapshot} send={send} readonly={host}/><Places snapshot={snapshot} send={send} readonly={host}/>{!host&&<><Tokens table={table} choices={choices}/><Publish table={table}/></>}{pose}{feed}</div>
       </div>}
       {mode==='combat'&&<div className="columns">

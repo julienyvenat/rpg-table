@@ -58,6 +58,9 @@ ne peut prendre la relève (FIP-19). La table reçoit ces trames comme `agent.pr
 | `ai.provider_relief` vers une clé | `gm_relief` « Une autre voix reprend le fil du récit. » | idem |
 | un tour qui tarde depuis plus de 45 s (`CLEAR_AFTER_MS`, comptées depuis le premier signal du tour), tour fini en `agent.error`, ou coupé par le délai d’un tour (`action.cancelled` sans demande) | `gm_silent`, message clair | joueur et TV : message seul ; hôte : message et boutons |
 
+Chat vocal (CV-13, `components/VoiceChat.tsx`) : `voice_weak` (connexion trop faible) et `voice_lost` (connexion coupée),
+registre clair, au joueur dont la connexion tombe, avec « Reconnecter le chat vocal » ; voir `docs/voice-chat.md`.
+
 Tout s’efface à la narration ou à la fin du tour (`guided/gmSilence.ts`, composant `GmSilence`). Le registre dans
 l’univers garde la musique de la scène, qui continue de jouer pendant l’attente (textes d’attente préparés, PS-10) : la
 musique d’attente est celle que la préparation du scénario a prévue.
