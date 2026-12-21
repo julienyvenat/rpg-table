@@ -82,7 +82,7 @@ def table(tmp_path):
         start(fresh)
     start(app)
     host = httpx.Client(base_url=origin + f'/api/v1/sessions/{session}', headers={'Authorization': 'Bearer host-token'}, trust_env=False)
-    yield SimpleNamespace(origin=origin, session=session, host=host, context=context, names=names, stop=stop, restart=restart)
+    yield SimpleNamespace(origin=origin, session=session, host=host, context=context, names=names, stop=stop, restart=restart, app=app)
     host.close()
     stop()
 

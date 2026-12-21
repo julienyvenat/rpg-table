@@ -22,9 +22,13 @@ export function Gate({table,children}:{table:Table;children:ReactNode}){
   useEffect(()=>{if(shown)screenReady();},[shown]);
   if(loading)return <main className="welcome"><h1>Votre table se prépare…</h1><p role="status">Connexion à la session</p></main>;
   if(!me||!context||expired)return <main className="welcome"><h1>Retrouver votre aventure</h1><p>{messageFor(status||'unauthorized',lang)}</p><a className="button" href={'/auth/login?return_to='+encodeURIComponent(location.pathname)}>Se reconnecter avec RPG Hub</a></main>;
+  // Observateur (CDC Rôle observateur, OB-1) : il regarde exactement ce que montre la télé, jamais l'écran d'un joueur.
+  if(context.observer&&!location.pathname.endsWith('/tv')){location.replace(location.pathname.replace(/\/screen$/,'')+'/tv'+location.search);return <main className="welcome"><h1>{context.name}</h1><p role="status">{lang==='en'?'Opening the watcher view…':'Ouverture de la vue observateur…'}</p></main>;}
   if(!context.presence_ready)return <main className="welcome"><h1>Votre place autour de la table</h1><p>Autorisez la présence de votre personnage dans cette session. Le hub vérifie votre fiche et votre appartenance.</p><form ref={join} action="/auth/presence/start" method="post"><input type="hidden" name="csrf_token" value={me.csrf_token}/><input type="hidden" name="return_to" value={location.pathname}/><button>Rejoindre la session</button></form></main>;
   // TV appairée par code : point de ralliement jusqu'au démarrage décidé par l'hôte (P-3, P-4 ; CDC Écran salle, ES-3).
   if(context.tv&&(!context.table_ready||context.session_state!=='running'))return <TvRally table={table}/>;
+  // L'observateur n'a pas le ralliement de la télé (lien pour rejoindre, joueurs connectés) : il attend le début, c'est tout.
+  if(context.observer&&(!context.table_ready||context.session_state!=='running'))return <main className="welcome"><h1>{context.name}</h1><p role="status">{lang==='en'?'The game has not started yet. This screen will switch on its own.':'La partie n’a pas encore commencé. Cet écran s’affichera tout seul.'}</p></main>;
   if(!context.table_ready)return <main className="welcome"><h1>Le décor attend votre groupe</h1><p>{context.role==='gm'?'Préparez la table quand tout le monde est prêt.':'L’hôte prépare la table.'}</p>{context.role==='gm'&&<button disabled={busy} onClick={async()=>{if(await mutate('/prepare',{lang:'fr'}))await refresh();}}>Préparer la table</button>}</main>;
   if(!game.snapshot)return <main className="welcome"><h1>{context.name}</h1><p role="status">Synchronisation avec la table…</p></main>;
   return <>{children}</>;

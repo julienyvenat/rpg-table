@@ -206,7 +206,8 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
     def viewer(principal, role='player'):
         """Whose vision applies on a map with walls: the party (None) for a paired TV or a GM, else the player's own,
         even when they ask for the TV view (it never adds what their characters do not see)."""
-        return None if principal.get('token_use') == 'tv' or role == 'gm' else principal['sub']
+        from rpg_table.hub import public_screen
+        return None if public_screen(principal) or role == 'gm' else principal['sub']
 
     def query(request, allowed):
         if any(key not in allowed or len(request.query_params.getlist(key)) != 1 for key in request.query_params):

@@ -166,9 +166,23 @@ class MediaEvents:
             total=db.exec(select(func.count()).select_from(query.subquery())).one()
             return db.exec(query.order_by(Activity.seq.desc()).offset(offset).limit(limit)).all(),total
 
+    def witnessed(self,session,actor):
+        """Publications publiques qu'un observateur peut lister (OB-11) : celles d'après son admission, et la dernière de
+        scène et d'ambiance, que la télé montre encore ; jamais l'historique d'avant (ni voix, ni document)."""
+        from rpg_table.hub import witnessed
+        rows,_=self.publications(session,'player',limit=10000)
+        latest={}
+        for row in rows: latest.setdefault(row.payload.get('kind'),row.id)
+        return [row for row in rows if witnessed(actor,row.created_at)
+                or row.payload.get('kind') in ('scene','ambience') and latest.get(row.payload.get('kind'))==row.id]
+
     async def listing(self,actor,session,rid,limit,offset,view='default'):
         context=await self.context(actor,session,rid)
-        rows,total=self.publications(session,'player' if view=='tv' else context['role'],limit=limit,offset=offset)
+        if '_observer' in actor:
+            kept=self.witnessed(session,actor)
+            rows,total=kept[offset:offset+limit],len(kept)
+        else:
+            rows,total=self.publications(session,'player' if view=='tv' else context['role'],limit=limit,offset=offset)
         # Paginate before remote reads: historical publication count cannot amplify a request.
         items=[]
         for row in rows:
@@ -190,7 +204,10 @@ class MediaEvents:
         context=await self.context(actor,session,rid)
         ref='media:asset/'+ident
         rows,_=self.publications(session,'player' if view=='tv' else context['role'],asset_ref=ref,limit=1)
-        if not rows and view=='tv' and (actor['token_use']=='tv' or context['role']=='gm') \
+        if '_observer' in actor:
+            rows=[row for row in self.witnessed(session,actor) if row.payload['asset_ref']==ref][:1]
+        from rpg_table.hub import public_screen
+        if not rows and view=='tv' and (public_screen(actor) or context['role']=='gm') \
                 and on_screen(self.store.snapshot(session,context['campaign_ref'],role='gm'))==ref:
             # ES-8 : un document privé du MJ n'atteint l'écran salle que pendant que le MJ l'y montre ; jamais un joueur.
             rows,_=self.publications(session,'gm',asset_ref=ref,limit=1)
