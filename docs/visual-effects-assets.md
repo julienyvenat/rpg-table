@@ -91,6 +91,12 @@ lecture du VP8 avec transparence n'a pas été vérifiée. Choix pour la v1 :
 Cela rejoint l'exigence de performance du CDC (« effets allégés sur appareil lent »). Ré-encoder en HEVC avec alpha
 reste possible plus tard, avec les fichiers marqués « modifiés » (condition 3).
 
+## Effekseer (EV-2b, v1.1 du CDC)
+
+Prototype et comparaison avec JB2A sur trois effets (rendu sur la télé, fluidité, licence) :
+[effets-comparaison.md](effets-comparaison.md). JB2A reste la bibliothèque des effets ; Effekseer (runtime MIT, exemples
+CC0) serait le premier remplaçant à étudier si la licence de JB2A ne convenait plus.
+
 ## Ressources libres de repli (non retenues en v1)
 
 Si JB2A ne convenait plus :
