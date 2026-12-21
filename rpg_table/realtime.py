@@ -33,7 +33,7 @@ X_CARD_RECHECK = 60
 
 class Command(Strict):
     v: StrictInt = Field(ge=1, le=1)
-    type: Literal['resume', 'ping', 'chat.send', 'state.replace', 'roll.request', 'map.update', 'token.create', 'token.update', 'token.delete', 'token.move', 'combat.start', 'combat.next', 'combat.end', 'combat.end_turn', 'combat.spend', 'mode.set', 'fog.update', 'element.create', 'element.update', 'element.delete', 'notes.update', 'action.submit', 'action.cancel', 'narration.publish', 'consult.request', 'hidden_roll.create', 'hidden_roll.roll', 'hidden_roll.resolve', 'hidden_roll.reveal', 'hidden_roll.cancel', 'zone.preview', 'timing', 'x_card.play', 'walls.update', 'vision.explore', 'ambiance.set', 'terrain.update', 'light.toggle', 'door.update', 'door.use', 'loot.open', 'loot.claim', 'loot.coins', 'loot.ready', 'loot.resolve', 'loot.assign', 'market.open', 'market.set', 'market.close', 'market.haggle', 'market.trade', 'effects.set', 'effects.replay', 'ambiance.audio', 'ambiance.sfx', 'pointer.show', 'drawing.stroke', 'drawing.create', 'drawing.pin', 'drawing.delete', 'drawing.show', 'drawing.clear', 'screen.set', 'voice.join', 'voice.leave', 'voice.signal', 'voice.quality', 'voice.mute']
+    type: Literal['resume', 'ping', 'chat.send', 'state.replace', 'roll.request', 'map.update', 'token.create', 'token.update', 'token.delete', 'token.move', 'combat.start', 'combat.next', 'combat.end', 'combat.end_turn', 'combat.spend', 'mode.set', 'fog.update', 'element.create', 'element.update', 'element.delete', 'notes.update', 'action.submit', 'action.cancel', 'narration.publish', 'consult.request', 'hidden_roll.create', 'hidden_roll.roll', 'hidden_roll.resolve', 'hidden_roll.reveal', 'hidden_roll.cancel', 'zone.preview', 'timing', 'x_card.play', 'walls.update', 'vision.explore', 'ambiance.set', 'terrain.update', 'light.toggle', 'door.update', 'door.use', 'loot.open', 'loot.claim', 'loot.coins', 'loot.ready', 'loot.resolve', 'loot.assign', 'market.open', 'market.set', 'market.close', 'market.haggle', 'market.trade', 'effects.set', 'effects.replay', 'ambiance.audio', 'ambiance.sfx', 'pointer.show', 'drawing.stroke', 'drawing.create', 'drawing.pin', 'drawing.delete', 'drawing.show', 'drawing.clear', 'screen.set', 'voice.join', 'voice.leave', 'voice.signal', 'voice.quality', 'voice.mute', 'observer_chat.send']
     request_id: UUID
     payload: dict
 
@@ -43,6 +43,12 @@ class Resume(Strict):
     lang: Literal['en', 'fr'] = 'en'
     # The shared TV never receives GM or private data, whoever signed in on it.
     view: Literal['default', 'tv'] = 'default'
+
+
+class ObserverSay(Strict):
+    """Chat des observateurs (OB-8) : un texte, sans destinataire ni canal ; il n'écrit pas à la table."""
+    operation_id: UUID
+    text: str = Field(min_length=1, max_length=2000, strict=True)
 
 
 class Chat(Strict):
@@ -229,6 +235,11 @@ class Rooms:
                         await self.browser.validate_actor(peer.actor)
                     context = await self.hub.authorize(peer.actor, peer.session_id, request_id(), permission='read')
                     role, peer.seen_role, peer.delivered = context['role'], context['role'], monotonic()
+                if str(message.get('type', '')).startswith('observer_chat.'):
+                    # Chat des observateurs (OB-8) : un observateur admis le reçoit tel quel (contrôlé à l'instant), nul autre.
+                    if '_observer' in peer.actor:
+                        await asyncio.wait_for(peer.socket.send_json(message), timeout=5)
+                    continue
                 from rpg_table.state import project_event
                 audience, subject = peer.audience(role)
                 from rpg_table.vision_store import Audience
@@ -260,6 +271,10 @@ class Rooms:
             if session_id is not None:
                 ambiance.poke(session_id, (event.get('payload') or {}).get('state'))
         for peer in tuple(room.peers):
+            if str(event.get('type', '')).startswith('observer_chat.'):
+                if '_observer' in peer.actor:  # jamais le MJ, un joueur ni la télé, même sans la garde du sender
+                    await self.queue(peer, event)
+                continue
             if event.get('type') in ('roll.result', 'roll.corrected') and event['payload']['visibility'] == 'gm' and (peer.role != 'gm' or peer.view == 'tv'):
                 # JC-3 / IA-4: the table only learns that the GM is rolling, never the roll itself.
                 if event['type'] == 'roll.result':
@@ -352,6 +367,22 @@ class Rooms:
                     await self.broadcast(room, {'v': 1, 'type': 'notebook.document', 'transient': True,
                         'payload': {'entry_id': entry, 'title': body.document_title.strip(), 'recipient_sub': to}})
         return {'operation_id': str(body.operation_id), 'event_id': event['event_id'], 'seq': event['seq'], 'journal_status': self.store.delivery_status(event['event_id'])}
+
+    async def observer_chat(self, actor, session_id, body, rid):
+        """Chat des observateurs (OB-8) : écrit par un observateur admis, diffusé aux seuls observateurs, hors du journal."""
+        self.rate(actor['sub'])
+        context = await self.hub.authorize(actor, session_id, rid, permission='read')
+        if not context.get('observer') or actor['token_use'] != 'user':
+            raise TableError(403)
+        if not body.text.strip():
+            raise TableError(422)
+        room = self.rooms.setdefault(session_id, Room())
+        async with room.lock:
+            context = await self.hub.authorize(actor, session_id, rid, permission='read')
+            event, created = self.store.observer_say(session_id, context['campaign_ref'], actor['sub'], str(body.operation_id), body.text)
+            if created:
+                await self.broadcast(room, event)
+        return {'operation_id': str(body.operation_id), 'event_id': event['event_id'], 'seq': event['seq']}
 
     async def replace_state(self, actor, session_id, command, rid):
         room = self.rooms.setdefault(session_id, Room())
@@ -1194,6 +1225,10 @@ class Rooms:
                         if witnessed(actor, event.get('created_at')):
                             await asyncio.wait_for(peer.queue.put(event), timeout=5)
                     after = events[-1]['seq']
+                if '_observer' in actor:
+                    # Son chat, rien d'antérieur à son admission ; les plus récentes lignes si la file est courte.
+                    for event in self.store.observer_after(session_id, resume.after_seq, lambda at: witnessed(actor, at))[-50:]:
+                        await asyncio.wait_for(peer.queue.put(event), timeout=5)
                 room.peers.add(peer)
                 room.arrivals.setdefault(actor['sub'], next(ARRIVALS))
                 if peer.role == 'gm' and actor.get('token_use') == 'user':
@@ -1257,6 +1292,9 @@ class Rooms:
                         self.timings.add(value.kind, value.duration_ms)
                     elif command.type == 'chat.send':
                         result = await self.chat(actor, session_id, Chat.model_validate(command.payload), rid, check_rate=False)
+                        await self.queue(peer, {'v': 1, 'type': 'ack', 'request_id': rid, 'payload': result})
+                    elif command.type == 'observer_chat.send':
+                        result = await self.observer_chat(actor, session_id, ObserverSay.model_validate(command.payload), rid)
                         await self.queue(peer, {'v': 1, 'type': 'ack', 'request_id': rid, 'payload': result})
                     elif command.type == 'roll.request':
                         from rpg_table.dice import RollCommand

@@ -25,6 +25,7 @@ from rpg_table.claude_gm import ClaudeLink, ClaudeClaim, ClaudeAssistantLink
 from rpg_table.vision_store import Audience, VisionStore, MapWalls, MapLights, MapTerrain, MapElevation, Exploration
 from rpg_table.loot import LootShare
 from rpg_table.market import MarketStall
+from rpg_table.observer_chat import ObserverChatStore, ObserverMessage
 
 
 class RoomRecord(SQLModel, table=True):
@@ -195,7 +196,7 @@ def state_command_hash(command, action=None, token_id=None):
     return hashlib.sha256(json.dumps(request, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
 
 
-class Store(ActionStore, HiddenRollStore, VisionStore):
+class Store(ActionStore, HiddenRollStore, VisionStore, ObserverChatStore):
     def __init__(self, database_url):
         options = {}
         if database_url.startswith('sqlite:'):
@@ -220,7 +221,7 @@ class Store(ActionStore, HiddenRollStore, VisionStore):
             [ClaudeLink.__table__, ClaudeClaim.__table__, ClaudeAssistantLink.__table__],
             [MapWalls.__table__, Exploration.__table__, MapLights.__table__, MapTerrain.__table__, MapElevation.__table__], [LootShare.__table__, MarketStall.__table__],
             [RangeRequest.__table__], [DrawingColor.__table__, PinnedDrawing.__table__],
-            [DiceModeSetting.__table__], [TravelRecord.__table__, TravelOperation.__table__])
+            [DiceModeSetting.__table__], [TravelRecord.__table__, TravelOperation.__table__], [ObserverMessage.__table__])
         self.init_vision()
 
     def transaction(self, db):

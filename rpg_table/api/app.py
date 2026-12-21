@@ -26,9 +26,9 @@ from rpg_table.auth import IdentityVerifier, bearer
 from rpg_table.config import Settings
 from rpg_table.errors import TableError, envelope, request_id
 from rpg_table.logging_utils import CONTEXT, JOURNAL, STARTED_AT, begin, bind, log_event, propagate_request_id
-from rpg_table.hub import Hub
+from rpg_table.hub import Hub, witnessed
 from rpg_table.mcp.server import create_mcp
-from rpg_table.realtime import Rooms, Chat, deliver_outbox
+from rpg_table.realtime import Rooms, Chat, ObserverSay, deliver_outbox
 from rpg_table.store import Store
 from rpg_table.state import Update
 from rpg_table.dice import RollCommand, RollCorrection
@@ -976,6 +976,27 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
     async def chat(ident: UUID, body: Chat, request: Request):
         query(request, set())
         return await rooms.chat(await actor(request), str(ident), body, request.state.request_id)
+
+    @app.get('/api/v1/sessions/{ident}/observer-chat')
+    async def observer_chat_history(ident: UUID, request: Request, before_seq: int | None = Query(default=None, ge=1),
+                                    limit: int = Query(default=50, ge=1, le=200)):
+        """Chat des observateurs (OB-8, OB-9) : lu par les observateurs admis ; par les membres de la campagne une fois la
+        séance terminée ; jamais par la télé, un jeton de service ni pendant la séance."""
+        query(request, {'before_seq', 'limit'})
+        principal = await actor(request)
+        if principal.get('token_use') != 'user':
+            raise TableError(403)
+        context = await hub.authorize(principal, str(ident), request.state.request_id, permission='read', running=False)
+        ended = store.session_ended(str(ident))
+        if not context.get('observer') and not ended:
+            raise TableError(403, code='observer_chat_closed')
+        keep = (lambda at: witnessed(principal, at)) if context.get('observer') else None
+        return store.observer_history(str(ident), before_seq=before_seq, limit=limit, keep=keep) | {'readable': ended}
+
+    @app.post('/api/v1/sessions/{ident}/observer-chat')
+    async def observer_chat(ident: UUID, body: ObserverSay, request: Request):
+        query(request, set())
+        return await rooms.observer_chat(await actor(request), str(ident), body, request.state.request_id)
 
     @app.post('/api/v1/sessions/{ident}/rolls')
     async def roll(ident: UUID, body: RollCommand, request: Request):

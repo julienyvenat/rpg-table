@@ -22,7 +22,7 @@ from tests.test_tv_pairing import SECRETS, Tv, attach, secrets_at_the_table
 
 SESSION = '/api/v1/sessions/' + str(uuid4())
 ASSET = str(uuid4())
-COMMANDS = [kind for kind in Command.model_fields['type'].annotation.__args__ if kind not in ('resume', 'ping', 'timing')]
+COMMANDS = [kind for kind in Command.model_fields['type'].annotation.__args__ if kind not in ('resume', 'ping', 'timing', 'observer_chat.send')]
 
 
 class Watcher:
