@@ -244,3 +244,45 @@ def test_observer_is_not_counted_present_and_a_member_still_needs_presence(live)
             socket.send_json(command('resume', {'after_seq': 0}))
             socket.receive_json()
     assert closed.value.code == 1008
+
+
+def test_observer_media_list_has_what_the_tv_shows_and_no_earlier_history(live):
+    """OB-11 sur les médias : des publications d'avant l'admission, seule reste la dernière de chaque sorte (l'image que
+    la télé montre encore) ; les plus anciennes ne sont ni listées ni lisibles."""
+    import httpx
+    from rpg_table.sources import Sources
+    assets = {}
+
+    def remote(request):
+        ident = request.url.path.split('/')[4]
+        if request.url.path.endswith('/file'):
+            return httpx.Response(200, content=b'data', headers={'content-type': 'image/png'})
+        return httpx.Response(200, json=assets[ident])
+    sources = Sources(live.settings, transport=httpx.MockTransport(remote))
+
+    async def token(*args, **kwargs):
+        return 'UNIT_MACHINE_TOKEN'
+    sources._token = token
+    live.app.state.media_events.sources = sources
+
+    def publish(visibility='public'):
+        ident = str(uuid4())
+        assets[ident] = {'id': 'asset/' + ident, 'type': 'scene', 'mime': 'image/png', 'size_bytes': 4,
+            'campaign_ref': live.campaign.id, 'universe_ref': 'codex:universe/aria', 'url': '/api/v1/assets/' + ident + '/file',
+            'revealed': visibility == 'public', 'provenance': {'license': 'CC0'}}
+        published = live.client.post(path(live, 'media'), headers=auth(live), json={'operation_id': str(uuid4()),
+            'asset_ref': 'media:asset/' + ident, 'kind': 'scene', 'visibility': visibility})
+        assert published.status_code == 200, published.text
+        return ident
+    old, current, secret = publish(), publish(), publish('gm')
+    watcher = Watcher(live)
+    listed = lambda: [item['media']['asset_ref'] for item in watcher.get('media?view=tv').json()['items']]  # noqa: E731
+    assert listed() == ['media:asset/' + current]
+    assert watcher.get(f'media/{current}/file?view=tv').content == b'data'
+    for ident in (old, secret):
+        assert watcher.get(f'media/{ident}/file?view=tv').status_code == 404
+    later = publish()
+    assert listed() == ['media:asset/' + later]
+    tv = Tv(live)
+    assert attach(live, tv.code).status_code == 201
+    assert tv.get('media?view=tv').json()['total'] == 3  # la télé garde l'historique public de la partie
