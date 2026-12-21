@@ -48,8 +48,10 @@ def test_observer_lands_on_the_tv_view_with_a_banner_and_no_controls(table, brow
     page.wait_for_url(f'{table.origin}/sessions/{table.session}/tv', timeout=15000)
     page.locator('.tv-bar .mode-pill').wait_for(timeout=15000)
     assert page.locator('.observer-badge').inner_text() == 'Vous observez la partie'
-    # Ni chat, ni dés, ni carte X, ni « Corriger », ni chat vocal : l'écran de la télé, rien de plus.
-    assert page.locator('textarea, input[type=text], .x-card, .voice-chat').count() == 0
+    # Ni chat de la table, ni dés, ni carte X, ni « Corriger », ni chat vocal : l'écran de la télé, plus le seul champ du
+    # chat des observateurs (lot 2), qui n'écrit jamais à la table.
+    assert page.locator('textarea, input:not(.observer-chat input), .x-card, .voice-chat').count() == 0
+    assert page.locator('.observer-chat input').count() == 1
     shot(page, 'observer-tv')
     # Pas de présence à entretenir : après plus de 30 s, aucun heartbeat, et l'écran reste sur la partie.
     page.clock.run_for(65000)

@@ -19,7 +19,7 @@ from rpg_table.errors import TableError
 EVENT = 'observer_chat.message'
 
 
-class ObserverMessage(SQLModel, table=True):
+class ObserverMessage(SQLModel, table=True):  # type: ignore[call-arg]  # le plugin SQLModel manque à mypy, comme pour les autres tables
     """§9 : auteur, séance, texte ; « lisible après la séance » est vrai de toute ligne dès que la séance est terminée."""
     __table_args__ = (UniqueConstraint('session_id', 'seq'), UniqueConstraint('session_id', 'actor_sub', 'operation_id'))
     id: str = Field(primary_key=True)
@@ -91,3 +91,9 @@ class ObserverChatStore:
     def session_ended(self, session_id):
         with self.lock, Session(self.engine) as db:
             return self.lifecycle_status(db, session_id) == 'ended'
+
+    def observer_chat_readable(self, session_id):
+        """OB-9 : la séance est terminée et des observateurs y ont écrit (rien à lire sinon, donc pas de bouton)."""
+        with self.lock, Session(self.engine) as db:
+            return (self.lifecycle_status(db, session_id) == 'ended'
+                and db.exec(select(ObserverMessage.id).where(ObserverMessage.session_id == session_id)).first() is not None)

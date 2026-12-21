@@ -158,14 +158,21 @@ def test_observer_still_cannot_talk_to_the_table(live):
                             json={'operation_id': str(uuid4()), 'text': 'X'}).status_code == 403
 
 
-def test_after_the_session_ended_members_can_read_it_and_nobody_writes_any_more(live):
+def test_after_the_session_ended_members_can_read_it_and_nobody_writes_any_more(live, monkeypatch):
     """OB-9 : les joueurs (et le MJ) le lisent après la séance ; l'écrire n'est plus possible, ni à personne."""
+    async def rules_notice(context, rid):
+        return None
+    monkeypatch.setattr(live.app.state.sources, 'rules_notice', rules_notice, raising=False)
     watcher = Watcher(live)
     assert say(watcher).status_code == 200
     for who in ('gm', 'alice'):
         assert live.client.get(path(live, 'observer-chat'), headers=auth(live, who)).status_code == 403
     live.client.post(path(live, 'chat'), headers=auth(live, 'alice'), json={'operation_id': str(uuid4()), 'text': 'TABLE_TALK'})
+    store = live.app.state.store
+    assert store.observer_chat_readable(live.session_id) is False  # la séance court : pas de bouton de lecture
+    assert watcher.get('browser-context').json()['observer_chat_readable'] is False
     end_session(live)
+    assert store.observer_chat_readable(live.session_id) is True
     for who in ('gm', 'alice', 'bob'):
         response = live.client.get(path(live, 'observer-chat'), headers=auth(live, who))
         assert response.status_code == 200, (who, response.text)
