@@ -436,7 +436,7 @@ class Browser:
             raise TableError(401)
         cookie = socket.cookies[self.cookie]
         actor = await self.principal(cookie)
-        route = ('WS', socket.url.path, None)
+        route = ('WS', f'/api/v1/sessions/{session_id}/ws', None)
         if not self.presence_ready(cookie, session_id):
             # Un observateur (CDC Rôle observateur) n'a ni place ni présence ; un membre sans présence est refusé par
             # hub.authorize (401 presence_authorization_required), comme avant.
