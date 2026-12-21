@@ -27,8 +27,10 @@ def posts(page):
     return sent
 
 
-def open_player(server, browser, subject):
+def open_player(server, browser, subject, csp=False):
     page = browser.new_page(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True)
+    if csp:
+        real_csp(page)
     table = scripted(Table(page, 'player', subject, state(), gm_type='ai'))
     page.goto(f'{server}/sessions/{SESSION}')
     page.locator('.mode-pill', has_text='Narration').wait_for()
@@ -68,6 +70,16 @@ def test_the_stand_in_gets_the_host_buttons_until_the_host_comes_back(server, br
     page.close(); other.close()
 
 
+def real_csp(page):
+    """Sert l'écran avec la vraie politique de sécurité de la table : la capture doit y passer (revue YVE-465)."""
+    from rpg_table.api.browser import CSP
+
+    def handle(route):
+        response = route.fetch()
+        route.fulfill(response=response, headers=response.headers | {'content-security-policy': CSP + 'http://hub.test'})
+    page.route(f'**/sessions/{SESSION}', handle)
+
+
 def numbered(page, number):
     """La table rend le numéro du hub (v1.1, ME-19)."""
     page.route('**/api/v1/sessions/*/reports', lambda route: route.fulfill(
@@ -75,7 +87,9 @@ def numbered(page, number):
 
 
 def test_report_a_problem_from_the_player_and_the_host_screens(server, browser):
-    page, table = open_player(server, browser, ALICE)
+    page, table = open_player(server, browser, ALICE, csp=True)
+    violations = []
+    page.on('console', lambda message: violations.append(message.text) if 'Content Security Policy' in message.text else None)
     numbered(page, 42)
     sent = posts(page)
     table.push('roll.result', {'total': 17}, 2)
@@ -94,12 +108,14 @@ def test_report_a_problem_from_the_player_and_the_host_screens(server, browser):
     assert screen['viewport']['width'] == 390 and screen['browser'] and 'version' not in screen
     assert 'roll.result' in [event['text'] for event in screen['events']]
     assert '17' not in json.dumps(screen['events'])  # le type de l'événement, jamais son contenu
+    assert not violations, violations
     page.close()
 
     host = browser.new_page(viewport={'width': 1024, 'height': 768})
     gm = scripted(Table(host, 'gm', GM, state(gm=True), gm_type='ai'))
     sent = posts(host)
     numbered(host, 43)
+    real_csp(host)
     host.goto(f'{server}/sessions/{SESSION}')
     host.get_by_role('button', name='Signaler un problème').click()
     host.get_by_role('checkbox', name='Joindre une capture de mon écran').uncheck()  # ME-18
