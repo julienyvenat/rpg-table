@@ -36,7 +36,7 @@ Salles de 10 × 10 cases, une porte de 2 cases au hasard dans chaque mur intéri
 | 60 × 60 | 0,9 ms | 5,6 ms | 40 ms | 0,40 ms |
 | 120 × 120 | 2,8 ms | 20,7 ms | 98 ms | 0,33 ms |
 | 200 × 200 | 8,0 ms | 42,3 ms | 277 ms | 0,73 ms |
-| 200 × 200, arrivée enfermée | 8,1 ms | 45 ms, sans verdict (borne de 12 000 positions) ; 250 à 300 ms sans borne (un essai) | 277 ms | 1,2 ms, bloqué |
+| 200 × 200, arrivée enfermée | 8,1 ms | 45 ms, sans verdict (borne de 12 000 positions) ; 220 à 300 ms sans borne (un essai, selon le lancement) | 277 ms | 1,2 ms, bloqué |
 
 Une requête recast est 14 à 63 fois plus rapide, mais une fois le maillage construit, et il se construit 34 à 45 fois
 plus lentement que la table d'A*. A* reste sous 50 ms sur 200 × 200, hors de la boucle d'événements. Seul gain réel de recast : un verdict « bloqué » sur une très grande carte dont l'arrivée est
@@ -78,10 +78,11 @@ Salle ouverte de 60 × 60 cases, murs en biais et piliers, 10 trajets au hasard.
 | 9 | 41 | 43,1 | 41,3 | 41,3 |
 | 10 | 36 | 43,0 | 39,5 | 24,8 |
 
-recast trace un trajet en ligne brisée, 0 à 11 % plus court à vol d'oiseau que l'escalier de cases d'A*. Gain sans portée en jeu : les positions restent
-aimantées aux cases, y compris sur une carte sans grille (`map.kind` `world`, [modes.md](modes.md)), et la distance se
-compte en cases (une diagonale vaut une case, SRD 5.2.1), donnée par A*. Construction : 20 à 22 ms par maillage contre 0,5 à 1,3 ms.
-Si un tracé plus lisse était un jour demandé à l'écran, un lissage du chemin d'A* par ligne de vue suffirait.
+recast trace un trajet en ligne brisée, 0 à 11 % plus court à vol d'oiseau que l'escalier de cases d'A*. Gain sans
+portée en jeu : les positions restent aimantées aux cases, y compris sur une carte sans grille (`map.kind` `world`,
+[modes.md](modes.md)), et la distance se compte en cases (une diagonale vaut une case, SRD 5.2.1), donnée par A*.
+Construction : 20 à 22 ms par maillage contre 0,5 à 1,3 ms. Si un tracé plus lisse était un jour demandé à l'écran, un
+lissage du chemin d'A* par ligne de vue suffirait.
 
 ## Murs connus du joueur
 
