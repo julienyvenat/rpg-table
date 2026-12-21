@@ -107,7 +107,8 @@ def test_report_a_problem_from_the_player_and_the_host_screens(server, browser):
     screen = report['state']
     assert screen['viewport']['width'] == 390 and screen['browser'] and 'version' not in screen
     assert 'roll.result' in [event['text'] for event in screen['events']]
-    assert '17' not in json.dumps(screen['events'])  # le type de l'événement, jamais son contenu
+    # Le type de l'événement, jamais son contenu (l'heure seule peut contenir « 17 »).
+    assert all(set(event) == {'at', 'text'} and '17' not in event['text'] for event in screen['events'])
     assert not violations, violations
     page.close()
 
