@@ -168,6 +168,8 @@ Code : `rpg_table/pathing.py`. Sur une carte avec murs :
   rien n'est bloqué) ; l'aperçu a son propre quota de requêtes, distinct de celui des déplacements.
 - Carte sans murs : rien ne change. Un calcul en échec est journalisé (`route_failed`) et ne bloque jamais le
   déplacement.
+- **A* ou recast-navigation-js** (MV-26b, CDC v1.2) : comparés sur une grande carte, une créature grande ou très
+  grande et un déplacement hors grille, A* reste ; résultats et banc dans [trajet-comparaison.md](trajet-comparaison.md).
 
 ## Terrain difficile (Mesure des distances, lot 4, MD-15, MD-16)
 

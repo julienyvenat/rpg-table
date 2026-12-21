@@ -1,0 +1,9 @@
+{
+  "name": "bench-trajet",
+  "private": true,
+  "description": "MV-26b : comparaison A* / recast-navigation-js (banc seul, hors du service)",
+  "type": "module",
+  "dependencies": {
+    "recast-navigation": "0.44.0"
+  }
+}
