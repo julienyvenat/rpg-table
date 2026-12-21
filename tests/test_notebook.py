@@ -17,6 +17,9 @@ from tests.test_rooms import auth, live, path  # noqa: F401 (fixture)
 from tests.test_zones import socket, wait
 
 
+PDF = b'%PDF-1.7\n' + bytes(range(256)) * 4 + b'\n%%EOF\n'  # des octets quelconques : le relais ne doit rien décoder
+
+
 class Characters:
     """rpg-characters double: private entries are served to their owner's relayed call only, 404 to anyone else."""
 
@@ -31,6 +34,13 @@ class Characters:
         if acting is None:
             return httpx.Response(404, json={})
         body = json.loads(request.content) if request.content else None
+        found = re.fullmatch(r'/api/v1/characters/([0-9a-f-]{36})/notebook/pdf', request.url.path)
+        if found:  # CDC Exports PDF, lot 1 : le propriétaire seul, 403 pour tout autre appelant
+            if self.owners.get(found.group(1)) != acting:
+                return httpx.Response(403, json={})
+            return httpx.Response(200, content=PDF, headers={
+                'content-type': 'application/pdf', 'cache-control': 'no-store',
+                'content-disposition': 'attachment; filename="Alice-carnet.pdf"'})
         found = re.fullmatch(r'/api/v1/characters/([0-9a-f-]{36})/notebook(/drafts)?', request.url.path)
         if found:
             ident, drafts = found.groups()
@@ -129,6 +139,9 @@ class Sources(StateReferences):
 
     async def notebook(self, *args, **kwargs):
         return await self.real.notebook(*args, **kwargs)
+
+    async def notebook_pdf(self, *args, **kwargs):
+        return await self.real.notebook_pdf(*args, **kwargs)
 
 
 @pytest.fixture
@@ -293,6 +306,57 @@ def test_the_relay_has_no_origin_or_scope_of_its_own_choosing():
         assert error.value.status == 422
     with pytest.raises(TableError) as error:
         asyncio.run(sources.notebook('GET', '/api/v1/notebook/' + str(uuid4()), 'service/table', 'rid'))  # not a human
+    assert error.value.status == 422
+
+
+def test_the_pdf_is_relayed_byte_for_byte_to_its_owner_only(book):
+    """PDF-3, PDF-4 : le PDF du personnage assis du joueur passe tel quel ; le sujet est celui du jeton, jamais un paramètre."""
+    live = book
+    response = live.client.get(url(live, '/pdf'), headers=auth(live, 'alice'), params={'lang': 'en', 'ink': 'light'})
+    assert response.status_code == 200 and response.content == PDF
+    assert response.headers['content-type'] == 'application/pdf' and response.headers['cache-control'] == 'no-store'
+    assert response.headers['content-disposition'] == 'attachment; filename="Alice-carnet.pdf"'
+    method, called, params, acting, _ = live.characters.requests[-1]
+    assert (method, called, params) == ('GET', f"/api/v1/characters/{live.refs['alice'].split('/')[-1]}/notebook/pdf",
+                                        {'lang': 'en', 'ink': 'light'}) and acting == live.alice.id
+    assert live.sources.scopes[-1] == ('characters', ('characters:read', 'characters:state'))
+    # Par défaut : langue française, encre normale.
+    live.client.get(url(live, '/pdf'), headers=auth(live, 'bob'))
+    assert live.characters.requests[-1][2] == {'lang': 'fr', 'ink': 'normal'} and live.characters.requests[-1][3] == live.bob.id
+    # Ni un autre sujet, ni un autre personnage, ni un paramètre inconnu ne se choisissent depuis le client.
+    for extra in ({'character': live.refs['bob']}, {'sub': live.bob.id}, {'lang': 'de'}, {'ink': 'rouge'}):
+        assert live.client.get(url(live, '/pdf'), headers=auth(live, 'alice'), params=extra).status_code == 422
+    assert live.client.get(url(live, '/pdf'), headers=auth(live, 'alice') | {'X-Acting-Sub': live.bob.id}).status_code == 200
+    assert live.characters.requests[-1][3] == live.alice.id
+
+
+def test_the_gm_and_strangers_get_no_pdf_and_a_refusal_is_relayed(book):
+    live = book
+    count = len(live.characters.requests)
+    for who in ('gm', 'outsider'):
+        assert live.client.get(url(live, '/pdf'), headers=auth(live, who)).status_code in (403, 404)
+    assert len(live.characters.requests) == count  # refusé avant tout appel à rpg-characters
+    live.characters.owners = {ident: 'user/other' for ident in live.characters.owners}  # le propriétaire a changé : 403 relayé
+    refused = live.client.get(url(live, '/pdf'), headers=auth(live, 'alice'))
+    assert refused.status_code == 403 and refused.headers['content-type'].startswith('application/json') and 'error' in refused.json()
+
+
+def test_the_pdf_relay_rejects_what_is_not_a_pdf_and_keeps_nothing_on_disk(book, tmp_path_factory, monkeypatch):
+    import asyncio
+    from rpg_table.errors import TableError
+    live = book
+    work = tmp_path_factory.mktemp('cwd')
+    monkeypatch.chdir(work)
+    monkeypatch.setenv('TMPDIR', str(work))
+    live.client.get(url(live, '/pdf'), headers=auth(live, 'alice'))
+    assert list(work.iterdir()) == []
+    sources = Sources(lambda request: httpx.Response(200, content=b'<html>', headers={'content-type': 'application/pdf'}))
+    path = '/api/v1/characters/' + str(uuid4()) + '/notebook/pdf'
+    with pytest.raises(TableError) as error:
+        asyncio.run(sources.notebook_pdf(path, 'user/x', 'rid', params={}))
+    assert error.value.status == 503
+    with pytest.raises(TableError) as error:
+        asyncio.run(sources.notebook_pdf('/api/v1/notebook/pdf', 'user/x', 'rid', params={}))
     assert error.value.status == 422
 
 

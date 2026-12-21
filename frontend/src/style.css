@@ -365,6 +365,7 @@ article.undone p{text-decoration:line-through;opacity:.65}
 .notebook-scope{display:grid;grid-template-columns:1fr 1fr;gap:.5rem}.notebook-scope .notebook-new{grid-column:1/-1}
 .notebook-scope .current,.notebook-kinds .current{border-color:var(--gold);color:var(--gold)}
 .notebook-search{margin:.6rem 0}.notebook-kinds{display:flex;gap:.4rem;overflow-x:auto;padding-bottom:.3rem;margin-bottom:.4rem}.notebook-kinds button{flex:none}
+.notebook-export{margin:.4rem 0;align-items:center}.notebook-export select{min-height:44px}.notebook-export button{min-height:44px}
 .notebook-list li{display:block}.notebook-entry .entry-head{display:flex;flex-direction:column;align-items:flex-start;width:100%;text-align:left;border:0;padding:.4rem 0}
 .notebook-entry.kind-document .entry-head strong::before{content:'📜 '}.notebook-entry.theirs .entry-head small{color:var(--da-private)}
 .entry-text{white-space:pre-wrap;overflow-wrap:anywhere;font-family:var(--da-font-story);margin:.3rem 0}
