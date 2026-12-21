@@ -796,9 +796,12 @@ class HiddenRolls:
         context = await self.rooms.hub.authorize(actor, session_id, rid, permission='read', running=False)
         self.rooms.store.snapshot(session_id, context['campaign_ref'])
         gm = context['role'] == 'gm' and not tv
+        from rpg_table.hub import witnessed
         if recent:
-            # What a screen needs at (re)connection: every open roll and the newest `limit` closed ones.
-            every = self.rooms.store.hidden_recent(session_id, limit)
+            # What a screen needs at (re)connection: every open roll and the newest `limit` closed ones; an observer
+            # gets no closed roll from before their admission (OB-11).
+            every = [item for item in self.rooms.store.hidden_recent(session_id, limit)
+                     if item['status'] in OPEN or witnessed(actor, item['created_at'])]
             items = every if gm else [item for item in (project_hidden_roll(view, 'player') for view in every) if item]
             return {'items': items, 'total': len(items), 'limit': limit, 'offset': 0}
         # The shared TV is a public audience, even when opened with the GM's account.
@@ -807,6 +810,7 @@ class HiddenRolls:
         else:
             # Projection before pagination: players never count what they may not see.
             every, _ = self.rooms.store.hidden_rolls(session_id, status=status, limit=10000)
+            every = [item for item in every if item['status'] in OPEN or witnessed(actor, item['created_at'])]
             visible = [item for item in (project_hidden_roll(view, 'player') for view in every) if item is not None]
             items, total = visible[offset:offset + limit], len(visible)
         return {'items': items, 'total': total, 'limit': limit, 'offset': offset}

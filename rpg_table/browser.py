@@ -408,11 +408,13 @@ class Browser:
             return None
 
     async def actor(self, request):
+        # La requête (méthode, chemin, vue) suit l'acteur : un observateur n'a que les lectures de la télé (hub.OBSERVER_READS).
+        route = (request.method, request.url.path, request.query_params.get('view'))
         if request.headers.get('authorization') is not None:
             if request.headers.get('origin') is not None or request.headers.get('cookie'):
                 raise TableError(401)
             from rpg_table.auth import bearer
-            return await self.identity.verify(bearer(request.headers))
+            return await self.identity.verify(bearer(request.headers)) | {'_route': route}
         if not request.cookies.get(self.cookie) and request.cookies.get(self.tv_cookie):
             tv = request.cookies[self.tv_cookie]
             actor = self.tv_principal(tv)
@@ -423,7 +425,7 @@ class Browser:
         actor = await self.principal(cookie)
         if request.method not in ('GET', 'HEAD', 'OPTIONS'):
             self.check_csrf(request, cookie)
-        return actor
+        return actor | {'_route': route}
 
     async def websocket_actor(self, socket, session_id):
         if (socket.headers.get('origin') == self.origin and socket.headers.get('authorization') is None
@@ -434,8 +436,13 @@ class Browser:
             raise TableError(401)
         cookie = socket.cookies[self.cookie]
         actor = await self.principal(cookie)
+        route = ('WS', socket.url.path, None)
+        if not self.presence_ready(cookie, session_id):
+            # Un observateur (CDC Rôle observateur) n'a ni place ni présence ; un membre sans présence est refusé par
+            # hub.authorize (401 presence_authorization_required), comme avant.
+            return actor | {'_presence': False, '_route': route}
         await self.heartbeat(cookie, session_id, request_id())
-        return actor | {'_browser_session_id': session_id}
+        return actor | {'_browser_session_id': session_id, '_route': route}
 
     async def validate_actor(self, actor):
         if actor.get('_tv_key'):

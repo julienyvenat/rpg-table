@@ -18,12 +18,12 @@ export function useTable(view:'default'|'tv'='default'){
     try{const [user,current]=await Promise.all([api('/auth/me'),api(base+'/browser-context')]);setMe(user);setContext(current);setError(current.presence_ready?'connection_required':'presence_authorization_required');return current.presence_ready as boolean;}
     catch(err){setError((err as Error).message);if(presenceRefused(err))setContext(old=>old?{...old,presence_ready:false}:old);return !presenceRefused(err);}
   },[base]);
-  const game=useGameWebSocket(session,Boolean(context?.presence_ready&&context.table_ready&&!expired&&(!context.tv||context.session_state==='running')),view==='tv'?expire:recoverPresence,lang,view,me?.subject);
+  const game=useGameWebSocket(session,Boolean(context?.presence_ready&&context.table_ready&&!expired&&(!(context.tv||context.observer)||context.session_state==='running')),view==='tv'?expire:recoverPresence,lang,view,me?.subject);
   const refresh=useCallback(async()=>{const value=await api(base+'/browser-context');setContext(value);return value as Context;},[base]);
   useEffect(()=>{let active=true;Promise.all([api('/auth/me'),refresh()]).then(([value])=>{if(active)setMe(value);}).catch(err=>{if(active)setError(err.message);}).finally(()=>{if(active)setLoading(false);});return()=>{active=false;};},[refresh]);
   useEffect(()=>{if(!me)return;const timer=setTimeout(expire,Math.min(2**31-1,Math.max(0,me.expires_at*1000-Date.now()-1200)));/* setTimeout fires at once beyond 2^31-1 ms. */return()=>clearTimeout(timer);},[me,expire]);
   useEffect(()=>{if(!context||expired)return;const timer=setInterval(()=>{if(document.visibilityState!=='visible')return;if(context.presence_ready&&me)api(base+'/heartbeat',{method:'POST',body:'{}'},me.csrf_token).then(refresh).catch(err=>{setError(err.message);if(presenceRefused(err))setContext(old=>old?{...old,presence_ready:false}:old);});else refresh().catch(err=>setError(err.message));},30000);return()=>clearInterval(timer);},[context,base,me,expired,refresh]);
-  useEffect(()=>{if(!context||context.table_ready&&(!context.tv||context.session_state==='running'))return;const timer=setInterval(()=>{refresh().catch(err=>setError(err.message));},5000);return()=>clearInterval(timer);},[context,refresh]);
+  useEffect(()=>{if(!context||context.table_ready&&(!(context.tv||context.observer)||context.session_state==='running'))return;const timer=setInterval(()=>{refresh().catch(err=>setError(err.message));},5000);return()=>clearInterval(timer);},[context,refresh]);
   const ready=Boolean(context?.table_ready&&context.presence_ready);
   const suffix=view==='tv'?'?view=tv':'';
   const loadParty=useCallback(()=>api(base+'/party'+suffix).then(setParty).catch(()=>setParty(null)),[base,suffix]);
