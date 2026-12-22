@@ -112,8 +112,14 @@ def test_a_song_touching_a_line_is_no_longer_offered(tables):  # noqa: F811
     assert [t['id'] for t in listed] == [KEPT['id'], SONG['id']]
     assert listed[1]['song'] == {'lang': 'fr', 'lyrics': 'Levez vos chopes'} and 'song' not in listed[0]
     assert ambiance(live, {'track': SONG['id']}).status_code == 200
+    ident = SONG['id'].removeprefix('music/')
+    assert audio(live, ident, 'alice').status_code == 200
     limits(live, 'alice', [{'type': 'line', 'theme': 'addiction'}])  # ligne posée après coup
     assert [t['id'] for t in library(live).json()['items']] == [KEPT['id']]
+    service = live.app.state.rooms.ambiance
+    for key, (_, value) in list(service.offered.items()):
+        service.offered[key] = (0, value)  # 30 s plus tard : la chanson en cours n'est plus relayée, même au MJ
+    assert audio(live, ident, 'alice').status_code == 404 and audio(live, ident).status_code == 404
     assert ambiance(live, {'track': SONG['id']}).status_code == 422
     assert 'addiction' not in library(live).text  # les thèmes ne sortent jamais de la table
     limits(live, 'alice', [])

@@ -202,8 +202,8 @@ la table refuse de le jouer (422).
   ligne d'un joueur de la campagne ou retiré du scénario (mêmes lignes que les tables aléatoires,
   `RandomTables.lines`), y compris une ligne posée après que le créateur l'a gardée : la liste est relue à chaque
   ouverture du pupitre. Limites illisibles : aucune chanson proposée, les morceaux instrumentaux restent. Les thèmes
-  ne sortent jamais de la table. Une chanson déjà en cours de lecture quand une ligne est posée continue jusqu'au
-  prochain changement de piste.
+  ne sortent jamais de la table. Une chanson en cours de lecture quand une ligne est posée n'est plus relayée (404),
+  au plus 30 s plus tard : le relais audio relit les morceaux proposés de la campagne toutes les 30 s.
 
 Tests : `tests/test_ambiance_universe.py` (vrai hub, codex simulé), `tests/test_ambiance_browser.py`
 (`test_the_console_offers_the_universe_music_and_the_tv_plays_it`).
