@@ -42,7 +42,7 @@ partie ; `POST /table` par le MJ effectue cette initialisation explicite.
 | MJ humain | `POST /narrations`, `POST /consult/{narrator,arbiter,scene}` | [MJ humain](human-gm.md) |
 | Médias et voix | `POST/GET /media`, `GET /media/{uuid}/file` | [Médias](media.md) |
 | Télé (hôte) | `POST/GET /tv-pairings`, `DELETE /tv-pairings/{uuid}` ; page `GET /tv` | [Modes](modes.md#rattacher-la-télé-p-5) |
-| Observateur | lectures de la télé seulement (`view=tv`), aucune écriture ni MCP ; admis par le hub à chaque autorisation | [Observateurs](observers.md) |
+| Observateur | lectures de la télé seulement (`view=tv`), aucune écriture ni MCP, hors le chat des observateurs ; admis par le hub à chaque autorisation | [Observateurs](observers.md) |
 | Moteur de règles | `POST /resolve`, `GET /referrals`, `POST /referrals/{uuid}/decision`, `POST /clock` | [Moteur de règles](rules-engine.md) |
 | Carnet du joueur (relais rpg-characters) | `GET`/`POST /notebook`, `PATCH`/`DELETE /notebook/{uuid}`, `GET`/`PUT`/`DELETE /notebook/drafts` | [Carnet du joueur](notebook.md) |
 | Portées et exceptions de portée | `POST /ranges`, `POST`/`GET`/`PATCH /range-requests`, `POST /range-requests/{uuid}/decision` | [Mesure des distances](measures.md) |

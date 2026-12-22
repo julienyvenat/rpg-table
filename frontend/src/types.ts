@@ -3,6 +3,8 @@ export type Mode='narration'|'exploration'|'combat';
 export type Context={session_id:string;subject:string;role:'gm'|'player';gm_type:'human'|'ai';session_state:string;voice_enabled:boolean;name:string;presence_ready:boolean;table_ready:boolean;agents_ready:boolean;agents_pending:boolean;character_ref:string|null;seated?:boolean;participants:{subject:string;role:string;character_ref:string|null}[];tv?:boolean;
   // CDC Rôle observateur (OB-1, OB-2) : ni place ni action ; la table le mène à la vue de la télé (/tv).
   observer?:boolean;
+  // Chat des observateurs (OB-9) : vrai aux joueurs et au MJ quand la séance est terminée et que des observateurs y ont écrit.
+  observer_chat_readable?:boolean;
   // Univers sur un système de règles absent de la plateforme (texte seul) : la table n'applique aucune règle.
   rules?:{absent:boolean;system:string|null};
   // ME-7 : messages dans l'univers au ton de l'univers (fiche de direction artistique, partie voix), par cas du catalogue.

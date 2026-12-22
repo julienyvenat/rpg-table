@@ -37,6 +37,7 @@ import {StoryStage} from '../components/StoryStage';
 import {TurnPause} from '../components/TurnPause';
 import {GuidedMessage} from '../components/GuidedMessage';
 import {RecapPanel} from '../components/Recap';
+import {ObserverChatArchive} from '../components/ObserverChat';
 import {ActiveZones,GmZones,ZonePad,useActiveZones} from '../components/Zones';
 import {useMeasureTool,useSharedMeasures} from '../components/Measure';
 import {useDrawingTool} from '../components/Drawing';
@@ -146,6 +147,7 @@ export function GmView({table}:{table:Table}){
       {mode==='combat'&&<GmRangeRequests table={table} readonly={host}/>}
       <DueConditions table={table} catalog={catalog} remove={host?undefined:conditionActions.remove}/>
       <RecapPanel table={table} events={game.events} canRead={context!.gm_type==='human'}/>
+      <ObserverChatArchive table={table}/>
       {mode==='narration'&&<div className="columns">
         <div className="column"><Notes snapshot={snapshot} send={send} readonly={host}/><Prepared table={table} readonly={host} offScript={Boolean(snapshot.notes?.off_script)}/><Upcoming table={table} readonly={host}/>
           <StoryStage events={game.events} scenes={table.publications.filter(item=>item.media?.kind==='scene').map(item=>({...item,payload:item.media}))} base={table.base} visual={staging.fx.visual} card={staging.sceneCard} gm pending={table.pending}/>

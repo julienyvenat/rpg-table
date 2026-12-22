@@ -1,4 +1,4 @@
-# Rôle observateur (lot 1 : vue de la télé, aucune action)
+# Rôle observateur (lot 1 : vue de la télé, aucune action ; lot 2 : chat des observateurs)
 
 CDC « JDR 4.0 - CDC Rôle observateur » v1.0 (OB-1, OB-2, OB-11, §7). Le hub tient les observateurs et leur admission
 (contrat `rpg-hub/docs/observers.md`, lot 0) ; la table les admet en lisant ce contrat, rien d'autre ne change.
@@ -53,5 +53,38 @@ Décision (OB-1 contre OB-11) : la carte du monde (lieux entendus ou visités) e
 la télé ; ils font partie de l'état affiché, pas de l'historique de la partie (chat, journal, jets).
 
 Une route ajoutée plus tard est donc fermée à l'observateur tant qu'elle n'est pas inscrite dans `OBSERVER_READS`.
+
+Seule exception (lot 2) : le chat des observateurs, ci-dessous. `chat.send`, le chat de la table, les messages privés et
+« Corriger » restent fermés : l'observateur ne parle jamais à la table.
+
+## Le chat des observateurs (lot 2, OB-8, OB-9, §9)
+
+Un canal à part, **pas** un message de la table : ses lignes sont dans leur propre table (`ObserverMessage`,
+`rpg_table/observer_chat.py`), hors de `ChatEvent`. Aucun chemin qui lit le chat (événements, historiques `GET /chat`,
+messages privés, journal du hub, résumé de fin de séance, console de l'hôte, MJ IA) ne peut donc le renvoyer. Une ligne :
+auteur (`actor_sub`, jamais le client), séance, texte, date ; elle prend un `seq` de la séance, comme tout événement
+(une lacune dans la suite des `seq` d'un joueur ne dit que « il s'est passé quelque chose », comme un jet du MJ ; limite
+assumée, jamais le contenu).
+
+| | pendant la séance | séance terminée (`ended`) |
+|---|---|---|
+| Observateur admis | écrit et lit | lit (ne peut plus écrire : 409 `session_ended`) |
+| MJ (pas de souffleur), joueur | rien : 403 `observer_chat_closed`, aucun événement WebSocket | lit, en lecture seule |
+| Télé, jeton de service, MJ IA | rien | rien |
+
+- `POST /api/v1/sessions/{id}/observer-chat` `{operation_id, text}` (1 à 2000 caractères, ni destinataire ni canal) : un
+  observateur admis, par son navigateur seulement (Bearer et MCP : 403). Rejouer la même opération renvoie la même
+  ligne ; le même identifiant avec un autre texte : 409. Réponse `{operation_id, event_id, seq}`.
+- `GET /api/v1/sessions/{id}/observer-chat?limit=&before_seq=` : `{items, next_before_seq, readable}` ; `readable` dit que
+  la séance est terminée. Un observateur ne reçoit rien d'antérieur à son admission (OB-11). Les membres qui le relisent
+  ne reçoivent ni `actor_sub` ni aucun autre identifiant d'observateur (« Un observateur »).
+- WebSocket : commande `observer_chat.send` (même corps), seule commande d'écriture d'un observateur ; refusée à tout
+  autre (`forbidden`). Événement `observer_chat.message`, envoyé aux seuls pairs observateurs (filtre à la diffusion et
+  à la livraison) et rejoué à la reprise ; `project_event` le refuse pour tout autre public.
+- `browser-context.observer_chat_readable` : vrai aux membres quand la séance est terminée **et** que des observateurs ont
+  écrit ; il montre le bouton « Lire le chat des observateurs » du récapitulatif (joueur : onglet récit ; MJ : sous
+  « Précédemment dans la campagne »). Rien n'est lu avant l'ouverture du bouton.
+
+Tests : `tests/test_observer_chat.py` (vrai hub), `tests/test_observer_chat_browser.py` (navigateur, FR et EN).
 
 Tests : `tests/test_observer.py` (vrai hub), `tests/test_observer_browser.py` (navigateur).

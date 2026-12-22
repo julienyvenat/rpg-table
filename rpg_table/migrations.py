@@ -18,7 +18,7 @@ def add_missing_columns(connection, tables):
             connection.exec_driver_sql(f'ALTER TABLE {table.name} ADD COLUMN {name} {kind}')
 
 
-def upgrade(engine, initial_tables, state_tables, roll_table, activity_tables=(), preparation_tables=(), chat_tables=(), lifecycle_tables=(), rules_tables=(), hidden_roll_tables=(), console_tables=(), zone_tables=(), scene_tables=(), claude_tables=(), vision_tables=(), loot_tables=(), range_tables=(), drawing_tables=(), dice_tables=(), travel_tables=()):
+def upgrade(engine, initial_tables, state_tables, roll_table, activity_tables=(), preparation_tables=(), chat_tables=(), lifecycle_tables=(), rules_tables=(), hidden_roll_tables=(), console_tables=(), zone_tables=(), scene_tables=(), claude_tables=(), vision_tables=(), loot_tables=(), range_tables=(), drawing_tables=(), dice_tables=(), travel_tables=(), observer_tables=()):
     with engine.begin() as connection:
         if engine.dialect.name == 'sqlite':
             connection.exec_driver_sql('BEGIN IMMEDIATE')
@@ -153,6 +153,9 @@ def upgrade(engine, initial_tables, state_tables, roll_table, activity_tables=()
             table.create(connection, checkfirst=True)
         # Carte du monde, lot 2 : voyage de chaque campagne et ses opérations ; même règle additive.
         for table in travel_tables:
+            table.create(connection, checkfirst=True)
+        # Rôle observateur, lot 2 : chat des observateurs, hors du chat de la table ; même règle additive.
+        for table in observer_tables:
             table.create(connection, checkfirst=True)
         # Jets en un clic, lot 3 : jet de la fiche demandé et demande secrète ; colonnes additives, même règle.
         add_missing_columns(connection, hidden_roll_tables[:1])

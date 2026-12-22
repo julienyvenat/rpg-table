@@ -14,12 +14,14 @@ from rpg_table.errors import TableError
 # Rôle observateur (CDC Rôle observateur, OB-1, OB-2 ; rpg-hub docs/observers.md) : liste blanche des lectures d'un
 # observateur admis, celles de la télé, toujours en vue publique (`view=tv`) quand la route a une vue. Rien d'autre :
 # une route absente d'ici, une écriture, le MCP ou une commande WebSocket hors `OBSERVER_COMMANDS` lui sont refusés.
-OBSERVER_READS = re.compile(r'/api/v1/sessions/[0-9a-f-]{36}(?P<path>/ws|/browser-context|/conditions/catalog|/zones/catalog'
+# Seule exception (lot 2, OB-8) : le chat des observateurs, un canal à part que lui seul écrit (`OBSERVER_WRITES`).
+OBSERVER_READS = re.compile(r'/api/v1/sessions/[0-9a-f-]{36}(?P<path>/ws|/browser-context|/observer-chat|/conditions/catalog|/zones/catalog'
     r'|/travel|/scenes/files/[^/]+/\d+|/assets/[0-9a-f-]{36}/file|(?P<public>/party|/media|/media/[0-9a-f-]{36}/file'
     r'|/hidden-rolls|/zones|/measures|/scenes/stage|/world-map|/world-map/[^/]+/image|/voice/[0-9a-f-]{36}'
     r'|/voice/[0-9a-f-]{36}/\d+|/npc/[0-9a-f-]{36}/(?:audio|portrait)|/ambiance/source|/ambiance/library'
     r'|/ambiance/tracks/[^/]+))')
-OBSERVER_COMMANDS = ('ping', 'timing')
+OBSERVER_COMMANDS = ('ping', 'timing', 'observer_chat.send')
+OBSERVER_WRITES = ('/observer-chat',)
 
 
 def public_screen(actor):
@@ -29,9 +31,11 @@ def public_screen(actor):
 
 def observer_read(route):
     """`route` : (méthode, chemin, valeur de `view`) posé par la table sur l'acteur d'une requête navigateur."""
-    if not isinstance(route, tuple) or len(route) != 3 or route[0] not in ('GET', 'HEAD', 'WS'):
+    if not isinstance(route, tuple) or len(route) != 3 or route[0] not in ('GET', 'HEAD', 'WS', 'POST'):
         return False
     match = OBSERVER_READS.fullmatch(route[1])
+    if match is not None and route[0] == 'POST':
+        return match['path'] in OBSERVER_WRITES
     return match is not None and (match['public'] is None or route[2] == 'tv') and (route[0] == 'WS') == (match['path'] == '/ws')
 
 

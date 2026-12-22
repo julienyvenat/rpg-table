@@ -31,6 +31,7 @@ import {ScreenStage} from '../components/RoomScreen';
 import type {Table} from '../hooks/useTable';
 import type {MapElement} from '../components/BattleMap';
 import {useCombatFx} from '../effects/useCombatFx';
+import {ObserverChat} from '../components/ObserverChat';
 
 // Un seul départ vers /tv : deux location.replace coup sur coup annulent la première navigation (ERR_ABORTED).
 let leaving=false;
@@ -117,6 +118,7 @@ function TvScreen({table}:{table:Table}){
     <TvRolls events={game.events} lang={table.lang} nameOf={nameOf} since={snapshot.last_seq}/>
     <TvRandomDraw events={game.events}/>
     <footer className="tv-party"><PartyBar table={table} compact/></footer>
+    {table.context?.observer&&<ObserverChat table={table}/>/* OB-8 : le seul champ de saisie d'un observateur, jamais vers la table */}
     {me&&<span className="sr-only">Connecté en tant que {me.subject}</span>}
   </div>;
 }

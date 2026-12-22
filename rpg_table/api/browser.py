@@ -369,6 +369,8 @@ def attach_browser(app, browser):
                 'voice_enabled': value['session'].get('voice_enabled') is True,
                 'name': value['session'].get('name') or 'Table de jeu', 'character_ref': own,
                 'presence_ready': presence, 'tv': tv, 'observer': observer,
+                # Chat des observateurs (OB-9) : relisible par les joueurs et le MJ quand la séance est terminée.
+                'observer_chat_readable': not tv and not observer and app.state.store.observer_chat_readable(str(ident)),
                 # H-5 : MJ IA en pause ou hôte aux commandes, connu de tous les écrans dès l'ouverture.
                 'ai_control': app.state.store.ai_control(str(ident)),
                 # FIP-21, FIP-22 : fournisseur, modèle et membre du MJ IA, et à qui partent les échanges ; aucun montant.

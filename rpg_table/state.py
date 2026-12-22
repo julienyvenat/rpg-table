@@ -644,6 +644,8 @@ def chat_visible(payload: dict, role: str, subject: str | None):
 def project_event(event: dict, role: str, subject: str | None = None, vision=None):
     """`vision`: the audience (`vision_store.Audience`) on a map with walls: its view of states, and no event names a
     creature it does not perceive."""
+    if str(event.get('type', '')).startswith('observer_chat.'):
+        return None  # Chat des observateurs (OB-8) : la table ne le projette pour personne, il a son propre chemin
     if str(event.get('type', '')).startswith('voice.'):
         # Chat vocal (lot 0) : chaque trame est déjà adressée à son seul écran par la table, et ne parle d'aucune créature.
         return {key: deepcopy(value) for key, value in event.items() if key != 'transient'}

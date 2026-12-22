@@ -25,6 +25,7 @@ import {PresentationView} from '../components/PresentationView';
 import {StoryStage} from '../components/StoryStage';
 import {TurnPause} from '../components/TurnPause';
 import {RecapPanel} from '../components/Recap';
+import {ObserverChatArchive} from '../components/ObserverChat';
 import {WaitingLine} from '../components/PreparedScenes';
 import {ActiveZones,MapScreen,ZonePad,useActiveZones} from '../components/Zones';
 import {useSharedMeasures} from '../components/Measure';
@@ -139,7 +140,7 @@ export function PlayerView({table}:{table:Table}){
       {audio.enabled&&voice.speaking&&<p className="muted small" role="status">🎧 Lecture privée{voice.source==='browser'?' (voix du navigateur)':''}…</p>}
       {snapshot.scene?.title&&<p className="eyebrow">{snapshot.scene.title}</p>}
       <WaitingLine events={game.events}/>
-      {tab==='recit'&&<><RecapPanel table={table} events={game.events}/>
+      {tab==='recit'&&<><RecapPanel table={table} events={game.events}/><ObserverChatArchive table={table}/>
         <StoryStage events={game.events} scenes={table.publications.filter(item=>item.media?.kind==='scene').map(item=>({...item,payload:item.media}))} base={table.base} visual={staging.fx.visual} card={staging.sceneCard} pending={table.pending}/>
         <PresentationView session={table.session}/>
         <HelpTip help={help} id="recit" current={tip}/>
