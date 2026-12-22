@@ -8,7 +8,8 @@ from rpg_table.hub import observer_read
 from tests.test_ambiance import ambiance
 from tests.test_combat import snapshot
 from tests.test_rooms import auth, live, path  # noqa: F401 (fixture)
-from tests.test_scenes import table as scenes  # noqa: F401 (fixture)
+from tests.test_random_tables import limits, tables  # noqa: F401 (fixture)
+from tests.test_scenes import table, table as scenes  # noqa: F401 (fixture)
 
 KEPT = {'id': 'music/0123456789ab', 'title': 'Chant elfique — version 2', 'description': 'SCENE_SECRET', 'status': 'kept',
         'duration_seconds': 150.0, 'scene_id': 'scene/crypt', 'model': 'ace-step-1.5-turbo', 'license': {'license': 'MIT'}}
@@ -95,3 +96,36 @@ def test_ranges_and_observers():
     assert observer_read(('GET', session + '/ambiance/universe-music/0123456789ab', 'tv'))
     assert not observer_read(('GET', session + '/ambiance/universe-music/0123456789ab', 'default'))
     assert not observer_read(('GET', session + '/ambiance/universe-music', 'tv'))
+
+
+SONG = KEPT | {'id': 'music/5050505050ab', 'title': 'Chant de taverne — version 1', 'status': 'to_review',
+               'song': {'id': 'song/5050505050ab', 'lang': 'fr', 'lyrics': 'Levez vos chopes', 'themes': ['addiction']}}
+
+
+def test_a_song_touching_a_line_is_no_longer_offered(tables):  # noqa: F811
+    """Lot 5 (MG-14) : une chanson dont un thème est sur la ligne d'un joueur, ou retiré du scénario, n'est plus
+    proposée au pupitre ni jouable, même si la ligne est posée après que le créateur l'a gardée ; les morceaux
+    instrumentaux restent. Limites illisibles : aucune chanson proposée."""
+    live, codex = tables.live, tables.codex
+    codex.music = [KEPT, SONG]
+    listed = library(live).json()['items']
+    assert [t['id'] for t in listed] == [KEPT['id'], SONG['id']]
+    assert listed[1]['song'] == {'lang': 'fr', 'lyrics': 'Levez vos chopes'} and 'song' not in listed[0]
+    assert ambiance(live, {'track': SONG['id']}).status_code == 200
+    limits(live, 'alice', [{'type': 'line', 'theme': 'addiction'}])  # ligne posée après coup
+    assert [t['id'] for t in library(live).json()['items']] == [KEPT['id']]
+    assert ambiance(live, {'track': SONG['id']}).status_code == 422
+    assert 'addiction' not in library(live).text  # les thèmes ne sortent jamais de la table
+    limits(live, 'alice', [])
+    codex.themes = [{'theme': 'addiction', 'treatment': 'removed'}]  # retiré du scénario par le créateur
+    assert [t['id'] for t in library(live).json()['items']] == [KEPT['id']]
+    codex.themes = []
+    assert [t['id'] for t in library(live).json()['items']] == [KEPT['id'], SONG['id']]
+    original = live.app.state.hub.request
+
+    async def no_limits(method, path_, rid, **kwargs):
+        if path_.endswith('/limits/lines'):
+            raise TableError(503)
+        return await original(method, path_, rid, **kwargs)
+    live.app.state.hub.request = no_limits
+    assert [t['id'] for t in library(live).json()['items']] == [KEPT['id']]

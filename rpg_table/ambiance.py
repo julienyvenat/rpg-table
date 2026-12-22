@@ -19,6 +19,9 @@ le ducking (`frontend/src/audio/mixer.ts`).
 - Musique générée (CDC « Musique générée en local », lot 2) : le pupitre propose aussi les morceaux de la bibliothèque
   musicale de l'univers (rpg-codex), gardés ou « à écouter », jamais les rejetés. Le MJ les liste ; un joueur, la TV ou un
   observateur n'entend que le morceau en cours (`track: music/…`), sans titre ni description.
+- Chansons du monde du jeu (même CDC, lot 5, MG-14) : une chanson dont un thème est sur la ligne d'un joueur de la
+  campagne, ou retiré du scénario, n'est ni proposée ni jouable, même posée après coup ; limites illisibles, aucune
+  chanson. Les morceaux instrumentaux ne changent pas.
 """
 import asyncio
 from collections import OrderedDict
@@ -383,14 +386,33 @@ class AmbianceService:
         return {'items': await self.universe_tracks(context, rid)}
 
     async def universe_tracks(self, context, rid):
+        """Morceaux jouables de l'univers. Une chanson (lot 5) dont un thème est une ligne, celle d'un joueur de la
+        campagne ou retirée du scénario, n'est pas proposée, même gardée avant la ligne (MG-14) ; limites illisibles :
+        aucune chanson. Ses thèmes ne sortent jamais de la table."""
         body = await self.rooms.scenes.codex('/music', context, rid)
         items = body.get('items') if isinstance(body, dict) else None
         if not isinstance(items, list):
             raise TableError(503)
-        return [{key: item[key] for key in ('id', 'title', 'status', 'duration_seconds', 'scene_id', 'model', 'license')
-                 if key in item} for item in items
-                if isinstance(item, dict) and isinstance(item.get('id'), str) and UNIVERSE_TRACK.fullmatch(item['id'])
-                and item.get('status') in ('kept', 'to_review')]
+        items = [item for item in items if isinstance(item, dict) and isinstance(item.get('id'), str)
+                 and UNIVERSE_TRACK.fullmatch(item['id']) and item.get('status') in ('kept', 'to_review')]
+        lines = None
+        if any(item.get('song') for item in items):
+            try:
+                lines = set(await self.rooms.random_tables.lines(context, rid))
+            except (TableError, AttributeError):
+                lines = None
+        tracks = []
+        for item in items:
+            track = {key: item[key] for key in ('id', 'title', 'status', 'duration_seconds', 'scene_id', 'model', 'license')
+                     if key in item}
+            song = item.get('song')
+            if song:
+                themes = song.get('themes') if isinstance(song, dict) else None
+                if lines is None or not isinstance(themes, list) or set(themes) & lines:
+                    continue
+                track['song'] = {key: song[key] for key in ('lang', 'lyrics') if isinstance(song.get(key), str)}
+            tracks.append(track)
+        return tracks
 
     async def universe_audio(self, actor, session, ident, rid, byte_range=None, *, view='default'):
         """Fichier d'un morceau de l'univers, relayé depuis le codex. Le MJ écoute tout morceau proposé ; un joueur, la TV
