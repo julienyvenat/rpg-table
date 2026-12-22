@@ -42,7 +42,7 @@ export function AmbianceConsole({table}:{table:Table}){
     </div>
     {(music.length>0||universe.length>0)&&<label>Piste<select value={ambiance.track||''} onChange={e=>set(e.target.value?{track:e.target.value}:{ambiance:ambiance.ambiance})}>
       <option value="">Selon l’ambiance</option>
-      {universe.length>0&&<optgroup label="Musique de l’univers">{universe.map(t=><option key={t.id} value={t.id}>{t.title}{t.status==='to_review'?' · à écouter':''}</option>)}</optgroup>}
+      {universe.length>0&&<optgroup label="Musique de l’univers">{universe.map(t=><option key={t.id} value={t.id}>{t.title}{t.song?` · chanson (${(t.song.lang||'').toUpperCase()})`:''}{t.status==='to_review'?' · à écouter':''}</option>)}</optgroup>}
       {music.length>0&&<optgroup label="Bibliothèque libre">{music.map(t=><option key={t.id} value={t.id}>{t.title} · {t.author}</option>)}</optgroup>}
     </select></label>}
     {universe.some(t=>t.status==='to_review')&&<p className="muted small">« À écouter » : morceau généré pas encore validé dans le Studio, jouable quand même.</p>}

@@ -19,6 +19,9 @@ le ducking (`frontend/src/audio/mixer.ts`).
 - Musique générée (CDC « Musique générée en local », lot 2) : le pupitre propose aussi les morceaux de la bibliothèque
   musicale de l'univers (rpg-codex), gardés ou « à écouter », jamais les rejetés. Le MJ les liste ; un joueur, la TV ou un
   observateur n'entend que le morceau en cours (`track: music/…`), sans titre ni description.
+- Chansons du monde du jeu (même CDC, lot 5, MG-14) : une chanson dont un thème est sur la ligne d'un joueur de la
+  campagne, ou retiré du scénario, n'est ni proposée ni jouable, même posée après coup (la chanson en cours n'est plus
+  relayée au plus 30 s plus tard) ; limites illisibles, aucune chanson. Les morceaux instrumentaux ne changent pas.
 """
 import asyncio
 from collections import OrderedDict
@@ -49,6 +52,7 @@ UNIVERSE_TRACK = re.compile(r'music/[0-9a-f]{12}')
 UNIVERSE_AUDIO_MAXIMUM = 21 * 1024 * 1024  # boucle WAV de 160 s en 32 kHz stéréo : 20,5 Mo
 UNIVERSE_MIMES = ('audio/wav', 'audio/mpeg')
 UNIVERSE_TTL = 60
+OFFERED_TTL = 30  # morceaux proposés relus au plus 30 s plus tard : une ligne posée arrête la chanson en cours
 log = logging.getLogger('rpg_table.ambiance')
 
 
@@ -169,6 +173,7 @@ class AmbianceService:
         self.pending = {}  # session -> dernière ambiance à jouer sur la source
         self.workers = {}  # session -> tâche qui l'envoie
         self.universe_files = OrderedDict()  # (univers, morceau) -> (expiration, (octets, type)) : les deux derniers joués
+        self.offered = OrderedDict()  # (univers, campagne) -> (expiration, morceaux proposés)
 
     def room(self, session) -> Room:
         return self.rooms.rooms.setdefault(session, Room())
@@ -383,14 +388,33 @@ class AmbianceService:
         return {'items': await self.universe_tracks(context, rid)}
 
     async def universe_tracks(self, context, rid):
+        """Morceaux jouables de l'univers. Une chanson (lot 5) dont un thème est une ligne, celle d'un joueur de la
+        campagne ou retirée du scénario, n'est pas proposée, même gardée avant la ligne (MG-14) ; limites illisibles :
+        aucune chanson. Ses thèmes ne sortent jamais de la table."""
         body = await self.rooms.scenes.codex('/music', context, rid)
         items = body.get('items') if isinstance(body, dict) else None
         if not isinstance(items, list):
             raise TableError(503)
-        return [{key: item[key] for key in ('id', 'title', 'status', 'duration_seconds', 'scene_id', 'model', 'license')
-                 if key in item} for item in items
-                if isinstance(item, dict) and isinstance(item.get('id'), str) and UNIVERSE_TRACK.fullmatch(item['id'])
-                and item.get('status') in ('kept', 'to_review')]
+        items = [item for item in items if isinstance(item, dict) and isinstance(item.get('id'), str)
+                 and UNIVERSE_TRACK.fullmatch(item['id']) and item.get('status') in ('kept', 'to_review')]
+        lines = None
+        if any(item.get('song') for item in items):
+            try:
+                lines = set(await self.rooms.random_tables.lines(context, rid))
+            except (TableError, AttributeError):
+                lines = None
+        tracks = []
+        for item in items:
+            track = {key: item[key] for key in ('id', 'title', 'status', 'duration_seconds', 'scene_id', 'model', 'license')
+                     if key in item}
+            song = item.get('song')
+            if song:
+                themes = song.get('themes') if isinstance(song, dict) else None
+                if lines is None or not isinstance(themes, list) or set(themes) & lines:
+                    continue
+                track['song'] = {key: song[key] for key in ('lang', 'lyrics') if isinstance(song.get(key), str)}
+            tracks.append(track)
+        return tracks
 
     async def universe_audio(self, actor, session, ident, rid, byte_range=None, *, view='default'):
         """Fichier d'un morceau de l'univers, relayé depuis le codex. Le MJ écoute tout morceau proposé ; un joueur, la TV
@@ -402,8 +426,23 @@ class AmbianceService:
             ambiance = (self.store.snapshot(session, context['campaign_ref'], role='gm').get('ambiance') or {})
             if ambiance.get('track') != track or ambiance.get('music') == 'stopped':
                 raise TableError(404)
+        if track not in await self.offered_ids(context, rid):
+            raise TableError(404)  # chanson qui touche désormais une ligne (lot 5, MG-14), ou morceau retiré
         raw, mime = await self.universe_file(context, ident, rid)
         return sliced(raw, byte_range), mime
+
+    async def offered_ids(self, context, rid):
+        """Morceaux encore proposés pour cette campagne, relus au plus toutes les 30 s (requêtes `Range` répétées)."""
+        key = (context['universe_ref'], context['campaign_ref'])
+        cached = self.offered.get(key)
+        if cached and cached[0] > time.monotonic():
+            return cached[1]
+        ids = {track['id'] for track in await self.universe_tracks(context, rid)}
+        self.offered[key] = (time.monotonic() + OFFERED_TTL, ids)
+        self.offered.move_to_end(key)
+        while len(self.offered) > 64:
+            self.offered.popitem(last=False)
+        return ids
 
     async def universe_file(self, context, ident, rid):
         key = (context['universe_ref'], ident)

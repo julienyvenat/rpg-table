@@ -177,7 +177,7 @@ délai d'une commande réseau n'est pas garanti sous 200 ms) ; la musique prépa
 exploration n'ont pas d'adresse publique : l'enceinte joue la musique de la bibliothèque pour leur ton. Une source
 propre à l'hôte (son abonnement) n'est pas proposée : droits non vérifiés par la plateforme.
 
-## Musique de l'univers (CDC « Musique générée en local », lot 2 : MG-4, MG-10)
+## Musique de l'univers (CDC « Musique générée en local », lots 2 et 5 : MG-4, MG-10, MG-14)
 
 La musique générée **complète** la bibliothèque libre sans la remplacer (MG-1). Le pupitre du MJ humain propose, dans la
 liste « Piste », un groupe « Musique de l'univers » à côté de la « Bibliothèque libre » : les morceaux de la bibliothèque
@@ -196,6 +196,14 @@ la table refuse de le jouer (422).
   plages (`Range`) pour Safari et iOS. Music Assistant ne le joue pas (pas d'adresse publique) : la TV le reprend.
 - Musique préparée d'une scène : le relais `scenes/files/…` accepte désormais un fichier audio jusqu'à 21 Mio (boucle
   générée placée dans la scène par la préparation, lot 3), sans le garder en mémoire au-delà de 8 Mio.
+
+- **Chansons du monde du jeu** (lot 5, MG-12 à MG-14) : une chanson porte `song` (`lang`, `lyrics`) dans la liste du MJ
+  et « · chanson (FR) » dans le pupitre. Elle n'est **ni proposée ni jouable** (422) si l'un de ses thèmes est sur la
+  ligne d'un joueur de la campagne ou retiré du scénario (mêmes lignes que les tables aléatoires,
+  `RandomTables.lines`), y compris une ligne posée après que le créateur l'a gardée : la liste est relue à chaque
+  ouverture du pupitre. Limites illisibles : aucune chanson proposée, les morceaux instrumentaux restent. Les thèmes
+  ne sortent jamais de la table. Une chanson en cours de lecture quand une ligne est posée n'est plus relayée (404),
+  au plus 30 s plus tard : le relais audio relit les morceaux proposés de la campagne toutes les 30 s.
 
 Tests : `tests/test_ambiance_universe.py` (vrai hub, codex simulé), `tests/test_ambiance_browser.py`
 (`test_the_console_offers_the_universe_music_and_the_tv_plays_it`).

@@ -15,7 +15,7 @@ import type {Table} from './useTable';
 export type AmbianceState={ambiance:string;track:string|null;manual:boolean;music:'playing'|'stopped';locked:boolean;tv:Levels;scene_id:string|null;style:string|null;source:'library'|'music_assistant';player:string|null};
 export type LibraryTrack={id:string;kind:'music'|'sfx';ambiances:string[];style:string;title:string;author?:string;duration_seconds?:number;license?:string;attribution?:{fr?:string;en?:string};cues?:string[]};
 /** Morceau de la bibliothèque musicale de l'univers (musique générée, lot 2) : gardé ou « à écouter », jamais rejeté. */
-export type UniverseTrack={id:string;title:string;status:'kept'|'to_review';duration_seconds?:number|null};
+export type UniverseTrack={id:string;title:string;status:'kept'|'to_review';duration_seconds?:number|null;song?:{lang?:string;lyrics?:string}};
 export type Library={ambiances:{id:string;label:{fr?:string;en?:string}}[];styles:{id:string;label:{fr?:string;en?:string}}[];default_style?:string|null;items:LibraryTrack[]};
 
 export const DEFAULT_AMBIANCE:AmbianceState={ambiance:'narration',track:null,manual:false,music:'playing',locked:false,tv:{music:70,sfx:80,voice:100},scene_id:null,style:null,source:'library',player:null};
