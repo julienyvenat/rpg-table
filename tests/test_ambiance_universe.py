@@ -61,7 +61,10 @@ def test_a_player_only_hears_the_track_being_played(scenes):
     assert audio(live, ident, 'alice').status_code == 404  # musique coupée
     # Rejeté depuis : le codex ne le relaie plus, même au MJ.
     codex.music = [KEPT | {'status': 'rejected'}]
-    live.app.state.rooms.ambiance.universe_files.clear()
+    assert audio(live, ident).status_code == 200  # encore en mémoire, une minute au plus
+    service = live.app.state.rooms.ambiance
+    for key, (_, value) in list(service.universe_files.items()):
+        service.universe_files[key] = (0, value)  # la minute est passée : le codex est relu
     assert audio(live, ident).status_code == 404
     assert audio(live, 'not-a-track').status_code == 404
 
@@ -81,6 +84,7 @@ def test_ranges_and_observers():
     assert sliced(raw, 'bytes=2-4') == (206, b'234', {'content-range': 'bytes 2-4/10'})
     assert sliced(raw, 'bytes=8-') == (206, b'89', {'content-range': 'bytes 8-9/10'})
     assert sliced(raw, 'bytes=-3') == (206, b'789', {'content-range': 'bytes 7-9/10'})
+    assert sliced(raw, 'bytes=5-2') == (200, raw, {})
     try:
         sliced(raw, 'bytes=20-30')
         raise AssertionError('416 attendu')

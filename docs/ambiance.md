@@ -191,7 +191,8 @@ la table refuse de le jouer (422).
 - **Revue de fuite** : la liste (titres, descriptions, scènes d'origine) reste au MJ. Un joueur, la TV ou un observateur
   n'obtient que le fichier du **morceau en cours** (404 pour tout autre morceau, ou quand la musique est coupée) ; l'id
   du morceau dans l'état ne dit rien de son contenu.
-- Le fichier (WAV de 20 Mo au plus) est relu au codex, gardé en mémoire pour les deux derniers morceaux, et servi par
+- Le fichier (WAV de 20 Mo au plus) est relu au codex, gardé en mémoire une minute pour les deux derniers morceaux (un
+  morceau rejeté entre-temps est alors refusé par le codex), et servi par
   plages (`Range`) pour Safari et iOS. Music Assistant ne le joue pas (pas d'adresse publique) : la TV le reprend.
 - Musique préparée d'une scène : le relais `scenes/files/…` accepte désormais un fichier audio jusqu'à 21 Mio (boucle
   générée placée dans la scène par la préparation, lot 3), sans le garder en mémoire au-delà de 8 Mio.

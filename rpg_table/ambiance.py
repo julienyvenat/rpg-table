@@ -48,6 +48,7 @@ RANGE = re.compile(r'^bytes=\d{0,12}-\d{0,12}$')
 UNIVERSE_TRACK = re.compile(r'music/[0-9a-f]{12}')
 UNIVERSE_AUDIO_MAXIMUM = 21 * 1024 * 1024  # boucle WAV de 160 s en 32 kHz stéréo : 20,5 Mo
 UNIVERSE_MIMES = ('audio/wav', 'audio/mpeg')
+UNIVERSE_TTL = 60
 log = logging.getLogger('rpg_table.ambiance')
 
 
@@ -167,7 +168,7 @@ class AmbianceService:
         self.status = {}  # session -> (source, statut) annoncé aux écrans
         self.pending = {}  # session -> dernière ambiance à jouer sur la source
         self.workers = {}  # session -> tâche qui l'envoie
-        self.universe_files = OrderedDict()  # (univers, morceau) -> (octets, type) : les deux derniers morceaux joués
+        self.universe_files = OrderedDict()  # (univers, morceau) -> (expiration, (octets, type)) : les deux derniers joués
 
     def room(self, session) -> Room:
         return self.rooms.rooms.setdefault(session, Room())
@@ -406,9 +407,10 @@ class AmbianceService:
 
     async def universe_file(self, context, ident, rid):
         key = (context['universe_ref'], ident)
-        if key in self.universe_files:
+        cached = self.universe_files.get(key)
+        if cached and cached[0] > time.monotonic():
             self.universe_files.move_to_end(key)
-            return self.universe_files[key]
+            return cached[1]
         scenes = self.rooms.scenes
         url = (scenes.sources.origins['codex'] + '/api/v1/universes/' + scenes.universe(context) + '/music/' + ident + '/file')
         try:
@@ -431,10 +433,12 @@ class AmbianceService:
             raise TableError(503) from None
         if not raw:
             raise TableError(503)
-        self.universe_files[key] = bytes(raw), mime
+        # Gardé une minute : les plages de Safari et les autres écrans n'y retournent pas, et un morceau rejeté entre-temps
+        # par le créateur est refusé par le codex à la relecture suivante.
+        self.universe_files[key] = time.monotonic() + UNIVERSE_TTL, (bytes(raw), mime)
         while len(self.universe_files) > 2:  # 20 Mo chacun : seuls les derniers morceaux joués restent en mémoire
             self.universe_files.popitem(last=False)
-        return self.universe_files[key]
+        return self.universe_files[key][1]
 
     async def audio(self, actor, session, slug, rid, byte_range=None):
         """MP3 d'une piste, relayé en flux avec l'identité de service de la table. `Range` est transmis : Safari et
@@ -498,6 +502,8 @@ def sliced(raw, byte_range):
     if not first and not last:
         return 200, raw, {}
     start, end = (max(size - int(last), 0), size - 1) if not first else (int(first), min(int(last), size - 1) if last else size - 1)
+    if first and last and int(first) > int(last):
+        return 200, raw, {}  # plage mal formée : ignorée (RFC 9110)
     if start > end or start >= size:
         raise TableError(416, code='range_not_satisfiable')
     return 206, raw[start:end + 1], {'content-range': f'bytes {start}-{end}/{size}'}
