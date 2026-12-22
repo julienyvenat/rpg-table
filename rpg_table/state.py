@@ -305,7 +305,8 @@ class Screen(Strict):
 
 # Pupitre d'ambiance (PA-1) : vocabulaire de la bibliothèque libre de rpg-media (lot 0) — modes, tons, taverne.
 AMBIANCES = ('narration', 'exploration', 'combat', 'calme', 'tension', 'mystere', 'victoire', 'repos', 'taverne')
-TRACK = r'^track/[a-z0-9]+(?:-[a-z0-9]+)*$'
+# Piste du pupitre : bibliothèque libre (`track/…`) ou morceau de la bibliothèque musicale de l'univers (`music/…`, codex).
+TRACK = r'^(?:track/[a-z0-9]+(?:-[a-z0-9]+)*|music/[0-9a-f]{12})$'
 
 
 class Volumes(Strict):

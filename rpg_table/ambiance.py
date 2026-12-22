@@ -16,6 +16,9 @@ le ducking (`frontend/src/audio/mixer.ts`).
 - Lot 4 : la musique suit le style de l'univers (PA-4, `style`) ; l'hôte choisit la source musicale (PA-11 à PA-13) : la
   bibliothèque, ou Music Assistant si le déploiement l'a configuré. Music Assistant injoignable : la TV rejoue la
   bibliothèque (`ambiance.source`, statut `unavailable`), la partie continue.
+- Musique générée (CDC « Musique générée en local », lot 2) : le pupitre propose aussi les morceaux de la bibliothèque
+  musicale de l'univers (rpg-codex), gardés ou « à écouter », jamais les rejetés. Le MJ les liste ; un joueur, la TV ou un
+  observateur n'entend que le morceau en cours (`track: music/…`), sans titre ni description.
 """
 import asyncio
 from collections import OrderedDict
@@ -28,7 +31,7 @@ from uuid import UUID, uuid4, uuid5
 
 import httpx
 from fastapi import Request
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response, StreamingResponse
 from starlette.background import BackgroundTask
 from pydantic import Field, StrictBool, model_validator
 
@@ -42,6 +45,9 @@ SLUG = r'^[a-z0-9]+(?:-[a-z0-9]+)*$'
 LIBRARY_TTL = 300
 AUDIO_MAXIMUM = 16 * 1024 * 1024
 RANGE = re.compile(r'^bytes=\d{0,12}-\d{0,12}$')
+UNIVERSE_TRACK = re.compile(r'music/[0-9a-f]{12}')
+UNIVERSE_AUDIO_MAXIMUM = 21 * 1024 * 1024  # boucle WAV de 160 s en 32 kHz stéréo : 20,5 Mo
+UNIVERSE_MIMES = ('audio/wav', 'audio/mpeg')
 log = logging.getLogger('rpg_table.ambiance')
 
 
@@ -161,6 +167,7 @@ class AmbianceService:
         self.status = {}  # session -> (source, statut) annoncé aux écrans
         self.pending = {}  # session -> dernière ambiance à jouer sur la source
         self.workers = {}  # session -> tâche qui l'envoie
+        self.universe_files = OrderedDict()  # (univers, morceau) -> (octets, type) : les deux derniers morceaux joués
 
     def room(self, session) -> Room:
         return self.rooms.rooms.setdefault(session, Room())
@@ -169,7 +176,12 @@ class AmbianceService:
         from rpg_table.auth import scope
         if view == 'tv':
             raise TableError(403)  # la TV affiche, elle ne pilote rien, même ouverte avec un compte de MJ
-        if command.track is not None:
+        if command.track is not None and UNIVERSE_TRACK.fullmatch(command.track):
+            # Morceau de l'univers : il doit être gardé ou « à écouter » dans le codex, jamais rejeté.
+            context = await self.hub.authorize(actor, session, rid, permission='write', gm=True)
+            if not any(t['id'] == command.track for t in await self.universe_tracks(context, rid)):
+                raise TableError(422)
+        elif command.track is not None:
             await self.check_track(command.track, 'music', rid)  # hors du verrou : rpg-media peut être lent
         room = self.room(session)
         async with room.lock:
@@ -361,6 +373,69 @@ class AmbianceService:
         self.catalog = time.monotonic() + LIBRARY_TTL, result
         return result
 
+    # ---- Musique générée, lot 2 : bibliothèque musicale de l'univers (rpg-codex, docs/music.md) ----
+    async def universe_music(self, actor, session, rid):
+        """Morceaux de l'univers que le MJ peut jouer : gardés, puis « à écouter » (MG-10) ; jamais les rejetés."""
+        if not human(actor):
+            raise TableError(403)
+        context = await self.hub.authorize(actor, session, rid, permission='write', gm=True)
+        return {'items': await self.universe_tracks(context, rid)}
+
+    async def universe_tracks(self, context, rid):
+        body = await self.rooms.scenes.codex('/music', context, rid)
+        items = body.get('items') if isinstance(body, dict) else None
+        if not isinstance(items, list):
+            raise TableError(503)
+        return [{key: item[key] for key in ('id', 'title', 'status', 'duration_seconds', 'scene_id', 'model', 'license')
+                 if key in item} for item in items
+                if isinstance(item, dict) and isinstance(item.get('id'), str) and UNIVERSE_TRACK.fullmatch(item['id'])
+                and item.get('status') in ('kept', 'to_review')]
+
+    async def universe_audio(self, actor, session, ident, rid, byte_range=None, *, view='default'):
+        """Fichier d'un morceau de l'univers, relayé depuis le codex. Le MJ écoute tout morceau proposé ; un joueur, la TV
+        ou un observateur seulement le morceau que joue la partie (rien d'autre de la bibliothèque du MJ)."""
+        from rpg_table.hub import public_screen
+        track = 'music/' + ident
+        context = await self.hub.authorize(actor, session, rid, permission='read')
+        if context.get('role') != 'gm' or view == 'tv' or public_screen(actor):
+            ambiance = (self.store.snapshot(session, context['campaign_ref'], role='gm').get('ambiance') or {})
+            if ambiance.get('track') != track or ambiance.get('music') == 'stopped':
+                raise TableError(404)
+        raw, mime = await self.universe_file(context, ident, rid)
+        return sliced(raw, byte_range), mime
+
+    async def universe_file(self, context, ident, rid):
+        key = (context['universe_ref'], ident)
+        if key in self.universe_files:
+            self.universe_files.move_to_end(key)
+            return self.universe_files[key]
+        scenes = self.rooms.scenes
+        url = (scenes.sources.origins['codex'] + '/api/v1/universes/' + scenes.universe(context) + '/music/' + ident + '/file')
+        try:
+            token = await scenes.sources._token('codex', rid)
+            async with httpx.AsyncClient(timeout=20, trust_env=False, follow_redirects=False,
+                                         transport=scenes.sources.transports.get('codex', scenes.sources.transport)) as client:
+                async with client.stream('GET', url, params={'campaign_ref': context['campaign_ref']},
+                                         headers={'Authorization': 'Bearer ' + token, 'X-Request-ID': rid}) as response:
+                    if response.status_code != 200:
+                        raise TableError(404 if response.status_code in (403, 404, 422) else 503)
+                    mime = response.headers.get('content-type', '').split(';')[0].strip().lower()
+                    if mime not in UNIVERSE_MIMES:
+                        raise TableError(503)
+                    raw = bytearray()
+                    async for chunk in response.aiter_bytes():
+                        raw.extend(chunk)
+                        if len(raw) > UNIVERSE_AUDIO_MAXIMUM:
+                            raise TableError(503)
+        except (httpx.HTTPError, KeyError):
+            raise TableError(503) from None
+        if not raw:
+            raise TableError(503)
+        self.universe_files[key] = bytes(raw), mime
+        while len(self.universe_files) > 2:  # 20 Mo chacun : seuls les derniers morceaux joués restent en mémoire
+            self.universe_files.popitem(last=False)
+        return self.universe_files[key]
+
     async def audio(self, actor, session, slug, rid, byte_range=None):
         """MP3 d'une piste, relayé en flux avec l'identité de service de la table. `Range` est transmis : Safari et
         iOS demandent les fichiers audio par morceaux (206)."""
@@ -413,6 +488,21 @@ class AmbianceService:
         return response.status_code, kept, body(), close
 
 
+def sliced(raw, byte_range):
+    """`(statut, octets, en-têtes)` d'une demande `Range` (Safari et iOS lisent l'audio par plages) ; une plage mal
+    formée donne le fichier entier, une plage hors du fichier 416."""
+    size = len(raw)
+    if not byte_range or not RANGE.match(byte_range):
+        return 200, raw, {}
+    first, last = byte_range.removeprefix('bytes=').split('-')
+    if not first and not last:
+        return 200, raw, {}
+    start, end = (max(size - int(last), 0), size - 1) if not first else (int(first), min(int(last), size - 1) if last else size - 1)
+    if start > end or start >= size:
+        raise TableError(416, code='range_not_satisfiable')
+    return 206, raw[start:end + 1], {'content-range': f'bytes {start}-{end}/{size}'}
+
+
 def attach_ambiance(app, rooms, actor, query, settings=None):
     service = AmbianceService(rooms)
     rooms.ambiance = service
@@ -459,5 +549,20 @@ def attach_ambiance(app, rooms, actor, query, settings=None):
             request.headers.get('range'))
         return StreamingResponse(body, status_code=status, media_type='audio/mpeg', background=BackgroundTask(close),
             headers=headers | {'Cache-Control': 'private, max-age=86400', 'X-Content-Type-Options': 'nosniff'})
+
+    @app.get('/api/v1/sessions/{ident}/ambiance/universe-music')
+    async def ambiance_universe_music(ident: UUID, request: Request):
+        query(request, set())
+        return await service.universe_music(await actor(request), str(ident), request.state.request_id)
+
+    @app.get('/api/v1/sessions/{ident}/ambiance/universe-music/{track}')
+    async def ambiance_universe_track(ident: UUID, track: str, request: Request, view: Literal['default', 'tv'] = 'default'):
+        query(request, {'view'})
+        if not re.fullmatch(r'[0-9a-f]{12}', track):
+            raise TableError(404)
+        (status, raw, headers), mime = await service.universe_audio(await actor(request), str(ident), track,
+            request.state.request_id, request.headers.get('range'), view=view)
+        return Response(raw, status_code=status, media_type=mime, headers=headers | {
+            'Accept-Ranges': 'bytes', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'})
 
     return service
