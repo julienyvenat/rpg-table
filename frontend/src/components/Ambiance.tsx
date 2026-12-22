@@ -3,7 +3,7 @@ import {useEffect,useRef,useState} from 'react';
 import {mixer} from '../audio/mixer';
 import type {Levels} from '../audio/mixer';
 import {api} from '../api';
-import {AMBIANCE_LABELS,ambianceOf,useAmbiance,useDeviceLevels,useLibrary,useMusicSource} from '../hooks/useAmbiance';
+import {AMBIANCE_LABELS,ambianceOf,useAmbiance,useDeviceLevels,useLibrary,useMusicSource,useUniverseMusic} from '../hooks/useAmbiance';
 import {op} from '../modes';
 import type {Table} from '../hooks/useTable';
 
@@ -30,17 +30,22 @@ export function AmbianceConsole({table}:{table:Table}){
   const {game}=table;
   const ambiance=ambianceOf(game.snapshot);
   const library=useLibrary(table,true);
+  const universe=useUniverseMusic(table)||[];
   const set=(payload:Record<string,unknown>)=>game.send('ambiance.audio',{operation_id:op(),expected_version:game.snapshot!.version,...payload});
   const music=library?.items.filter(t=>t.kind==='music')||[],sfx=library?.items.filter(t=>t.kind==='sfx')||[];
   const current=AMBIANCE_LABELS[ambiance.ambiance]||ambiance.ambiance;
   return <section className="panel ambiance-console" aria-label="Pupitre d’ambiance">
     <div className="section-title"><h2>Pupitre d’ambiance</h2>
-      <span role="status">{ambiance.music==='stopped'?'Musique coupée':`♪ ${current}`}{ambiance.locked?' · 🔒 verrouillée':ambiance.manual?' · choix du MJ':ambiance.scene_id?' · scène préparée':' · automatique'}</span></div>
+      <span role="status">{ambiance.music==='stopped'?'Musique coupée':ambiance.track?.startsWith('music/')?`♪ ${universe.find(t=>t.id===ambiance.track)?.title||'Morceau de l’univers'}`:`♪ ${current}`}{ambiance.locked?' · 🔒 verrouillée':ambiance.manual?' · choix du MJ':ambiance.scene_id?' · scène préparée':' · automatique'}</span></div>
     <div className="ambiance-choices" role="group" aria-label="Ambiance">
       {Object.entries(AMBIANCE_LABELS).map(([id,name])=><button key={id} className={id===ambiance.ambiance?'current':'secondary'} aria-pressed={id===ambiance.ambiance&&!ambiance.track} onClick={()=>set({ambiance:id})}>♪ {name}</button>)}
     </div>
-    {music.length>0&&<label>Piste<select value={ambiance.track||''} onChange={e=>set(e.target.value?{track:e.target.value}:{ambiance:ambiance.ambiance})}>
-      <option value="">Selon l’ambiance</option>{music.map(t=><option key={t.id} value={t.id}>{t.title} · {t.author}</option>)}</select></label>}
+    {(music.length>0||universe.length>0)&&<label>Piste<select value={ambiance.track||''} onChange={e=>set(e.target.value?{track:e.target.value}:{ambiance:ambiance.ambiance})}>
+      <option value="">Selon l’ambiance</option>
+      {universe.length>0&&<optgroup label="Musique de l’univers">{universe.map(t=><option key={t.id} value={t.id}>{t.title}{t.status==='to_review'?' · à écouter':''}</option>)}</optgroup>}
+      {music.length>0&&<optgroup label="Bibliothèque libre">{music.map(t=><option key={t.id} value={t.id}>{t.title} · {t.author}</option>)}</optgroup>}
+    </select></label>}
+    {universe.some(t=>t.status==='to_review')&&<p className="muted small">« À écouter » : morceau généré pas encore validé dans le Studio, jouable quand même.</p>}
     <div className="controls">
       <button className="secondary" onClick={()=>set({music:ambiance.music==='stopped'?'playing':'stopped'})}>{ambiance.music==='stopped'?'Relancer la musique':'Couper la musique'}</button>
       <button className={ambiance.locked?'':'secondary'} aria-pressed={ambiance.locked} onClick={()=>set({locked:!ambiance.locked})}>{ambiance.locked?'Libérer l’ambiance':'Verrouiller l’ambiance'}</button>

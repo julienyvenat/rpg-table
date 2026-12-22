@@ -19,7 +19,7 @@ OBSERVER_READS = re.compile(r'/api/v1/sessions/[0-9a-f-]{36}(?P<path>/ws|/browse
     r'|/travel|/scenes/files/[^/]+/\d+|/assets/[0-9a-f-]{36}/file|(?P<public>/party|/media|/media/[0-9a-f-]{36}/file'
     r'|/hidden-rolls|/zones|/measures|/scenes/stage|/world-map|/world-map/[^/]+/image|/voice/[0-9a-f-]{36}'
     r'|/voice/[0-9a-f-]{36}/\d+|/npc/[0-9a-f-]{36}/(?:audio|portrait)|/ambiance/source|/ambiance/library'
-    r'|/ambiance/tracks/[^/]+))')
+    r'|/ambiance/tracks/[^/]+|/ambiance/universe-music/[0-9a-f]{12}))')
 OBSERVER_COMMANDS = ('ping', 'timing', 'observer_chat.send')
 OBSERVER_WRITES = ('/observer-chat',)
 

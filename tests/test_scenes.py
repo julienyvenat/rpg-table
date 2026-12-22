@@ -121,6 +121,8 @@ class FakeCodex:
             {'id': 'prepared/aria-waiting-1', 'owner_id': 'universe/aria', 'kind': 'waiting_text', 'key': '1',
              'text': {'fr': 'Une cloche sonne au loin.'}, 'status': 'ready'},
         ]
+        # Bibliothèque musicale de l'univers (Musique générée, lot 2) ; le codex n'y met jamais les rejetés par défaut.
+        self.music, self.music_bytes = [], b'RIFF-music'
         self.entities = {'scene/dock': {'id': 'scene/dock', 'type': 'scene', 'name': {'text': 'Le quai'},
                                         'data': {'act_id': 'act/arrival', 'position': 0}},
                          'npc/mara': {'id': 'npc/mara', 'type': 'npc', 'name': {'text': 'Mara'}}}
@@ -136,7 +138,15 @@ class FakeCodex:
             return httpx.Response(200, json={'items': items, 'total': len(items)})
         if request.method == 'GET' and route.startswith('/prepared/') and '/media/' in route:
             mime = 'image/png' if 'image' in route else 'audio/mpeg'
-            return httpx.Response(200, content=b'FILE:' + route.encode(), headers={'content-type': mime})
+            content = self.big_music if 'music' in route and getattr(self, 'big_music', None) else b'FILE:' + route.encode()
+            return httpx.Response(200, content=content, headers={'content-type': mime})
+        if request.method == 'GET' and route == '/music':
+            return httpx.Response(200, json={'items': self.music, 'requests': []})
+        if request.method == 'GET' and route.startswith('/music/') and route.endswith('/file'):
+            track = next((t for t in self.music if t['id'] == 'music/' + route.split('/')[2]), None)
+            if track is None or track['status'] == 'rejected':
+                return httpx.Response(404, json={})
+            return httpx.Response(200, content=self.music_bytes, headers={'content-type': 'audio/wav'})
         if request.method == 'GET' and route == '/entities':
             items = [e for e in self.entities.values() if e['type'] == params['types']]
             return httpx.Response(200, json={'items': items, 'total': len(items)})
