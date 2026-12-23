@@ -11,6 +11,7 @@ from rpg_table.config import trusted_url
 from rpg_table.errors import TableError
 from rpg_table.hub import Hub
 
+PDF_MAXIMUM = 16 * 1048576  # un carnet entier ; au-delà, la table refuse plutôt que de tout garder en mémoire
 SLUG = r'[a-z0-9]+(?:[_-][a-z0-9]+)*'
 
 
@@ -92,6 +93,36 @@ class Sources:
         except TableError as error:
             # 401 would read as an expired table session: the table's own token is what failed.
             raise TableError(error.status if error.status in (403, 404, 409, 422, 429) else 503) from None
+        except (httpx.HTTPError, OSError, ValueError, TypeError, KeyError):
+            raise TableError(503) from None
+
+    async def notebook_pdf(self, path, acting_sub, rid, *, params):
+        """Export PDF du carnet (CDC Exports PDF, lot 1) : même relais que `notebook`, mais la réponse est un PDF que la table
+        renvoie tel quel, en mémoire, sans rien écrire. Retourne (octets, en-tête Content-Disposition)."""
+        if (not re.fullmatch(r'/api/v1/characters/[0-9a-f-]{36}/notebook/pdf', path)
+                or not re.fullmatch(r'user/[A-Za-z0-9_-]{1,64}', acting_sub or '')):
+            raise TableError(422)
+        try:
+            headers = {'X-Request-ID': rid, 'Accept': 'application/pdf', 'X-Acting-Sub': acting_sub,
+                       'Authorization': 'Bearer ' + await self._token('characters', rid, scopes=['characters:read', 'characters:state'])}
+            async with httpx.AsyncClient(timeout=30, trust_env=False, follow_redirects=False,
+                    transport=self.transports.get('characters', self.transport)) as client:
+                async with client.stream('GET', self.origins['characters'] + path, headers=headers, params=params) as response:
+                    if response.status_code != 200:
+                        raise TableError(response.status_code if response.status_code in (403, 404, 422, 429) else 503)
+                    data = bytearray()
+                    async for chunk in response.aiter_bytes():
+                        data.extend(chunk)
+                        if len(data) > PDF_MAXIMUM:
+                            raise TableError(503)
+                    if response.headers.get('content-type', '').split(';')[0].strip() != 'application/pdf' or not data.startswith(b'%PDF'):
+                        raise TableError(503)
+                    disposition = response.headers.get('content-disposition', '')
+                    if not re.fullmatch(r'attachment; filename="[^"\\\r\n]{1,200}"', disposition):
+                        disposition = 'attachment; filename="notebook.pdf"'
+                    return bytes(data), disposition
+        except TableError as error:
+            raise TableError(error.status if error.status in (403, 404, 422, 429) else 503) from None
         except (httpx.HTTPError, OSError, ValueError, TypeError, KeyError):
             raise TableError(503) from None
 

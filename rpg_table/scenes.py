@@ -36,6 +36,8 @@ SLUG = r'[a-z0-9]+(?:[_-][a-z0-9]+)*'
 LOCAL = rf'{SLUG}/{SLUG}'
 MIMES = ('image/png', 'image/jpeg', 'audio/wav', 'audio/mpeg')
 MAXIMUM = 8 * 1024 * 1024
+# Musique d'une scène : une boucle générée (WAV 32 kHz, 160 s) fait 20,5 Mo ; relayée, mais pas gardée en mémoire.
+AUDIO_MAXIMUM = 21 * 1024 * 1024
 FIRST_TEXT = .8  # PS-10, §7 : moins d'une seconde de silence avant le premier texte d'attente
 MAX_USED = 500
 PLAYABLE = ('narration', 'npc_line', 'image', 'music')  # le reste (textes d'attente, butin) ne se « joue » pas
@@ -300,14 +302,17 @@ class Scenes:
                     if mime not in MIMES:
                         raise TableError(503)
                     raw = bytearray()
+                    limit = AUDIO_MAXIMUM if mime.startswith('audio/') else MAXIMUM
                     async for chunk in response.aiter_bytes():
                         raw.extend(chunk)
-                        if len(raw) > MAXIMUM:
+                        if len(raw) > limit:
                             raise TableError(503)
         except httpx.HTTPError:
             raise TableError(503) from None
         if not raw:
             raise TableError(503)
+        if len(raw) > MAXIMUM:
+            return bytes(raw), mime
         self.files[key] = bytes(raw), mime
         while len(self.files) > 32:
             self.files.popitem(last=False)

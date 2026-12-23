@@ -26,9 +26,9 @@ from rpg_table.auth import IdentityVerifier, bearer
 from rpg_table.config import Settings
 from rpg_table.errors import TableError, envelope, request_id
 from rpg_table.logging_utils import CONTEXT, JOURNAL, STARTED_AT, begin, bind, log_event, propagate_request_id
-from rpg_table.hub import Hub
+from rpg_table.hub import Hub, witnessed
 from rpg_table.mcp.server import create_mcp
-from rpg_table.realtime import Rooms, Chat, deliver_outbox
+from rpg_table.realtime import Rooms, Chat, ObserverSay, deliver_outbox
 from rpg_table.store import Store
 from rpg_table.state import Update
 from rpg_table.dice import RollCommand, RollCorrection
@@ -206,7 +206,8 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
     def viewer(principal, role='player'):
         """Whose vision applies on a map with walls: the party (None) for a paired TV or a GM, else the player's own,
         even when they ask for the TV view (it never adds what their characters do not see)."""
-        return None if principal.get('token_use') == 'tv' or role == 'gm' else principal['sub']
+        from rpg_table.hub import public_screen
+        return None if public_screen(principal) or role == 'gm' else principal['sub']
 
     def query(request, allowed):
         if any(key not in allowed or len(request.query_params.getlist(key)) != 1 for key in request.query_params):
@@ -975,6 +976,31 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
     async def chat(ident: UUID, body: Chat, request: Request):
         query(request, set())
         return await rooms.chat(await actor(request), str(ident), body, request.state.request_id)
+
+    @app.get('/api/v1/sessions/{ident}/observer-chat')
+    async def observer_chat_history(ident: UUID, request: Request, before_seq: int | None = Query(default=None, ge=1),
+                                    limit: int = Query(default=50, ge=1, le=200)):
+        """Chat des observateurs (OB-8, OB-9) : lu par les observateurs admis ; par les membres de la campagne une fois la
+        séance terminée ; jamais par la télé, un jeton de service ni pendant la séance."""
+        query(request, {'before_seq', 'limit'})
+        principal = await actor(request)
+        if principal.get('token_use') != 'user':
+            raise TableError(403)
+        context = await hub.authorize(principal, str(ident), request.state.request_id, permission='read', running=False)
+        ended = store.session_ended(str(ident))
+        if not context.get('observer') and not ended:
+            raise TableError(403, code='observer_chat_closed')
+        keep = (lambda at: witnessed(principal, at)) if context.get('observer') else None
+        page = store.observer_history(str(ident), before_seq=before_seq, limit=limit, keep=keep)
+        if not context.get('observer'):
+            # Les membres lisent « un observateur » : le compte du hub d'un observateur ne leur est jamais donné.
+            page['items'] = [{key: value for key, value in item.items() if key != 'actor_sub'} for item in page['items']]
+        return page | {'readable': ended}
+
+    @app.post('/api/v1/sessions/{ident}/observer-chat')
+    async def observer_chat(ident: UUID, body: ObserverSay, request: Request):
+        query(request, set())
+        return await rooms.observer_chat(await actor(request), str(ident), body, request.state.request_id)
 
     @app.post('/api/v1/sessions/{ident}/rolls')
     async def roll(ident: UUID, body: RollCommand, request: Request):

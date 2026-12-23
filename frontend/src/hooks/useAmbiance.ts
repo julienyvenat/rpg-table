@@ -14,6 +14,8 @@ import type {Table} from './useTable';
 
 export type AmbianceState={ambiance:string;track:string|null;manual:boolean;music:'playing'|'stopped';locked:boolean;tv:Levels;scene_id:string|null;style:string|null;source:'library'|'music_assistant';player:string|null};
 export type LibraryTrack={id:string;kind:'music'|'sfx';ambiances:string[];style:string;title:string;author?:string;duration_seconds?:number;license?:string;attribution?:{fr?:string;en?:string};cues?:string[]};
+/** Morceau de la bibliothèque musicale de l'univers (musique générée, lot 2) : gardé ou « à écouter », jamais rejeté. */
+export type UniverseTrack={id:string;title:string;status:'kept'|'to_review';duration_seconds?:number|null;song?:{lang?:string;lyrics?:string}};
 export type Library={ambiances:{id:string;label:{fr?:string;en?:string}}[];styles:{id:string;label:{fr?:string;en?:string}}[];default_style?:string|null;items:LibraryTrack[]};
 
 export const DEFAULT_AMBIANCE:AmbianceState={ambiance:'narration',track:null,manual:false,music:'playing',locked:false,tv:{music:70,sfx:80,voice:100},scene_id:null,style:null,source:'library',player:null};
@@ -85,6 +87,22 @@ export function useLibrary(table:Table,enabled:boolean,view:'default'|'tv'='defa
   return library;
 }
 
+/** Pupitre du MJ : morceaux de l'univers (rpg-codex), relus à l'ouverture ; null si le codex ne répond pas. */
+export function useUniverseMusic(table:Table){
+  const [items,setItems]=useState<UniverseTrack[]|null>(null);
+  useEffect(()=>{
+    if(!table.ready)return;
+    let active=true;
+    api(`${table.base}/ambiance/universe-music`).then(value=>{if(active&&Array.isArray(value?.items))setItems(value.items);}).catch(()=>{});
+    return()=>{active=false;};
+  },[table.ready,table.base]);
+  return items;
+}
+
+/** Un morceau de l'univers est relayé par la table : un joueur ou la TV n'obtient que celui que joue la partie. */
+export const universeTrackUrl=(base:string,id:string,suffix:string)=>`${base}/ambiance/universe-music/${id.replace('music/','')}${suffix}`;
+export const UNIVERSE_CREDIT='Musique de l’univers (générée sur le PC de calcul, ACE-Step 1.5, licence MIT)';
+
 const sleep=(ms:number)=>new Promise(resolve=>setTimeout(resolve,ms));
 
 /** Joue l'ambiance sur cet écran quand `enabled` (consentement local au son) avec ses curseurs `levels`. `busy` : les
@@ -108,6 +126,7 @@ export function useAmbiance(table:Table,view:'default'|'tv',enabled:boolean,leve
       const item=ambiance.track?library?.items.find(t=>t.id===ambiance.track):pickMusic(library,ambiance.ambiance,ambiance.style);
       return item?{src:null,credit:item.attribution?.[table.lang]||item.attribution?.fr||''}:null;
     }
+    if(ambiance.track?.startsWith('music/'))return {src:universeTrackUrl(table.base,ambiance.track,suffix),credit:UNIVERSE_CREDIT};
     if(ambiance.track){
       const item=library?.items.find(t=>t.id===ambiance.track);
       return {src:trackUrl(table.base,ambiance.track,suffix),credit:item?.attribution?.[table.lang]||item?.attribution?.fr||''};

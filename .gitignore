@@ -21,3 +21,11 @@ frontend/.cache/
 
 # Temporary Python wheel build tree.
 build/
+
+# MV-26b bench (scripts/bench-trajet): npm dependencies and generated cases.
+scripts/bench-trajet/node_modules/
+scripts/bench-trajet/cas.json
+
+# EV-2b prototype (scripts/proto-effekseer): Effekseer runtime downloaded by proto.py, measures and screenshots.
+scripts/proto-effekseer/runtime/
+scripts/proto-effekseer/out/

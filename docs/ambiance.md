@@ -53,8 +53,11 @@ pas sa musique préparée. Si le suivi de la scène échoue (base occupée, donn
 | `GET /api/v1/sessions/{id}/ambiance/source?view=` | — | membre, TV | `{source, status}` : source de la partie et son état (`ok`, `unavailable`, ou `pending` tant que la table ne sait pas encore si l'enceinte répond) ; la TV le relit à chaque (re)connexion, puis suit l'événement éphémère `ambiance.source` |
 | `GET /api/v1/sessions/{id}/ambiance/sources` | — | MJ humain (l'hôte) | sources proposées (`library`, et `music_assistant` si le déploiement l'a configuré, avec `available`) et lecteurs de Music Assistant `{id, name, available}` |
 | `GET /api/v1/sessions/{id}/ambiance/tracks/{slug}?view=` | — | membre, TV | MP3 de la piste, relayé en flux avec l'identité de service de la table (`media:read`) ; l'en-tête `Range` est transmis (206), Safari et iOS lisent l'audio par plages |
+| `GET /api/v1/sessions/{id}/ambiance/universe-music` | — | MJ humain | morceaux de la bibliothèque musicale de l'univers (rpg-codex) : `{id: music/…, title, status: kept\|to_review, duration_seconds, …}` ; voir « Musique de l'univers » |
+| `GET /api/v1/sessions/{id}/ambiance/universe-music/{id}?view=` | — | MJ ; membre, TV et observateur pour le morceau en cours | WAV du morceau, relayé depuis le codex ; `Range` servi par la table (206) |
 
-`track` doit être une musique de la bibliothèque (422 sinon ; acceptée sans contrôle si rpg-media est absent).
+`track` doit être une musique de la bibliothèque (422 sinon ; acceptée sans contrôle si rpg-media est absent), ou un
+morceau gardé ou « à écouter » de l'univers (`music/<12 hex>`, 422 sinon, 503 si le codex ne répond pas).
 `state.replace` (`PUT /state`) ne touche jamais l'ambiance : seules ces commandes la changent.
 À ne pas confondre avec l'ambiance **lumineuse** de la carte (`POST …/ambiance`, WS `ambiance.set`, `vision.ambiance`,
 voir [vision](vision.md)) : le pupitre sonore utilise `…/ambiance/audio` et `ambiance.audio`.
@@ -173,6 +176,37 @@ un redémarrage). Retour à `ok` : la TV se retire en fondu.
 délai d'une commande réseau n'est pas garanti sous 200 ms) ; la musique préparée d'une scène et l'ambiance publiée en
 exploration n'ont pas d'adresse publique : l'enceinte joue la musique de la bibliothèque pour leur ton. Une source
 propre à l'hôte (son abonnement) n'est pas proposée : droits non vérifiés par la plateforme.
+
+## Musique de l'univers (CDC « Musique générée en local », lots 2 et 5 : MG-4, MG-10, MG-14)
+
+La musique générée **complète** la bibliothèque libre sans la remplacer (MG-1). Le pupitre du MJ humain propose, dans la
+liste « Piste », un groupe « Musique de l'univers » à côté de la « Bibliothèque libre » : les morceaux de la bibliothèque
+musicale de l'univers (rpg-codex, `docs/music.md`), gardés ou « à écouter » (morceau généré pas encore validé dans le
+Studio, jouable quand même, MG-10). Un morceau **rejeté n'est jamais proposé** : le codex ne le liste ni ne le relaie, et
+la table refuse de le jouer (422).
+
+- Choisi, il devient la piste (`track: music/<12 hex>`) : la TV et les joueurs à distance le jouent en boucle comme une
+  piste de la bibliothèque (fondus, ducking). Crédit affiché : « Musique de l'univers (générée…, licence MIT) », sans
+  titre ni description.
+- **Revue de fuite** : la liste (titres, descriptions, scènes d'origine) reste au MJ. Un joueur, la TV ou un observateur
+  n'obtient que le fichier du **morceau en cours** (404 pour tout autre morceau, ou quand la musique est coupée) ; l'id
+  du morceau dans l'état ne dit rien de son contenu.
+- Le fichier (WAV de 20 Mo au plus) est relu au codex, gardé en mémoire une minute pour les deux derniers morceaux (un
+  morceau rejeté entre-temps est alors refusé par le codex), et servi par
+  plages (`Range`) pour Safari et iOS. Music Assistant ne le joue pas (pas d'adresse publique) : la TV le reprend.
+- Musique préparée d'une scène : le relais `scenes/files/…` accepte désormais un fichier audio jusqu'à 21 Mio (boucle
+  générée placée dans la scène par la préparation, lot 3), sans le garder en mémoire au-delà de 8 Mio.
+
+- **Chansons du monde du jeu** (lot 5, MG-12 à MG-14) : une chanson porte `song` (`lang`, `lyrics`) dans la liste du MJ
+  et « · chanson (FR) » dans le pupitre. Elle n'est **ni proposée ni jouable** (422) si l'un de ses thèmes est sur la
+  ligne d'un joueur de la campagne ou retiré du scénario (mêmes lignes que les tables aléatoires,
+  `RandomTables.lines`), y compris une ligne posée après que le créateur l'a gardée : la liste est relue à chaque
+  ouverture du pupitre. Limites illisibles : aucune chanson proposée, les morceaux instrumentaux restent. Les thèmes
+  ne sortent jamais de la table. Une chanson en cours de lecture quand une ligne est posée n'est plus relayée (404),
+  au plus 30 s plus tard : le relais audio relit les morceaux proposés de la campagne toutes les 30 s.
+
+Tests : `tests/test_ambiance_universe.py` (vrai hub, codex simulé), `tests/test_ambiance_browser.py`
+(`test_the_console_offers_the_universe_music_and_the_tv_plays_it`).
 
 ## Pas encore fait
 

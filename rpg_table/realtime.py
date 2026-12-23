@@ -14,6 +14,7 @@ from pydantic import Field, StrictInt, ValidationError
 from rpg_table.schemas import Strict
 from rpg_table.auth import bearer
 from rpg_table.errors import TableError, envelope, request_id
+from rpg_table.hub import OBSERVER_COMMANDS, public_screen, witnessed
 from rpg_table.logging_utils import CONTEXT, begin, log_event
 from rpg_table.timings import Timing, Timings
 
@@ -32,7 +33,7 @@ X_CARD_RECHECK = 60
 
 class Command(Strict):
     v: StrictInt = Field(ge=1, le=1)
-    type: Literal['resume', 'ping', 'chat.send', 'state.replace', 'roll.request', 'map.update', 'token.create', 'token.update', 'token.delete', 'token.move', 'combat.start', 'combat.next', 'combat.end', 'combat.end_turn', 'combat.spend', 'mode.set', 'fog.update', 'element.create', 'element.update', 'element.delete', 'notes.update', 'action.submit', 'action.cancel', 'narration.publish', 'consult.request', 'hidden_roll.create', 'hidden_roll.roll', 'hidden_roll.resolve', 'hidden_roll.reveal', 'hidden_roll.cancel', 'zone.preview', 'timing', 'x_card.play', 'walls.update', 'vision.explore', 'ambiance.set', 'terrain.update', 'light.toggle', 'door.update', 'door.use', 'loot.open', 'loot.claim', 'loot.coins', 'loot.ready', 'loot.resolve', 'loot.assign', 'market.open', 'market.set', 'market.close', 'market.haggle', 'market.trade', 'effects.set', 'effects.replay', 'ambiance.audio', 'ambiance.sfx', 'pointer.show', 'drawing.stroke', 'drawing.create', 'drawing.pin', 'drawing.delete', 'drawing.show', 'drawing.clear', 'screen.set', 'voice.join', 'voice.leave', 'voice.signal', 'voice.quality', 'voice.mute']
+    type: Literal['resume', 'ping', 'chat.send', 'state.replace', 'roll.request', 'map.update', 'token.create', 'token.update', 'token.delete', 'token.move', 'combat.start', 'combat.next', 'combat.end', 'combat.end_turn', 'combat.spend', 'mode.set', 'fog.update', 'element.create', 'element.update', 'element.delete', 'notes.update', 'action.submit', 'action.cancel', 'narration.publish', 'consult.request', 'hidden_roll.create', 'hidden_roll.roll', 'hidden_roll.resolve', 'hidden_roll.reveal', 'hidden_roll.cancel', 'zone.preview', 'timing', 'x_card.play', 'walls.update', 'vision.explore', 'ambiance.set', 'terrain.update', 'light.toggle', 'door.update', 'door.use', 'loot.open', 'loot.claim', 'loot.coins', 'loot.ready', 'loot.resolve', 'loot.assign', 'market.open', 'market.set', 'market.close', 'market.haggle', 'market.trade', 'effects.set', 'effects.replay', 'ambiance.audio', 'ambiance.sfx', 'pointer.show', 'drawing.stroke', 'drawing.create', 'drawing.pin', 'drawing.delete', 'drawing.show', 'drawing.clear', 'screen.set', 'voice.join', 'voice.leave', 'voice.signal', 'voice.quality', 'voice.mute', 'observer_chat.send']
     request_id: UUID
     payload: dict
 
@@ -42,6 +43,12 @@ class Resume(Strict):
     lang: Literal['en', 'fr'] = 'en'
     # The shared TV never receives GM or private data, whoever signed in on it.
     view: Literal['default', 'tv'] = 'default'
+
+
+class ObserverSay(Strict):
+    """Chat des observateurs (OB-8) : un texte, sans destinataire ni canal ; il n'écrit pas à la table."""
+    operation_id: UUID
+    text: str = Field(min_length=1, max_length=2000, strict=True)
 
 
 class Chat(Strict):
@@ -84,7 +91,7 @@ class Peer:
     def seer(self, role):
         """Whose eyes on a map with walls: the party only for a paired TV (or a GM); a player who asks for the TV view
         keeps their own characters' vision (MV-5), so the public screen never adds what they do not see."""
-        return None if self.actor.get('token_use') == 'tv' or role == 'gm' else self.actor['sub']
+        return None if public_screen(self.actor) or role == 'gm' else self.actor['sub']
 
 
 ARRIVALS = count()
@@ -111,7 +118,8 @@ class Room:
 def stand_in(room):
     """Qui tient les boutons de l'hôte : personne tant qu'un MJ humain est connecté ; sinon le remplaçant désigné au
     hub s'il est là, à défaut le premier joueur arrivé parmi ceux qui sont là. Rendu à l'hôte dès sa reconnexion."""
-    people = [peer for peer in tuple(room.peers) if peer.actor.get('token_use') == 'user']
+    # Un observateur n'est pas un joueur (CDC Rôle observateur) : il ne tient jamais les boutons de l'hôte.
+    people = [peer for peer in tuple(room.peers) if peer.actor.get('token_use') == 'user' and not public_screen(peer.actor)]
     if not room.host_seen or any(peer.role == 'gm' for peer in people):
         return None
     players = {peer.actor['sub'] for peer in people if peer.role == 'player'}
@@ -227,6 +235,11 @@ class Rooms:
                         await self.browser.validate_actor(peer.actor)
                     context = await self.hub.authorize(peer.actor, peer.session_id, request_id(), permission='read')
                     role, peer.seen_role, peer.delivered = context['role'], context['role'], monotonic()
+                if str(message.get('type', '')).startswith('observer_chat.'):
+                    # Chat des observateurs (OB-8) : un observateur admis le reçoit tel quel (contrôlé à l'instant), nul autre.
+                    if '_observer' in peer.actor:
+                        await asyncio.wait_for(peer.socket.send_json(message), timeout=5)
+                    continue
                 from rpg_table.state import project_event
                 audience, subject = peer.audience(role)
                 from rpg_table.vision_store import Audience
@@ -242,6 +255,12 @@ class Rooms:
                 await peer.socket.close(code=1013 if error.status in (429,503) else 1008)
 
     async def broadcast(self, room, event):
+        if str(event.get('type', '')).startswith('observer_chat.'):
+            # Chat des observateurs (OB-8) : aux seuls pairs observateurs, avant tout réveil (Claude MJ, pauses, ambiance).
+            for peer in tuple(room.peers):
+                if '_observer' in peer.actor:
+                    await self.queue(peer, event)
+            return
         signal = getattr(room, 'claude_signal', None)
         if signal is not None:
             signal.set()  # réveille l'outil d'attente de Claude MJ (claude_gm.py)
@@ -284,7 +303,8 @@ class Rooms:
                 context = await self.hub.authorize(peer.actor, peer.session_id, request_id(), permission='read')
                 if peer.actor.get('token_use') == 'user':
                     room.host = context.get('host')
-                subjects.add(peer.actor['sub'])
+                if not context.get('observer'):  # un observateur n'est compté nulle part comme présent
+                    subjects.add(peer.actor['sub'])
             except TableError as error:
                 room.peers.discard(peer)
                 with suppress(RuntimeError):
@@ -349,6 +369,22 @@ class Rooms:
                     await self.broadcast(room, {'v': 1, 'type': 'notebook.document', 'transient': True,
                         'payload': {'entry_id': entry, 'title': body.document_title.strip(), 'recipient_sub': to}})
         return {'operation_id': str(body.operation_id), 'event_id': event['event_id'], 'seq': event['seq'], 'journal_status': self.store.delivery_status(event['event_id'])}
+
+    async def observer_chat(self, actor, session_id, body, rid):
+        """Chat des observateurs (OB-8) : écrit par un observateur admis, diffusé aux seuls observateurs, hors du journal."""
+        self.rate(actor['sub'])
+        context = await self.hub.authorize(actor, session_id, rid, permission='read')
+        if not context.get('observer') or actor['token_use'] != 'user':
+            raise TableError(403)
+        if not body.text.strip():
+            raise TableError(422)
+        room = self.rooms.setdefault(session_id, Room())
+        async with room.lock:
+            context = await self.hub.authorize(actor, session_id, rid, permission='read')
+            event, created = self.store.observer_say(session_id, context['campaign_ref'], actor['sub'], str(body.operation_id), body.text)
+            if created:
+                await self.broadcast(room, event)
+        return {'operation_id': str(body.operation_id), 'event_id': event['event_id'], 'seq': event['seq']}
 
     async def replace_state(self, actor, session_id, command, rid):
         room = self.rooms.setdefault(session_id, Room())
@@ -1150,9 +1186,9 @@ class Rooms:
                 raise TableError(400)
             resume = Resume.model_validate(command.payload)
             room = self.rooms.setdefault(session_id, Room())
-            # Une TV appairée ne reçoit jamais que la vue publique, quoi qu'elle demande.
+            # Une TV appairée ou un observateur ne reçoivent jamais que la vue publique, quoi qu'ils demandent.
             peer = Peer(socket, actor, session_id, role=context['role'], campaign=context['campaign_ref'],
-                view='tv' if actor.get('token_use') == 'tv' else resume.view)
+                view='tv' if public_screen(actor) else resume.view)
             peer.task = asyncio.create_task(self.sender(peer))
             audience, subject = peer.audience(context['role'])
             async with room.lock:
@@ -1167,14 +1203,18 @@ class Rooms:
                     raise TableError(429)
                 if self.light is not None:  # voyant de la plateforme (page santé, lot 3), avant tout le reste
                     await self.queue(peer, self.light.event())
-                ready = {'session_id': session_id, 'role': context['role'], 'lang': resume.lang, 'view': resume.view}
+                ready = {'session_id': session_id, 'role': context['role'], 'lang': resume.lang, 'view': peer.view}
+                if context.get('observer'):
+                    ready['observer'] = True
                 if getattr(self, 'drawings', None) is not None and subject is not None:
                     # DP-3: this participant's colour for the game, given on arrival so the first gesture waits for nothing.
                     ready['drawing_color'] = self.drawings.color(session_id, actor['sub'])
                 await self.queue(peer, {'v': 1, 'type': 'session.ready', 'request_id': str(command.request_id), 'payload': ready})
                 await self.queue(peer, {'v': 1, 'type': 'state.snapshot', 'payload': snapshot})
                 # Requests still awaiting a die survive a reconnection (JC-9); projected per audience by the sender.
-                hidden = self.store.hidden_recent(session_id)
+                from rpg_table.hidden_rolls import OPEN
+                hidden = [item for item in self.store.hidden_recent(session_id)
+                          if item['status'] in OPEN or witnessed(actor, item['created_at'])]
                 if hidden:
                     await self.queue(peer, {'v': 1, 'type': 'hidden_rolls.snapshot', 'payload': {'items': hidden}})
                 after = resume.after_seq
@@ -1184,8 +1224,13 @@ class Rooms:
                     if not events:
                         break
                     for event in events:
-                        await asyncio.wait_for(peer.queue.put(event), timeout=5)
+                        if witnessed(actor, event.get('created_at')):
+                            await asyncio.wait_for(peer.queue.put(event), timeout=5)
                     after = events[-1]['seq']
+                if '_observer' in actor:
+                    # Son chat, rien d'antérieur à son admission ; les plus récentes lignes si la file est courte.
+                    for event in self.store.observer_after(session_id, resume.after_seq, lambda at: witnessed(actor, at))[-50:]:
+                        await asyncio.wait_for(peer.queue.put(event), timeout=5)
                 room.peers.add(peer)
                 room.arrivals.setdefault(actor['sub'], next(ARRIVALS))
                 if peer.role == 'gm' and actor.get('token_use') == 'user':
@@ -1200,6 +1245,9 @@ class Rooms:
                 try:
                     command = await self.read_command(socket, min(30, remaining), actor)
                     rid = str(command.request_id)
+                    if '_observer' in actor and command.type not in OBSERVER_COMMANDS:
+                        # Liste blanche (OB-2) : un observateur ne fait rien à la table, ni jet, ni dessin, ni carte X.
+                        raise TableError(403)
                     # Carte X (GF-10) : ni sujet ni identifiant du client dans le contexte de journal, et pas d'appel au hub
                     # daté de la carte tant que la connexion a été revérifiée récemment (ping toutes les 25 s).
                     anonymous = command.type == 'x_card.play'
@@ -1246,6 +1294,9 @@ class Rooms:
                         self.timings.add(value.kind, value.duration_ms)
                     elif command.type == 'chat.send':
                         result = await self.chat(actor, session_id, Chat.model_validate(command.payload), rid, check_rate=False)
+                        await self.queue(peer, {'v': 1, 'type': 'ack', 'request_id': rid, 'payload': result})
+                    elif command.type == 'observer_chat.send':
+                        result = await self.observer_chat(actor, session_id, ObserverSay.model_validate(command.payload), rid)
                         await self.queue(peer, {'v': 1, 'type': 'ack', 'request_id': rid, 'payload': result})
                     elif command.type == 'roll.request':
                         from rpg_table.dice import RollCommand

@@ -23,7 +23,9 @@ class TvPairing(Strict):
 HEADERS = {'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff'}
 # Play pages. `media-src data:`: PixiJS probes how the browser uploads a transparent video with a tiny `data:` clip
 # (combat visual effects, lot 2); a media URL runs no code. No `unsafe-eval`: PixiJS uses its static polyfills.
-CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob:; media-src 'self' blob: data:; "
+# `img-src data:`: the problem report's screen capture (guided messages v1.1, ME-17) draws the page through a
+# `data:image/svg+xml` image and previews the JPEG it gets; an image runs no code.
+CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src 'self' blob: data:; "
        "connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self' ")
 
 
@@ -333,7 +335,8 @@ def attach_browser(app, browser):
         value = await app.state.hub.authorize(actor, str(ident), request_id(), permission='read', running=False)
         owners = await app.state.hub.owners(value, str(ident), request_id())
         own = next((ref for ref, subject in owners.items() if subject == actor['sub']), None)
-        if actor.get('token_use') == 'user':
+        observer = value.get('observer') is True
+        if actor.get('token_use') == 'user' and not observer:
             # OT-3 : l'ouverture de la page d'un joueur relance une préparation inachevée.
             with suppress(TableError):
                 await app.state.preparation.resume(str(ident), request_id(), own)
@@ -351,7 +354,8 @@ def attach_browser(app, browser):
             agents_ready = link is not None and link.status == 'ready'
         rules = await app.state.sources.rules_notice(value, request_id())
         tv = actor.get('token_use') == 'tv'
-        presence = tv or browser.presence_ready(request.cookies[browser.cookie], str(ident))
+        # Un observateur (CDC Rôle observateur) n'a pas de place à prendre : il regarde la vue de la télé (/tv).
+        presence = tv or observer or browser.presence_ready(request.cookies[browser.cookie], str(ident))
         # Accès rapide (ART-1, ART-2) : le MJ et le joueur qui a sa fiche dans la campagne rejoignent leur place sans clic.
         # Un hub injoignable laisse le bouton, sans bloquer.
         seated = False
@@ -364,7 +368,9 @@ def attach_browser(app, browser):
                 'session_state': value['session']['state'], 'gm_type': value['gm_type'],
                 'voice_enabled': value['session'].get('voice_enabled') is True,
                 'name': value['session'].get('name') or 'Table de jeu', 'character_ref': own,
-                'presence_ready': presence, 'tv': tv,
+                'presence_ready': presence, 'tv': tv, 'observer': observer,
+                # Chat des observateurs (OB-9) : relisible par les joueurs et le MJ quand la séance est terminée.
+                'observer_chat_readable': not tv and not observer and app.state.store.observer_chat_readable(str(ident)),
                 # H-5 : MJ IA en pause ou hôte aux commandes, connu de tous les écrans dès l'ouverture.
                 'ai_control': app.state.store.ai_control(str(ident)),
                 # FIP-21, FIP-22 : fournisseur, modèle et membre du MJ IA, et à qui partent les échanges ; aucun montant.

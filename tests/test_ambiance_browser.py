@@ -445,3 +445,44 @@ def test_remote_player_hears_the_hit_after_the_dice_and_only_with_the_device_sou
     assert coups(page) == ['sword-hits-the-body']
     assert not table.errors, table.errors
     page.close()
+
+
+UNIVERSE = {'items': [{'id': 'music/0123456789ab', 'title': 'Chant elfique — version 2', 'status': 'kept', 'duration_seconds': 150},
+                      {'id': 'music/abcdefabcdef', 'title': 'Taverne — version 1', 'status': 'to_review', 'duration_seconds': 140}]}
+
+
+def test_the_console_offers_the_universe_music_and_the_tv_plays_it(server, browser):
+    """Musique générée, lot 2 (MG-4, MG-10) : le pupitre propose les morceaux de l'univers à côté de la bibliothèque libre,
+    « à écouter » marqué ; la TV joue le morceau choisi, relayé par la table, avec un crédit sans titre ni scène."""
+    page = browser.new_page(viewport={'width': 1280, 'height': 900})
+    page.add_init_script(STUBS)
+    table = Table(page, 'gm', GM, state(gm=True) | {'ambiance': ambiance()})
+    library(page)
+    page.route('**/ambiance/universe-music', lambda route: route.fulfill(status=200, content_type='application/json',
+                                                                         body=json.dumps(UNIVERSE)))
+    page.goto(f'{server}/sessions/{SESSION}')
+    console = page.locator('.ambiance-console')
+    piste = console.get_by_label('Piste')
+    piste.locator('option', has_text='Taverne — version 1 · à écouter').wait_for(state='attached')
+    assert piste.locator('optgroup').evaluate_all('groups => groups.map(g => g.label)') == ['Musique de l’univers', 'Bibliothèque libre']
+    console.get_by_text('« À écouter » : morceau généré pas encore validé dans le Studio, jouable quand même.').wait_for()
+    piste.select_option('music/0123456789ab')
+    assert table.command('ambiance.audio')['payload']['track'] == 'music/0123456789ab'
+    updated(table, state(gm=True, version=6) | {'ambiance': ambiance(track='music/0123456789ab', manual=True)}, 4)
+    console.get_by_text('♪ Chant elfique — version 2').wait_for()
+    assert not table.errors, table.errors
+    page.close()
+    # La TV : jamais la liste du MJ, seulement le morceau en cours.
+    tv = browser.new_page(viewport={'width': 1920, 'height': 1080})
+    tv.add_init_script(STUBS)
+    screen = Table(tv, 'gm', GM, state() | {'ambiance': ambiance(track='music/0123456789ab', manual=True)})
+    library(tv)
+    asked = []
+    tv.on('request', lambda request: asked.append(request.url))
+    tv.goto(f'{server}/sessions/{SESSION}/tv')
+    tv.get_by_role('button', name='Activer le son').click()
+    wait(tv, "(window.rpgAmbiance.probe().music || '').includes('/ambiance/universe-music/0123456789ab?view=tv')")
+    tv.locator('.credit', has_text='Musique de l’univers').wait_for()
+    assert not [url for url in asked if url.split('?')[0].endswith('/ambiance/universe-music')]
+    assert not screen.errors, screen.errors
+    tv.close()

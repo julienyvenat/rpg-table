@@ -1,4 +1,6 @@
 import asyncio
+import re
+from datetime import datetime
 from time import monotonic
 from uuid import UUID
 
@@ -7,6 +9,46 @@ from rpg_kit.hub import AsyncHubClient, HubUnavailable
 
 from rpg_table.auth import bounded_json, hub_secret, scope
 from rpg_table.errors import TableError
+
+
+# Rôle observateur (CDC Rôle observateur, OB-1, OB-2 ; rpg-hub docs/observers.md) : liste blanche des lectures d'un
+# observateur admis, celles de la télé, toujours en vue publique (`view=tv`) quand la route a une vue. Rien d'autre :
+# une route absente d'ici, une écriture, le MCP ou une commande WebSocket hors `OBSERVER_COMMANDS` lui sont refusés.
+# Seule exception (lot 2, OB-8) : le chat des observateurs, un canal à part que lui seul écrit (`OBSERVER_WRITES`).
+OBSERVER_READS = re.compile(r'/api/v1/sessions/[0-9a-f-]{36}(?P<path>/ws|/browser-context|/observer-chat|/conditions/catalog|/zones/catalog'
+    r'|/travel|/scenes/files/[^/]+/\d+|/assets/[0-9a-f-]{36}/file|(?P<public>/party|/media|/media/[0-9a-f-]{36}/file'
+    r'|/hidden-rolls|/zones|/measures|/scenes/stage|/world-map|/world-map/[^/]+/image|/voice/[0-9a-f-]{36}'
+    r'|/voice/[0-9a-f-]{36}/\d+|/npc/[0-9a-f-]{36}/(?:audio|portrait)|/ambiance/source|/ambiance/library'
+    r'|/ambiance/tracks/[^/]+|/ambiance/universe-music/[0-9a-f]{12}))')
+OBSERVER_COMMANDS = ('ping', 'timing', 'observer_chat.send')
+OBSERVER_WRITES = ('/observer-chat',)
+
+
+def public_screen(actor):
+    """La télé appairée ou un observateur admis : vue publique de la télé, vision du groupe, aucune action."""
+    return actor.get('token_use') == 'tv' or '_observer' in actor
+
+
+def observer_read(route):
+    """`route` : (méthode, chemin, valeur de `view`) posé par la table sur l'acteur d'une requête navigateur."""
+    if not isinstance(route, tuple) or len(route) != 3 or route[0] not in ('GET', 'HEAD', 'WS', 'POST'):
+        return False
+    match = OBSERVER_READS.fullmatch(route[1])
+    if match is not None and route[0] == 'POST':
+        return match['path'] in OBSERVER_WRITES
+    return match is not None and (match['public'] is None or route[2] == 'tv') and (route[0] == 'WS') == (match['path'] == '/ws')
+
+
+def witnessed(actor, created_at):
+    """Faux pour un observateur et un événement antérieur à son admission (OB-11 : ni chat, ni journal, ni événement
+    d'avant) ; une date illisible compte comme antérieure. Vrai pour tous les autres écrans."""
+    if '_observer' not in actor:
+        return True
+    try:
+        return (datetime.fromisoformat(created_at.replace('Z', '+00:00'))
+                >= datetime.fromisoformat(actor['_observer'].replace('Z', '+00:00')))
+    except (AttributeError, TypeError, ValueError):
+        return False
 
 
 class AuthorizedContext(dict):
@@ -105,8 +147,14 @@ class Hub:
             if not campaign.startswith('campaign/') or context['session']['id'] != 'session/' + session_id:
                 raise ValueError()
             claimed = actor['campaigns'].get(campaign)
+            if claimed is None and actor['token_use'] == 'user':
+                return await self.authorize_observer(actor, session_id, context, rid, permission=permission, gm=gm,
+                                                     running=running)
             if claimed not in ('gm', 'player'):
                 raise TableError(404)
+            if actor.get('_presence') is False:
+                # Socket ouverte sans présence autorisée (websocket_actor) : seul un observateur entre sans place.
+                raise TableError(401, code='presence_authorization_required')
             membership = await self.membership(actor['sub'], campaign, rid)
             if not membership.active or membership.role != claimed:
                 raise TableError(404)
@@ -139,6 +187,31 @@ class Hub:
             return AuthorizedContext(context | {'role': claimed}, actor)
         except (ValueError, TypeError, KeyError, AttributeError):
             raise TableError(503) from None
+
+    async def authorize_observer(self, actor, session_id, context, rid, *, permission, gm, running):
+        """Observateur admis par le hub (rpg-hub docs/observers.md, lu à chaque autorisation : un retrait vaut à la lecture
+        suivante). Il n'est pas membre : audience et vue de la télé, lectures de `OBSERVER_READS` seules, rien d'antérieur
+        à son admission (`actor['_observer']`, date de l'admission). Le sujet vient toujours de la session navigateur."""
+        data = await self.request('GET', f'/api/v1/sessions/{session_id}/observer', rid, params={'subject': actor['sub']},
+                                  keep=(404,))
+        try:
+            admitted = data['admitted_at']
+            if (data['role'] != 'observer' or data['subject'] != actor['sub'] or data['session_ref'] != 'session/' + session_id
+                    or data['campaign_ref'] != context['campaign_ref'] or not isinstance(admitted, str)):
+                raise ValueError()
+            datetime.fromisoformat(admitted.replace('Z', '+00:00'))
+        except (ValueError, TypeError, KeyError, AttributeError):
+            raise TableError(503) from None
+        if permission != 'read' or gm or not observer_read(actor.get('_route')):
+            raise TableError(403)
+        if context['session']['state'] == 'closed':
+            # Une séance close est le passé de la campagne (OB-11) : le contrôle du hub vaut pour toute la campagne.
+            raise TableError(404)
+        if running and context['session']['state'] != 'running':
+            raise TableError(409)
+        await self.validate_local(actor)
+        actor['_observer'] = admitted
+        return AuthorizedContext(context | {'role': 'player', 'observer': True}, actor)
 
     async def authorize_tv(self, actor, session_id, rid, *, permission, gm, running):
         """TV appairée par le code de l'hôte : lecture seule de la vue publique de SA session, sans appartenance."""

@@ -31,6 +31,7 @@ import {ScreenStage} from '../components/RoomScreen';
 import type {Table} from '../hooks/useTable';
 import type {MapElement} from '../components/BattleMap';
 import {useCombatFx} from '../effects/useCombatFx';
+import {ObserverChat} from '../components/ObserverChat';
 
 // Un seul départ vers /tv : deux location.replace coup sur coup annulent la première navigation (ERR_ABORTED).
 let leaving=false;
@@ -83,7 +84,8 @@ function TvScreen({table}:{table:Table}){
   return <div className={'screen tv mode-'+mode}>
     <header className="tv-bar"><ModePill mode={mode}/>{snapshot.scene?.title&&<h1>{snapshot.scene.title}</h1>}
       <button className="quiet" aria-pressed={sound} onClick={()=>{if(!sound)mixer.enable(true);/* iOS : le son ne démarre que dans le geste */setSound(!sound);}}>{sound?'Couper le son':voice.available?'Activer le son et la voix':'Activer le son'}</button>
-      {sound&&voice.available&&voice.source&&<small className="voice-source" role="status">{voice.source==='piper'?'Voix : Piper':'Voix du navigateur (secours)'}</small>}{table.context?.tv&&<VoiceChatButton table={table} tv/>/* le salon : la télé appairée seulement */}<HealthLight health={game.health} lang={table.lang}/></header>
+      {sound&&voice.available&&voice.source&&<small className="voice-source" role="status">{voice.source==='piper'?'Voix : Piper':'Voix du navigateur (secours)'}</small>}{table.context?.tv&&<VoiceChatButton table={table} tv/>/* le salon : la télé appairée seulement */}<HealthLight health={game.health} lang={table.lang}/>
+      {table.context?.observer&&<small className="observer-badge" role="status">{table.lang==='en'?'You are watching this game':'Vous observez la partie'}</small>}</header>
     <ConnectionLost table={table}/>
     <TurnPause events={game.events} snapshot={snapshot} lang={table.lang}/>
     {/* ES-7 : la vue suit le mode de la table ; ES-8 : le MJ impose une image, zoome ou met en pause. */}
@@ -116,6 +118,7 @@ function TvScreen({table}:{table:Table}){
     <TvRolls events={game.events} lang={table.lang} nameOf={nameOf} since={snapshot.last_seq}/>
     <TvRandomDraw events={game.events}/>
     <footer className="tv-party"><PartyBar table={table} compact/></footer>
+    {table.context?.observer&&<ObserverChat table={table}/>/* OB-8 : le seul champ de saisie d'un observateur, jamais vers la table */}
     {me&&<span className="sr-only">Connecté en tant que {me.subject}</span>}
   </div>;
 }

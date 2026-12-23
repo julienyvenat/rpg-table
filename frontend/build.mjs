@@ -7,6 +7,7 @@ await build({entryPoints:['src/effects/engine.ts'],bundle:true,minify:true,forma
 await copyFile('node_modules/pixi.js/LICENSE','../rpg_table/static/play/pixi.LICENSE.txt');
 await copyFile('node_modules/react/LICENSE','../rpg_table/static/play/react.LICENSE.txt');
 await copyFile('node_modules/react-dom/LICENSE','../rpg_table/static/play/react-dom.LICENSE.txt');
+await copyFile('node_modules/html-to-image/LICENSE','../rpg_table/static/play/html-to-image.LICENSE.txt');
 // Charte (lot 0 DA): the self-hosted fonts ship with their SIL OFL 1.1 licence.
 await mkdir('../rpg_table/static/play/fonts',{recursive:true});
 for(const family of ['Cinzel','Spectral','Geist'])await copyFile(`src/fonts/OFL-${family}.txt`,`../rpg_table/static/play/fonts/OFL-${family}.txt`);

@@ -58,6 +58,6 @@ Zones d'effet (« Voir la carte », pavé tactile, créatures touchées, correct
 Mesure des distances (outil « Mesurer », règle multi-segments, partage sur la télé) : [docs/measures.md](docs/measures.md).
 Dessin et pointeur partagé (pointeur animé, dessin en direct, couleur par joueur, éphémères et épinglés) : [docs/drawing.md](docs/drawing.md).
 
-Effets visuels de combat, licence des ressources (JB2A gratuit en CC BY-NC-SA 4.0, PixiJS v8 en MIT) et choix des bibliothèques : [docs/visual-effects-assets.md](docs/visual-effects-assets.md).
+Effets visuels de combat, licence des ressources (JB2A gratuit en CC BY-NC-SA 4.0, PixiJS v8 en MIT) et choix des bibliothèques : [docs/visual-effects-assets.md](docs/visual-effects-assets.md) ; Effekseer comparé à JB2A, JB2A reste : [docs/effets-comparaison.md](docs/effets-comparaison.md).
 Moteur d'effets PixiJS et familles d'effets déclenchées par le moteur de règles (lot 2, événement `fx.played`), réglages du MJ et animations réduites (lot 5) : [docs/visual-effects.md](docs/visual-effects.md).
 Messages d’erreur guidés (catalogue FR/EN, deux registres, boutons de l’hôte) : [docs/guided-messages.md](docs/guided-messages.md).
