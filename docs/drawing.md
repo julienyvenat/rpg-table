@@ -1,7 +1,7 @@
-# Dessin et pointeur partagé — lots 0, 1 et 3
+# Dessin et pointeur partagé — lots 0, 1, 2 et 3
 
 Source : CDC « Dessin et pointeur partagé » v1.0, validé le 07/12/2026 (lot 0 : DP-1 à DP-6 ; lot 1, contrôle du MJ :
-DP-7, DP-9 ; lot 3, MJ IA : DP-11). Code : `rpg_table/drawings.py` (table), `rpg_table/static/drawing.js` (couche de la
+DP-7, DP-9 ; lot 2, zones cachées : DP-8 ; lot 3, MJ IA : DP-11). Code : `rpg_table/drawings.py` (table), `rpg_table/static/drawing.js` (couche de la
 carte), `frontend/src/components/Drawing.tsx` (outil « Dessiner »).
 
 ## Parcours
@@ -73,6 +73,20 @@ hauteur de la carte).
   pointage et le tracé en cours compris.
 - Un `drawing_id` reste à celui qui l'a commencé (premier tracé ou création) : un autre qui l'envoie reçoit
   `403 forbidden` (comme un gabarit de zone). Épingler reste ouvert à tous.
+
+## Zones cachées (lot 2, DP-8)
+
+Le refus est **côté serveur** (`Drawings.assert_seen`) ; l'écran n'est qu'un confort. Pour un joueur, `pointer.show`,
+`drawing.stroke` et `drawing.create` sont refusés en entier (`403 hidden_area`, connexion ouverte) dès qu'**un seul**
+point tombe sur une case cachée :
+
+- dans le brouillard du MJ (zone peinte cachée, ou hors des zones révélées d'un brouillard actif : `cell_fogged`) ;
+- sur une carte à murs, hors de ce que voient ou se rappellent les personnages de l'auteur (`vision_view`, comme la
+  projection des jetons) ; une case se lit par `floor(x), floor(y)`.
+
+Le refus ne dépend pas de ce que la case contient : même code, même message pour une case vide et pour une case où se
+tient une créature cachée. Rien n'est envoyé aux autres écrans, et l'identifiant d'un dessin refusé n'est pas pris. Le
+MJ n'est pas limité. Seuls les points sont contrôlés, pas le segment qui les relie.
 
 ## Bornes
 

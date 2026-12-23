@@ -12,11 +12,11 @@ const TEXT={
   fr:{open:'✏️ Dessiner',close:'Fermer',label:'Dessin et pointeur',colour:'Votre couleur',pin:'📌 Épingler le dernier dessin',unpin:'Retirer mon dernier dessin épinglé',
     private:'Dessin privé (vous seul)',show:'👁️ Montrer au groupe',clear:'🧽 Tout effacer',players:'Les joueurs peuvent dessiner et pointer (séance)',off:'Le MJ a coupé le dessin pour les joueurs.',hint:{pointer:'Touchez la carte : un signal apparaît chez tout le monde.',draw:'Tracez du doigt : le dessin s’efface après 8 s, sauf s’il est épinglé.'},
     tools:{pointer:'👆 Pointer',freehand:'〰️ Main levée',line:'➖ Ligne',arrow:'➡️ Flèche',circle:'⭕ Cercle'},
-    errors:{drawing_disabled:'Le MJ a coupé le dessin pour les joueurs.',drawing_not_found:'Ce dessin a déjà disparu.',drawings_full:'Trop de dessins épinglés : retirez-en un.'} as Record<string,string>},
+    errors:{drawing_disabled:'Le MJ a coupé le dessin pour les joueurs.',hidden_area:'Cette zone est cachée : on ne peut pas y pointer ni y dessiner.',drawing_not_found:'Ce dessin a déjà disparu.',drawings_full:'Trop de dessins épinglés : retirez-en un.'} as Record<string,string>},
   en:{open:'✏️ Draw',close:'Close',label:'Drawing and pointer',colour:'Your colour',pin:'📌 Pin the last drawing',unpin:'Remove my last pinned drawing',
     private:'Private drawing (only you)',show:'👁️ Show the group',clear:'🧽 Clear all',players:'Players may draw and point (session)',off:'The GM switched drawing off for players.',hint:{pointer:'Touch the map: a signal appears on every screen.',draw:'Draw with your finger: it fades after 8 s unless pinned.'},
     tools:{pointer:'👆 Point',freehand:'〰️ Freehand',line:'➖ Line',arrow:'➡️ Arrow',circle:'⭕ Circle'},
-    errors:{drawing_disabled:'The GM switched drawing off for players.',drawing_not_found:'That drawing is already gone.',drawings_full:'Too many pinned drawings: remove one.'} as Record<string,string>},
+    errors:{drawing_disabled:'The GM switched drawing off for players.',hidden_area:'That area is hidden: you cannot point or draw there.',drawing_not_found:'That drawing is already gone.',drawings_full:'Too many pinned drawings: remove one.'} as Record<string,string>},
 };
 
 /** The tool of one screen: its tool for the map, its handler for the map's gestures, and its toolbar. `gm`: the GM may
