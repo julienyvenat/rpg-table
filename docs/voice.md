@@ -61,7 +61,9 @@ longtemps.
   - Le MJ IA ne peut pas écrire en public par le chat : sa narration publique passe par ses tours.
 - **Réponse du joueur (COM-6)** : bouton « Répondre en privé » sur le message reçu, ou case
   « Au MJ seulement ». Le MJ IA relit ces réponses avec `list_private_messages(session_id,
-  after_seq)`, qui correspond à `GET /private-messages` (MJ seulement).
+  after_seq)`, qui correspond à `GET /private-messages` (MJ seulement). Avec un MJ IA, le joueur peut aussi
+  le dire en maintenant « 🔒 Parler au MJ » du chat vocal : la table le fait retranscrire et l'enregistre comme ce même
+  message privé, marqué `spoken: true` (« 🎙️ dit à la voix », voir [chat vocal](voice-chat.md), lot 3).
 - **Repère visuel (COM-3)** : violet, cadenas et « Visible par toi seul ». Hors de l'onglet Récit,
   un bandeau violet signale un nouveau message privé.
 - **Confidentialité côté serveur** : projection lot 1 inchangée. Un message privé ne part qu'à

@@ -6,6 +6,10 @@ qu'Alice maintient « Parler au MJ », le MJ l'entend sur la piste privée ; Bob
 silence sur la piste publique, aucune piste privée, et aucune trame (ni signalisation, ni indicateur) : rien ne passe par
 la table. Idem quand le MJ parle à Alice. Relâcher rétablit la piste publique.
 """
+import base64
+import json
+from uuid import uuid4
+
 import pytest
 
 from tests.test_modes_browser import ALICE, GM, server  # noqa: F401 (fixture)
@@ -129,11 +133,22 @@ def test_the_public_track_stays_cut_until_release_when_the_listener_leaves(brows
         screen.page.context.close()
 
 
-def test_with_an_ai_gm_the_clip_stays_on_the_device(browser, server):
-    """MJ IA : le geste enregistre l'extrait sur l'appareil pour le lot 3 ; rien ne part, la piste publique est coupée."""
+def test_with_an_ai_gm_the_clip_is_transcribed_once_then_forgotten(browser, server):
+    """Lots 2 et 3 : avec un MJ IA, le geste coupe la piste publique et enregistre l'extrait sur l'appareil ; au relâchement,
+    il part une seule fois à la table, en REST et jamais par le chat vocal, qui en fait un message privé au MJ (CV-10).
+    Transcription en panne : message guidé, la saisie privée au MJ passe au premier plan et le joueur écrit."""
     relay = Relay()
     alice = open_screen(browser, server, relay, ALICE, gm_type='ai')
     bob = open_screen(browser, server, relay, BOB, gm_type='ai')
+    posted = []
+    def transcription(route):
+        posted.append(route.request.post_data_json)
+        if len(posted) == 1:
+            return route.fulfill(status=200, content_type='application/json', body=json.dumps(
+                {'operation_id': posted[-1]['operation_id'], 'event_id': str(uuid4()), 'seq': 3, 'text': 'Je fouille la poche du garde.'}))
+        route.fulfill(status=503, content_type='application/json', body=json.dumps(
+            {'error': {'code': 'transcription_unavailable', 'message': 'Service unavailable', 'details': []}, 'request_id': str(uuid4())}))
+    alice.page.route('**/voice/transcriptions', transcription)
     heard(alice.page, 1)
     heard(bob.page, 1)
     a = peer_of(relay, ALICE)
@@ -143,10 +158,31 @@ def test_with_an_ai_gm_the_clip_stays_on_the_device(browser, server):
     alice.page.mouse.down()
     alice.page.locator('.voice-private small', has_text='Enregistré sur cet appareil').wait_for()
     assert energy(bob.page)[a] < SILENT
+    assert posted == []  # rien ne part pendant l'échange
     alice.page.mouse.up()
-    alice.page.locator('.voice-private small', has_text='Extrait gardé sur cet appareil').wait_for()
-    assert relay.log[seen:] == []
+    alice.page.locator('.voice-private small', has_text='Transmis au MJ IA, en privé').wait_for()
+    assert relay.log[seen:] == []  # aucune trame du chat vocal : les autres écrans ne savent rien
     assert energy(bob.page)[a] > LOUD
+    assert len(posted) == 1 and set(posted[0]) == {'operation_id', 'lang', 'audio'} and posted[0]['lang'] == 'fr'
+    assert len(base64.b64decode(posted[0]['audio'])) > 100
+    alice.page.wait_for_timeout(500)
+    assert len(posted) == 1  # l'extrait n'est remis qu'une fois, puis oublié
+    # Transcription en panne : message guidé, le joueur écrit son message privé au MJ.
+    talk.hover()
+    alice.page.mouse.down()
+    alice.page.locator('.voice-private small', has_text='Enregistré sur cet appareil').wait_for()
+    alice.page.mouse.up()
+    alice.page.locator('[data-case="voice_transcription_unavailable"]').wait_for()
+    assert len(posted) == 2 and posted[1]['operation_id'] != posted[0]['operation_id']
+    assert alice.page.evaluate("document.activeElement?.hasAttribute('data-written-input') === true")
+    alice.page.keyboard.type('Je fouille la poche du garde.')
+    alice.page.keyboard.press('Enter')
+    for _ in range(40):
+        chats = [c['payload'] for c in alice.sent if c['type'] == 'chat.send']
+        if chats:
+            break
+        alice.page.wait_for_timeout(250)
+    assert chats[-1]['text'] == 'Je fouille la poche du garde.' and chats[-1]['to'] == 'gm'
     for screen in (alice, bob):
         assert screen.errors == []
         screen.page.context.close()

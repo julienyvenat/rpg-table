@@ -242,6 +242,8 @@ export class VoiceChat{
   }
   private stopRecording(){if(this.recorder){if(this.recorder.state!=='inactive')this.recorder.stop();this.recorder=null;}}
   get recording(){return this.recorder!==null;}
+  /** Lot 3 (CV-12) : l'extrait n'est remis qu'une fois, puis oublié par l'appareil. */
+  takeClip(){const clip=this.clip;this.clip=null;return clip;}
 
   /** État de chaque connexion, pour l'écran : `connected` quand le son passe. */
   state(peer:string){return this.links.get(peer)?.pc.connectionState||'new';}

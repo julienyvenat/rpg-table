@@ -5,7 +5,7 @@ SCHEMA = MetaData()
 VERSION = Table('table_schema_version', SCHEMA, Column('id', Integer, primary_key=True), Column('version', Integer, nullable=False))
 LATEST = 15
 # Columns added after their table's creation version; absent in legacy schemas until migrated.
-ADDED = {'chatevent': {'recipient'}, 'hiddenroll': {'group_id', 'sheet_check', 'secret'}, 'zoneplacement': {'durable'}}
+ADDED = {'chatevent': {'recipient'}, 'chatdetails': {'spoken'}, 'hiddenroll': {'group_id', 'sheet_check', 'secret'}, 'zoneplacement': {'durable'}}
 
 
 def add_missing_columns(connection, tables):
@@ -159,6 +159,8 @@ def upgrade(engine, initial_tables, state_tables, roll_table, activity_tables=()
             table.create(connection, checkfirst=True)
         # Jets en un clic, lot 3 : jet de la fiche demandé et demande secrète ; colonnes additives, même règle.
         add_missing_columns(connection, hidden_roll_tables[:1])
+        # Chat vocal, lot 3 : marque « dit à la voix » d'un message privé ; colonne additive, même règle.
+        add_missing_columns(connection, chat_tables)
         if version < 15:
             # Zones durables et cachées (lots 4 et 5) : colonne `durable` de la table des zones.
             add_missing_columns(connection, zone_tables)

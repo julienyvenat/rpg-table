@@ -28,6 +28,8 @@
       "text": {"fr": "Ta connexion est trop faible pour la voix : le son est coupé, tu continues par écrit.", "en": "Your connection is too weak for voice: the sound is off, you carry on in writing."}},
     "voice_lost": {"register": "clear", "codes": [],
       "text": {"fr": "La connexion s’est coupée : le son est coupé, tu continues par écrit. Tu peux reconnecter le chat vocal.", "en": "The connection dropped: the sound is off, you carry on in writing. You can reconnect voice chat."}},
+    "voice_transcription_unavailable": {"register": "clear", "codes": ["transcription_unavailable", "transcription_rejected", "transcription_empty"],
+      "text": {"fr": "Ce que tu as dit au MJ n’a pas pu être retranscrit : écris-le, ça reste entre toi et le MJ.", "en": "What you said to the GM could not be transcribed: write it, it stays between you and the GM."}},
     "gm_silent": {"register": "clear", "codes": [], "actions": ["retry", "relief", "human_gm"],
       "text": {"fr": "Le MJ IA ne répond plus. L’hôte s’en occupe : ton message et la table sont gardés.", "en": "The AI GM is not answering. The host is on it: your message and the table are kept."},
       "host_text": {"fr": "Le MJ IA ne répond plus. Choisis comment la partie continue.", "en": "The AI GM is not answering. Choose how the game goes on."}},
