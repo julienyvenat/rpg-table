@@ -12,6 +12,7 @@ import {GameEvent,visibleGameEvents} from './GameEvent';
 import type {Event} from '../types';
 import type {Table} from '../hooks/useTable';
 import type {AiAction} from '../hooks/useAiAction';
+import {HeardCheck,MicButton,dictationText,useDirectSend} from './Dictation';
 
 type Channel='adventure'|'ooc';
 type Body={operation_id:string;text:string;channel:Channel;to?:string;document_title?:string};
@@ -47,14 +48,23 @@ export function Feed({table,title='Le fil de l’aventure',recipients=[],readonl
   const last=items.at(-1)?.event_id;
   useEffect(()=>{if(stick.current&&feed.current)feed.current.scrollTop=feed.current.scrollHeight;},[last,channel]);
   const older=async()=>{const before=cursors[channel];if(!before||loading)return;setLoading(true);setHistoryError(false);stick.current=false;try{const page=await api(base+'/chat?channel='+channel+'&before_seq='+before);setHistory(old=>({...old,[channel]:merge([...(page?.items||[]),...old[channel]])}));setCursors(old=>({...old,[channel]:page?.next_before_seq??null}));}catch{setHistoryError(true);}finally{setLoading(false);}};
-  const send=async(event:React.FormEvent)=>{event.preventDefault();if(!me||inFlight.current||(!text.trim()&&!pending.current))return;
+  /** Envoie `value` comme message de la partie ; vrai si le serveur l'a reçu. Le texte dicté prend ce même chemin (SV-1). */
+  const post=async(value:string):Promise<boolean>=>{if(!me||inFlight.current||(!value.trim()&&!pending.current))return false;
     // A lost HTTP response keeps the exact operation, text, channel and recipient for a safe retry.
-    const body=pending.current||(pending.current={operation_id:crypto.randomUUID(),text,channel,...(recipient?{to:recipient}:{}),...(handing?{document_title:documentTitle.trim()}:{})});inFlight.current=true;setSending(true);
+    const body=pending.current||(pending.current={operation_id:crypto.randomUUID(),text:value,channel,...(recipient?{to:recipient}:{}),...(handing?{document_title:documentTitle.trim()}:{})});inFlight.current=true;setSending(true);
     try{await api(base+'/chat',{method:'POST',body:JSON.stringify(body)},me.csrf_token);pending.current=null;setDrafts(old=>old[body.channel]===body.text?{...old,[body.channel]:''}:old);if(body.document_title){setDocument(false);setDocumentTitle('');}
       // Read the durable receipt's conversation even if WS delivery was interrupted.
       const page=await api(base+'/chat?channel='+body.channel);setHistory(old=>({...old,[body.channel]:merge([...old[body.channel],...(page?.items||[])])}));stick.current=true;
-    }catch(error){const status=(error as {status?:number}).status;if(status&&status>=400&&status<500&&status!==429)pending.current=null;table.setError((error as Error).message);}finally{inFlight.current=false;setSending(false);}
+      return true;
+    }catch(error){const status=(error as {status?:number}).status;if(status&&status>=400&&status<500&&status!==429)pending.current=null;table.setError((error as Error).message);return false;}finally{inFlight.current=false;setSending(false);}
   };
+  const send=async(event:React.FormEvent)=>{event.preventDefault();await post(text);};
+  // Saisie vocale (SV-1, SV-7) : la phrase dictée part comme un message écrit, par le même chemin que le bouton d'envoi du salon.
+  const aiRoute=Boolean(action&&channel==='adventure'&&!recipient&&context?.gm_type==='ai'&&context.character_ref);
+  const deliver=(value:string)=>aiRoute?action!.submit(value):post(value);
+  const [heard,setHeard]=useState<string|null>(null),[direct,setDirect]=useDirectSend(me?.subject);
+  const dictated=(value:string)=>{if(direct&&!handing){setHeard(null);void deliver(value).then(sent=>{if(!sent)setHeard(value);});}else setHeard(value);};
+  const words=dictationText(lang);
   const reply=gm||readonly?undefined:()=>{setChannel('adventure');setTo('gm');input.current?.focus();};
   const pendingElsewhere=pending.current!==null&&pending.current.channel!==channel;
   const nameOf=(event:Event)=>{const actor=event.payload.actor_sub;const person=context?.participants.find(item=>item.subject===actor);
@@ -77,11 +87,14 @@ export function Feed({table,title='Le fil de l’aventure',recipients=[],readonl
       <div className="controls">
         {channel==='adventure'&&(gm?<label className="inline">Destinataire<select value={to} onChange={e=>setTo(e.target.value)}><option value="">Toute la table</option>{recipients.map(r=><option key={r.subject} value={r.subject}>{r.label} (privé)</option>)}</select></label>
           :<label className="check private-toggle"><input type="checkbox" checked={to==='gm'} onChange={e=>setTo(e.target.checked?'gm':'')}/>Au MJ seulement</label>)}
+        <MicButton table={table} onText={dictated} disabled={!game.connected||sending||pendingElsewhere||Boolean(pending.current)||Boolean(action?.pending)}/>
+        <label className="check direct-toggle"><input type="checkbox" checked={direct} onChange={e=>setDirect(e.target.checked)}/>{words.direct}</label>
         {gm&&recipient&&recipient!=='gm'&&<><label className="check document-toggle"><input type="checkbox" checked={document} onChange={e=>setDocument(e.target.checked)}/>Remettre comme document</label>
           {document&&<label className="inline">Titre du document<input value={documentTitle} maxLength={200} required onChange={e=>setDocumentTitle(e.target.value)}/></label>}</>}
         <button disabled={!game.connected||sending||pendingElsewhere||(!text.trim()&&!pending.current)||(handing&&!documentTitle.trim()&&!pending.current)}>{pending.current&&!pendingElsewhere?'Réessayer ce message':recipient?'Envoyer en privé':'Envoyer le message'}</button>
         {action&&channel==='adventure'&&!recipient&&context?.gm_type==='ai'&&context.character_ref&&<button type="button" className="secondary" disabled={action.disabled||(!text.trim()&&!action.retry)||sending||Boolean(pending.current)} onClick={async()=>{if(await action.submit(text))setDrafts(old=>({...old,adventure:''}));}}>{action.retry?'Reprendre l’envoi de cette action':'Agir avec le MJ IA'}</button>}
       </div>
+      {heard!==null&&<HeardCheck lang={lang} value={heard} onChange={setHeard} busy={sending||Boolean(action?.busy)} label={aiRoute?'Agir avec le MJ IA':undefined} onCancel={()=>setHeard(null)} onSend={()=>void deliver(heard).then(sent=>{if(sent)setHeard(null);})}/>}
       {pendingElsewhere&&<p role="status">Un message attend sa confirmation dans l’autre salon. Revenez à ce salon pour réessayer.</p>}
     </form>}
     {action?.pending&&<aside role="status"><p>{['uncertain','indeterminate'].includes(action.status)?'Le résultat de votre action doit être vérifié. Elle ne sera pas rejouée.':'Votre action est en cours. La réponse du MJ arrivera ici.'}</p>{['uncertain','indeterminate'].includes(action.status)&&<button disabled={action.busy} onClick={action.reconcile}>Vérifier le tour en cours</button>}</aside>}

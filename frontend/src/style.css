@@ -483,3 +483,5 @@ article.undone p{text-decoration:line-through;opacity:.65}
 .voice-dot{width:.7rem;height:.7rem;border-radius:50%;background:#4a4955;flex:none}
 .voice-panel li[data-speaking="true"] .voice-dot{background:#7bd88f;box-shadow:0 0 0 3px #7bd88f55}
 .voice-panel li[data-muted="true"] .voice-name{opacity:.7}
+.mic-button{touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}.mic-button[aria-pressed=true]{background:#b3402f;color:#fff}.mic-notice{flex-basis:100%;margin:0}
+.heard-check{display:grid;gap:.6rem;padding:.7rem;margin-top:.6rem;border:1px solid #d4af64;border-radius:9px;background:#29292f}
