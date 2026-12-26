@@ -10,7 +10,6 @@ from uuid import uuid4
 import httpx
 import pytest
 
-from rpg_table.transcription import known_names
 from tests.test_notebook import Characters, Sources as NotebookSources, book, note, write  # noqa: F401 (fixture)
 from tests.test_rooms import auth, live, path  # noqa: F401 (fixture)
 
@@ -29,7 +28,7 @@ class Media:
             status, code = self.failure
             return httpx.Response(status, json={'error': {'code': 'x', 'message': 'x', 'details': [{'code': code}]}})
         names = self.requests[-1][2]['vocabulary']
-        return httpx.Response(200, json={'text': f"Je m'approche et je parle à {names[0] if names else 'personne'}.",
+        return httpx.Response(200, json={'text': f"Je m'approche et je parle à {names[-1] if names else 'personne'}.",
                                          'lang': 'fr', 'provider': 'local-whisper', 'model': 'large-v3-turbo', 'external': False})
 
 
@@ -76,8 +75,8 @@ def test_the_sentence_is_relayed_with_the_service_token_and_the_names_the_player
     assert (method, url, token) == ('POST', '/api/v1/transcriptions', 'Bearer service-token')
     assert sent['campaign_ref'] == live.campaign.id
     assert sent['player_sub'] == live.alice.id and sent['lang'] == 'fr' and sent['audio'] == AUDIO
-    assert sent['vocabulary'][:2] == ['Ysolde la forgeronne', 'Port-Brume']
-    assert sorted(sent['vocabulary'][2:]) == ['Aelwyn', 'Brann']  # les personnages en dernier, rien du carnet de Bob
+    assert sent['vocabulary'][-2:] == ['Port-Brume', 'Ysolde la forgeronne']
+    assert sorted(sent['vocabulary'][:2]) == ['Aelwyn', 'Brann']  # le carnet en dernier (calcul du chat vocal), rien du carnet de Bob
     assert ('media', ('media:generate',)) in live.sources.scopes
 
 
@@ -148,10 +147,3 @@ def test_neither_the_audio_nor_the_text_is_written_or_logged(voice, caplog, tmp_
         if file.is_file():
             data = file.read_bytes()
             assert AUDIO.encode() not in data and text.encode() not in data and b'RIFF-pas-du-vrai' not in data
-
-
-def test_known_names_are_trimmed_deduplicated_and_the_most_useful_stay_last():
-    names = known_names(['  Port   Brume ', 'port brume', '', 'x' * 200], ['Brann'])
-    assert names == ['Port Brume', 'x' * 80, 'Brann']
-    many = known_names([f'Lieu {n}' for n in range(150)], ['Brann'])
-    assert len(many) == 100 and many[-1] == 'Brann' and many[0] == 'Lieu 51'

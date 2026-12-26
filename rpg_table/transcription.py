@@ -7,7 +7,6 @@ par un joueur à rpg-media (`docs/transcription.md` du lot 1) avec le jeton de s
 - Toute panne devient un code que le navigateur sait traiter (SV-11) : bascule vers sa propre reconnaissance, sinon clavier."""
 import base64
 import binascii
-import re
 from typing import Literal
 from uuid import UUID
 
@@ -18,9 +17,9 @@ from pydantic import Field
 
 from rpg_table.errors import TableError
 from rpg_table.schemas import Strict
+from rpg_table.voice_transcription import VoiceTranscription
 
 MAX_AUDIO = 2 * 1024 * 1024
-MAX_NAMES, MAX_NAME = 100, 80
 # Codes de rpg-media rendus tels quels au navigateur, avec leur statut.
 RELAYED = {('413', 'audio_too_large'): 413, ('422', 'audio_invalid'): 422, ('422', 'audio_too_long'): 422,
            ('429', 'transcription_quota_exceeded'): 429, ('503', 'transcription_saturated'): 503,
@@ -33,19 +32,6 @@ class Dictation(Strict):
     audio: str = Field(min_length=1, max_length=(MAX_AUDIO + 2) // 3 * 4 + 4)  # base64 de 2 Mio au plus
 
 
-def known_names(*groups):
-    """Noms sans doublon ni vide, ≤ 80 caractères, 100 au plus ; les derniers groupes passent en dernier (les plus utiles :
-    Whisper ne garde que la fin d'une invite trop longue) et, en cas de dépassement, ce sont les premiers qui sautent."""
-    seen, result = set(), []
-    for group in groups:
-        for name in group:
-            name = re.sub(r'\s+', ' ', name).strip()[:MAX_NAME].strip() if isinstance(name, str) else ''
-            if name and name.casefold() not in seen:
-                seen.add(name.casefold())
-                result.append(name)
-    return result[-MAX_NAMES:]
-
-
 class Transcription:
     def __init__(self, rooms, *, timeout=5.0, transport=None):
         self.rooms, self.timeout, self.transport = rooms, timeout, transport
@@ -55,23 +41,11 @@ class Transcription:
         return self.rooms.sources
 
     async def names(self, actor, context, session_id, rid):
-        """SV-8 : ce que CE joueur connaît. Un carnet ou un personnage illisible n'empêche jamais la dictée."""
-        from rpg_table.party import party_summary
-        notebook, characters = [], []
-        if context['role'] == 'player':
-            for kind in ('npc', 'place'):
-                try:
-                    page = await self.rooms.notebook.call(actor, session_id, rid, 'GET', '', permission='read',
-                                                          params={'kind': kind, 'limit': 200})
-                    notebook += [item.get('title') for item in page.get('items') or [] if isinstance(item, dict)]
-                except (TableError, AttributeError, TypeError):
-                    pass
-        try:
-            party = await party_summary(self.sources, self.rooms.hub, context, session_id, {'tokens': []}, 'player', None, rid)
-            characters = [item.get('name') for item in party['characters']]
-        except (TableError, KeyError, TypeError):
-            pass
-        return known_names(notebook, characters)
+        """SV-8 : ce que CE joueur connaît, par le calcul du chat vocal (`VoiceTranscription.vocabulary`, projection joueur,
+        jamais la vue MJ). Un carnet ou un personnage illisible n'empêche jamais la dictée."""
+        if context['role'] != 'player':
+            return []
+        return await VoiceTranscription(self.rooms).vocabulary(actor, session_id, context, rid)
 
     async def transcribe(self, actor, session_id, body, rid):
         if actor.get('token_use') != 'user':

@@ -20,9 +20,9 @@ Rien d'autre n'est accepté (`validation_error`) : ni `vocabulary`, ni `player_s
 elle-même, avec le jeton de service (`media:generate`) :
 
 - `player_sub` : le sujet du jeton vérifié ; `campaign_ref` : celui de la séance ;
-- `vocabulary` (**SV-8**) : titres des entrées `npc` et `place` du carnet du joueur (projection joueur, via
-  `Sources.notebook` avec `X-Acting-Sub`, jamais la vue MJ ni `Sources.npc()`), puis noms des personnages de la séance en dernier
-  (Whisper ne garde que la fin d'une invite trop longue) ; 100 noms au plus, 80 caractères, sans doublon. Un carnet ou un
+- `vocabulary` (**SV-8**) : calculé par `VoiceTranscription.vocabulary` (chat vocal, `rpg_table/voice_transcription.py`) : noms des
+  personnages de la séance, puis titres des entrées `npc` et `place` du carnet du joueur en dernier (projection joueur, jamais la
+  vue MJ ; Whisper ne garde que la fin d'une invite trop longue) ; 100 noms au plus, 80 caractères, sans doublon. Un carnet ou un
   personnage qui ne répond pas n'empêche jamais la dictée : il manque seulement au vocabulaire.
 
 Réponse `200`, `Cache-Control: no-store` : `{text, lang, provider, model, external}`, telle que rpg-media la rend.
