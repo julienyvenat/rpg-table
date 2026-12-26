@@ -1,6 +1,7 @@
 """Tables aléatoires, lot 3 (TA-5, TA-10, TA-11, TA-12) : bouton de tirage du MJ. Le MJ tire une table de base de
 rpg-rules ou une table de l'univers d'un clic, en privé ; il relance ou choisit une ligne ; chaque tirage est au journal ;
 un tirage non montré n'arrive jamais chez un joueur ni sur la TV (tests par rôle), un tirage montré arrive sur la TV."""
+import asyncio
 import hashlib
 import json
 from uuid import uuid4
@@ -320,5 +321,55 @@ def test_nothing_is_drawn_when_the_players_limits_cannot_be_read(tables):
     live.app.state.hub.request = no_limits
     done = draw(live, {'table': 'rules:random_table/encounters-forest'}).json()
     assert done == {'draw': None, 'referral': {'reason': 'limits_unavailable', 'table': 'rules:random_table/encounters-forest',
+                                               'missing': None}}
+    assert tables.rules.requests == [] and journal(live) == []
+
+
+def test_a_draw_reads_limits_scenario_table_and_sheets_at_the_same_time(tables):
+    """Tirage en moins d'une seconde (CDC § 7, YVE-377) : les quatre lectures indépendantes partent ensemble. Chacune
+    attend ici que toutes soient parties ; lues l'une après l'autre, la première attendrait en vain."""
+    live, scenes = tables.live, tables.scenes
+    started, late, ready = set(), [], asyncio.Event()
+
+    def together(name, read):
+        async def waiting(*args, **kwargs):
+            started.add(name)
+            if len(started) == 4:
+                ready.set()
+            try:
+                await asyncio.wait_for(ready.wait(), 1)
+            except asyncio.TimeoutError:
+                late.append(name)
+            return await read(*args, **kwargs)
+        return waiting
+    codex = scenes.codex
+
+    async def by_path(path_, *args, **kwargs):
+        return await together('scenario' if path_.startswith('/entities/') else 'table', codex)(path_, *args, **kwargs)
+    scenes.codex = by_path
+    scenes.hub.lines = together('limits', scenes.hub.lines)
+    scenes.sources.character = together('sheets', scenes.sources.character)
+    done = draw(live, {'table': 'codex:random-table/port-rumors'}).json()
+    assert done['draw'] and started == {'limits', 'scenario', 'table', 'sheets'}
+    assert late == []
+    assert tables.rules.requests[0]['action']['party'] == {'level': 3, 'size': 2}
+
+
+def test_unreadable_limits_win_over_an_unreadable_table_and_nothing_is_drawn(tables):
+    live, scenes = tables.live, tables.scenes
+    codex = scenes.codex
+
+    async def no_table(path_, *args, **kwargs):
+        if path_.startswith('/random-tables/'):
+            raise TableError(503)
+        return await codex(path_, *args, **kwargs)
+    scenes.codex = no_table
+    assert draw(live, {'table': 'codex:random-table/port-rumors'}).status_code == 503
+
+    async def no_limits(campaign, rid):
+        raise TableError(503)
+    scenes.hub.lines = no_limits
+    done = draw(live, {'table': 'codex:random-table/port-rumors'}).json()
+    assert done == {'draw': None, 'referral': {'reason': 'limits_unavailable', 'table': 'codex:random-table/port-rumors',
                                                'missing': None}}
     assert tables.rules.requests == [] and journal(live) == []
