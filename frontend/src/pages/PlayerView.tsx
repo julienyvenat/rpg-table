@@ -67,6 +67,10 @@ export function PlayerView({table}:{table:Table}){
   const [tab,setTab]=useKept<Tab>(keptScope(table),'tab',TABS[mode][0][0],value=>TABS[mode].some(([key])=>key===value));
   const seenMode=useRef(mode);
   useEffect(()=>{if(seenMode.current!==mode){seenMode.current=mode;setTab(TABS[mode][0][0]);}},[mode,setTab]);
+  // Chat vocal, lot 3 : retranscription en panne, le joueur écrit au MJ en privé dans le récit.
+  const [writeToGm,setWriteToGm]=useState(0);
+  useEffect(()=>{const open=()=>{setTab('recit');setWriteToGm(n=>n+1);};
+    window.addEventListener('rpg-table:write-to-gm',open);return()=>window.removeEventListener('rpg-table:write-to-gm',open);},[setTab]);
   useKeptScroll(keptScope(table));
   const mine=party?.characters.find(c=>c.owner_sub===me!.subject||c.ref===context!.character_ref);
   const audio=usePrivateAudio(table);
@@ -144,7 +148,7 @@ export function PlayerView({table}:{table:Table}){
         <StoryStage events={game.events} scenes={table.publications.filter(item=>item.media?.kind==='scene').map(item=>({...item,payload:item.media}))} base={table.base} visual={staging.fx.visual} card={staging.sceneCard} pending={table.pending}/>
         <PresentationView session={table.session}/>
         <HelpTip help={help} id="recit" current={tip}/>
-        <Feed table={table} title={mode==='narration'?'Échanger avec le MJ':'Récit'} names={choices.names} action={ai}/></>}
+        <Feed table={table} title={mode==='narration'?'Échanger avec le MJ':'Récit'} names={choices.names} action={ai} writeToGm={writeToGm} onWriteToGm={()=>setWriteToGm(0)}/></>}
       {tab==='fiche'&&<Sheet character={mine} conditions={<ConditionList token={own} snapshot={snapshot} catalog={catalog} empty="Aucun état."/>}/>}
       {tab==='fiche'&&own&&<HelpTip help={help} id="jet" current={tip}/>}
       {tab==='fiche'&&own&&<OneClickRolls table={table} catalog={catalog} token={own} requests={rolls.items.filter(r=>r.kind==='requested'&&r.target_sub===me!.subject)}/>}

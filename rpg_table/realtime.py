@@ -322,7 +322,7 @@ class Rooms:
         room = self.rooms.get(session_id)
         return stand_in(room) if room is not None else None
 
-    async def chat(self, actor, session_id, body, rid, *, check_rate=True):
+    async def chat(self, actor, session_id, body, rid, *, check_rate=True, spoken=False):
         if check_rate:
             self.rate(actor['sub'])
         # The AI GM (gm-agents service identity, GM of the campaign, table:write) may only whisper to one player;
@@ -361,7 +361,7 @@ class Rooms:
                 entry = await self.notebook.document(actor, character, body.operation_id, body.document_title.strip(), body.text, rid)
             participant = next((p for p in context.get('participants', []) if p.get('user_id') == actor['sub']), {})
             event, created = self.store.chat(session_id, context['campaign_ref'], actor['sub'], str(body.operation_id), body.text, to=to,
-                channel=body.channel, author_role=context['role'], character_ref=participant.get('character_ref'))
+                channel=body.channel, author_role=context['role'], character_ref=participant.get('character_ref'), spoken=spoken)
             if created:
                 await self.broadcast(room, event)
                 if entry is not None:

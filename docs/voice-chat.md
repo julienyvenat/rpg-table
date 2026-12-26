@@ -1,4 +1,4 @@
-# Chat vocal (CDC Chat vocal, lots 0, 1, 2 et 4)
+# Chat vocal (CDC Chat vocal, lots 0 à 4)
 
 Les joueurs à distance parlent et entendent la table en direct (CV-1) ; la télé du salon, micro et son, compte comme un
 participant (CV-2). Le son passe directement d'un navigateur à l'autre en WebRTC, sans rien installer, avec un relais
@@ -108,7 +108,34 @@ l'interlocuteur part ou si la connexion reprend pendant l'échange, la piste pub
   de parole (lot 1) se calcule sur la seule piste publique reçue, jamais sur la piste privée ni à partir du micro local
   diffusé à la table.
 - **MJ IA** (`gm_type: ai`) : le même geste coupe la piste publique et enregistre l'extrait sur l'appareil, en mémoire
-  (le dernier seulement) ; rien n'est envoyé ni conservé ailleurs. Sa retranscription pour le MJ IA est le lot 3.
+  (le dernier seulement). Au relâchement, il est retranscrit pour le MJ IA (lot 3, ci-dessous).
+
+## Retranscription pour le MJ IA (lot 3, CV-10, CV-12)
+
+Avec un MJ IA, ce que le joueur dit en maintenant « 🔒 Parler au MJ » devient **son message privé écrit au MJ** (COM-2),
+marqué « dit à la voix ». Code : `rpg_table/voice_transcription.py`, `components/VoiceChat.tsx` (`useSpokenClip`).
+
+`POST /api/v1/sessions/{id}/voice/transcriptions` `{operation_id, lang?, audio}` : `audio` est l'extrait en base64
+(WebM/Opus, Ogg, MP4/AAC ou WAV, 2 Mio au plus), `lang` `fr` (défaut) ou `en`.
+
+- **Qui** : un joueur de la partie, avec son compte, quand la campagne a un MJ IA. MJ, hôte, télé, service et partie à
+  MJ humain : `forbidden` (avec un MJ humain, l'échange privé reste à la voix, lot 2).
+- **Chemin** : la table relaie l'extrait à rpg-media (`POST /api/v1/transcriptions`, identité de service
+  `media:generate`, voir `rpg-media/docs/transcription.md`) avec les **noms que ce joueur connaît** : noms des
+  personnages de la partie et titres des entrées PNJ et lieux de son carnet (sa projection, jamais la vue MJ), 100 au
+  plus, son carnet en dernier. Une source de noms lente (1,5 s) ou en panne en donne moins, sans refuser.
+- **Résultat** : le texte (espaces normalisés, 2 000 caractères au plus) est enregistré comme `chat.message` privé
+  `{to: "gm", spoken: true}` de ce joueur, avec les mêmes règles qu'un message privé écrit : diffusé à son auteur et aux
+  MJ seulement, jamais aux autres joueurs ni à la télé, au journal du hub en visibilité MJ. Le MJ IA le lit avec
+  `list_private_messages` comme une réponse écrite. Réponse `{operation_id, event_id, seq, text}`. Rejouer la même
+  `operation_id` rend le même message sans nouvelle transcription.
+- **Rien n'est conservé (CV-12)** : l'extrait ne vit qu'en mémoire le temps de l'appel (ni disque, ni base, ni journal,
+  ni trace) ; rpg-media fait de même. Le navigateur l'envoie une seule fois puis l'oublie (`takeClip`).
+- **En panne** : `503 transcription_unavailable` (rpg-media absent, saturé, en panne, quota), `422
+  transcription_rejected` (extrait trop long, trop lourd ou illisible), `422 transcription_empty` (rien d'entendu). Le
+  navigateur affiche le message guidé `voice_transcription_unavailable` (FR et EN) et ouvre le récit avec la saisie
+  **privée au MJ** au premier plan : le joueur écrit. La partie ne dépend jamais de la transcription.
+- Débit : le seau du chat (20, puis 10 par seconde) ; rpg-media limite à 20 phrases par minute et par joueur.
 
 ## Identifiants TURN
 
@@ -168,7 +195,14 @@ le son.
 - `tests/test_voice_private_browser.py` (Chromium, MJ, deux joueurs et télé) : joueur → MJ à la souris et MJ → joueur
   au clavier ; l'interlocuteur entend sur la piste privée, la piste publique est silencieuse chez tous, les autres
   joueurs et la télé n'ont aucune piste privée de cet échange et **aucune trame** ne part ni n'arrive pendant
-  l'échange ; relâcher rétablit le canal public ; MJ IA, extrait gardé sur l'appareil sans rien envoyer.
+  l'échange ; relâcher rétablit le canal public ; MJ IA, extrait enregistré sur l'appareil sans aucune trame du chat vocal.
+- `tests/test_voice_transcription.py` (vrai hub) : « je fouille discrètement la poche du garde » dit au MJ IA → message
+  privé `spoken` lu par le MJ IA sur le MCP, reçu par son auteur, jamais par l'autre joueur ni la télé (WebSocket et
+  historique) ; renvoi idempotent ; aucun octet de l'extrait dans les fichiers de la table ni dans les journaux ;
+  refus par rôle et MJ humain ; transcription en panne ou vide, le message écrit passe ; noms connus et contrat avec
+  rpg-media (sans hub, en CI).
+- `tests/test_voice_private_browser.py` (lot 3) : l'extrait part une fois au relâchement, en REST et sans trame du chat
+  vocal ; en panne, message guidé et saisie privée au MJ au premier plan.
 - `tests/test_voice_chat_browser.py` (Chromium, faux micro `--use-fake-device-for-media-stream`) : deux joueurs à
   distance et la télé s'entendent (paquets et énergie audio reçus sur chaque connexion, délai réseau et tampon sous
   300 ms), micro rendu en quittant ; micro refusé, l'écran entend la table sans rien envoyer ; chat vocal plein, message
@@ -186,4 +220,4 @@ le son.
   au doigt à 390 px ; indicateur de parole et volume par personne enregistré localement ; la musique baisse puis remonte ;
   le MJ coupe un joueur, qui le voit et ne peut pas rouvrir son micro.
 
-Lots suivants du CDC : retranscription pour le MJ IA (lot 3), recette (lot 5). Le repli à l'écrit sur connexion faible est livré (lot 4).
+Lot suivant du CDC : recette (lot 5).

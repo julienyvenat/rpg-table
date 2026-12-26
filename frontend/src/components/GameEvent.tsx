@@ -41,7 +41,9 @@ export function GameEvent({event,subject,onReply,host=false,lang='fr',tone,table
 /** COM-3: violet, padlock and an explicit audience on every private line. */
 export function privateLabel(payload:any,subject:string){
   const from=String(payload.actor_sub||'').startsWith('service/')?'du MJ IA':'du MJ';
+  // Chat vocal, lot 3 (CV-10) : un échange dit à la voix au MJ IA, retranscrit, reste un message privé comme un autre.
+  const spoken=payload.spoken?' · 🎙️ dit à la voix':'';
   if(payload.to===subject)return `🔒 Message privé ${from} · Visible par toi seul`;
-  if(payload.actor_sub===subject)return payload.to==='gm'?'🔒 Message privé · envoyé au MJ seul':'🔒 Message privé · envoyé à ce joueur seul';
-  return payload.to==='gm'?'🔒 Privé · d’un joueur au MJ':`🔒 Privé · message ${from} à un joueur`;
+  if(payload.actor_sub===subject)return (payload.to==='gm'?'🔒 Message privé · envoyé au MJ seul':'🔒 Message privé · envoyé à ce joueur seul')+spoken;
+  return (payload.to==='gm'?'🔒 Privé · d’un joueur au MJ':`🔒 Privé · message ${from} à un joueur`)+spoken;
 }

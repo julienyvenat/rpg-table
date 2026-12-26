@@ -1,7 +1,9 @@
 /** Chat vocal, lot 0 : rejoindre ou quitter le chat vocal de la partie (joueur, MJ, télé du salon). Le navigateur demande
  *  le micro au moment du geste ; refusé, on écoute la table et la partie continue à l'écrit.
- *  Lot 2 : maintenir « Parler au MJ » (joueur) ou le nom d'un joueur (MJ) pour un échange privé à la voix. */
-import {useEffect,useMemo,useState,type ReactNode} from 'react';
+ *  Lot 2 : maintenir « Parler au MJ » (joueur) ou le nom d'un joueur (MJ) pour un échange privé à la voix.
+ *  Lot 3 : avec un MJ IA, l'extrait est retranscrit en message privé au MJ, puis oublié. */
+import {useEffect,useMemo,useRef,useState,type ReactNode} from 'react';
+import {api} from '../api';
 import {VoiceChat} from '../voice/voiceChat';
 import type {VoicePeer} from '../voice/voiceChat';
 import type {Table} from '../hooks/useTable';
@@ -15,7 +17,7 @@ const TEXT={
     failed:'Chat vocal indisponible : la partie continue à l’écrit.',toGm:'Parler au MJ',toGmHold:'Parler au MJ en privé (maintenir)',
     toPlayer:(name:string)=>`Parler en privé à ${name} (maintenir)`,noGm:'Le MJ n’est pas dans le chat vocal.',
     privateOn:'En privé : seul votre interlocuteur vous entend.',recording:'Enregistré sur cet appareil pour le MJ IA…',
-    clip:'Extrait gardé sur cet appareil pour le MJ IA (pas encore envoyé).',player:'Joueur',
+    sending:'Retranscription pour le MJ IA…',sent:'Transmis au MJ IA, en privé.',player:'Joueur',
     reconnect:'Reconnecter le chat vocal',writing:(names:string[])=>`${names.join(', ')} : connexion trop faible, ${names.length>1?'suivent':'suit'} à l’écrit.`,someone:'Un participant',
     mute:'Couper mon micro',unmute:'Réactiver mon micro',byGm:'Le MJ a coupé votre micro',settings:'Réglages du chat vocal',push:'Appuyer pour parler',
     hold:'Maintenir pour parler (touche V)',you:'Vous',gm:'MJ',room:'Salon',playerN:(n:number)=>`Joueur ${n}`,speaking:'parle',
@@ -27,7 +29,7 @@ const TEXT={
     failed:'Voice chat unavailable: the game goes on in writing.',toGm:'Talk to the GM',toGmHold:'Talk privately to the GM (hold)',
     toPlayer:(name:string)=>`Talk privately to ${name} (hold)`,noGm:'The GM is not in the voice chat.',
     privateOn:'Private: only the person you talk to hears you.',recording:'Recording on this device for the AI GM…',
-    clip:'Clip kept on this device for the AI GM (not sent yet).',player:'Player',
+    sending:'Transcribing for the AI GM…',sent:'Sent to the AI GM, privately.',player:'Player',
     reconnect:'Reconnect voice chat',writing:(names:string[])=>`${names.join(', ')}: connection too weak, ${names.length>1?'are':'is'} following in writing.`,someone:'A participant',
     mute:'Mute my microphone',unmute:'Unmute my microphone',byGm:'The GM muted your microphone',settings:'Voice chat settings',push:'Push to talk',
     hold:'Hold to talk (V key)',you:'You',gm:'GM',room:'Room',playerN:(n:number)=>`Player ${n}`,speaking:'speaking',
@@ -143,16 +145,53 @@ function VoiceDock({chat,table,text}:{chat:VoiceChat;table:Table;text:typeof TEX
 function PrivateTalk({table,chat,text}:{table:Table;chat:VoiceChat;text:typeof TEXT.fr}){
   const context=table.context!,reachable=chat.privatePeers();
   const nameOf=(subject:string|null)=>table.party?.characters.find(c=>c.owner_sub===subject)?.name||text.player;
-  const holding=chat.holding;
-  const status=chat.recording?text.recording:holding?text.privateOn:chat.clip?text.clip:'';
+  const holding=chat.holding,ai=context.gm_type==='ai';
+  const [spoken,dismiss]=useSpokenClip(table,chat,ai&&context.role!=='gm');
+  const status=chat.recording?text.recording:holding?text.privateOn:spoken==='sending'?text.sending:spoken==='sent'?text.sent:'';
   if(context.role==='gm')return reachable.length?<span className="voice-private">
     {reachable.map(peer=><Hold key={peer.peer_id} label={text.toPlayer(nameOf(peer.subject))} pressed={chat.privateTo.includes(peer.peer_id)} start={()=>chat.talkPrivately([peer.peer_id])} stop={()=>chat.endPrivate()}>
       🔒 {nameOf(peer.subject)}</Hold>)}
     {holding&&<small role="status">{text.privateOn}</small>}</span>:null;
-  // Avec un MJ IA, le geste enregistre l'extrait sur l'appareil (sa retranscription est le lot 3) ; rien ne part.
-  const ai=context.gm_type==='ai';
+  // Avec un MJ IA, le geste enregistre l'extrait sur l'appareil ; au relâchement, il part une fois pour être retranscrit.
   return <span className="voice-private">
     <Hold label={text.toGmHold} pressed={holding} disabled={!ai&&!reachable.length} start={()=>ai?chat.recordForAi():chat.talkPrivately(reachable.map(p=>p.peer_id))} stop={()=>chat.endPrivate()}>
       🔒 {text.toGm}</Hold>
-    {!ai&&!reachable.length?<small>{text.noGm}</small>:status&&<small role="status">{status}</small>}</span>;
+    {!ai&&!reachable.length?<small>{text.noGm}</small>:status&&<small role="status">{status}</small>}
+    {spoken==='failed'&&<GuidedMessage id="voice_transcription_unavailable" lang={table.lang as Lang} onClose={dismiss}/>}</span>;
+}
+
+/** Lot 3 (CV-10, CV-12) : l'extrait dit au MJ IA part une seule fois à la table, qui le fait retranscrire et l'enregistre
+ *  comme message privé au MJ ; l'appareil l'oublie dès l'envoi. En panne : message guidé, saisie privée au MJ au premier plan. */
+function useSpokenClip(table:Table,chat:VoiceChat,enabled:boolean){
+  const [state,setState]=useState<'idle'|'sending'|'sent'|'failed'>('idle');
+  const mounted=useRef(true);
+  useEffect(()=>()=>{mounted.current=false;},[]);
+  const clip=chat.clip;
+  useEffect(()=>{
+    if(!enabled||!clip||chat.holding)return;
+    const taken=chat.takeClip();
+    if(!taken)return;
+    setState('sending');
+    void (async()=>{
+      try{
+        const audio=await asBase64(taken);
+        await api(table.base+'/voice/transcriptions',{method:'POST',body:JSON.stringify({operation_id:crypto.randomUUID(),lang:table.lang==='en'?'en':'fr',audio})},table.me?.csrf_token);
+        if(mounted.current)setState('sent');
+      }catch{
+        if(!mounted.current)return;
+        setState('failed');
+        window.dispatchEvent(new Event('rpg-table:write-to-gm'));
+      }
+    })();
+  },[enabled,clip,chat,table]);
+  return [state,()=>setState('idle')] as const;
+}
+
+function asBase64(blob:Blob){
+  return new Promise<string>((resolve,reject)=>{
+    const reader=new FileReader();
+    reader.onload=()=>resolve(String(reader.result).split(',')[1]||'');
+    reader.onerror=()=>reject(reader.error);
+    reader.readAsDataURL(blob);
+  });
 }

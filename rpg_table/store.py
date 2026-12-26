@@ -54,6 +54,8 @@ class ChatDetails(SQLModel, table=True):
     channel: str = Field(index=True)
     author_role: str
     character_ref: str | None = None
+    # Chat vocal, lot 3 (CV-10) : message privé dit à la voix au MJ IA puis retranscrit.
+    spoken: bool | None = None
 
 
 class JournalDelivery(SQLModel, table=True):
@@ -150,6 +152,8 @@ def chat_view(row, details=None):
         'character_ref': details.character_ref if details else None}
     if row.recipient:
         payload['to'] = row.recipient
+    if details is not None and details.spoken:
+        payload['spoken'] = True
     return {'v': 1, 'type': 'chat.message', 'event_id': row.id, 'seq': row.seq,
         'created_at': row.created_at, 'payload': payload}
 
@@ -470,7 +474,13 @@ class Store(ActionStore, HiddenRollStore, VisionStore, ObserverChatStore):
         db.add_all([row, JournalDelivery(event_id=ident, session_id=room.id, entry=entry)])
         return roll_view(row)
 
-    def chat(self, session_id, campaign, actor_sub, operation_id, message, to=None, *, channel='adventure', author_role='player', character_ref=None):
+    def chat_by_operation(self, session_id, actor_sub, operation_id):
+        with self.lock, Session(self.engine) as db:
+            row = db.exec(select(ChatEvent).where(ChatEvent.session_id == session_id, ChatEvent.actor_sub == actor_sub,
+                ChatEvent.operation_id == operation_id)).first()
+            return chat_view(row, db.get(ChatDetails, row.id)) if row else None
+
+    def chat(self, session_id, campaign, actor_sub, operation_id, message, to=None, *, channel='adventure', author_role='player', character_ref=None, spoken=False):
         if channel not in ('adventure', 'ooc'):
             raise TableError(422)
         with self.lock, Session(self.engine) as db:
@@ -507,7 +517,8 @@ class Store(ActionStore, HiddenRollStore, VisionStore, ObserverChatStore):
             # SQLAlchemy models have no ORM relationship; flush the parent first
             # so PostgreSQL enforces the metadata FK in this same transaction.
             db.flush()
-            details = ChatDetails(event_id=row.id, channel=channel, author_role=author_role, character_ref=character_ref)
+            details = ChatDetails(event_id=row.id, channel=channel, author_role=author_role, character_ref=character_ref,
+                                  spoken=True if spoken else None)
             db.add(details)
             # Off-topic conversations stay durable in Table, outside the story journal.
             if channel == 'adventure':
