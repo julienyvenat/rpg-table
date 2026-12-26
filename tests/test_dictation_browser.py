@@ -39,8 +39,17 @@ class Service:
     """La route de transcription de la table : un texte, ou le code d'erreur qu'on lui demande de renvoyer."""
 
     def __init__(self, page, text="Je m'approche du tavernier."):
-        self.text, self.failure, self.requests = text, None, []
+        self.text, self.failure, self.requests, self.consents, self.external = text, None, [], [], False
         page.route(f'**/api/v1/sessions/{SESSION}/transcription', self.handle)
+        page.route(f'**/api/v1/sessions/{SESSION}/transcription/consent', self.consent)
+
+    def consent(self, route):
+        """Lot 3 : la table garde la réponse du joueur ; accepté, la phrase suivante passe par le secours extérieur."""
+        answer = route.request.post_data_json
+        self.consents.append((route.request.method, answer))
+        self.external = answer['external']
+        self.failure = None if self.external else (503, 'transcription_saturated')
+        route.fulfill(status=200, content_type='application/json', body=json.dumps(answer))
 
     def handle(self, route):
         self.requests.append(route.request.post_data_json)
@@ -48,7 +57,8 @@ class Service:
             status, code = self.failure
             return route.fulfill(status=status, content_type='application/json', body=json.dumps({'error': {'code': code}, 'request_id': 'x'}))
         route.fulfill(status=200, content_type='application/json', body=json.dumps(
-            {'text': self.text, 'lang': 'fr', 'provider': 'local-whisper', 'model': 'large-v3-turbo', 'external': False}))
+            {'text': self.text, 'lang': 'fr', 'provider': 'openrouter-transcription' if self.external else 'local-whisper',
+             'model': 'large-v3-turbo', 'external': self.external}))
 
 
 def start(server, browser, *, url=FRENCH, scripts=(MIC,), text="Je m'approche du tavernier.", **overrides):
@@ -199,4 +209,71 @@ def test_dictation_in_the_notebook_uses_the_same_button(server, browser):
     assert book.drafts[-1]['content'] == 'Il vend des cartes du puits'
     assert touch_targets_ok(page, '.notebook button, .notebook input, .notebook select, .tabs button')
     assert not [c for c in table.sent if c['type'] == 'chat.send']
+    context.close()
+
+
+# Lot 3 (SV-5) : avant le premier envoi à l'extérieur de la séance, le joueur est prévenu et choisit.
+WARNING = 'Le PC de la table est occupé. Pour cette séance, votre voix peut partir à un service extérieur payant (OpenRouter), ' \
+          'avec votre clé et sous vos plafonds. Sinon, le navigateur ou le clavier prend le relais.'
+
+
+def test_the_player_is_warned_before_the_voice_leaves_and_accepting_sends_the_same_sentence(server, browser):
+    context, page, table, service = start(server, browser, scripts=(MIC, SPEECH))
+    service.failure = (503, 'external_consent_needed')
+    hold(page, '🎤 Maintenir pour parler')
+    warning = page.get_by_role('alertdialog', name=WARNING)
+    warning.wait_for()
+    expect(page.get_by_role('button', name='🎤 Maintenir pour parler')).to_be_disabled()
+    assert service.consents == [] and len(service.requests) == 1  # rien ne repart avant la réponse
+    assert page.evaluate('window.__speech') is None
+    assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')
+    assert touch_targets_ok(page, '.external-consent button')
+    table.shot('dictation-external-consent-390')
+    warning.get_by_role('button', name='Accepter pour cette séance').click()
+    expect(page.get_by_label('Phrase dictée')).to_have_value("Je m'approche du tavernier.")
+    assert service.consents == [('PUT', {'external': True})]
+    first, again = service.requests
+    assert again == first and set(again) == {'lang', 'audio'}  # la même phrase, et jamais l'accord dans l'envoi
+    expect(warning).to_have_count(0)
+    hold(page, '🎤 Maintenir pour parler')  # accepté pour la séance : plus de question
+    page.get_by_role('button', name='🎤 Maintenir pour parler').wait_for()
+    for _ in range(50):
+        if len(service.requests) == 3:
+            break
+        page.wait_for_timeout(100)
+    assert len(service.requests) == 3 and len(service.consents) == 1
+    expect(warning).to_have_count(0)
+    assert not table.errors, table.errors
+    context.close()
+
+
+def test_refusing_keeps_the_voice_here_and_falls_back_to_the_browser(server, browser):
+    context, page, table, service = start(server, browser, scripts=(MIC, SPEECH))
+    service.failure = (503, 'external_consent_needed')
+    hold(page, '🎤 Maintenir pour parler')
+    page.get_by_role('alertdialog', name=WARNING).get_by_role('button', name='Non merci').click()
+    page.get_by_role('button', name='🎙 Je vous écoute · toucher pour arrêter').wait_for()
+    assert service.consents == [('PUT', {'external': False})] and len(service.requests) == 1
+    page.evaluate("""() => window.__speech.onresult({resultIndex: 0, results: [Object.assign([{transcript: 'Je reste ici'}], {isFinal: true})]})""")
+    expect(page.get_by_label('Phrase dictée')).to_have_value('Je reste ici')
+    context.close()
+
+
+@pytest.mark.parametrize('code', ['external_key_missing', 'external_cap_reached', 'external_unavailable'])
+def test_no_key_or_cap_reached_falls_back_to_the_browser(server, browser, code):
+    context, page, table, service = start(server, browser, scripts=(MIC, SPEECH))
+    service.failure = (503, code)
+    hold(page, '🎤 Maintenir pour parler')
+    page.get_by_role('button', name='🎙 Je vous écoute · toucher pour arrêter').wait_for()
+    context.close()
+
+
+def test_the_warning_in_english(server, browser):
+    context, page, table, service = start(server, browser, url=ENGLISH, scripts=(MIC, SPEECH), text='I walk up.')
+    service.failure = (503, 'external_consent_needed')
+    hold(page, '🎤 Hold to speak')
+    warning = page.get_by_role('alertdialog', name='The table’s PC is busy. For this session, your voice can go to an outside '
+                               'paid service (OpenRouter), with your key and within your limits. Otherwise, your browser or the keyboard takes over.')
+    warning.get_by_role('button', name='Accept for this session').click()
+    expect(page.get_by_label('Dictated sentence')).to_have_value('I walk up.')
     context.close()
