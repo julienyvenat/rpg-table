@@ -26,8 +26,8 @@ service muni de `characters:read` et `characters:state` et l'en-tête `X-Acting-
 ## Aucune entrée dans la salle
 
 Les entrées ne passent que par la réponse REST adressée au demandeur : jamais dans l'état ni dans un événement WebSocket
-diffusé (télé, MJ, autres joueurs). La dictée utilise l'API vocale du navigateur quand elle existe, sinon le micro du
-clavier du téléphone ; rien n'est envoyé ailleurs qu'à la table.
+diffusé (télé, MJ, autres joueurs). La dictée passe par le bouton « Maintenir pour parler » (service de transcription de la table, voir
+`saisie-vocale.md`) ; service indisponible, elle se replie sur l'API vocale du navigateur, sinon sur le clavier.
 
 ## Documents remis par le MJ (CJ-4)
 

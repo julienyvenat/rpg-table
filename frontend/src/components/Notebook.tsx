@@ -5,6 +5,7 @@ import {useCallback,useEffect,useRef,useState} from 'react';
 import {api} from '../api';
 import {op} from '../modes';
 import type {Table} from '../hooks/useTable';
+import {MicButton} from './Dictation';
 
 type Kind='note'|'npc'|'place'|'quest'|'item'|'document';
 type Entry={id:string;kind:Kind;title:string;content:string;visibility:'private'|'group'|'player';shared_with?:string|null;source:string;version:number;mine:boolean;updated_at:string};
@@ -13,22 +14,20 @@ const KINDS:Kind[]=['note','npc','place','quest','item','document'];
 const TEXT={
   fr:{title:'Carnet',mine:'Mes notes',group:'Groupe',all:'Tout',search:'Rechercher dans le carnet',empty:'Aucune entrée pour l’instant.',noMatch:'Aucune entrée ne correspond.',
     kinds:{note:'Note',npc:'Personnage',place:'Lieu',quest:'Quête',item:'Objet',document:'Document'} as Record<Kind,string>,
-    write:'Écrire une note',edit:'Modifier la note',noteTitle:'Titre',noteText:'Texte',save:'Enregistrer',cancel:'Abandonner',dictate:'🎤 Dicter',stop:'⏹ Arrêter',
-    dictateHint:'Dictée : touchez le micro de votre clavier, ou le bouton ci-dessus quand votre navigateur la permet.',draftSaved:'Brouillon enregistré',draftSaving:'Enregistrement…',draftFailed:'Brouillon non enregistré',
+    write:'Écrire une note',edit:'Modifier la note',noteTitle:'Titre',noteText:'Texte',save:'Enregistrer',cancel:'Abandonner',
+    draftSaved:'Brouillon enregistré',draftSaving:'Enregistrement…',draftFailed:'Brouillon non enregistré',
     shareGroup:'Partager au groupe',sharePlayer:'Partager avec…',shareChoose:'Un joueur',keep:'Reprendre en privé',remove:'Supprimer',exportPdf:'Exporter en PDF',inkNormal:'Encre normale',inkLight:'Encre légère',inkLabel:'Encre du PDF',exportFailed:'L’export a échoué. Réessayez.',removeAsk:'Supprimer cette entrée ?',
     private:'Privé · vous seul',groupShared:'Partagé avec le groupe',playerShared:'Partagé avec un joueur',fromGm:'Remis par le MJ',fromPlayer:'Partagé par un joueur',automatic:'Ajouté pendant la partie',
     failed:'Le carnet ne répond pas. Réessayez.',conflict:'Cette entrée a changé ailleurs : rechargée.',notice:'📜 Nouveau document',open:'Lire',more:'Voir plus',edited:'Modifié'},
   en:{title:'Notebook',mine:'My notes',group:'Group',all:'All',search:'Search the notebook',empty:'No entries yet.',noMatch:'No entry matches.',
     kinds:{note:'Note',npc:'Character',place:'Place',quest:'Quest',item:'Item',document:'Document'} as Record<Kind,string>,
-    write:'Write a note',edit:'Edit the note',noteTitle:'Title',noteText:'Text',save:'Save',cancel:'Discard',dictate:'🎤 Dictate',stop:'⏹ Stop',
-    dictateHint:'Dictation: tap the microphone on your keyboard, or the button above when your browser allows it.',draftSaved:'Draft saved',draftSaving:'Saving…',draftFailed:'Draft not saved',
+    write:'Write a note',edit:'Edit the note',noteTitle:'Title',noteText:'Text',save:'Save',cancel:'Discard',
+    draftSaved:'Draft saved',draftSaving:'Saving…',draftFailed:'Draft not saved',
     shareGroup:'Share with the group',sharePlayer:'Share with…',shareChoose:'A player',keep:'Make private again',remove:'Delete',exportPdf:'Export as PDF',inkNormal:'Normal ink',inkLight:'Light ink',inkLabel:'PDF ink',exportFailed:'The export failed. Try again.',removeAsk:'Delete this entry?',
     private:'Private · only you',groupShared:'Shared with the group',playerShared:'Shared with a player',fromGm:'Handed over by the GM',fromPlayer:'Shared by a player',automatic:'Added during the game',
     failed:'The notebook is not answering. Try again.',conflict:'This entry changed elsewhere: reloaded.',notice:'📜 New document',open:'Read',more:'Show more',edited:'Edited'},
 };
 const PAGE=30;
-type Voice={start:()=>void;stop:()=>void;onresult:((e:any)=>void)|null;onend:(()=>void)|null;onerror:(()=>void)|null;lang:string;continuous:boolean;interimResults:boolean};
-const recognition=():(new()=>Voice)|null=>{const w=window as any;return w.SpeechRecognition||w.webkitSpeechRecognition||null;};
 
 /** CJ-4 : le MJ vient de remettre un document à ce joueur (avis privé : titre et identifiant, jamais le texte). */
 export function useNotebookNotice(table:Table){
@@ -129,8 +128,8 @@ function origin(entry:Entry,text:typeof TEXT.fr){
 function Editor({table,text,lang,value,onClose,onSaved}:{table:Table;text:typeof TEXT.fr;lang:'fr'|'en';value:{entry?:Entry;kind:Kind;title:string;content:string};onClose:()=>void;onSaved:()=>void}){
   const base=table.base+'/notebook',csrf=table.me!.csrf_token,entry=value.entry;
   const [kind,setKind]=useState<Kind>(value.kind),[title,setTitle]=useState(value.title),[content,setContent]=useState(value.content);
-  const [state,setState]=useState<'idle'|'saving'|'saved'|'failed'>('idle'),[busy,setBusy]=useState(false),[listening,setListening]=useState(false),[failed,setFailed]=useState(false);
-  const operation=useRef(op()),changed=useRef(false),listener=useRef<Voice|null>(null),Speech=recognition();
+  const [state,setState]=useState<'idle'|'saving'|'saved'|'failed'>('idle'),[busy,setBusy]=useState(false),[failed,setFailed]=useState(false);
+  const operation=useRef(op()),changed=useRef(false);
   const draft=entry?{entry_id:entry.id}:{};
   useEffect(()=>{
     if(!changed.current)return;
@@ -139,16 +138,9 @@ function Editor({table,text,lang,value,onClose,onSaved}:{table:Table;text:typeof
     return()=>clearTimeout(timer);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   },[kind,title,content]);
-  useEffect(()=>()=>listener.current?.stop(),[]);
   const edit=<T,>(set:(v:T)=>void)=>(v:T)=>{changed.current=true;set(v);};
-  const dictate=()=>{
-    if(!Speech)return;
-    if(listening){listener.current?.stop();return;}
-    const voice=new Speech();voice.lang=lang==='en'?'en-US':'fr-FR';voice.continuous=true;voice.interimResults=false;
-    voice.onresult=e=>{let said='';for(let i=e.resultIndex;i<e.results.length;i++)if(e.results[i].isFinal)said+=e.results[i][0].transcript;if(said){changed.current=true;setContent(old=>(old&&!/\s$/.test(old)?old+' ':old)+said.trim());}};
-    voice.onend=()=>setListening(false);voice.onerror=()=>setListening(false);
-    listener.current=voice;setListening(true);voice.start();
-  };
+  /** SV-2 : la phrase dictée s'ajoute au texte, qu'on relit et corrige dans le champ avant « Enregistrer ». */
+  const dictated=(said:string)=>{changed.current=true;setContent(old=>(old&&!/\s$/.test(old)?old+' ':old)+said);};
   const save=async(event:React.FormEvent)=>{
     event.preventDefault();setBusy(true);setFailed(false);
     try{
@@ -163,10 +155,9 @@ function Editor({table,text,lang,value,onClose,onSaved}:{table:Table;text:typeof
     <label><span className="sr-only">{text.title}</span><select value={kind} onChange={e=>edit(setKind)(e.target.value as Kind)}>{KINDS.filter(k=>k!=='document'||entry?.kind==='document').map(k=><option key={k} value={k}>{text.kinds[k]}</option>)}</select></label>
     <label>{text.noteText}<textarea rows={6} maxLength={20000} value={content} lang={lang} autoCapitalize="sentences" enterKeyHint="enter" onChange={e=>edit(setContent)(e.target.value)}/></label>
     <div className="controls">
-      {Speech&&<button type="button" className="secondary" aria-pressed={listening} onClick={dictate}>{listening?text.stop:text.dictate}</button>}
+      <MicButton table={table} onText={dictated}/>
       <button disabled={busy||!title.trim()}>{text.save}</button><button type="button" className="quiet" onClick={discard}>{text.cancel}</button>
     </div>
-    {!Speech&&<p className="muted small">{text.dictateHint}</p>}
     <p className="muted small" role="status" aria-live="polite">{state==='saving'?text.draftSaving:state==='saved'?text.draftSaved:state==='failed'?text.draftFailed:''}</p>
     {failed&&<p className="notice" role="alert">{text.failed}</p>}
   </form>;
