@@ -123,17 +123,19 @@ class RandomTables:
         """Thèmes jamais tirés (TA-9), comme pour le MJ IA (rpg-gm-agents `safety.line_themes`) : ceux sur la ligne d'un
         joueur, plus ceux que le créateur a retirés du scénario. Une limite illisible lève ; un scénario illisible
         n'écarte rien de plus. Les thèmes ne sont ni gardés, ni journalisés."""
-        lines = await self.scenes.hub.lines(context['campaign_ref'], rid)
-        scenario = self.scenes.scenario(context)
-        if scenario:
+        async def removed():
+            scenario = self.scenes.scenario(context)
+            if not scenario:
+                return []
             try:
                 found = await self.scenes.codex('/entities/' + scenario, context, rid)
             except TableError:
-                found = {}
+                return []
             declared = (found.get('data') or {}).get('sensitive_themes') if isinstance(found, dict) else None
-            lines += [t['theme'] for t in declared or [] if isinstance(t, dict) and t.get('treatment') == 'removed'
-                      and isinstance(t.get('theme'), str) and 0 < len(t['theme']) <= 64]
-        return list(dict.fromkeys(lines))[:30]
+            return [t['theme'] for t in declared or [] if isinstance(t, dict) and t.get('treatment') == 'removed'
+                    and isinstance(t.get('theme'), str) and 0 < len(t['theme']) <= 64]
+        lines, themes = await asyncio.gather(self.scenes.hub.lines(context['campaign_ref'], rid), removed())
+        return list(dict.fromkeys(lines + themes))[:30]
 
     def draws(self, session):
         return self.scenes.read(session).get('random_draws') or []
@@ -224,17 +226,18 @@ class RandomTables:
             if reroll is None:
                 raise TableError(404)
             table = reroll['table']
-        try:
-            lines = await self.lines(context, rid)
-        except TableError:
+        # Indépendantes, elles partent ensemble : l'une après l'autre, le tirage dépassait la seconde du CDC § 7 (YVE-377).
+        lines, action, party = await asyncio.gather(self.lines(context, rid), self.action(context, table, rid),
+                                                    self.party(context, session, rid), return_exceptions=True)
+        if isinstance(lines, TableError):
             return {'draw': None, 'referral': {'reason': 'limits_unavailable', 'table': table, 'missing': None}}
-        action = await self.action(context, table, rid)
+        if isinstance(party, TableError):
+            party = None  # sans niveau, rpg-rules demande le contexte au MJ s'il en a besoin
+        for found in (lines, action, party):
+            if isinstance(found, BaseException):
+                raise found
         if lines:
             action['lines'] = lines
-        try:
-            party = await self.party(context, session, rid)
-        except TableError:
-            party = None  # sans niveau, rpg-rules demande le contexte au MJ s'il en a besoin
         if party:
             action['party'] = party
         if command.choose:
