@@ -105,7 +105,9 @@ def test_two_remote_players_and_the_tv_join_and_a_signal_reaches_only_its_addres
         assert 'seq' not in got and 'transient' not in got
         bob.send_json(command('voice.signal', to=a['peer_id'], kind='answer', sdp=SDP))
         assert wait(alice, 'voice.signal')['payload'] == {'from': b['peer_id'], 'kind': 'answer', 'sdp': SDP}
-        candidate = {'candidate': 'candidate:1 1 udp 2122260223 192.0.2.7 50000 typ host', 'sdpMid': '0', 'sdpMLineIndex': 0}
+        # Tel que le navigateur l'envoie (`RTCIceCandidate.toJSON()`), fragment d'identifiant ICE compris.
+        candidate = {'candidate': 'candidate:1 1 udp 2122260223 192.0.2.7 50000 typ host', 'sdpMid': '0', 'sdpMLineIndex': 0,
+                     'usernameFragment': 'OG96'}
         room.send_json(command('voice.signal', to=a['peer_id'], kind='candidate', candidate=candidate))
         assert wait(alice, 'voice.signal')['payload'] == {'from': t['peer_id'], 'kind': 'candidate', 'candidate': candidate}
         # Ni le MJ, ni la télé, ni l'autre joueur ne voient passer une trame qui ne leur est pas adressée ; jamais d'ack.
