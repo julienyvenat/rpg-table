@@ -59,6 +59,10 @@ def dictate(live, who='alice', **more):
     return live.client.post(path(live, 'transcription'), headers=auth(live, who), json={'lang': 'fr', 'audio': AUDIO} | more)
 
 
+def consent(live, external, who='alice'):
+    return live.client.put(path(live, 'transcription/consent'), headers=auth(live, who), json={'external': external})
+
+
 def test_the_sentence_is_relayed_with_the_service_token_and_the_names_the_player_knows(voice):
     """SV-8 : titres des PNJ et lieux du carnet du joueur, puis noms des personnages ; jamais ce que le client dit."""
     live = voice
@@ -98,7 +102,8 @@ def test_only_a_member_of_the_session_dictates(voice):
     ((503, 'hub_unavailable'), 503), ((413, 'audio_too_large'), 413), ((422, 'audio_too_long'), 422), ((422, 'audio_invalid'), 422),
     ((429, 'transcription_quota_exceeded'), 429)])
 def test_the_failures_of_the_service_reach_the_browser_with_their_code(voice, failure, status):
-    """SV-11 : le navigateur choisit lui-même sa bascule d'après le code."""
+    """SV-11 : le navigateur choisit lui-même sa bascule d'après le code (ici, secours extérieur déjà refusé)."""
+    assert consent(voice, False).status_code == 200
     voice.media.failure = failure
     response = dictate(voice)
     assert response.status_code == status and response.json()['error']['code'] == failure[1]
@@ -147,3 +152,86 @@ def test_neither_the_audio_nor_the_text_is_written_or_logged(voice, caplog, tmp_
         if file.is_file():
             data = file.read_bytes()
             assert AUDIO.encode() not in data and text.encode() not in data and b'RIFF-pas-du-vrai' not in data
+
+
+# Lot 3 (SV-5, SV-11) : secours payant à l'extérieur, seulement avec l'accord du joueur, gardé par la table pour la séance.
+
+def test_a_busy_card_asks_the_player_before_anything_leaves(voice):
+    """Premier envoi externe de la séance : la table demande l'accord ; rpg-media n'a jamais reçu `external_consent`."""
+    live = voice
+    for failure in ((503, 'transcription_saturated'), (503, 'transcription_unavailable')):
+        live.media.failure = failure
+        response = dictate(live)
+        assert response.status_code == 503 and response.json()['error']['code'] == 'external_consent_needed'
+    assert [sent['external_consent'] for _, _, sent, _ in live.media.requests] == [False, False]
+
+
+def test_with_consent_the_sentence_may_leave_and_the_choice_holds_for_the_session(voice):
+    live = voice
+    assert consent(live, True).json() == {'external': True}
+    live.media.failure = (503, 'transcription_saturated')  # le double ne fait pas de secours : il dit seulement ce qu'il a reçu
+    dictate(live)
+    dictate(live)
+    assert [sent['external_consent'] for _, _, sent, _ in live.media.requests] == [True, True]
+    # L'accord est celui de ce joueur : Bob n'a rien accepté.
+    assert dictate(live, 'bob').json()['error']['code'] == 'external_consent_needed'
+    assert live.media.requests[-1][2]['external_consent'] is False
+    # Retiré : plus rien ne part, le navigateur prend le relais sans redemander.
+    assert consent(live, False).json() == {'external': False}
+    assert dictate(live).json()['error']['code'] == 'transcription_saturated'
+    assert live.media.requests[-1][2]['external_consent'] is False
+
+
+def test_the_screen_cannot_be_bypassed(voice):
+    """Le navigateur n'envoie jamais l'accord lui-même : seul celui que la table a gardé ouvre le secours."""
+    live = voice
+    assert dictate(live, external_consent=True).status_code == 422
+    assert not live.media.requests
+    assert consent(live, 'oui').status_code == 422 and consent(live, None).status_code == 422
+    assert live.client.put(path(live, 'transcription/consent'), json={'external': True}).status_code in (401, 403)
+    assert consent(live, True, 'outsider').status_code in (403, 404)
+    live.media.failure = (503, 'transcription_saturated')
+    assert dictate(live, 'outsider').status_code in (403, 404)
+    assert dictate(live).json()['error']['code'] == 'external_consent_needed'
+    assert live.media.requests[-1][2]['external_consent'] is False
+
+
+def test_the_consent_is_for_this_session_only(voice):
+    live = voice
+    consent(live, True)
+    assert live.app.state.transcription.consent(live.alice.id, str(uuid4())) is None
+
+
+@pytest.mark.parametrize('code', ['external_key_missing', 'external_cap_reached', 'external_unavailable'])
+def test_no_key_or_cap_reached_falls_back_to_the_browser(voice, code):
+    """Pas de clé, plafond atteint, OpenRouter en échec : le code arrive au navigateur, qui bascule (navigateur, clavier)."""
+    consent(voice, True)
+    voice.media.failure = (503, code)
+    response = dictate(voice)
+    assert response.status_code == 503 and response.json()['error']['code'] == code
+
+
+def test_an_external_transcription_is_relayed_as_such(voice):
+    live = voice
+    consent(live, True)
+
+    def external(request):
+        return httpx.Response(200, json={'text': 'Bonjour.', 'lang': 'fr', 'provider': 'openrouter-transcription',
+                                         'model': 'openai/whisper-large-v3-turbo', 'external': True})
+    live.sources.real.transports['media'] = httpx.MockTransport(external)
+    assert dictate(live).json() == {'text': 'Bonjour.', 'lang': 'fr', 'provider': 'openrouter-transcription',
+                                    'model': 'openai/whisper-large-v3-turbo', 'external': True}
+
+
+def test_the_table_waits_for_the_fallback_only_with_consent(voice):
+    """Sans accord, le navigateur bascule vite (5 s) ; avec, la table attend le secours, qui peut avoir été payé (30 s)."""
+    live, waited = voice, []
+
+    def media(request):
+        waited.append(request.extensions['timeout']['read'])
+        return live.media(request)
+    live.sources.real.transports['media'] = httpx.MockTransport(media)
+    dictate(live)
+    consent(live, True)
+    dictate(live)
+    assert waited == [5.0, 30.0]
