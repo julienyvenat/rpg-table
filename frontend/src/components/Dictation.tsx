@@ -149,7 +149,7 @@ export function MicButton({table,onText,disabled=false,className='secondary'}:{t
       onClick={()=>{if(phase==='browser')dictation.cancelBrowser();}}>{label}</button>
     <span className="mic-notice muted small" role="status" aria-live="polite">{dictation.notice?words[dictation.notice]:''}</span>
     {phase==='ask'&&<div className="external-consent" role="alertdialog" aria-label={words.external}><p>{words.external}</p>
-      <div className="controls"><button type="button" onClick={()=>void dictation.answer(true)}>{words.accept}</button><button type="button" className="quiet" onClick={()=>void dictation.answer(false)}>{words.refuse}</button></div></div>}
+      <div className="controls"><button type="button" autoFocus onClick={()=>void dictation.answer(true)}>{words.accept}</button><button type="button" className="quiet" onClick={()=>void dictation.answer(false)}>{words.refuse}</button></div></div>}
   </>;
 }
 

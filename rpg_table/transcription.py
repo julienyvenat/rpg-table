@@ -43,8 +43,9 @@ class Consent(Strict):
 
 
 class Transcription:
-    # Avec l'accord, le secours peut répondre jusqu'à ~4 s + 15 s (+ 5 s pour le hub) : la table attend en conséquence.
-    def __init__(self, rooms, *, timeout=5.0, external_timeout=25.0, transport=None):
+    # Avec l'accord, le secours peut répondre jusqu'à ~4 s + 15 s (+ 5 s pour le hub) : la table attend en conséquence, avec
+    # une marge pour le réseau (une phrase payée ne doit pas être coupée ici).
+    def __init__(self, rooms, *, timeout=5.0, external_timeout=30.0, transport=None):
         self.rooms, self.timeout, self.external_timeout, self.transport = rooms, timeout, external_timeout, transport
         # Accord du joueur pour la séance (SV-5), en mémoire : perdu au redémarrage, l'écran redemande (jamais l'inverse).
         self.consents: dict[tuple[str, str], bool] = {}

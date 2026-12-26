@@ -224,7 +224,7 @@ def test_an_external_transcription_is_relayed_as_such(voice):
 
 
 def test_the_table_waits_for_the_fallback_only_with_consent(voice):
-    """Sans accord, le navigateur bascule vite (5 s) ; avec, la table attend le secours, qui peut avoir été payé (25 s)."""
+    """Sans accord, le navigateur bascule vite (5 s) ; avec, la table attend le secours, qui peut avoir été payé (30 s)."""
     live, waited = voice, []
 
     def media(request):
@@ -234,4 +234,4 @@ def test_the_table_waits_for_the_fallback_only_with_consent(voice):
     dictate(live)
     consent(live, True)
     dictate(live)
-    assert waited == [5.0, 25.0]
+    assert waited == [5.0, 30.0]

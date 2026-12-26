@@ -28,7 +28,7 @@ elle-même, avec le jeton de service (`media:generate`) :
 Réponse `200`, `Cache-Control: no-store` : `{text, lang, provider, model, external}`, telle que rpg-media la rend.
 
 `external_consent` est ajouté par la table, jamais lu du navigateur (lot 3, voir plus bas) : `true` seulement si ce joueur a
-accepté le secours extérieur pour cette séance. Sans accord, la table rend la main en 5 s ; avec, elle attend jusqu'à 25 s
+accepté le secours extérieur pour cette séance. Sans accord, la table rend la main en 5 s ; avec, elle attend jusqu'à 30 s
 (PC, puis réservation chez le hub, OpenRouter et confirmation du coût : une phrase payée n'est jamais perdue).
 
 ### Erreurs

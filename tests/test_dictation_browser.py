@@ -224,6 +224,7 @@ def test_the_player_is_warned_before_the_voice_leaves_and_accepting_sends_the_sa
     warning = page.get_by_role('alertdialog', name=WARNING)
     warning.wait_for()
     expect(page.get_by_role('button', name='🎤 Maintenir pour parler')).to_be_disabled()
+    expect(warning.get_by_role('button', name='Accepter pour cette séance')).to_be_focused()
     assert service.consents == [] and len(service.requests) == 1  # rien ne repart avant la réponse
     assert page.evaluate('window.__speech') is None
     assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')
