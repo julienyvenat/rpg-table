@@ -18,7 +18,7 @@ type Body={operation_id:string;text:string;channel:Channel;to?:string;document_t
 const merge=(events:Event[])=>[...new Map(events.filter(e=>e.event_id).map(e=>[e.event_id,e])).values()].sort((a,b)=>(a.seq||0)-(b.seq||0));
 const channelOf=(event:Event):Channel=>event.type==='chat.message'&&event.payload?.channel==='ooc'?'ooc':'adventure';
 
-export function Feed({table,title='Le fil de l’aventure',recipients=[],readonly=false,names={},action}:{table:Table;title?:string;recipients?:{subject:string;label:string}[];readonly?:boolean;names?:Record<string,string>;action?:AiAction}){
+export function Feed({table,title='Le fil de l’aventure',recipients=[],readonly=false,names={},action,writeToGm=0,onWriteToGm}:{table:Table;title?:string;recipients?:{subject:string;label:string}[];readonly?:boolean;names?:Record<string,string>;action?:AiAction;writeToGm?:number;onWriteToGm?:()=>void}){
   const {game,me,context,base,lang}=table;
   const gm=context?.role==='gm';
   // ART-8 : canal et brouillons gardés pour cette partie (retour d'une autre partie).
@@ -56,6 +56,8 @@ export function Feed({table,title='Le fil de l’aventure',recipients=[],readonl
     }catch(error){const status=(error as {status?:number}).status;if(status&&status>=400&&status<500&&status!==429)pending.current=null;table.setError((error as Error).message);}finally{inFlight.current=false;setSending(false);}
   };
   const reply=gm||readonly?undefined:()=>{setChannel('adventure');setTo('gm');input.current?.focus();};
+  // Chat vocal, lot 3 : ce qui a été dit au MJ IA n'a pas pu être retranscrit, le joueur l'écrit en privé au MJ.
+  useEffect(()=>{if(!writeToGm||!reply)return;reply();input.current?.scrollIntoView({block:'center'});onWriteToGm?.();},[writeToGm]);
   const pendingElsewhere=pending.current!==null&&pending.current.channel!==channel;
   const nameOf=(event:Event)=>{const actor=event.payload.actor_sub;const person=context?.participants.find(item=>item.subject===actor);
     return actor===me?.subject?'Vous':names[event.payload.character_ref||person?.character_ref||'']||(event.payload.author_role==='gm'||person?.role==='gm'?'Maître de jeu':'Compagnon');};
