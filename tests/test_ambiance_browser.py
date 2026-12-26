@@ -68,6 +68,24 @@ def updated(table, snapshot, seq):
     table.push('state.updated', {'state': snapshot, 'version': snapshot['version'], 'change': {'type': 'ambiance.audio'}}, seq)
 
 
+def test_a_voice_already_speaking_ducks_the_music_as_soon_as_the_sound_is_enabled(server, browser):
+    """CV-5, PA-7 : le salon active son son alors qu'un joueur parle déjà dans le chat vocal : la musique entre baissée,
+    puis remonte quand il se tait (trouvé par la recette du chat vocal, YVE-439)."""
+    page = browser.new_page(viewport={'width': 1920, 'height': 1080})
+    page.add_init_script(STUBS)
+    Table(page, 'gm', GM, state() | {'ambiance': ambiance()}, voice_enabled=True)
+    library(page)
+    page.goto(f'{server}/sessions/{SESSION}/tv')
+    enable = page.get_by_role('button', name='Activer le son et la voix')
+    enable.wait_for()
+    page.evaluate('window.rpgAmbiance.voiceStart()')  # le chat vocal entend quelqu'un, son encore coupé
+    enable.click()
+    wait(page, 'window.rpgAmbiance.probe().gains.duck < 0.27', timeout=1000)
+    page.evaluate('window.rpgAmbiance.voiceEnd()')
+    wait(page, 'window.rpgAmbiance.probe().gains.duck > 0.9', timeout=3000)
+    page.close()
+
+
 def test_tv_plays_the_server_ambiance_with_fades_ducking_and_its_sliders(server, browser):
     """§13 : narration → combat en fondu ; la musique baisse dès qu'une voix parle (< 200 ms) et remonte ; les trois
     curseurs de la TV agissent séparément ; un bruitage du MJ est joué une fois."""

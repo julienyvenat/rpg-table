@@ -27,6 +27,8 @@ class Candidate(Strict):
     candidate: str = Field(max_length=1000, strict=True)
     sdpMid: str | None = Field(default=None, max_length=64, strict=True)
     sdpMLineIndex: StrictInt | None = Field(default=None, ge=0, le=64)
+    # Fragment d'identifiant ICE : présent dans `RTCIceCandidate.toJSON()` de tous les navigateurs (RFC 8445, 4 à 256).
+    usernameFragment: str | None = Field(default=None, max_length=256, strict=True)
 
 
 class Signal(Strict):
@@ -134,7 +136,7 @@ class VoiceChat:
             return  # parti entre-temps, ou d'une autre partie : rien ne part, et rien n'en dit l'existence
         body = {'from': peer.voice, 'kind': signal.kind}
         if signal.candidate is not None:
-            body['candidate'] = signal.candidate.model_dump()
+            body['candidate'] = signal.candidate.model_dump(exclude_none=True)
         else:
             body['sdp'] = signal.sdp
         await self.rooms.queue(target, {'v': 1, 'type': 'voice.signal', 'transient': True, 'payload': body})

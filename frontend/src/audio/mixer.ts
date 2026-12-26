@@ -50,6 +50,8 @@ class Mixer{
         const context:AudioContext=new Context();
         this.music=context.createGain();this.sfx=context.createGain();this.duck=context.createGain();
         this.music.connect(this.duck);this.duck.connect(context.destination);this.sfx.connect(context.destination);
+        // Une voix commencée avant l'activation du son (chat vocal, CV-5) baisse déjà la musique.
+        this.duck.gain.value=this.voices?DUCK_GAIN:1;
         this.context=context;
       }
     }catch{this.context=null;}
