@@ -50,7 +50,7 @@ Commandes :
   passe de navigateur à navigateur : la table ne peut que l'annoncer, et chaque écran la fait respecter (voir Réglages).
 - `voice.signal` `{to, kind, sdp?, candidate?}` : `to` est le `peer_id` du destinataire ; `kind` vaut `offer` ou
   `answer` (avec `sdp`, 30 000 caractères au plus) ou `candidate` (avec `candidate {candidate, sdpMid?,
-  sdpMLineIndex?}`). Aucun ack ; une trame mal formée reçoit `validation_error`. Seau de débit propre (rafale 240,
+  sdpMLineIndex?, usernameFragment?}`, la forme de `RTCIceCandidate.toJSON()`). Aucun ack ; une trame mal formée reçoit `validation_error`. Seau de débit propre (rafale 240,
   60 par seconde) : la rafale de candidats ICE à l'entrée ne touche pas le chat ni les déplacements ; au-delà, la
   trame est perdue sans erreur ni fermeture de la WebSocket (la partie continue).
 
