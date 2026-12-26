@@ -13,11 +13,6 @@ from tests.test_modes_browser import ALICE, GM, SESSION, Table, browser, server,
 pytest.importorskip('playwright.sync_api')
 from playwright.sync_api import expect  # noqa: E402
 
-DICTATION = '''(() => {
-  window.__speech = null;
-  class Speech { constructor() { window.__speech = this; } start() {} stop() { if (this.onend) this.onend(); } }
-  window.SpeechRecognition = Speech;
-})()'''
 
 
 def fold(text):
@@ -76,9 +71,8 @@ def open_notebook(page):
     return page.get_by_role('region', name='Carnet')
 
 
-def test_player_writes_dictates_searches_and_shares_a_note(server, browser):
+def test_player_writes_searches_and_shares_a_note(server, browser):
     page = browser.new_page(viewport={'width': 390, 'height': 844})
-    page.add_init_script(DICTATION)
     table = Table(page, 'player', ALICE, state())
     book = Book(page)
     page.goto(f'{server}/sessions/{SESSION}')
@@ -86,9 +80,7 @@ def test_player_writes_dictates_searches_and_shares_a_note(server, browser):
     panel.get_by_text('Aucune entrée pour l’instant.').wait_for()
     panel.get_by_role('button', name='＋ Écrire une note').click()
     panel.get_by_label('Titre').fill('Le marchand balafré')
-    panel.get_by_role('button', name='🎤 Dicter').click()
-    page.evaluate("""() => window.__speech.onresult({resultIndex: 0, results: [Object.assign([{transcript: 'Il vend des cartes du puits'}], {isFinal: true})]})""")
-    expect(panel.get_by_label('Texte')).to_have_value('Il vend des cartes du puits')  # React applies the dictation a tick later
+    panel.get_by_label('Texte').fill('Il vend des cartes du puits')  # la dictée a son test : test_dictation_browser
     panel.get_by_text('Brouillon enregistré').wait_for()
     assert book.drafts[-1] == {'kind': 'note', 'title': 'Le marchand balafré', 'content': 'Il vend des cartes du puits'}
     panel.get_by_role('button', name='Enregistrer').click()
