@@ -40,6 +40,7 @@ from rpg_table.doors import DoorUpdate, DoorUse
 from rpg_table.table_modes import ModeSet, FogUpdate, NotesUpdate, ElementCreate, ElementPatch, EffectsSet
 from rpg_table.actions import AgentSetup, ActionCommand, Operation, RosterSync
 from rpg_table.guard import Correction
+from rpg_table.keep_alive import KeepAlive
 from rpg_table.preparation import Preparation, PrepareCommand
 from rpg_table.health_light import ReportCommand, report
 from rpg_table.rules import RulesCommand, ReferralDecision, ClockCommand, ConditionCommand, ConditionChange, ConcentrationEnd
@@ -61,7 +62,7 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
     sources = sources or Sources(settings, hub=hub)
     rooms = Rooms(identity, hub, store, sources)
     from rpg_table.browser import Browser
-    browser = Browser(settings, identity, transport=hub_transport)
+    browser = Browser(settings, identity, transport=hub.transport)
     rooms.browser = hub.browser = browser
     from rpg_table.agent_client import AgentClient
     from rpg_table.agents import Agents
@@ -135,6 +136,9 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
             await light.close()
             await recovery.close()
             await rooms.close()
+            for transport in (hub.transport, getattr(sources, 'transport', None)):
+                if isinstance(transport, KeepAlive):
+                    await transport.shut()
             store.engine.dispose()
 
     async def session_context(request: HTTPConnection):
