@@ -3,7 +3,9 @@
 Le double ne lance aucun dé et ne connaît aucune règle : il répond comme le contrat (roll_required, effects,
 gm_referral). Le parcours complet avec le vrai rpg-rules est dans test_rules_engine_real.py.
 """
+import asyncio
 import json
+from types import SimpleNamespace
 from uuid import uuid4
 
 import httpx
@@ -128,6 +130,55 @@ def test_server_dice_are_table_rolls_and_a_retry_never_rolls_again(table):
     assert len(rules.requests) == count and live.client.get(path(live, 'rolls'), headers=auth(live)).json()['total'] == 1
     changed = command | {'action': {**command['action'], 'dc': 15}}
     assert live.client.post(path(live, 'resolve'), headers=auth(live), json=changed).status_code == 409
+
+
+def test_a_frozen_codex_never_holds_a_resolution(table, monkeypatch):
+    """YVE-326 : codex figé, chaque profil était attendu l'un après l'autre, 5 s chacun."""
+    import time
+    live, _, (hero, _) = table
+
+    async def frozen(ref, context, rid, **kwargs):
+        await asyncio.sleep(30)
+    monkeypatch.setattr(live.app.state.rooms.sources, 'npc', frozen)
+    begin = time.monotonic()
+    done = resolve(live, {'kind': 'saving_throw', 'ability': 'dex', 'dc': 10, 'rollers': [hero]})
+    assert done['outcome'] == 'effects' and 1.9 < time.monotonic() - begin < 3
+
+
+def test_npc_profiles_are_read_together_once_each_and_the_last_known_one_survives_a_slow_codex(monkeypatch):
+    from rpg_table import rules as module
+    asked, mode, running = [], {'now': 'ok'}, {'now': 0, 'most': 0}
+
+    async def npc(ref, context, rid, *, lang):
+        asked.append(ref)
+        running['now'] += 1
+        running['most'] = max(running['most'], running['now'])
+        try:
+            await asyncio.sleep(30 if mode['now'] == 'frozen' else 0.01)
+        finally:
+            running['now'] -= 1
+        if mode['now'] in (422, 503):
+            raise TableError(mode['now'])
+        return {'id': ref, 'lang': lang, 'campaign': context['campaign_ref']}
+    monkeypatch.setattr(module, 'PROFILES_TIMEOUT', 0.1)
+    resolver = module.Resolver(SimpleNamespace(sources=SimpleNamespace(npc=npc)), None)
+    guard, wolf = 'codex:npc/guard', 'codex:npc/wolf'
+
+    def read(refs, campaign='campaign/a', lang='fr'):
+        return asyncio.run(resolver.npc_profiles(refs, {'campaign_ref': campaign, 'universe_ref': 'codex:universe/u'}, 'r', lang))
+    known = read([guard, wolf, guard, guard])
+    assert asked == [guard, wolf] and running['most'] == 2  # three guards on the map: one read, along with the wolf's
+    for mode['now'] in ('frozen', 503):
+        assert read([guard, wolf]) == known
+        assert read([guard], campaign='campaign/b') == {guard: None} == read([guard], lang='en')  # never another campaign's
+    mode['now'] = 422  # deleted or taken out of the campaign: forgotten
+    assert read([guard]) == {guard: None}
+    mode['now'] = 'frozen'
+    assert read([guard, wolf]) == {guard: None, wolf: known[wolf]}
+    mode['now'] = 'ok'
+    monkeypatch.setattr(module, 'PROFILES_KEPT', 1)
+    read([guard, wolf])
+    assert len(resolver.profiles) == 1
 
 
 def test_real_dice_round_trip(table):

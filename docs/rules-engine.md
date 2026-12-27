@@ -11,7 +11,8 @@ La table ne connaît aucune règle de jeu. Pour chaque action, elle :
    actif, horloge en secondes, grille de la carte, et une créature par jeton (position, emprise, états actifs,
    concentration, PV des PNJ). Elle y ajoute l'extrait de fiche de chaque PJ, lu chez rpg-characters
    (`GET /api/v1/characters/{id}/rules-context`), et le stat block SRD de chaque PNJ lié dans le codex
-   (`data.stat_block.base.ref`) ;
+   (`data.stat_block.base.ref`). Les profils du codex sont lus ensemble, une fois par PNJ, en 2 s au plus : au-delà, ou si
+   le codex est injoignable, la table reprend le dernier profil connu dans cette campagne, sinon elle s'en passe ;
 2. appelle `POST {rules}/api/v1/editions/{édition}/resolve` ;
 3. pour une réponse `roll_required`, **lance elle-même** les dés demandés (tirage serveur enregistré comme tout
    jet de la table, journalisé au hub) puis renvoie la même action avec les dés, jusqu'à quatre allers-retours

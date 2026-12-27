@@ -33,6 +33,8 @@ MAX_STEPS = 4
 MAX_RESPONSE = 1024 * 1024
 TEXT_LIMIT = 4000
 CATALOG_TTL = 300  # seconds: a changed rules definition reaches the table without a restart (ET-0)
+PROFILES_TIMEOUT = 2  # seconds: the codex profiles of every creature on the map, read together (YVE-326)
+PROFILES_KEPT = 500
 ROLL_EXPRESSIONS = {'single': '1d20', 'highest': '1d20 adv', 'lowest': '1d20 dis'}
 
 
@@ -808,6 +810,7 @@ class Resolver:
     def __init__(self, rooms, gateway):
         self.rooms, self.gateway = rooms, gateway
         self.effects = set()
+        self.profiles = {}  # (campaign, universe, NPC, language) -> its last known codex profile
         self.last_fx = {}  # session id -> its last plan and how to filter it, for the GM's replay (lot 5, EV-7)
 
     @property
@@ -883,10 +886,32 @@ class Resolver:
         await self.rooms.broadcast(self.rooms.rooms.setdefault(session_id, Room()), event)
         return {'event_id': event['event_id']}
 
+    async def npc_profiles(self, refs, context, rid, lang):
+        """Codex profile of each NPC, read once per NPC, all at the same time and within `PROFILES_TIMEOUT`: a slow codex
+        never holds a resolution. An NPC it does not give in time keeps its last known profile; one it refuses (deleted,
+        out of the campaign) does not. None: narrative NPC or nothing known, rpg-rules decides."""
+        async def one(ref):
+            key = (context['campaign_ref'], context.get('universe_ref'), ref, lang)
+            try:
+                npc = await asyncio.wait_for(self.rooms.sources.npc(ref, context, rid, lang=lang), PROFILES_TIMEOUT)
+            except (TableError, AttributeError, asyncio.TimeoutError) as error:
+                if isinstance(error, TableError) and error.status != 503:
+                    self.profiles.pop(key, None)
+                return self.profiles.get(key)
+            self.profiles.pop(key, None)
+            self.profiles[key] = npc  # the most recent last: the oldest goes first
+            while len(self.profiles) > PROFILES_KEPT:
+                self.profiles.pop(next(iter(self.profiles)))
+            return npc
+        refs = list(dict.fromkeys(refs))
+        return dict(zip(refs, await asyncio.gather(*(one(ref) for ref in refs))))
+
     async def context(self, state, context, rid, lang, *, visible=None):
         """Build the contract context from the table state; sheets and stat blocks are read live."""
         tokens = [t for t in state['tokens'] if visible is None or t['id'] in visible]
         creatures, sheets = [], {}
+        profiles = await self.npc_profiles([t['source_ref'] for t in tokens if not t['source_ref'].startswith('characters:')],
+                                           context, rid, lang)
         for token in tokens:
             sheet = monster = overrides = None
             if token['source_ref'].startswith('characters:'):
@@ -894,11 +919,7 @@ class Resolver:
                 if sheet:
                     sheets[token['source_ref']] = sheet
             else:
-                try:
-                    npc = await self.rooms.sources.npc(token['source_ref'], context, rid, lang=lang)
-                except (TableError, AttributeError):
-                    npc = None  # narrative NPC or codex unreachable: no stat block, rpg-rules decides
-                slug, overrides = stat_block_ref(npc)
+                slug, overrides = stat_block_ref(profiles[token['source_ref']])
                 if slug:
                     monster = await self.gateway.monster(context['edition_id'], slug, rid)
             ground = self.store.ground(context['campaign_ref'], state, token['x'], token['y'], token.get('size', 1))
