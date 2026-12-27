@@ -7,6 +7,7 @@ The server side (relay, filtering, rules) is covered by test_zones.py and test_z
 """
 import json
 import math
+import statistics
 
 from tests.test_modes_browser import ALICE, COMBAT, GM, PARTY, SESSION, Table, browser, server, state  # noqa: F401 (fixtures)
 
@@ -164,7 +165,10 @@ def test_free_placement_on_a_map_without_grid(server, browser):
 
 
 def test_see_the_map_and_the_tv_draw_the_live_template_within_150_ms(server, browser):
-    """ZE-1, ZE-4 : « Voir la carte » sur un téléphone et la télé dessinent l'image reçue en moins de 150 ms."""
+    """ZE-1, ZE-4 : « Voir la carte » sur un téléphone et la télé dessinent l'image reçue en moins de 150 ms.
+
+    Médiane de cinq images d'un gabarit qui glisse : une seule mesure échouait sur un pic de la machine partagée de GitHub.
+    """
     frame = {'placement_id': '7a1d1c1e-0000-4000-8000-000000000001', 'actor_sub': 'user/bob', 'state': 'drag',
              'template': {'shape': 'cone', 'geometry': 'cone', 'width_ratio': 1, 'size_feet': 15, 'origin': {'x': 3, 'y': 3},
                           'direction': {'x': 1, 'y': 0}},
@@ -179,6 +183,12 @@ def test_see_the_map_and_the_tv_draw_the_live_template_within_150_ms(server, bro
         page.wait_for_function('window.__drawn !== null')
         return page.evaluate('window.__drawn - window.__sent')
 
+    def sliding(page, table, host):
+        """Cinq images (4 à 8), le gabarit avance à chaque fois et finit sur `frame`."""
+        delays = [timed(page, table, host, frame | {'template': frame['template'] | {'origin': {'x': 3 - (4 - i) * .25, 'y': 3}}}, 4 + i)
+                  for i in range(5)]
+        assert statistics.median(delays) < 150, delays
+
     phone = browser.new_page(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True)
     table = Table(phone, 'player', ALICE, state('exploration'))
     zones_api(phone)
@@ -187,16 +197,15 @@ def test_see_the_map_and_the_tv_draw_the_live_template_within_150_ms(server, bro
     host = '.map-screen rpg-battlemap'
     phone.locator(host).wait_for()
     assert phone.locator(host).get_attribute('readonly') is not None
-    elapsed = timed(phone, table, host, frame, 4)
-    assert elapsed < 150, elapsed
+    sliding(phone, table, host)
     shapes = phone.evaluate(f'''[...document.querySelector('{host}').shadowRoot.querySelectorAll('.zone-layer polygon.shape, .zone-layer line.arrow')].length''')
     assert shapes == 2
     # A checked frame turns the template green and highlights what players may see.
-    table.push('zone.preview', frame | {'state': 'checked', 'in_range': True, 'touched': [GOBLIN_ID]}, 5)
+    table.push('zone.preview', frame | {'state': 'checked', 'in_range': True, 'touched': [GOBLIN_ID]}, 9)
     phone.wait_for_function(f'''document.querySelector('{host}').shadowRoot.querySelector('.token[data-id="{GOBLIN_ID}"]')?.classList.contains('touched')''')
     assert zone_tone(phone, host) == ['zone valid']
     table.shot('see-the-map-390')
-    table.push('zone.preview', {'placement_id': frame['placement_id'], 'state': 'clear'}, 6)
+    table.push('zone.preview', {'placement_id': frame['placement_id'], 'state': 'clear'}, 10)
     phone.wait_for_function(f"document.querySelector('{host}').shadowRoot.querySelectorAll('.zone-layer .zone').length === 0")
     phone.get_by_role('button', name='Fermer la carte').click()
     assert phone.locator(host).count() == 0
@@ -208,8 +217,7 @@ def test_see_the_map_and_the_tv_draw_the_live_template_within_150_ms(server, bro
     tv.goto(f'{server}/sessions/{SESSION}/tv')
     host = '.tv-map rpg-battlemap'
     tv.locator(host).wait_for()
-    elapsed = timed(tv, table, host, frame, 4)
-    assert elapsed < 150, elapsed
+    sliding(tv, table, host)
     table.shot('tv-live-template')
     assert not table.errors, table.errors
     tv.close()
