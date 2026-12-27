@@ -7,6 +7,7 @@ from rpg_kit.hub import AsyncHubClient, HubUnavailable
 
 from rpg_table.auth import bounded_json, hub_secret, scope
 from rpg_table.errors import TableError
+from rpg_table.keep_alive import KeepAlive
 
 
 class AuthorizedContext(dict):
@@ -19,7 +20,7 @@ class AuthorizedContext(dict):
 
 class Hub:
     def __init__(self, settings, *, transport=None):
-        self.settings, self.transport = settings, transport
+        self.settings, self.transport = settings, transport if transport is not None else KeepAlive()
         self.token, self.expires = None, 0
         self.lock = asyncio.Lock()
         self.browser = None
