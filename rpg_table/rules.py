@@ -883,10 +883,28 @@ class Resolver:
         await self.rooms.broadcast(self.rooms.rooms.setdefault(session_id, Room()), event)
         return {'event_id': event['event_id']}
 
+    async def npc_profiles(self, refs, context, rid, lang):
+        """Codex stat block of each NPC, read once per NPC, all at the same time; a slow codex never holds a resolution
+        (`last_known.py`). None: narrative NPC or nothing known, rpg-rules decides."""
+        async def load(ref):
+            npc = await self.rooms.sources.npc(ref, context, rid, lang=lang)
+            return {'data': {'stat_block': (npc.get('data') or {}).get('stat_block')}}  # all the resolution needs
+
+        async def one(ref):
+            key = ('npc', context['campaign_ref'], context.get('universe_ref'), ref, lang)
+            try:
+                return await self.rooms.codex_reads.read(key, lambda: load(ref), rid)
+            except (TableError, AttributeError):
+                return None
+        refs = list(dict.fromkeys(refs))
+        return dict(zip(refs, await asyncio.gather(*(one(ref) for ref in refs))))
+
     async def context(self, state, context, rid, lang, *, visible=None):
         """Build the contract context from the table state; sheets and stat blocks are read live."""
         tokens = [t for t in state['tokens'] if visible is None or t['id'] in visible]
         creatures, sheets = [], {}
+        profiles = await self.npc_profiles([t['source_ref'] for t in tokens if not t['source_ref'].startswith('characters:')],
+                                           context, rid, lang)
         for token in tokens:
             sheet = monster = overrides = None
             if token['source_ref'].startswith('characters:'):
@@ -894,11 +912,7 @@ class Resolver:
                 if sheet:
                     sheets[token['source_ref']] = sheet
             else:
-                try:
-                    npc = await self.rooms.sources.npc(token['source_ref'], context, rid, lang=lang)
-                except (TableError, AttributeError):
-                    npc = None  # narrative NPC or codex unreachable: no stat block, rpg-rules decides
-                slug, overrides = stat_block_ref(npc)
+                slug, overrides = stat_block_ref(profiles[token['source_ref']])
                 if slug:
                     monster = await self.gateway.monster(context['edition_id'], slug, rid)
             ground = self.store.ground(context['campaign_ref'], state, token['x'], token['y'], token.get('size', 1))

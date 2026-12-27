@@ -3,7 +3,9 @@
 Le double ne lance aucun dé et ne connaît aucune règle : il répond comme le contrat (roll_required, effects,
 gm_referral). Le parcours complet avec le vrai rpg-rules est dans test_rules_engine_real.py.
 """
+import asyncio
 import json
+from types import SimpleNamespace
 from uuid import uuid4
 
 import httpx
@@ -128,6 +130,96 @@ def test_server_dice_are_table_rolls_and_a_retry_never_rolls_again(table):
     assert len(rules.requests) == count and live.client.get(path(live, 'rolls'), headers=auth(live)).json()['total'] == 1
     changed = command | {'action': {**command['action'], 'dc': 15}}
     assert live.client.post(path(live, 'resolve'), headers=auth(live), json=changed).status_code == 409
+
+
+@pytest.mark.parametrize('source', [None, {'item': 'equipment/longbow'}])
+def test_a_frozen_codex_never_holds_a_resolution(table, monkeypatch, source):
+    """YVE-326 : codex figé, chaque profil puis les règles maison étaient attendus l'un après l'autre, 5 s chacun."""
+    import time
+    live, _, (hero, dragon) = table
+    sources, read, asked = live.app.state.rooms.sources, live.app.state.rooms.sources.read, []
+
+    async def frozen(ref, context, rid, **kwargs):
+        asked.append(ref)
+        await asyncio.sleep(30)
+
+    async def reads(service, path, rid, **kwargs):
+        return await (frozen(path, None, rid) if service == 'codex' else read(service, path, rid, **kwargs))
+    monkeypatch.setattr(sources, 'npc', frozen)
+    monkeypatch.setattr(sources, 'read', reads)
+    begin = time.monotonic()
+    resolve(live, {'kind': 'attack_roll', 'user': hero, 'target': dragon, 'modifier': 5}, **({'range': source} if source else {}))
+    assert 1.9 < time.monotonic() - begin < 3
+    assert len(asked) == (2 if source else 1), asked  # the profile, and the house rules an attack with a range needs
+
+
+def test_npc_profiles_are_read_together_once_each(monkeypatch):
+    from rpg_table import last_known
+    from rpg_table.rules import Resolver
+    asked, mode, running = [], {'now': 'ok'}, {'now': 0, 'most': 0}
+
+    async def npc(ref, context, rid, *, lang):
+        asked.append(ref)
+        running['now'] += 1
+        running['most'] = max(running['most'], running['now'])
+        try:
+            await asyncio.sleep(30 if mode['now'] == 'frozen' else 0.01)
+        finally:
+            running['now'] -= 1
+        if mode['now'] in (422, 503):
+            raise TableError(mode['now'])
+        return {'id': ref, 'data': {'stat_block': {'base': {'ref': 'monster/' + lang}}, 'secret': 'GM_SECRET'}}
+    monkeypatch.setattr(last_known, 'PATIENCE', 0.1)
+    reads = last_known.LastKnown()
+    resolver = Resolver(SimpleNamespace(sources=SimpleNamespace(npc=npc), codex_reads=reads), None)
+    guard, wolf = 'codex:npc/guard', 'codex:npc/wolf'
+
+    def read(refs, campaign='campaign/a', lang='fr'):
+        return asyncio.run(resolver.npc_profiles(refs, {'campaign_ref': campaign, 'universe_ref': 'codex:universe/u'}, 'r', lang))
+    known = read([guard, wolf, guard, guard])
+    assert asked == [guard, wolf] and running['most'] == 2  # three guards on the map: one read, along with the wolf's
+    assert known[guard] == {'data': {'stat_block': {'base': {'ref': 'monster/fr'}}}}
+    for mode['now'] in ('frozen', 503):
+        assert read([guard, wolf]) == known
+        assert read([guard], campaign='campaign/b') == {guard: None} == read([guard], lang='en')  # never another campaign's
+    mode['now'] = 422  # deleted or taken out of the campaign: forgotten
+    assert read([guard]) == {guard: None}
+    mode['now'] = 'frozen'
+    assert read([guard, wolf]) == {guard: None, wolf: known[wolf]}
+    mode['now'] = 'ok'
+    monkeypatch.setattr(last_known, 'KEPT', 1)
+    read([guard, wolf])
+    assert len(reads.values) == 1 and reads.running == {}
+
+
+def test_a_slow_read_ends_in_the_background_and_waits_never_add_up(monkeypatch):
+    from time import monotonic
+    from rpg_table import last_known
+    monkeypatch.setattr(last_known, 'PATIENCE', 0.2)
+    monkeypatch.setattr(last_known, 'BRIEF', 0.02)
+    loads = []
+
+    async def scenario():
+        reads = last_known.LastKnown()
+
+        async def slow(value):
+            loads.append(value)
+            await asyncio.sleep(0.5)
+            return value
+        begin = monotonic()
+        for value in 'abca':  # the second `a` joins the read already running
+            with pytest.raises(TableError):
+                await reads.read(value, lambda value=value: slow(value), 'r')
+        assert 0.2 <= monotonic() - begin < 0.4 and loads == ['a', 'b', 'c']
+        await asyncio.sleep(0.6)
+        assert reads.values == {'a': 'a', 'b': 'b', 'c': 'c'} and reads.running == {} and reads.slow_until == 0
+        with pytest.raises(ValueError):  # an unexpected answer is not a slow codex: raised, never replaced
+            await reads.read('a', broken, 'r')
+        assert 'a' not in reads.values
+
+    async def broken():
+        raise ValueError()
+    asyncio.run(scenario())
 
 
 def test_real_dice_round_trip(table):
