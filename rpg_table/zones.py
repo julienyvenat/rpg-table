@@ -432,20 +432,26 @@ class Zones:
         cached = self.house.get(universe)
         if cached and monotonic() - cached[0] < HOUSE_RULES_TTL:
             return deepcopy([r for r in cached[1] if str(r.get('target', '')).startswith(prefix)][:20]), None
-        try:
+
+        async def load():
             body = await self.rooms.sources.read('codex', f'/api/v1/universes/{universe.split("/")[-1]}/house-rules/context',
                                                  rid, params={'campaign_ref': context['campaign_ref']})
             rules = body.get('house_rules')
             if not isinstance(rules, list) or body.get('edition_id') not in (None, context['edition_id']):
                 raise ValueError()
             rules = [r for r in rules if isinstance(r, dict) and str(r.get('target', '')).startswith('parameter/')][:100]
+            self.house[universe] = (monotonic(), rules)
+            if len(self.house) > 256:
+                self.house.pop(next(iter(self.house)))
+            return rules
+        try:
+            key = ('house_rules', context['campaign_ref'], universe, context['edition_id'])
+            # Jamais plus de 2 s : une attaque l'attend. Sans réponse, le réglage standard et sa note, pas l'ancienne valeur.
+            rules = await self.rooms.codex_reads.read(key, load, rid, stale=False)
         except (TableError, ValueError, TypeError, AttributeError, KeyError) as error:
             if isinstance(error, TableError) and error.status == 401:
                 raise
             return [], 'house_rules_unavailable'
-        self.house[universe] = (monotonic(), rules)
-        if len(self.house) > 256:
-            self.house.pop(next(iter(self.house)))
         return deepcopy([r for r in rules if str(r.get('target', '')).startswith(prefix)][:20]), None
 
     async def evaluate(self, context, current, session_id, command, rid, *, fixed=None):

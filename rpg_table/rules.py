@@ -33,8 +33,6 @@ MAX_STEPS = 4
 MAX_RESPONSE = 1024 * 1024
 TEXT_LIMIT = 4000
 CATALOG_TTL = 300  # seconds: a changed rules definition reaches the table without a restart (ET-0)
-PROFILES_TIMEOUT = 2  # seconds: the codex profiles of every creature on the map, read together (YVE-326)
-PROFILES_KEPT = 500
 ROLL_EXPRESSIONS = {'single': '1d20', 'highest': '1d20 adv', 'lowest': '1d20 dis'}
 
 
@@ -810,7 +808,6 @@ class Resolver:
     def __init__(self, rooms, gateway):
         self.rooms, self.gateway = rooms, gateway
         self.effects = set()
-        self.profiles = {}  # (campaign, universe, NPC, language) -> its last known codex profile
         self.last_fx = {}  # session id -> its last plan and how to filter it, for the GM's replay (lot 5, EV-7)
 
     @property
@@ -887,22 +884,18 @@ class Resolver:
         return {'event_id': event['event_id']}
 
     async def npc_profiles(self, refs, context, rid, lang):
-        """Codex profile of each NPC, read once per NPC, all at the same time and within `PROFILES_TIMEOUT`: a slow codex
-        never holds a resolution. An NPC it does not give in time keeps its last known profile; one it refuses (deleted,
-        out of the campaign) does not. None: narrative NPC or nothing known, rpg-rules decides."""
+        """Codex stat block of each NPC, read once per NPC, all at the same time; a slow codex never holds a resolution
+        (`last_known.py`). None: narrative NPC or nothing known, rpg-rules decides."""
+        async def load(ref):
+            npc = await self.rooms.sources.npc(ref, context, rid, lang=lang)
+            return {'data': {'stat_block': (npc.get('data') or {}).get('stat_block')}}  # all the resolution needs
+
         async def one(ref):
-            key = (context['campaign_ref'], context.get('universe_ref'), ref, lang)
+            key = ('npc', context['campaign_ref'], context.get('universe_ref'), ref, lang)
             try:
-                npc = await asyncio.wait_for(self.rooms.sources.npc(ref, context, rid, lang=lang), PROFILES_TIMEOUT)
-            except (TableError, AttributeError, asyncio.TimeoutError) as error:
-                if isinstance(error, TableError) and error.status != 503:
-                    self.profiles.pop(key, None)
-                return self.profiles.get(key)
-            self.profiles.pop(key, None)
-            self.profiles[key] = npc  # the most recent last: the oldest goes first
-            while len(self.profiles) > PROFILES_KEPT:
-                self.profiles.pop(next(iter(self.profiles)))
-            return npc
+                return await self.rooms.codex_reads.read(key, lambda: load(ref), rid)
+            except (TableError, AttributeError):
+                return None
         refs = list(dict.fromkeys(refs))
         return dict(zip(refs, await asyncio.gather(*(one(ref) for ref in refs))))
 

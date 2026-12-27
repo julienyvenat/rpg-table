@@ -15,6 +15,7 @@ from rpg_table.schemas import Strict
 from rpg_table.auth import bearer
 from rpg_table.errors import TableError, envelope, request_id
 from rpg_table.hub import OBSERVER_COMMANDS, public_screen, witnessed
+from rpg_table.last_known import LastKnown
 from rpg_table.logging_utils import CONTEXT, begin, log_event
 from rpg_table.timings import Timing, Timings
 
@@ -142,6 +143,7 @@ class Rooms:
     def __init__(self, identity, hub, store, sources=None):
         self.identity, self.hub, self.store = identity, hub, store
         self.sources = sources
+        self.codex_reads = LastKnown()  # lectures du codex pendant une action de règles
         self.rooms = {}
         self.rates = {}
         self.preview_rates = {}
