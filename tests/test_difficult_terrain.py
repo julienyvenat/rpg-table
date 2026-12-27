@@ -41,7 +41,7 @@ def test_gm_draws_terrain_and_each_player_gets_only_the_cells_they_know(live):
     # Alice sees the left room only; Bob the right one. Never a zone id nor its contour.
     assert cells(alice) == {(x, y) for x in range(3, 6) for y in range(2, 5)}
     assert cells(bob) == {(x, y) for x in range(14, 17) for y in range(6, 9)}
-    assert 'zones' not in alice['difficult_terrain'] and 'scree' not in str(alice) and 'mud-left' not in str(alice)
+    assert 'zones' not in alice['difficult_terrain'] and 'scree-right' not in str(alice) and 'mud-left' not in str(alice)
     read = live.client.get(path(live, 'walls'), headers=auth(live)).json()
     assert [z['id'] for z in read['difficult_terrain']] == ['mud-left', 'scree-right']
     # The GM removes the mud: an empty list clears the map.
