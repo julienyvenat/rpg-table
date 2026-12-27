@@ -7,7 +7,7 @@ name = "rpg-table"
 version = "0.1.0"
 description = "Service rpg-table de la plateforme JDR (API REST, MCP)"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 # rpg-kit (vendor/rpg_kit-0.1.1-py3-none-any.whl) n'est volontairement PAS déclaré : nom libre sur PyPI.
 # Installation par chemin exact après sha256sum -c (Dockerfile, README).
 dependencies = [
@@ -19,7 +19,7 @@ dependencies = [
     "mcp>=2.3,<3",
     "httpx>=0.27,<1",
     "PyJWT[crypto]>=2.15.1,<3",
-    "Pillow>=10.4,<13",
+    "Pillow>=13,<14",
     "segno>=1.6,<2",
     # Lignes de vue (CDC Murs, portes, vision, lot 3) : balayage vectorisé.
     "numpy>=1.26,<3",
