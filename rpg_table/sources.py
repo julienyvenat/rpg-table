@@ -10,6 +10,7 @@ from rpg_table.auth import bounded_json, hub_secret
 from rpg_table.config import trusted_url
 from rpg_table.errors import TableError
 from rpg_table.hub import Hub
+from rpg_table.keep_alive import KeepAlive
 
 PDF_MAXIMUM = 16 * 1048576  # un carnet entier ; au-delà, la table refuse plutôt que de tout garder en mémoire
 SLUG = r'[a-z0-9]+(?:[_-][a-z0-9]+)*'
@@ -19,7 +20,7 @@ class Sources:
     def __init__(self, settings, *, hub=None, transport=None, transports=None):
         self.settings = settings
         self.transports = transports or {}
-        self.transport = transport
+        self.transport = transport if transport is not None else KeepAlive()
         self.hub = hub or Hub(settings, transport=self.transports.get('hub', transport))
         self.origins = {}
         for service in ('media', 'characters', 'codex', 'rules'):
