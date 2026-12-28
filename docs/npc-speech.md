@@ -19,9 +19,17 @@ La table lit le bloc identité dans le codex (vue MJ, gardé 60 s) et diffuse au
 | S-4 : pas de voix (aucune confirmée, MJ humain qui improvise, réplique pas encore enregistrée, codex indisponible) | `narrator` | voix du narrateur |
 
 Le tour n'attend jamais : la réplique est publiée tout de suite (`narration.published` avec `speaker` et
-`npc: {id, portrait, voice, wait_ms?}`), et l'écran affiche texte et portrait. Si l'audio du PNJ manque ou arrive trop
-tard, `GET …/npc/{event}/audio` répond 404 et l'écran lit la réplique avec la voix du narrateur (`/voice`, puis la
-voix du navigateur), comme toute narration.
+`npc: {id, portrait, voice, wait_ms?, animated?}`), et l'écran affiche texte et portrait. Si l'audio du PNJ manque ou
+arrive trop tard, `GET …/npc/{event}/audio` répond 404 et l'écran lit la réplique avec la voix du narrateur (`/voice`,
+puis la voix du navigateur), comme toute narration.
+
+**Portrait animé** (ID-14, CDC v1.2) : `animated: true` seulement pour une réplique fétiche pré-générée (`line`) dont
+le portrait est montré et que le codex dit animée pour le portrait et l'audio actuels (vidéo faite la nuit par
+rpg-media, [codex](https://github.com/julienyvenat/rpg-codex/blob/main/docs/npc-identity.md)). La TV joue alors la
+vidéo (`GET …/npc/{event}/animation?view=tv`, WebM VP9, sans son, l'audio reste celui de la réplique), puis revient au
+portrait fixe. Une réplique improvisée (`live`), un cri, la voix du narrateur ou une réplique de scénario gardent le
+portrait fixe, comme la TV quand la vidéo manque (404), quand le mouvement réduit est demandé ou sur un appareil lent
+(2 cœurs ou 2 Go au plus). Les autres écrans montrent toujours le portrait fixe.
 
 Une réplique de scénario préparée (`play_prepared_element`) et une réplique ajoutée en direct (`add_live_content`)
 portent aussi `npc` (portrait), avec leur audio habituel.
@@ -41,6 +49,7 @@ chuchotements : seulement l'audio privé déclaré du destinataire, jamais la TV
 | --- | --- |
 | `GET …/npc/{event}/audio?view=` | mêmes droits que la voix du MJ (`/voice`) : réplique publique sur la TV seulement, privée chez son destinataire ; voix activée pour la session et `X-Voice-Consent: true` |
 | `GET …/npc/{event}/portrait?view=` | portrait confirmé : un joueur ou la TV seulement si la présence du PNJ lui est révélée dans la campagne (ID-2) au moment de la réplique ; le MJ toujours (hors TV) ; jamais un type de créature pour un joueur (CB-DA-4) |
+| `GET …/npc/{event}/animation?view=` | portrait animé (ID-14) d'une réplique `line`, aux règles du portrait ; relayé du codex (`media/animation/<clé>`), jamais gardé ; 20 Mo au plus ; 404 sinon |
 | `POST …/npc/{event}/voice` (`attach_npc_voice`) | MJ courant ; voix (`type: voice`, WAV/MP3) de rpg-media appartenant à cette campagne |
 
 Rien du bloc identité « MJ seul » ne sort vers un joueur : ni prompt, ni description de voix, ni transcription, ni
