@@ -83,7 +83,9 @@ jouer sans fiche. Changement de roster = revalidation, aucune confiance dans
 Les sockets ferment à exp, même inactives. Appartenance revalidée avant chaque
 commande et avant livraison d'un événement privé ; heartbeat au plus 30 s pour
 les sockets inactives. Exclusion/désactivation/fermeture de session retire la
-connexion ; aucun événement privé ultérieur ne lui est livré. La présence
+connexion ; aucun événement privé ultérieur ne lui est livré. Un contrôle avant
+livraison couvre les trames déjà en file de l'écran, toutes produites avant lui :
+une reprise à 0 rejoue son historique sans un aller-retour au hub par trame. La présence
 locale ne remplace pas les participants hub : `PUT /sessions/{uuid}/presence`
 est envoyé par l'humain via son identité hub dédiée, heartbeat < 90 s.
 Le SSO table émet un JWT audience rpg-table qui ne peut pas appeler cette
