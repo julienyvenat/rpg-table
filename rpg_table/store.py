@@ -259,8 +259,9 @@ class Store(ActionStore, HiddenRollStore, VisionStore, ObserverChatStore):
             view = self.vision_view(payload, campaign, role, subject, drawing=drawing)
             return project_state(payload, role, view) | {'version': room.version, 'last_seq': room.seq}
 
-    def messages(self, session_id, after=0, limit=50, offset=0, role='player', subject=None, seer=...):
-        """`subject`: private chat audience; `seer`: whose vision on a map with walls (default: `subject`)."""
+    def messages(self, session_id, after=0, limit=50, offset=0, role='player', subject=None, seer=..., counted=True):
+        """`subject`: private chat audience; `seer`: whose vision on a map with walls (default: `subject`); `counted`:
+        False when the caller pages by `after` alone (the WebSocket resume), the total is then None."""
         seer = subject if seer is ... else seer
         with self.lock, Session(self.engine) as db:
             visible_chat = select(ChatEvent.id.label('event_id'), ChatEvent.seq.label('seq'), literal('chat').label('kind')).where(
@@ -276,7 +277,7 @@ class Store(ActionStore, HiddenRollStore, VisionStore, ObserverChatStore):
             index = union_all(visible_chat,
                 select(StateEvent.id.label('event_id'), StateEvent.seq.label('seq'), literal('state').label('kind'))
                     .where(StateEvent.session_id == session_id, StateEvent.seq > after), visible_rolls, visible_activities).subquery()
-            total = db.exec(select(func.count()).select_from(index)).one()
+            total = db.exec(select(func.count()).select_from(index)).one() if counted else None
             page = db.execute(select(index).order_by(index.c.seq, index.c.event_id).offset(offset).limit(limit)).all()
             room = db.get(RoomRecord, session_id)
             # Past states are projected with the vision of their own token positions (and today's memory).
