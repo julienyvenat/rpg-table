@@ -40,6 +40,8 @@ from rpg_table.store import ChatEvent
 MAXIMUM = 8 * 1024 * 1024
 AUDIO = ('audio/wav', 'audio/mpeg')
 IMAGE = ('image/png', 'image/jpeg')
+VIDEO = ('video/webm',)
+VIDEO_MAXIMUM = 20 * 1024 * 1024  # portrait animé (ID-14) : plafond des assets de rpg-media
 OWNER = rf'^(npc|monster)/{SLUG}$'
 CACHE_SECONDS = 60
 
@@ -166,11 +168,14 @@ class NpcVoices:
         if not text:
             raise TableError(422)
         portrait = bool(effective.get('portrait')) and await self.revealed(context, command.npc_id, rid)
+        # ID-14 : seule une réplique fétiche pré-générée a un portrait animé (pour le portrait et l'audio actuels, dit le
+        # codex) ; improvisée, cri ou voix du narrateur : portrait fixe.
+        animated = source == 'line' and portrait and (lines.get(key) or {}).get('animated') is True
         wait = wait_seconds() if source == 'live' else 0
         if command.to is not None:
             event_id = await self.whisper(actor, session, command, speaker, text, rid)
         else:
-            event_id = await self.publish(actor, session, context, command, speaker, text, source, portrait, wait)
+            event_id = await self.publish(actor, session, context, command, speaker, text, source, portrait, wait, animated)
         played = (lines[key].get('asset_ref') if source == 'line' else
                   (effective.get('cry') or {}).get('asset_ref') if source == 'cry' else None)
         row = self.record(session, event_id, command.npc_id, source, portrait, key if source == 'line' else None, wait,
@@ -213,8 +218,9 @@ class NpcVoices:
                 'wait_ms': max(0, int((row.deadline - time()) * 1000)) if row.source == 'live' else 0,
                 'private': command.to is not None}
 
-    async def publish(self, actor, session, context, command, speaker, text, source, portrait, wait):
-        npc = {'id': command.npc_id, 'portrait': portrait, 'voice': source} | ({'wait_ms': int(wait * 1000)} if wait else {})
+    async def publish(self, actor, session, context, command, speaker, text, source, portrait, wait, animated=False):
+        npc = ({'id': command.npc_id, 'portrait': portrait, 'voice': source} | ({'wait_ms': int(wait * 1000)} if wait else {})
+               | ({'animated': True} if animated else {}))
 
         def events(data):
             return [('narration.published', {'actor_sub': None, 'text': (text or '')[:16000], 'lang': command.lang,
@@ -336,7 +342,22 @@ class NpcVoices:
         self.seen(session, event_id, context, actor, view)
         return raw, mime
 
-    async def codex_file(self, context, route, rid, mimes, asset):
+    async def animation(self, actor, session, event_id, view, rid):
+        """Portrait animé d'une réplique pré-générée (ID-14), aux règles du portrait ; 404 : la TV garde le portrait fixe."""
+        context = await self.scenes.member(actor, session, rid)
+        self.seen(session, event_id, context, actor, view)
+        row = self.speech(session, event_id)
+        gm = context['role'] == 'gm' and actor.get('token_use') != 'tv' and view != 'tv'
+        if row.source != 'line' or not row.line_key or not row.portrait and not gm:
+            raise TableError(404)
+        kind, name = row.owner_id.split('/', 1)
+        raw, mime = await self.codex_file(context, f'/identities/{kind}/{name}/media/animation/{row.line_key}', rid, VIDEO,
+                                          None, maximum=VIDEO_MAXIMUM)
+        context = await self.scenes.member(actor, session, rid)
+        self.seen(session, event_id, context, actor, view)
+        return raw, mime
+
+    async def codex_file(self, context, route, rid, mimes, asset, maximum=MAXIMUM):
         """Fichier relayé par le codex. Gardé par asset : une réplique réenregistrée ou un nouveau cri ne rejoue jamais
         l'ancien fichier ; sans asset connu (portrait, qui peut changer à tout moment), jamais gardé."""
         key = (context['universe_ref'], route, asset)
@@ -345,7 +366,7 @@ class NpcVoices:
             return self.files[key]
         token = await self.scenes.sources._token('codex', rid)
         url = self.scenes.sources.origins['codex'] + '/api/v1/universes/' + self.scenes.universe(context) + route
-        value = await self.download(url, token, rid, mimes, 'codex', {'campaign_ref': context['campaign_ref']})
+        value = await self.download(url, token, rid, mimes, 'codex', {'campaign_ref': context['campaign_ref']}, maximum)
         if asset is None:
             return value
         self.files[key] = value
@@ -359,7 +380,7 @@ class NpcVoices:
         url = self.scenes.sources.origins['media'] + '/api/v1/assets/' + ref.removeprefix('media:asset/') + '/file'
         return await self.download(url, token, rid, AUDIO, 'media', None)
 
-    async def download(self, url, token, rid, mimes, service, params):
+    async def download(self, url, token, rid, mimes, service, params, maximum=MAXIMUM):
         sources = self.scenes.sources
         try:
             async with httpx.AsyncClient(timeout=10, trust_env=False, follow_redirects=False,
@@ -372,7 +393,7 @@ class NpcVoices:
                     raw = bytearray()
                     async for chunk in response.aiter_bytes():
                         raw.extend(chunk)
-                        if len(raw) > MAXIMUM:
+                        if len(raw) > maximum:
                             raise TableError(404)
         except (httpx.HTTPError, OSError):
             raise TableError(404) from None
@@ -414,6 +435,12 @@ def attach_npc_speech(app, rooms, actor, query, voices):
         query(request, {'view'})
         raw, mime = await voices.audio(await actor(request), str(ident), canonical(event), view, request.state.request_id,
                                        consent=request.headers.get('X-Voice-Consent') == 'true')
+        return Response(raw, media_type=mime, headers={'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'})
+
+    @app.get(path('/{event}/animation'))
+    async def npc_animation(ident: UUID, event: UUID, request: Request, view: Literal['default', 'tv'] = 'default'):
+        query(request, {'view'})
+        raw, mime = await voices.animation(await actor(request), str(ident), canonical(event), view, request.state.request_id)
         return Response(raw, media_type=mime, headers={'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'})
 
     @app.get(path('/{event}/portrait'))

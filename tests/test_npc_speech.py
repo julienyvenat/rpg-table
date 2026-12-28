@@ -41,7 +41,10 @@ class IdentityCodex(FakeCodex):
                  'voice_asset_ref': VOICE, 'status': 'ready'},
                 {'key': 'threat', 'text': {'fr': 'REPLIQUE_NON_JOUEE'}, 'asset_ref': 'media:asset/2',
                  'voice_asset_ref': VOICE, 'status': 'ready'},
-                {'key': 'rumor', 'text': {'fr': 'On dit que le phare est hanté.'}, 'status': 'text_only'}]),
+                {'key': 'rumor', 'text': {'fr': 'On dit que le phare est hanté.'}, 'status': 'text_only'},
+                # Portrait animé pré-généré (ID-14) : le codex dit `animated` pour le portrait et l'audio actuels.
+                {'key': 'farewell', 'text': {'fr': 'Bon vent.'}, 'asset_ref': 'media:asset/3', 'voice_asset_ref': VOICE,
+                 'status': 'ready', 'animated': True}]),
             'npc/ivo': identity('npc/ivo', portrait=False, voice=False),
             'monster/boar': identity('monster/boar', speaks=False, voice=False, cry=True),
         }
@@ -74,6 +77,11 @@ class IdentityCodex(FakeCodex):
             if len(parts) == 7 and parts[4] == 'media' and owner in self.identities:
                 if parts[6] == 'confirmed' and not self.identities[owner]['effective'][parts[5]]:
                     return httpx.Response(404, json={})  # aucun choix confirmé
+                if parts[5] == 'animation':
+                    lines = {line['key']: line for line in self.identities[owner]['lines']}
+                    if not (lines.get(parts[6]) or {}).get('animated'):
+                        return httpx.Response(404, json={})
+                    return httpx.Response(200, content=f'animation:{owner}:{parts[6]}'.encode(), headers={'content-type': 'video/webm'})
                 mime = 'image/png' if parts[5] == 'portrait' else 'audio/mpeg'
                 version = f':v{self.files_version}' if self.files_version > 1 else ''
                 return httpx.Response(200, content=f'{parts[5]}:{owner}:{parts[6]}{version}'.encode(), headers={'content-type': mime})
@@ -136,6 +144,38 @@ def test_a_signature_line_plays_its_recorded_audio_with_the_npc_portrait_and_lea
     count = len(events(live))
     assert live.client.post(path(live, 'npc/say'), headers=auth(live), json=body).json() == first
     assert len(events(live)) == count
+
+
+def animation(live, event, who='alice', view='tv'):
+    return live.client.get(path(live, f'npc/{event}/animation'), headers=auth(live, who), params={'view': view})
+
+
+def test_a_pre_generated_line_plays_its_animated_portrait_and_an_improvised_line_keeps_the_still_one(npc):
+    """ID-14, §13 : une réplique pré-générée joue son portrait animé, une réplique improvisée garde le portrait fixe."""
+    live, codex = npc.live, npc.codex
+    said = say(live, {'npc_id': 'npc/mara', 'key': 'farewell'}).json()
+    payload = next(e for e in events(live) if e['event_id'] == said['event_id'])['payload']
+    assert payload['npc'] == {'id': 'npc/mara', 'portrait': True, 'voice': 'line', 'animated': True}
+    video = animation(live, said['event_id'])
+    assert video.status_code == 200 and video.headers['content-type'] == 'video/webm'
+    assert video.content == b'animation:npc/mara:farewell'
+    assert ('GET', '/identities/npc/mara/media/animation/farewell') in [call[:2] for call in codex.calls]
+    # Réplique pré-générée sans animation (pas encore faite) : portrait fixe.
+    plain = say(live, {'npc_id': 'npc/mara', 'key': 'greeting'}).json()
+    assert 'animated' not in next(e for e in events(live) if e['event_id'] == plain['event_id'])['payload']['npc']
+    assert animation(live, plain['event_id']).status_code == 404
+    # Réplique improvisée : jamais animée, même dite par le MJ IA avec la voix du PNJ.
+    improvised = say(live, {'npc_id': 'npc/mara', 'text': 'Je ne vous connais pas.'}, token=gm_agents_token(live)).json()
+    assert improvised['voice'] == 'live'
+    assert 'animated' not in next(e for e in events(live) if e['event_id'] == improvised['event_id'])['payload']['npc']
+    assert animation(live, improvised['event_id']).status_code == 404
+    # Présence non révélée : ni portrait ni animation pour la salle (ID-2).
+    codex.revealed = []
+    live.app.state.rooms.npc_voices.cache.clear()
+    hidden = say(live, {'npc_id': 'npc/mara', 'key': 'farewell'}).json()
+    assert next(e for e in events(live) if e['event_id'] == hidden['event_id'])['payload']['npc'] == {
+        'id': 'npc/mara', 'portrait': False, 'voice': 'line'}
+    assert animation(live, hidden['event_id']).status_code == 404
 
 
 def test_portraits_follow_the_campaign_revelation_and_types_never_show_to_players(npc):
