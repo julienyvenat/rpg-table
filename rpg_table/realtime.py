@@ -240,11 +240,13 @@ class Rooms:
                     # Membership/session/expiration checked at delivery as well as command time. One check covers the
                     # frames already waiting, all produced before it: a resume at 0 replays its history (hundreds of
                     # frames, the queue holds 100) without one hub round trip per frame holding the table (YVE-500).
+                    # Counted before the check: a frame produced during its round trips is checked again.
+                    waiting = peer.queue.qsize()
                     if self.browser is not None:
                         await self.browser.validate_actor(peer.actor)
                     context = await self.hub.authorize(peer.actor, peer.session_id, request_id(), permission='read')
                     role, peer.seen_role, peer.delivered = context['role'], context['role'], monotonic()
-                    peer.covered = peer.queue.qsize()
+                    peer.covered = waiting
                 if str(message.get('type', '')).startswith('observer_chat.'):
                     # Chat des observateurs (OB-8) : un observateur admis le reçoit tel quel (contrôlé à l'instant), nul autre.
                     if '_observer' in peer.actor:
@@ -1231,6 +1233,7 @@ class Rooms:
                 while after < snapshot['last_seq']:
                     # Read on the event loop on purpose: many writers broadcast outside the room lock, and a yield here
                     # would lose their live events for this screen (newer than the snapshot, before it joins the room).
+                    # A full queue (over 100 frames) still yields below, as before.
                     events, _ = self.store.messages(session_id, after, limit=50, role=audience, subject=subject,
                                                     seer=peer.seer(context['role']), counted=False)
                     if not events:
