@@ -2,6 +2,7 @@
 par défaut, accord de tous les joueurs présents avant tout enregistrement, un refus efface tout, qui parle, fermeture en
 fin de séance, texte lisible du MJ seul."""
 import base64
+import time
 from contextlib import ExitStack
 from datetime import datetime, timezone
 from uuid import uuid4
@@ -108,6 +109,8 @@ def test_a_player_who_arrives_suspends_the_recording_until_they_answer(live, med
         alice = stack.enter_context(ws(live, 'alice'))
         resume(alice)
         ask(live)
+        # Bob n'était pas encore participant de la séance au hub au moment de la proposition : il arrive ensuite.
+        live.app.state.session_recording.sessions[live.session_id].seen.discard(live.bob.id)
         assert answer(live, 'alice', True).json()['state'] == 'on'
         assert piece(live).status_code == 200
         bob = stack.enter_context(ws(live, 'bob'))
@@ -134,9 +137,10 @@ def test_one_refusal_stops_it_for_the_session_and_erases_everything(live, media)
 
 def test_the_end_of_the_session_closes_the_recording(live, media):
     with ExitStack() as stack:
-        alice = stack.enter_context(ws(live, 'alice'))
-        resume(alice)
-        ask(live); answer(live, 'alice', True); piece(live)
+        alice, bob = stack.enter_context(ws(live, 'alice')), stack.enter_context(ws(live, 'bob'))
+        resume(alice); resume(bob)
+        ask(live); answer(live, 'alice', True); answer(live, 'bob', True)
+        assert piece(live).status_code == 200
         response = live.client.post(path(live, 'end'), headers=auth(live), json=operation(table_state(live)['version']))
         assert response.status_code == 200, response.text
     assert ('POST', '/api/v1/session-recordings/rec-1/close') in [call[:2] for call in media]
@@ -171,26 +175,44 @@ def test_a_player_who_leaves_without_answering_still_holds_it(live, media):
     assert not any(call[0] == 'POST' for call in media)
 
 
-def test_a_refusal_whose_erasure_fails_is_never_closed_for_the_night(live, media):
+def test_a_refusal_whose_erasure_fails_is_retried_and_never_closed_for_the_night(live, media):
     service = live.app.state.session_recording
-    calls = media
-    original = service.media
+    service.retry_wait = 0.05
+    original, deletes = service.media, []
 
     async def failing(method, path_, rid, **kwargs):
         if method == 'DELETE':
-            calls.append((method, path_, None, None, False))
-            raise TableError(503, code='recording_unavailable')
+            deletes.append(path_)
+            if len(deletes) < 3:  # rpg-media injoignable deux fois, puis revenue
+                raise TableError(503, code='recording_unavailable')
         return await original(method, path_, rid, **kwargs)
     service.media = failing
     with ExitStack() as stack:
-        alice = stack.enter_context(ws(live, 'alice'))
-        resume(alice)
-        ask(live); answer(live, 'alice', True)
+        alice, bob = stack.enter_context(ws(live, 'alice')), stack.enter_context(ws(live, 'bob'))
+        resume(alice); resume(bob)
+        ask(live); answer(live, 'alice', True); answer(live, 'bob', True)
         assert answer(live, 'alice', False).json()['state'] == 'refused'
+        current = service.sessions[live.session_id]
+        assert current.media_id == 'rec-1'  # pas encore effacé
         response = live.client.post(path(live, 'end'), headers=auth(live), json=operation(table_state(live)['version']))
         assert response.status_code == 200, response.text
-    assert not any(p.endswith('/close') for _, p, *_ in calls)
-    assert [c[0] for c in calls].count('DELETE') >= 2  # réessayé, à la fin de partie aussi
+        for _ in range(100):
+            if current.media_id is None:
+                break
+            live.client.get(path(live, 'recording'), headers=auth(live))  # laisse tourner la boucle de l'application
+            time.sleep(0.05)
+    assert current.media_id is None and len(deletes) == 3
+    assert not any(call[1].endswith('/close') for call in media)
+
+
+def test_a_player_of_the_session_offline_at_the_proposal_must_answer_too(live, media):
+    with ExitStack() as stack:
+        alice = stack.enter_context(ws(live, 'alice'))
+        resume(alice)
+        ask(live)  # bob est participant de la séance au hub, mais pas connecté à la table
+        assert state(live)['expected'] == 2
+        assert answer(live, 'alice', True).json()['state'] == 'asking'
+        assert piece(live).status_code == 409
 
 
 def test_the_tv_neither_offers_nor_answers(live, media):

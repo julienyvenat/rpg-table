@@ -10,14 +10,15 @@ Code : `rpg_table/session_recording.py`, `frontend/src/components/SessionRecordi
 - **Désactivée par défaut.** Le MJ (compte `gm` : MJ humain ou hôte d'une table au MJ IA) la propose avec « Proposer la
   transcription de la séance ».
 - Chaque **joueur de la partie** répond sur son écran : « J'accepte » ou « Je refuse ». Doivent accepter tous les joueurs
-  vus connectés avec leur compte depuis la proposition (ni la télé, ni un observateur, ni le MJ), **même partis
-  entre-temps** : un téléphone qui se verrouille pendant la question ne sort pas de la liste.
+  participants de la séance au hub au moment de la proposition, connectés ou non, et tous ceux vus connectés avec leur
+  compte ensuite (ni la télé, ni un observateur, ni le MJ), **même partis entre-temps** : un téléphone verrouillé ne
+  sort pas de la liste.
 - Un joueur qui a accepté peut **retirer son accord** à tout moment : c'est un refus.
 - L'enregistrement ne tourne que si **tous ces joueurs ont accepté**. Un joueur qui arrive ensuite le
   **suspend** tant qu'il n'a pas répondu ; personne n'est enregistré pendant ce temps.
 - **Un seul refus l'arrête pour toute la séance** : la table demande à rpg-media d'effacer tout l'enregistrement
   (audio et texte), et le MJ ne peut plus le reproposer dans cette séance. Si rpg-media ne répond pas, l'effacement est
-  réessayé en tâche de fond, et la fin de partie l'efface au lieu de le fermer : un enregistrement refusé n'est jamais
+  réessayé en tâche de fond (30 s, 1 min, 2 min… jusqu'à toutes les heures), et la fin de partie l'efface au lieu de le fermer : un enregistrement refusé n'est jamais
   transcrit.
 - Les réponses vivent en mémoire, par séance : un redémarrage de la table arrête l'enregistrement.
 - Tous les écrans, télé comprise, montrent « ● Séance enregistrée pour la transcription » tant qu'elle tourne.

@@ -27,6 +27,7 @@ from rpg_table.schemas import Strict
 AUDIO_MAXIMUM = 2 * 1024 * 1024  # contrat de rpg-media : 2 Mio et 90 s par morceau
 TIMEOUT = 10
 SALON = 'Salon'
+RETRIES = 12  # effacement après un refus : 30 s, 1 min, 2 min… puis toutes les heures
 
 
 class Answer(Strict):
@@ -57,6 +58,7 @@ class SessionRecording:
         self.sessions: dict[str, Recording] = {}
         self.locks: dict[str, asyncio.Lock] = {}
         self.retries: set = set()
+        self.retry_wait = 30.0
 
     def lock(self, session):
         return self.locks.setdefault(session, asyncio.Lock())
@@ -115,12 +117,15 @@ class SessionRecording:
         """Le MJ (humain ou hôte d'une table au MJ IA) propose ; personne n'est enregistré avant l'accord de tous."""
         if actor.get('token_use') != 'user':
             raise TableError(403)
-        await self.hub.authorize(actor, session, rid, permission='state', gm=True)
+        context = await self.hub.authorize(actor, session, rid, permission='state', gm=True)
         async with self.lock(session):
             current = self.sessions.setdefault(session, Recording())
             if current.refused or current.closed:
                 raise TableError(409, code='recording_refused' if current.refused else 'recording_closed')
             current.requested = True
+            # Les joueurs de la séance au hub, connectés ou non à cet instant (téléphone verrouillé) : tous doivent répondre.
+            current.seen |= {p['user_id'] for p in context.get('participants') or []
+                             if isinstance(p, dict) and p.get('role') == 'player' and isinstance(p.get('user_id'), str)}
         await self.announce(session)
         return self.view(session, actor['sub'])
 
@@ -149,28 +154,31 @@ class SessionRecording:
                 await self.announce(session)
         return self.view(session, actor['sub'])
 
-    async def erase(self, session, current, rid, *, tries=10, wait=30.0):
-        """Effacement chez rpg-media après un refus, réessayé en tâche de fond tant qu'il échoue : un enregistrement refusé
-        n'est jamais fermé (donc jamais transcrit) par la table."""
-        if current.media_id is None:
+    async def erase(self, session, current, rid):
+        """Effacement chez rpg-media après un refus ; s'il échoue, réessayé en tâche de fond, de plus en plus espacé
+        (jusqu'à ~1 h) : un enregistrement refusé n'est jamais fermé (donc jamais transcrit) par la table."""
+        if current.media_id is None or await self.delete_once(current, rid):
             return
-        for attempt in range(tries):
-            try:
-                await self.media('DELETE', f'/api/v1/session-recordings/{current.media_id}', rid)
-            except TableError as error:
-                if error.status == 404:
-                    break  # déjà effacé
-                if attempt == 0:
-                    task = asyncio.create_task(self.erase(session, current, rid, tries=tries - 1, wait=wait))
-                    self.retries.add(task)
-                    task.add_done_callback(self.retries.discard)
-                    return
-                await asyncio.sleep(wait)
-                continue
-            break
-        else:
-            return
+        task = asyncio.create_task(self.erase_later(current, rid))
+        self.retries.add(task)
+        task.add_done_callback(self.retries.discard)
+
+    async def erase_later(self, current, rid):
+        wait = self.retry_wait
+        for _ in range(RETRIES):
+            await asyncio.sleep(wait)
+            if current.media_id is None or await self.delete_once(current, rid):
+                return
+            wait = min(wait * 2, 3600)
+
+    async def delete_once(self, current, rid):
+        try:
+            await self.media('DELETE', f'/api/v1/session-recordings/{current.media_id}', rid)
+        except TableError as error:
+            if error.status != 404:  # 404 : déjà effacé
+                return False
         current.media_id = None
+        return True
 
     async def opened(self, session, context, current, rid):
         """Ouvert chez rpg-media au premier moment où tous les joueurs présents ont accepté, jamais avant."""
