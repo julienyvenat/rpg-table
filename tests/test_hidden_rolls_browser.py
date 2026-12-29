@@ -186,6 +186,43 @@ def test_player_sees_the_indicator_rolls_waits_and_sees_the_reveal(server, brows
     page.close()
 
 
+def test_a_degree_the_module_does_not_name_reads_success_or_failure_and_only_a_real_fallback_is_flagged(server, browser):
+    """YVE-507: no « undefined » for a degree without label; « (repli) » only when rpg-rules was asked and did not answer."""
+    page = browser.new_page(viewport={'width': 1180, 'height': 900})
+    table = Table(page, 'gm', GM, state(gm=True))
+    listing(page, [])
+    page.goto(f'{server}/sessions/{SESSION}')
+    panel = page.get_by_role('region', name='Jets cachés')
+    panel.get_by_text('Aucun jet caché pour l’instant.').wait_for()
+    unnamed = gm_roll(outcome='critical_success', result=RESULT | {'outcome_source': 'rules'})
+    table.push('hidden_roll.updated', unnamed, 10)
+    table.push('hidden_roll.updated', gm_roll(REDO, minute=2, outcome='failure', label='Sans jugement',
+        result=RESULT | {'outcome_source': 'not_judged'}), 11)
+    table.push('hidden_roll.updated', gm_roll(ASKED, minute=3, outcome='success', label='Repli',
+        result=RESULT | {'outcome_source': 'fallback'}), 12)
+    panel.locator('li', has_text='Discrétion du gobelin').get_by_text('réussite', exact=True).wait_for()
+    texts = {name: panel.locator('li', has_text=name).inner_text() for name in ('Discrétion du gobelin', 'Sans jugement', 'Repli')}
+    assert 'undefined' not in ' '.join(texts.values())
+    assert '(repli)' not in texts['Discrétion du gobelin'] and '(repli)' not in texts['Sans jugement']
+    assert '(repli)' in texts['Repli']
+    assert not table.errors, table.errors
+    page.close()
+
+
+def test_a_revealed_degree_without_label_reads_success_for_the_players(server, browser):
+    page = browser.new_page(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True)
+    table = Table(page, 'player', ALICE, state())
+    listing(page, [])
+    page.goto(f'{server}/sessions/{SESSION}')
+    page.get_by_text('Narration', exact=True).wait_for()
+    table.push('hidden_roll.updated', player_roll('revealed', 5, outcome='critical_failure'), 15)
+    rolls = page.get_by_role('region', name='Jets du MJ')
+    rolls.get_by_text('Jet révélé · Perception').wait_for()
+    assert 'contre DD 15 · échec' in rolls.inner_text() and 'undefined' not in rolls.inner_text()
+    assert not table.errors, table.errors
+    page.close()
+
+
 def test_player_finds_a_pending_request_after_reconnecting(server, browser):
     """JC-9 / robustness: the request is read again at connection, without any live event."""
     page = browser.new_page(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True)

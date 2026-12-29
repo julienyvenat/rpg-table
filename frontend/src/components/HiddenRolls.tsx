@@ -57,9 +57,9 @@ export function TableRolls({table,rolls,nameOf,tv=false}:{table:Table;rolls:Hidd
     {others.map(item=><p key={item.hidden_roll_id} className="roll-waiting" role="status">⏳ {t.waitingFor(nameOf(item.target_sub||''))}{item.label?' · '+item.label:''}</p>)}
     {revealed.map(item=>item.kind==='group'
       ?<p key={item.hidden_roll_id} className="roll-revealed group"><strong>{t.revealed} · {t.group}{item.label?' · '+item.label:''}</strong>
-        <span>{item.result?.successes!=null?t.successes(item.result.successes,item.result.members||0):'—'}{item.difficulty!=null?` ${t.against} ${t.dc} ${item.difficulty}`:''}{item.outcome?' · '+(item.result?.outcome_label||t[item.outcome as 'success'|'failure']):''}</span></p>
+        <span>{item.result?.successes!=null?t.successes(item.result.successes,item.result.members||0):'—'}{item.difficulty!=null?` ${t.against} ${t.dc} ${item.difficulty}`:''}{item.outcome?' · '+(item.result?.outcome_label||(wins(item.outcome)?t.success:t.failure)):''}</span></p>
       :<p key={item.hidden_roll_id} className="roll-revealed"><strong>{t.revealed}{item.label?' · '+item.label:''}</strong>
-      <span>{item.kind==='requested'?nameOf(item.target_sub||'')+' : ':''}{item.result?.total??'—'}{item.difficulty!=null?` ${t.against} ${t.dc} ${item.difficulty}`:''}{item.outcome?' · '+(item.result?.outcome_label||t[item.outcome as 'success'|'failure']):''}</span></p>)}
+      <span>{item.kind==='requested'?nameOf(item.target_sub||'')+' : ':''}{item.result?.total??'—'}{item.difficulty!=null?` ${t.against} ${t.dc} ${item.difficulty}`:''}{item.outcome?' · '+(item.result?.outcome_label||(wins(item.outcome)?t.success:t.failure)):''}</span></p>)}
   </section>;
 }
 

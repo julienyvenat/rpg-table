@@ -3,6 +3,7 @@
 L'issue d'un jet caché qui a une difficulté vient du moteur de règles (`POST …/resolve`, action `ability_check`) ; la
 table n'y met ni « total ≥ DD » ni degré de la 5e. Sans moteur, le repli réussite ou échec reste, signalé."""
 import json
+from copy import deepcopy
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -27,11 +28,11 @@ def sf_degree(total, dc, natural):
 class Engine:
     """Un rpg-rules qui sert le module et résout `ability_check` ; `system` : `sf2e` (degrés) ou `5e` (réussite ou non)."""
 
-    def __init__(self, system='sf2e', down=False):
-        self.system, self.down, self.requests = system, down, []
+    def __init__(self, system='sf2e', down=False, facets=None):
+        self.system, self.down, self.facets, self.requests = system, down, facets, []
 
     def __call__(self, request):
-        response = module_response(request, SF2E if self.system == 'sf2e' else FACETS)
+        response = module_response(request, self.facets or (SF2E if self.system == 'sf2e' else FACETS))
         if response is not None:
             return response
         if self.down or not request.url.path.endswith('/resolve'):
@@ -164,3 +165,44 @@ def test_a_group_counts_every_degree_of_success():
     outcome, summary = group_outcome(rule, members)
     assert outcome == 'success' and summary == {'members': 4, 'successes': 2, 'required': 2}
     assert group_outcome(rule, members[1:3])[0] == 'failure'
+
+
+def post_roll(live, **fields):
+    response = live.client.post(path(live, 'hidden-rolls'), headers=auth(live), json=secret(**fields))
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def test_a_roll_the_engine_was_not_asked_about_is_not_called_a_fallback(live, monkeypatch):
+    double = engine(live)
+    die(monkeypatch, 10)
+    two_dice = post_roll(live, expression='2d6+3', difficulty=10)
+    assert two_dice['outcome'] == 'success' and two_dice['result']['outcome_source'] == 'not_judged'
+    assert double.requests == []  # pas un seul d20 : le moteur n'est pas interrogé
+    engine(live, down=True)
+    asked = post_roll(live, expression='1d20+15', difficulty=15)
+    assert asked['result']['outcome_source'] == 'fallback'  # interrogé, sans réponse : seul ce cas est un repli
+
+
+def test_a_degree_the_module_does_not_name_is_a_success_or_a_failure_in_the_journal(live, monkeypatch):
+    facets = deepcopy(SF2E)
+    for lang in ('en', 'fr'):
+        kernel = facets[f'resolution/{lang}']['data']['kernel']
+        kernel['degrees'] = [d for d in kernel['degrees'] if d != 'critical_success']
+    engine(live, facets=facets)
+    die(monkeypatch, 10)
+    rolled = post_roll(live, expression='1d20+15', difficulty=15)
+    assert rolled['outcome'] == 'critical_success' and 'outcome_label' not in rolled['result']
+    with Session(live.app.state.store.engine) as db:
+        texts = [row.entry['text'] for row in db.exec(select(JournalDelivery)).all() if row.entry['visibility'] == 'gm']
+    assert any('DD 15' in text and text.endswith('réussite') for text in texts), texts
+
+
+def test_the_ai_gm_is_not_told_of_a_critical_for_a_natural_20_that_only_succeeds(live, monkeypatch):
+    from rpg_table.claude_gm import ClaudeGm
+    engine(live)
+    die(monkeypatch, 20)
+    rolled = post_roll(live, expression='1d20+0', difficulty=25)  # 20 contre 25 : un 20 naturel ne fait que réussir
+    assert rolled['outcome'] == 'success' and rolled['result']['natural'] == 20
+    item = ClaudeGm.roll_item(rolled, {})
+    assert item['natural'] == 20 and item['outcome'] == 'success' and 'crit' not in item

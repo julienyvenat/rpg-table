@@ -18,7 +18,7 @@ export type HiddenRoll={hidden_roll_id:string;kind:'secret'|'requested'|'group';
   // Jets en un clic, lot 3: the sheet roll asked for (« skill/perception »), and a secret request (only the GM sees the die).
   check?:string|null;secret?:boolean;
   // A die for a secret or requested roll; {rule, summary} for a group (GM), its counts once revealed (players).
-  result?:{total?:number;dice?:number[];modifier?:number;natural?:number|null;crit?:string|null;outcome_label?:string;outcome_source?:'rules'|'fallback';rule?:GroupRule|null;summary?:GroupSummary|null}&Partial<GroupSummary>|null;bonus?:number|null;
+  result?:{total?:number;dice?:number[];modifier?:number;natural?:number|null;crit?:string|null;outcome_label?:string;outcome_source?:'rules'|'fallback'|'not_judged';rule?:GroupRule|null;summary?:GroupSummary|null}&Partial<GroupSummary>|null;bonus?:number|null;
   created_at:string;updated_at:string;rolled_at?:string|null;resolved_at?:string|null;revealed_at?:string|null;cancelled_at?:string|null};
 
 // The indicator stays up long enough to be seen by the whole table (JC-3, IA-4).

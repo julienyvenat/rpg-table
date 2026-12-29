@@ -450,7 +450,9 @@ class ClaudeGm:
                 'character_ref': view['character_ref'], 'character': names.get(view['character_ref']) or view['character_ref'],
                 # Difficulté et issue : pour Claude (vision MJ, CM-5), jamais à citer dans la narration (CM-8).
                 'difficulty': view['difficulty'], 'total': result.get('total'), 'natural': result.get('natural'),
-                'crit': result.get('crit'), 'outcome': view['outcome']}
+                # No `crit`: what a natural 20 or 1 does belongs to the module (Starfinder 2e: one degree, not a critical);
+                # the engine's `outcome` says what the roll gave.
+                'outcome': view['outcome']}
 
     def log_events(self, session, cursor, *, viewer=None, assistant=False):
         """Ce qui s'est passé à la table depuis le curseur et que Claude doit savoir (vue MJ, sans ses propres écritures)."""

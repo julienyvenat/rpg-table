@@ -276,8 +276,9 @@ TEXT = {
 
 
 def outcome_word(row, words):
-    """The outcome as the rules module names it (« Succès critique »), else the table's own word."""
-    return (row.result or {}).get('outcome_label') or words[row.outcome]
+    """The outcome as the rules module names it (« Succès critique »), else the table's own word: a degree the module does
+    not name counts as a success or a failure."""
+    return (row.result or {}).get('outcome_label') or words['success' if row.outcome in SUCCESSES else 'failure']
 
 
 def journal_text(row, step, members=None):
@@ -398,7 +399,8 @@ class HiddenRollStore:
                     {'outcome_label': verdict['label']} if verdict.get('label') else {})
             else:
                 row.outcome = outcome_of(row.result, row.difficulty)
-                row.result = row.result | {'outcome_source': 'fallback'}
+                # `judge` is {} when the engine was asked and could not say, None when it was not asked (see `judge`).
+                row.result = row.result | {'outcome_source': 'not_judged' if judge is None else 'fallback'}
         row.rolled_at = row.updated_at = now()
         row.status = 'rolled'
         return roll_view(record)
@@ -721,13 +723,14 @@ class HiddenRolls:
         return await resolver.gateway.group_rule(context.get('edition_id'), lang, rid)
 
     async def judge(self, context, expression, difficulty, lang, rid):
-        """What the campaign's rules engine makes of each natural die for this roll (modifier, difficulty); None when it
-        cannot say, and the roll falls back to success or failure."""
+        """What the campaign's rules engine makes of each natural die for this roll (modifier, difficulty). {} when the
+        engine was asked and could not say: the roll falls back to success or failure, and says so. None when it was not
+        asked (not a single d20, no rules service): the roll is not judged by the engine."""
         resolver = getattr(self.rooms, 'resolver', None)
         modifier = d20_modifier(expression)
         if resolver is None or modifier is None:
             return None
-        return await resolver.gateway.check_outcomes(context.get('edition_id'), modifier, difficulty, lang, rid)
+        return await resolver.gateway.check_outcomes(context.get('edition_id'), modifier, difficulty, lang, rid) or {}
 
     async def create(self, actor, session_id, command, rid):
         from rpg_table.auth import scope
