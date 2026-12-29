@@ -33,6 +33,7 @@ MAX_STEPS = 4
 MAX_RESPONSE = 1024 * 1024
 TEXT_LIMIT = 4000
 CATALOG_TTL = 300  # seconds: a changed rules definition reaches the table without a restart (ET-0)
+MODULE_RETRY = 10  # seconds: an unreadable module is not asked again on every click (the room lock is held)
 MODULE_FACETS = ('resolution', 'action_economy', 'abilities_skills', 'currency', 'grid')
 IDENT = re.compile(r'[a-z][a-z0-9_]{0,39}')
 ROLL_EXPRESSIONS = {'single': '1d20', 'highest': '1d20 adv', 'lowest': '1d20 dis'}
@@ -270,6 +271,7 @@ class RulesGateway:
         self.group_rules = {}
         self.ranges = {}
         self.modules = {}
+        self.module_failures = {}
 
     @property
     def sources(self):
@@ -352,7 +354,10 @@ class RulesGateway:
         if edition == TEXT_ONLY or not re.fullmatch(r'[a-z0-9]+(?:[_.-][a-z0-9]+)*', edition or ''):
             return None
         key = (edition, lang)
+        if key in self.module_failures and time.monotonic() - self.module_failures[key] < MODULE_RETRY:
+            return None
         if key not in self.modules or time.monotonic() - self.modules[key][0] > CATALOG_TTL:
+            self.module_failures[key] = time.monotonic()  # cleared once read
             facets, module = {}, None
             try:
                 for facet in MODULE_FACETS:
@@ -371,6 +376,7 @@ class RulesGateway:
             except (TableError, httpx.HTTPError, OSError, ValueError, TypeError, AttributeError, KeyError):
                 return None
             self.modules[key] = time.monotonic(), view
+            self.module_failures.pop(key, None)
         return deepcopy(self.modules[key][1])
 
     async def group_rule(self, edition, lang, rid):

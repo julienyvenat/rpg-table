@@ -184,7 +184,7 @@
     "success": "Réussite",
     "failure": "Échec",
     "critical_hit": "Coup critique",
-    "automatic_miss": "Échec automatique",
+    "automatic_miss": "Raté automatique",
     "ability_check": "Test de caractéristique",
     "attack_roll": "Jet d’attaque",
     "damage": "Dégâts",

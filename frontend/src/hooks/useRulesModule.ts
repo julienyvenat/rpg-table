@@ -17,11 +17,13 @@ export const NO_MODULE:RulesModule={available:false,per_turn:[],movement:null,re
 const reads=new Map<string,Promise<any>>();
 
 export function useRulesModule(table:Pick<Table,'base'|'lang'>){
-  const [module,setModule]=useState<RulesModule>(NO_MODULE);
+  const [module,setModule]=useState<RulesModule>(NO_MODULE),[attempt,setAttempt]=useState(0);
   useEffect(()=>{let live=true;
     const url=`${table.base}/rules/module?lang=${table.lang}`;
     if(!reads.has(url))reads.set(url,api(url).then(value=>{if(!value?.available)reads.delete(url);return value;},error=>{reads.delete(url);throw error;}));
     reads.get(url)!.then(value=>{if(live&&value)setModule({...NO_MODULE,...value});}).catch(()=>{});
-    return()=>{live=false;};},[table.base,table.lang]);
+    return()=>{live=false;};},[table.base,table.lang,attempt]);
+  // Not readable yet (rpg-rules down at page load): ask again every 30 s while the panel is shown.
+  useEffect(()=>{if(module.available)return;const timer=setTimeout(()=>setAttempt(n=>n+1),30000);return()=>clearTimeout(timer);},[module.available,attempt]);
   return module;
 }
