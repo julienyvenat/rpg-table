@@ -13,6 +13,7 @@ import {Breadcrumb} from '../components/Exploration';
 import {WorldMap} from '../components/WorldMap';
 import {InitiativeBar} from '../components/InitiativeBar';
 import {TurnEconomy} from '../components/TurnEconomy';
+import {useRulesModule} from '../hooks/useRulesModule';
 import {Gate} from '../components/Gate';
 import {WaitingLine,useSceneStage} from '../components/PreparedScenes';
 import {TableRolls} from '../components/HiddenRolls';
@@ -72,7 +73,7 @@ function TvScreen({table}:{table:Table}){
   const nameOf=(subject:string)=>table.party?.characters.find(c=>c.owner_sub===subject)?.name||'un joueur';
   // Pupitre d'ambiance (lot 1) : musique et bruitages pilotés par le serveur, curseurs de la TV réglés par le MJ.
   const ambiance=useAmbiance(table,'tv',sound,ambianceOf(snapshot).tv,prepared);
-  const catalog=useConditionCatalog(table);
+  const catalog=useConditionCatalog(table),module=useRulesModule(table);
   useActiveZones(table,true);  // ZE-12: lingering zones stay on the TV map, public view even under a GM login
   useSharedMeasures(table,true);  // MD-9, MD-11: rulers shared by a player or the GM
   // Combat visual effects (CDC Effets visuels, lot 2): the TV is their main screen, 60 i/s; no dice tray to wait for here.
@@ -108,7 +109,7 @@ function TvScreen({table}:{table:Table}){
       {/* CB-DA-3: the turn order runs across the top of the battlemap; CB-DA-5: the active combatant's resources beside it. */}
       <div className="tv-initiative"><InitiativeBar snapshot={snapshot} subject="" lang={table.lang} session={session}/></div>
       <section className="tv-map">{map}{fxCredit}</section>
-      <aside className="tv-side">{snapshot.combat?<TurnEconomy snapshot={snapshot} token={snapshot.tokens.find(t=>t.id===snapshot.combat?.active_token_id)} lang={table.lang} titled/>
+      <aside className="tv-side">{snapshot.combat?<TurnEconomy snapshot={snapshot} token={snapshot.tokens.find(t=>t.id===snapshot.combat?.active_token_id)} lang={table.lang} module={module} titled/>
         :<p className="muted">L’initiative n’est pas encore lancée.</p>}</aside>
     </main>}
     </></ScreenStage>

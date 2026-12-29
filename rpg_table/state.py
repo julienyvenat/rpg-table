@@ -196,8 +196,8 @@ class CombatState(Strict):
     active_token_id: str
     order: list[Combatant] = Field(min_length=1, max_length=200)
     moved_ft: float = Field(default=0, ge=0, le=1000000, strict=True, allow_inf_nan=False)
-    # CB-DA-5: action, bonus action and reaction used, per combatant, until the start of its next turn.
-    spent: dict[str, list[Literal['action', 'bonus', 'reaction']]] = Field(default_factory=dict, max_length=200)
+    # CB-DA-5, SR-12: action pips of the rules module used, per combatant, until the start of its next turn.
+    spent: dict[str, list[Annotated[str, Field(pattern=r'^[a-z][a-z0-9_]{0,39}$')]]] = Field(default_factory=dict, max_length=200)
 
 
 MODES = ('narration', 'exploration', 'combat')

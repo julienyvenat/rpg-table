@@ -713,6 +713,14 @@ class Rooms:
                         metrics[ident] = await self.sources.combat_mechanics(token, context, rid, owners=owners)
                 elif not current.get('combat'):
                     raise TableError(409)
+                economy = None
+                if action == 'combat.spend':
+                    # The pips come from the campaign's rules module (SR-3); none to mark while it does not answer.
+                    resolver = getattr(self, 'resolver', None)
+                    module = await resolver.gateway.module(context['edition_id'], 'en', rid) if resolver is not None else None
+                    if not module or not module['per_turn']:
+                        raise TableError(503, code='rules_unavailable')
+                    economy = module['per_turn']
                 def check_turn(state, current_owners):
                     if action == 'combat.end_turn' and context['role'] != 'gm':
                         active = next((t for t in state['tokens'] if t['id'] == state['combat']['active_token_id']), None)
@@ -746,7 +754,7 @@ class Rooms:
                         state.update(phase='narrative', combat=None)
                     elif action == 'combat.spend':
                         from rpg_table.combat import spend
-                        spend(state, command, role=context['role'], actor_sub=actor['sub'], owners=owners)
+                        spend(state, command, role=context['role'], actor_sub=actor['sub'], owners=owners, economy=economy)
                     return state
                 from pydantic import ValidationError
                 def validated(state):

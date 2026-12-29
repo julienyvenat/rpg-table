@@ -10,6 +10,7 @@ import {api} from '../api';
 import {op} from '../modes';
 import type {Loot,LootShare} from '../hooks/useLoot';
 import type {Table} from '../hooks/useTable';
+import {useRulesModule,type RulesModule} from '../hooks/useRulesModule';
 
 const TEXT={
   fr:{title:'Butin',want:'Je le veux',unwant:'Je n’en veux plus',unknown:'Objet inconnu',contested:'Dé en cas de conflit',purse:'Caisse commune',
@@ -23,8 +24,9 @@ const TEXT={
     share:'Share now',open:'Open a loot',load:'Campaign loot',none:'No loot to open.',assign:'Assign',to:'To',
     prepared:'prepared',found:'found',each:(n:number,c:string)=>`${n} ${c} each`,rest:'The rest goes to the party bag.'},
 };
-const COINS:Record<string,string>={cp:'pc',sp:'pa',ep:'pe',gp:'po',pp:'pp'};
-const money=(coins:Record<string,number>,lang:'en'|'fr')=>Object.entries(coins).filter(([,n])=>n>0).map(([c,n])=>`${n} ${lang==='fr'?COINS[c]||c:c}`).join(', ');
+// Coin abbreviations of the campaign's rules module (SR-12), e.g. « po » for gp in 5e.
+const abbreviation=(module:RulesModule,coin:string)=>module.coins.find(c=>c.id===coin)?.abbreviation||coin;
+const money=(coins:Record<string,number>,module:RulesModule)=>Object.entries(coins).filter(([,n])=>n>0).map(([c,n])=>`${n} ${abbreviation(module,c)}`).join(', ');
 
 type Props={table:Table;loot:Loot;nameOf:(ref:string)=>string};
 
@@ -40,7 +42,7 @@ export function LootPanel({table,loot,nameOf,gm=false}:Props&{gm?:boolean}){
 }
 
 function OpenShare({table,share,nameOf,gm}:{table:Table;share:LootShare;nameOf:(ref:string)=>string;gm:boolean}){
-  const t=TEXT[table.lang],mine=table.context?.character_ref||'';
+  const t=TEXT[table.lang],mine=table.context?.character_ref||'',module=useRulesModule(table);
   const send=(type:string,payload:Record<string,unknown>)=>table.game.send(type,{share_id:share.share_id,...payload});
   const open=share.status==='open',players=(table.context?.participants||[]).filter(p=>p.role==='player'&&p.character_ref).length;
   const ready=share.ready.includes(mine);
@@ -58,7 +60,7 @@ function OpenShare({table,share,nameOf,gm}:{table:Table;share:LootShare;nameOf:(
           onClick={()=>send('loot.claim',{item_id:item.item_id,claimed:!wanted})}>{wanted?t.unwant:t.want}</button>}
         {gm&&open&&<Assign table={table} share={share} item={item.item_id} nameOf={nameOf}/>}
       </li>;})}</ul>
-    {Object.keys(share.coins).length>0&&<fieldset className="loot-coins"><legend>{t.coins} · {money(share.coins,table.lang)}</legend>
+    {Object.keys(share.coins).length>0&&<fieldset className="loot-coins"><legend>{t.coins} · {money(share.coins,module)}</legend>
       {(['purse','split'] as const).map(mode=><label key={mode}><input type="radio" name={'coins-'+share.share_id} checked={share.coin_mode===mode} disabled={!open}
         onChange={()=>send('loot.coins',{mode})}/>{mode==='purse'?t.purse:t.split}</label>)}</fieldset>}
     {open?<div className="controls">
@@ -70,7 +72,7 @@ function OpenShare({table,share,nameOf,gm}:{table:Table;share:LootShare;nameOf:(
 }
 
 function Result({table,share,nameOf,gm}:{table:Table;share:LootShare;nameOf:(ref:string)=>string;gm:boolean}){
-  const t=TEXT[table.lang],mine=table.context?.character_ref||'';
+  const t=TEXT[table.lang],mine=table.context?.character_ref||'',module=useRulesModule(table);
   const who=(ref:string)=>ref==='party'?t.bag:ref===mine?t.you:nameOf(ref);
   return <article className="loot-share loot-result" aria-live="polite">
     <h3>{t.shared} · {share.title}</h3>
@@ -81,8 +83,8 @@ function Result({table,share,nameOf,gm}:{table:Table;share:LootShare;nameOf:(ref
         {entry?.encumbrance&&entry.encumbrance!=='within'&&<small className="danger">⚠ {t.heavy}</small>}</div>
         {gm&&<Assign table={table} item={item.item_id} nameOf={nameOf}/>}</li>;})}</ul>
     {share.coin_mode==='split'&&share.split&&Object.keys(share.split).length>0
-      ?<p>{Object.entries(share.split).map(([c,part])=>t.each(part.each,table.lang==='fr'?COINS[c]||c:c)).join(', ')}</p>
-      :Object.keys(share.coins).length>0&&<p>{money(share.coins,table.lang)} → {t.purse}</p>}
+      ?<p>{Object.entries(share.split).map(([c,part])=>t.each(part.each,abbreviation(module,c))).join(', ')}</p>
+      :Object.keys(share.coins).length>0&&<p>{money(share.coins,module)} → {t.purse}</p>}
   </article>;
 }
 
@@ -97,14 +99,14 @@ function Assign({table,share,item,nameOf}:{table:Table;share?:LootShare;item:str
 }
 
 function OpenLoot({table,loot}:{table:Table;loot:Loot}){
-  const t=TEXT[table.lang];
+  const t=TEXT[table.lang],module=useRulesModule(table);
   const [list,setList]=useState<{loot_id:string;title:string;status:string;items:number;coins:Record<string,number>}[]|null>(null);
   const load=()=>api(table.base+'/loot-shares/candidates').then(value=>setList(value.items)).catch(err=>table.setError(err.message));
   const opened=new Set(loot.open.map(share=>share.loot_id));
   return <details className="loot-open" onToggle={e=>{if((e.target as HTMLDetailsElement).open)load();}}>
     <summary>{t.open}</summary>
     {list&&(list.filter(row=>!opened.has(row.loot_id)).length?<ul className="list">{list.filter(row=>!opened.has(row.loot_id)).map(row=><li key={row.loot_id}>
-      <span>{row.title} <small className="muted">· {row.status==='prepared'?t.prepared:t.found} · {row.items}{Object.keys(row.coins).length?' · '+money(row.coins,table.lang):''}</small></span>
+      <span>{row.title} <small className="muted">· {row.status==='prepared'?t.prepared:t.found} · {row.items}{Object.keys(row.coins).length?' · '+money(row.coins,module):''}</small></span>
       <button disabled={table.busy} onClick={async()=>{const share=await table.mutate('/loot-shares',{loot_id:row.loot_id,lang:table.lang});if(share){loot.merge([share]);load();}}}>{t.open}</button></li>)}</ul>
     :<p className="muted">{t.none}</p>)}
   </details>;

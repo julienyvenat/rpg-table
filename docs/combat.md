@@ -58,16 +58,33 @@ privés de fiche ni référence du stat-block secret. Historique, reconnexion, M
 et livraison WS appliquent la même projection. Chaque jet est une seule entrée
 hub, sous le même event_id/roll_id et visibilité public/gm que le reçu table.
 
-## Économie d'action (CDC Direction artistique, CB-DA-5)
+## Économie d'action (CDC Direction artistique, CB-DA-5 ; CDC Systèmes de règles multiples, SR-12)
 
-`combat.spent` = `{token_id: ["action"|"bonus"|"reaction", …]}` : ce qu'un combattant a déjà utilisé.
+Les pastilles viennent du module de règles de la campagne (`per_turn` de la facette
+`action_economy` de rpg-rules) : identifiant, nombre par tour, moment d'usage (`own_turn` ou
+`any_time`) et libellé. En 5e : `action`, `bonus` et `reaction`, une de chaque.
+`combat.spent` = `{token_id: [identifiant de pastille, …]}` : ce qu'un combattant a déjà utilisé
+(un identifiant répété autant de fois que de pastilles utilisées).
 POST `/combat/spend` (WS `combat.spend`, MCP `spend_action`) : operation_id, expected_version,
-token_id (UUID nu), resource, used (défaut true ; false rend une ressource touchée par erreur).
-Action et bonus seulement pendant le tour du combattant (sinon 409) ; réaction à tout moment.
+token_id (UUID nu), resource (identifiant de pastille), used (défaut true ; false rend une pastille
+touchée par erreur). Pastille inconnue du module : 422 ; `own_turn` hors du tour du combattant :
+409 ; au-delà du nombre par tour : sans effet ; module illisible (rpg-rules injoignable, texte
+seul) : 503 `rules_unavailable`.
 Le MJ marque n'importe quel combattant ; un joueur seulement son PJ public assigné (sinon 403).
-Au début du tour d'un combattant, ses trois ressources reviennent (rebouclage compris) ; un
+Au début du tour d'un combattant, ses pastilles reviennent (rebouclage compris) ; un
 combattant retiré perd son entrée. La table n'applique aucune règle : elle garde ce que le
 joueur ou le MJ déclare, et la projection joueur ne garde que les jetons visibles.
+
+## Module de règles de la campagne (CDC Systèmes de règles multiples, lot 2, SR-3)
+
+GET `/api/v1/sessions/{id}/rules/module?lang=` (tout membre, observateur compris) : ce que la
+table lit dans le module de l'édition de la campagne (`GET /api/v1/editions/{e}/module/{facette}`
+de rpg-rules, en cache 300 s) : `per_turn`, `movement`, `rests` (`id` envoyé au moteur, `unit` de
+durée), `dice`, `modes`, `degrees`, `natural_results`, `abilities` (libellé, abréviation),
+`skills`, `coins` (valeur en plus petite pièce, nom, abréviation), `change` (pièces d'affichage
+d'un prix), `meters_per_foot`. `available: false` en texte seul ou si rpg-rules ne répond pas :
+l'interface n'affiche alors ni pastilles ni repos. Un repos (`POST /clock`, `rest`) doit être
+un `id` de `rests` (sinon 422) ; sa durée est celle de son `unit`.
 
 Migration5 ajoute combat=null aux états historiques. L'ancienne phase combat
 advisoire de la v04 (sans initiative) est remise en narrative, avec incrément de

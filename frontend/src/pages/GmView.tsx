@@ -22,6 +22,7 @@ import {LootPanel} from '../components/Loot';
 import {MarketPanel} from '../components/Market';
 import {InitiativeBar} from '../components/InitiativeBar';
 import {TurnEconomy} from '../components/TurnEconomy';
+import {useRulesModule} from '../hooks/useRulesModule';
 import {PresentationView} from '../components/PresentationView';
 import {PresentationConsole} from '../components/PresentationConsole';
 import {ScreenConsole} from '../components/RoomScreen';
@@ -99,12 +100,12 @@ export function GmView({table}:{table:Table}){
   const rolls=useHiddenRolls(table);
   const loot=useLoot(table);
   const market=useMarket(table);
-  const catalog=useConditionCatalog(table),conditionActions=useConditionActions(table);
+  const catalog=useConditionCatalog(table),conditionActions=useConditionActions(table),module=useRulesModule(table);
   const pose=host?null:<><PoseCondition table={table} catalog={catalog} gm/><CampaignDiceMode table={table}/><RulesRoll table={table} catalog={catalog} rollers={snapshot.tokens} targets={snapshot.tokens}/></>;
   const combat=snapshot.phase==='combat';
   const map=<section className="panel map-panel"><div className="section-title"><h2>Carte complète</h2><span className={'phase-tag '+(combat?'combat':'')}>{combat?'⚔ Combat · ':''}Vue MJ · tout est visible</span></div>
     {snapshot.combat&&<InitiativeBar snapshot={snapshot} subject={me!.subject} lang={table.lang} session={session} gm/>}
-    <TurnEconomy snapshot={snapshot} token={snapshot.tokens.find(t=>t.id===snapshot.combat?.active_token_id)} lang={table.lang} editable={!host} titled send={send}/>
+    <TurnEconomy snapshot={snapshot} token={snapshot.tokens.find(t=>t.id===snapshot.combat?.active_token_id)} lang={table.lang} module={module} editable={!host} titled send={send}/>
     <BattleMap snapshot={snapshot} session={session} subject={me!.subject} role="gm" lang={table.lang} move={move} readonly={host} fog={host?undefined:fogChange} terrain={host?undefined:terrainChange} fx={staging.fx.visual&&!staging.reduced} handle={mapHandle} zones={game.zones}
       conditions={catalog.byId} roundSeconds={catalog.roundSeconds} reveal={host?undefined:conditionActions.reveal} remove={host?undefined:conditionActions.remove} clouds={clouds}
       measures={game.measures} ruler={measure.ruler} onMeasure={measure.onMeasure} drawings={game.drawings} drawTool={draw.drawTool} onDraw={draw.onDraw}/>

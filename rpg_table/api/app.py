@@ -762,6 +762,12 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
         query(request, {'lang'})
         return await resolver.condition_catalog(await actor(request), str(ident), lang, request.state.request_id)
 
+    @app.get('/api/v1/sessions/{ident}/rules/module')
+    async def rules_module(ident: UUID, request: Request, lang: Literal['en', 'fr'] = 'en'):
+        """Module de règles de la campagne (SR-3) : pastilles d'action, repos, dés, caractéristiques, compétences, pièces."""
+        query(request, {'lang'})
+        return await resolver.module(await actor(request), str(ident), lang, request.state.request_id)
+
     @app.post('/api/v1/sessions/{ident}/conditions')
     async def conditions_pose(ident: UUID, body: ConditionCommand, request: Request):
         """Poser un état (ET-1 à ET-3) : MJ, ou joueur depuis son personnage ; sauvegarde et immunités par rpg-rules."""

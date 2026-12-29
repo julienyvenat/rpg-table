@@ -265,12 +265,13 @@ def create_mcp(app_getter=None, *, transport='http') -> MCPServer:
         return await call(ctx, 'PATCH', f'/api/v1/sessions/{session_id}/tokens/{token_id}', body={
             'operation_id': str(operation_id), 'expected_version': expected_version, 'identified': identified})
 
-    @server.tool(description=('Marquer utilisée (used=true) ou rendre (false) l\'action, l\'action bonus ou la réaction d\'un '
-        'combattant (CB-DA-5). Action et bonus pendant son tour ; réaction à tout moment, rendue au début de son tour suivant. '
+    @server.tool(description=('Marquer utilisée (used=true) ou rendre (false) une pastille d\'action d\'un combattant (CB-DA-5) : '
+        'resource est l\'identifiant d\'une pastille du module de règles de la campagne (per_turn, ex. action, bonus, reaction '
+        'en 5e). Pendant son tour, ou à tout moment si la pastille le permet ; rendue au début de son tour suivant. '
         'MJ courant + table:write, ou joueur pour son propre personnage ; opération/version obligatoires.'))
     async def spend_action(session_id: UUID, token_id: UUID, operation_id: UUID,
                            expected_version: Annotated[int, Field(ge=1, strict=True)],
-                           resource: Literal['action', 'bonus', 'reaction'], ctx: Context,
+                           resource: Annotated[str, Field(pattern=r'^[a-z][a-z0-9_]{0,39}$')], ctx: Context,
                            used: Annotated[bool, Field(strict=True)] = True) -> CallToolResult:
         return await call(ctx, 'POST', f'/api/v1/sessions/{session_id}/combat/spend', body={
             'operation_id': str(operation_id), 'expected_version': expected_version, 'token_id': str(token_id),

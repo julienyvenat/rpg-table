@@ -15,6 +15,8 @@ import pytest
 
 sync_api = pytest.importorskip('playwright.sync_api')
 
+from tests.support.rules_module import table_view  # noqa: E402
+
 STATIC = Path(__file__).resolve().parents[1] / 'rpg_table' / 'static'
 SESSION = '11111111-1111-4111-8111-111111111111'
 ALICE, GM = 'user/alice', 'user/gm'
@@ -118,6 +120,7 @@ class Table:
                 return route.fulfill(status=200, content_type='application/json', body=json.dumps({'items': [], 'next_before_seq': None}))
             body = ({'subject': subject, 'expires_at': 4102444800, 'csrf_token': 'csrf', 'hub_origin': 'https://hub.example'} if url.endswith('/auth/me')
                 else context if 'browser-context' in url else PARTY if '/party' in url
+                else table_view('en' if 'lang=en' in url else 'fr') if '/rules/module' in url
                 else {'items': [], 'total': 0, 'limit': 50, 'offset': 0, 'voice_enabled': False} if '/media' in url else {})
             route.fulfill(status=200, content_type='application/json', body=json.dumps(body))
         page.route('**/auth/me', api)

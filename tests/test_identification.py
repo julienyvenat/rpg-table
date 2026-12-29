@@ -10,6 +10,7 @@ from tests.test_battlemap import operation, owned
 from tests.test_combat import configured, snapshot, start, next_turn
 from tests.test_gm_views_v12 import tool
 from tests.test_table_modes import ws, tv_resume
+from tests.support.rules_module import serving_module
 
 PORTRAIT = '0b4c2f61-2d8a-4c55-9d0c-7d5e3c1f2a10'
 SECRET = ('Chef gobelin', 'Goblin boss', 'goblin-boss', PORTRAIT)
@@ -124,13 +125,22 @@ def test_unidentified_combatant_stays_anonymous_in_the_initiative_order(live, mo
     assert 'secret-wolf' not in json.dumps(player) and 'GM_SECRET' not in json.dumps(player)
 
 
+def with_module(metrics, facets=None):
+    """The pips come from the campaign's rules module (SR-3): a rpg-rules double that serves only the module."""
+    import httpx
+    metrics.origins = {'rules': 'https://rules.test'}
+    metrics.transports, metrics.transport = {'rules': httpx.MockTransport(serving_module(facets))}, None
+    return metrics
+
+
 def spend(live, token, resource, who='gm', used=True):
     command = operation(snapshot(live)['version']) | {'token_id': token[6:], 'resource': resource, 'used': used}
     return live.client.post(path(live, 'combat/spend'), headers=auth(live, who), json=command)
 
 
 def test_action_economy_three_resources_per_turn(live, monkeypatch):
-    ids, _ = configured(live, monkeypatch)
+    ids, metrics = configured(live, monkeypatch)
+    with_module(metrics)
     hero, wolf = ids
     assert spend(live, hero, 'action').status_code == 409  # no combat yet
     start(live, ids)  # the wolf acts first
@@ -154,7 +164,8 @@ def test_action_economy_three_resources_per_turn(live, monkeypatch):
 
 
 def test_action_economy_over_websocket_and_mcp(live, monkeypatch):
-    ids, _ = configured(live, monkeypatch)
+    ids, metrics = configured(live, monkeypatch)
+    with_module(metrics)
     hero, wolf = ids
     start(live, ids)
     next_turn(live)
