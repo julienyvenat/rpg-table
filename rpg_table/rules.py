@@ -232,6 +232,11 @@ def module_view(module, facets):
     natural = {test: {str(face): {'id': text(result, 40), 'label': text(labels.get(result, result))}
                       for face, result in faces.items()} for test, faces in (kernel.get('natural_results') or {}).items()
                if isinstance(faces, dict)}
+    # A natural result that holds for every test of the module (« 20 naturel : un degré de mieux ») can be said of a die
+    # rolled without knowing the test; one that holds for some tests only (a critical hit on an attack) cannot.
+    tests = [t for t in resolution.get('tests') or {} if isinstance(t, str)]
+    always = {face: value for face, value in (natural.get(tests[0]) or {}).items()
+              if all((natural.get(t) or {}).get(face) == value for t in tests)} if tests else {}
     dice = kernel.get('dice') if isinstance(kernel.get('dice'), dict) else None
     coins = (currency.get('trade') or {}).get('coins') or {}
     coin_labels = currency.get('coin_labels') or {}
@@ -241,6 +246,7 @@ def module_view(module, facets):
         'modes': [{'id': m, 'label': text(labels.get(m, m))} for m in sorted(modes, key=lambda m: m != 'normal')],
         'degrees': [{'id': d, 'label': text(labels.get(d, d))} for d in kernel.get('degrees') or [] if isinstance(d, str)],
         'natural_results': natural,
+        'natural_always': always,
         'per_turn': [{'id': s['id'], 'count': s['count'] if type(s.get('count')) is int and 0 < s['count'] <= 10 else 1,
                       'timing': 'any_time' if s.get('timing') == 'any_time' else 'own_turn', 'label': text(s.get('label') or s['id'])}
                      for s in items(economy.get('per_turn'), 10)],
@@ -250,6 +256,8 @@ def module_view(module, facets):
         'abilities': [{'id': a, 'label': text((abilities.get('labels') or {}).get(a, a)),
                        'abbreviation': text((abilities.get('abbreviations') or {}).get(a, a), 8)}
                       for a in (abilities.get('abilities') or [])[:20] if isinstance(a, str) and IDENT.fullmatch(a)],
+        'saves': [{'id': s, 'label': text((abilities.get('labels') or {}).get(s, s))}
+                  for s in (abilities.get('saves') or [])[:10] if isinstance(s, str) and IDENT.fullmatch(s)],
         'skills': [{'id': k['id'], 'ability': text(k.get('ability'), 40), 'label': text(k.get('label') or k['id'])}
                    for k in items(abilities.get('skills'), 60)],
         'coins': sorted(({'id': c, 'value': v, 'name': text((coin_labels.get(c) or {}).get('name') or c),

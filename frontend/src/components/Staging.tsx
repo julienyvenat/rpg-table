@@ -10,6 +10,7 @@ import type {FxSettings as Settings} from '../fx';
 import type {Table} from '../hooks/useTable';
 import {useCombatFx} from '../effects/useCombatFx';
 import {op} from '../modes';
+import {useRulesModule} from '../hooks/useRulesModule';
 
 export function useStaging(table:Table,names:Record<string,string>,mapHandle?:MutableRefObject<MapElement|null>){
   const {game,me,context}=table;
@@ -34,8 +35,9 @@ export function useStaging(table:Table,names:Record<string,string>,mapHandle?:Mu
 export type StagingState=ReturnType<typeof useStaging>;
 
 export function Staging({table,staging}:{table:Table;staging:StagingState}){
+  const module=useRulesModule(table);
   return <><CombatBanner snapshot={table.game.snapshot} subject={table.me?.subject||''} lang={table.lang} sound={staging.fx.sound}/>
-    <DiceTray queue={staging.dice.queue} setQueue={staging.dice.setQueue} sound={staging.fx.sound}/></>;
+    <DiceTray queue={staging.dice.queue} setQueue={staging.dice.setQueue} sound={staging.fx.sound} naturals={module.natural_always}/></>;
 }
 
 export function FxSettings({fx,children}:{fx:Settings;children?:ReactNode}){

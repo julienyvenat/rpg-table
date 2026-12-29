@@ -9,10 +9,10 @@ type Labelled={id:string;label:string};
 export type Pip=Labelled&{count:number;timing:'own_turn'|'any_time'};
 export type RulesModule={available:boolean;per_turn:Pip[];movement:{label:string}|null;rests:(Labelled&{unit:string})[];
   dice:{count:number;faces:number}|null;modes:Labelled[];degrees:Labelled[];natural_results:Record<string,Record<string,Labelled>>;
-  abilities:(Labelled&{abbreviation:string})[];skills:(Labelled&{ability:string})[];
+  natural_always:Record<string,Labelled>;abilities:(Labelled&{abbreviation:string})[];saves:Labelled[];skills:(Labelled&{ability:string})[];
   coins:{id:string;value:number;name:string;abbreviation:string}[];change:string[];meters_per_foot:number|null};
 export const NO_MODULE:RulesModule={available:false,per_turn:[],movement:null,rests:[],dice:null,modes:[],degrees:[],natural_results:{},
-  abilities:[],skills:[],coins:[],change:[],meters_per_foot:null};
+  natural_always:{},abilities:[],saves:[],skills:[],coins:[],change:[],meters_per_foot:null};
 // One read per table and language, shared by every panel; a failed read is asked again next time.
 const reads=new Map<string,Promise<any>>();
 

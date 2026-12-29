@@ -9,6 +9,9 @@ from pathlib import Path
 import httpx
 
 FACETS = json.loads((Path(__file__).with_name('rules_module_5e.json')).read_text(encoding='utf-8'))
+# Starfinder 2e (CDC Systèmes de règles multiples, lot 4) : réponses de rpg-rules pour le module sf2e-player-core 1.0.0 ;
+# les facettes absentes du module (zones, grille, progression, création) répondent 404.
+SF2E = json.loads((Path(__file__).with_name('rules_module_sf2e.json')).read_text(encoding='utf-8'))
 
 
 def module_response(request, facets=None):
@@ -43,8 +46,9 @@ def serving_module(facets=None):
     return handler
 
 
-def table_view(lang='fr'):
-    """What the table serves at GET …/rules/module for the 5e module (browser harnesses)."""
+def table_view(lang='fr', facets=None):
+    """What the table serves at GET …/rules/module for the 5e module, or another one (browser harnesses)."""
     from rpg_table.rules import MODULE_FACETS, module_view
-    return {'available': True, **module_view(FACETS[f'resolution/{lang}']['module'],
-                                              {f: FACETS[f'{f}/{lang}']['data'] for f in MODULE_FACETS})}
+    facets = facets or FACETS
+    return {'available': True, **module_view(facets[f'resolution/{lang}']['module'],
+                                              {f: facets[f'{f}/{lang}']['data'] for f in MODULE_FACETS if f'{f}/{lang}' in facets})}

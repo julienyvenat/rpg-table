@@ -1,0 +1,876 @@
+{
+ "abilities_skills/en": {
+  "catalog": {
+   "sha256": "eb33ba22c5a65869ec80cbee5fd48f4eabc5c47601995d87625157818ca0469e",
+   "version": "1.0.0"
+  },
+  "data": {
+   "abbreviations": {
+    "cha": "CHA",
+    "con": "CON",
+    "dex": "DEX",
+    "int": "INT",
+    "str": "STR",
+    "wis": "WIS"
+   },
+   "abilities": [
+    "str",
+    "dex",
+    "con",
+    "int",
+    "wis",
+    "cha"
+   ],
+   "labels": {
+    "cha": "Charisma",
+    "con": "Constitution",
+    "dex": "Dexterity",
+    "fortitude": "Fortitude",
+    "int": "Intelligence",
+    "reflex": "Reflex",
+    "str": "Strength",
+    "will": "Will",
+    "wis": "Wisdom"
+   },
+   "saves": [
+    "fortitude",
+    "reflex",
+    "will"
+   ],
+   "skills": [
+    {
+     "ability": "dex",
+     "id": "acrobatics",
+     "label": "Acrobatics"
+    },
+    {
+     "ability": "int",
+     "id": "arcana",
+     "label": "Arcana"
+    },
+    {
+     "ability": "str",
+     "id": "athletics",
+     "label": "Athletics"
+    },
+    {
+     "ability": "int",
+     "id": "computers",
+     "label": "Computers"
+    },
+    {
+     "ability": "int",
+     "id": "crafting",
+     "label": "Crafting"
+    },
+    {
+     "ability": "cha",
+     "id": "deception",
+     "label": "Deception"
+    },
+    {
+     "ability": "cha",
+     "id": "diplomacy",
+     "label": "Diplomacy"
+    },
+    {
+     "ability": "cha",
+     "id": "intimidation",
+     "label": "Intimidation"
+    },
+    {
+     "ability": "wis",
+     "id": "medicine",
+     "label": "Medicine"
+    },
+    {
+     "ability": "wis",
+     "id": "nature",
+     "label": "Nature"
+    },
+    {
+     "ability": "int",
+     "id": "occultism",
+     "label": "Occultism"
+    },
+    {
+     "ability": "cha",
+     "id": "performance",
+     "label": "Performance"
+    },
+    {
+     "ability": "dex",
+     "id": "piloting",
+     "label": "Piloting"
+    },
+    {
+     "ability": "wis",
+     "id": "religion",
+     "label": "Religion"
+    },
+    {
+     "ability": "int",
+     "id": "society",
+     "label": "Society"
+    },
+    {
+     "ability": "dex",
+     "id": "stealth",
+     "label": "Stealth"
+    },
+    {
+     "ability": "wis",
+     "id": "survival",
+     "label": "Survival"
+    },
+    {
+     "ability": "dex",
+     "id": "thievery",
+     "label": "Thievery"
+    }
+   ]
+  },
+  "facet": "abilities_skills",
+  "module": {
+   "id": "sf2e-player-core",
+   "sha256": "af48d54d33caa11ab227e429f93f653de957c4086d4d757be23c4fadc0e35275",
+   "version": "1.0.0"
+  },
+  "name": "Abilities and skills",
+  "routes": [
+   {
+    "id": "entities",
+    "mcp_tool": "query_entities",
+    "method": "GET",
+    "path": "/api/v1/editions/sf2e-player-core/entities"
+   }
+  ]
+ },
+ "abilities_skills/fr": {
+  "catalog": {
+   "sha256": "eb33ba22c5a65869ec80cbee5fd48f4eabc5c47601995d87625157818ca0469e",
+   "version": "1.0.0"
+  },
+  "data": {
+   "abbreviations": {
+    "cha": "CHA",
+    "con": "CON",
+    "dex": "DEX",
+    "int": "INT",
+    "str": "FOR",
+    "wis": "SAG"
+   },
+   "abilities": [
+    "str",
+    "dex",
+    "con",
+    "int",
+    "wis",
+    "cha"
+   ],
+   "labels": {
+    "cha": "Charisme",
+    "con": "Constitution",
+    "dex": "Dextérité",
+    "fortitude": "Vigueur",
+    "int": "Intelligence",
+    "reflex": "Réflexes",
+    "str": "Force",
+    "will": "Volonté",
+    "wis": "Sagesse"
+   },
+   "saves": [
+    "fortitude",
+    "reflex",
+    "will"
+   ],
+   "skills": [
+    {
+     "ability": "dex",
+     "id": "acrobatics",
+     "label": "Acrobaties"
+    },
+    {
+     "ability": "int",
+     "id": "arcana",
+     "label": "Arcanes"
+    },
+    {
+     "ability": "str",
+     "id": "athletics",
+     "label": "Athlétisme"
+    },
+    {
+     "ability": "int",
+     "id": "computers",
+     "label": "Informatique"
+    },
+    {
+     "ability": "int",
+     "id": "crafting",
+     "label": "Artisanat"
+    },
+    {
+     "ability": "cha",
+     "id": "deception",
+     "label": "Duperie"
+    },
+    {
+     "ability": "cha",
+     "id": "diplomacy",
+     "label": "Diplomatie"
+    },
+    {
+     "ability": "cha",
+     "id": "intimidation",
+     "label": "Intimidation"
+    },
+    {
+     "ability": "wis",
+     "id": "medicine",
+     "label": "Médecine"
+    },
+    {
+     "ability": "wis",
+     "id": "nature",
+     "label": "Nature"
+    },
+    {
+     "ability": "int",
+     "id": "occultism",
+     "label": "Occultisme"
+    },
+    {
+     "ability": "cha",
+     "id": "performance",
+     "label": "Représentation"
+    },
+    {
+     "ability": "dex",
+     "id": "piloting",
+     "label": "Pilotage"
+    },
+    {
+     "ability": "wis",
+     "id": "religion",
+     "label": "Religion"
+    },
+    {
+     "ability": "int",
+     "id": "society",
+     "label": "Société"
+    },
+    {
+     "ability": "dex",
+     "id": "stealth",
+     "label": "Discrétion"
+    },
+    {
+     "ability": "wis",
+     "id": "survival",
+     "label": "Survie"
+    },
+    {
+     "ability": "dex",
+     "id": "thievery",
+     "label": "Vol"
+    }
+   ]
+  },
+  "facet": "abilities_skills",
+  "module": {
+   "id": "sf2e-player-core",
+   "sha256": "af48d54d33caa11ab227e429f93f653de957c4086d4d757be23c4fadc0e35275",
+   "version": "1.0.0"
+  },
+  "name": "Caractéristiques et compétences",
+  "routes": [
+   {
+    "id": "entities",
+    "mcp_tool": "query_entities",
+    "method": "GET",
+    "path": "/api/v1/editions/sf2e-player-core/entities"
+   }
+  ]
+ },
+ "action_economy/en": {
+  "catalog": {
+   "sha256": "eb33ba22c5a65869ec80cbee5fd48f4eabc5c47601995d87625157818ca0469e",
+   "version": "1.0.0"
+  },
+  "data": {
+   "labels": {
+    "rest": "Rest",
+    "round": "Round"
+   },
+   "movement": {
+    "budget": "speed",
+    "costs_action": true,
+    "label": "Stride (1 action)",
+    "rules": [
+     "action/stride"
+    ]
+   },
+   "per_turn": [
+    {
+     "count": 3,
+     "id": "action",
+     "label": "Action",
+     "rules": [
+      "actions"
+     ],
+     "timing": "own_turn"
+    },
+    {
+     "count": 1,
+     "id": "reaction",
+     "label": "Reaction",
+     "refresh": "start_of_own_turn",
+     "rules": [
+      "actions"
+     ],
+     "timing": "any_time"
+    }
+   ],
+   "rests": [
+    {
+     "id": "rest",
+     "label": "Rest (8 hours)",
+     "unit": "rest"
+    }
+   ],
+   "rules": [
+    "rule:round"
+   ],
+   "time": {
+    "units": {
+     "rest": {
+      "rules": [
+       "rule:rest"
+      ],
+      "seconds": 28800
+     },
+     "round": {
+      "rules": [
+       "rule:round"
+      ],
+      "seconds": 6
+     }
+    }
+   }
+  },
+  "facet": "action_economy",
+  "module": {
+   "id": "sf2e-player-core",
+   "sha256": "af48d54d33caa11ab227e429f93f653de957c4086d4d757be23c4fadc0e35275",
+   "version": "1.0.0"
+  },
+  "name": "Action economy",
+  "routes": [
+   {
+    "id": "sections",
+    "mcp_tool": "get_section",
+    "method": "GET",
+    "path": "/api/v1/editions/sf2e-player-core/sections"
+   }
+  ]
+ },
+ "action_economy/fr": {
+  "catalog": {
+   "sha256": "eb33ba22c5a65869ec80cbee5fd48f4eabc5c47601995d87625157818ca0469e",
+   "version": "1.0.0"
+  },
+  "data": {
+   "labels": {
+    "rest": "Repos",
+    "round": "Round"
+   },
+   "movement": {
+    "budget": "speed",
+    "costs_action": true,
+    "label": "Marcher rapidement (1 action)",
+    "rules": [
+     "action/stride"
+    ]
+   },
+   "per_turn": [
+    {
+     "count": 3,
+     "id": "action",
+     "label": "Action",
+     "rules": [
+      "actions"
+     ],
+     "timing": "own_turn"
+    },
+    {
+     "count": 1,
+     "id": "reaction",
+     "label": "Réaction",
+     "refresh": "start_of_own_turn",
+     "rules": [
+      "actions"
+     ],
+     "timing": "any_time"
+    }
+   ],
+   "rests": [
+    {
+     "id": "rest",
+     "label": "Repos (8 heures)",
+     "unit": "rest"
+    }
+   ],
+   "rules": [
+    "rule:round"
+   ],
+   "time": {
+    "units": {
+     "rest": {
+      "rules": [
+       "rule:rest"
+      ],
+      "seconds": 28800
+     },
+     "round": {
+      "rules": [
+       "rule:round"
+      ],
+      "seconds": 6
+     }
+    }
+   }
+  },
+  "facet": "action_economy",
+  "module": {
+   "id": "sf2e-player-core",
+   "sha256": "af48d54d33caa11ab227e429f93f653de957c4086d4d757be23c4fadc0e35275",
+   "version": "1.0.0"
+  },
+  "name": "Économie d’action",
+  "routes": [
+   {
+    "id": "sections",
+    "mcp_tool": "get_section",
+    "method": "GET",
+    "path": "/api/v1/editions/sf2e-player-core/sections"
+   }
+  ]
+ },
+ "conditions/en": {
+  "catalog": {
+   "sha256": "eb33ba22c5a65869ec80cbee5fd48f4eabc5c47601995d87625157818ca0469e",
+   "version": "1.0.0"
+  },
+  "data": {
+   "encoded_conditions": [],
+   "labels": {}
+  },
+  "facet": "conditions",
+  "module": {
+   "id": "sf2e-player-core",
+   "sha256": "af48d54d33caa11ab227e429f93f653de957c4086d4d757be23c4fadc0e35275",
+   "version": "1.0.0"
+  },
+  "name": "Conditions",
+  "routes": [
+   {
+    "id": "conditions",
+    "mcp_tool": "list_conditions",
+    "method": "GET",
+    "path": "/api/v1/editions/sf2e-player-core/resolution/conditions"
+   }
+  ]
+ },
+ "conditions/fr": {
+  "catalog": {
+   "sha256": "eb33ba22c5a65869ec80cbee5fd48f4eabc5c47601995d87625157818ca0469e",
+   "version": "1.0.0"
+  },
+  "data": {
+   "encoded_conditions": [],
+   "labels": {}
+  },
+  "facet": "conditions",
+  "module": {
+   "id": "sf2e-player-core",
+   "sha256": "af48d54d33caa11ab227e429f93f653de957c4086d4d757be23c4fadc0e35275",
+   "version": "1.0.0"
+  },
+  "name": "États",
+  "routes": [
+   {
+    "id": "conditions",
+    "mcp_tool": "list_conditions",
+    "method": "GET",
+    "path": "/api/v1/editions/sf2e-player-core/resolution/conditions"
+   }
+  ]
+ },
+ "currency/en": {
+  "catalog": null,
+  "data": {
+   "coin_labels": {
+    "credit": {
+     "abbreviation": "c",
+     "name": "Credit"
+    }
+   },
+   "trade": {
+    "change": [
+     "credit"
+    ],
+    "coins": {
+     "credit": 1
+    }
+   }
+  },
+  "facet": "currency",
+  "module": {
+   "id": "sf2e-player-core",
+   "sha256": "af48d54d33caa11ab227e429f93f653de957c4086d4d757be23c4fadc0e35275",
+   "version": "1.0.0"
+  },
+  "name": "Currency and prices",
+  "routes": []
+ },
+ "currency/fr": {
+  "catalog": null,
+  "data": {
+   "coin_labels": {
+    "credit": {
+     "abbreviation": "c",
+     "name": "Crédit"
+    }
+   },
+   "trade": {
+    "change": [
+     "credit"
+    ],
+    "coins": {
+     "credit": 1
+    }
+   }
+  },
+  "facet": "currency",
+  "module": {
+   "id": "sf2e-player-core",
+   "sha256": "af48d54d33caa11ab227e429f93f653de957c4086d4d757be23c4fadc0e35275",
+   "version": "1.0.0"
+  },
+  "name": "Monnaie et prix",
+  "routes": []
+ },
+ "reference/en": {
+  "catalog": null,
+  "data": {},
+  "facet": "reference",
+  "module": {
+   "id": "sf2e-player-core",
+   "sha256": "af48d54d33caa11ab227e429f93f653de957c4086d4d757be23c4fadc0e35275",
+   "version": "1.0.0"
+  },
+  "name": "Reference data",
+  "routes": [
+   {
+    "id": "entity_types",
+    "mcp_tool": "list_entity_types",
+    "method": "GET",
+    "path": "/api/v1/editions/sf2e-player-core/entity-types"
+   },
+   {
+    "id": "entities",
+    "mcp_tool": "query_entities",
+    "method": "GET",
+    "path": "/api/v1/editions/sf2e-player-core/entities"
+   },
+   {
+    "id": "sections",
+    "mcp_tool": "get_section",
+    "method": "GET",
+    "path": "/api/v1/editions/sf2e-player-core/sections"
+   }
+  ]
+ },
+ "reference/fr": {
+  "catalog": null,
+  "data": {},
+  "facet": "reference",
+  "module": {
+   "id": "sf2e-player-core",
+   "sha256": "af48d54d33caa11ab227e429f93f653de957c4086d4d757be23c4fadc0e35275",
+   "version": "1.0.0"
+  },
+  "name": "Données de référence",
+  "routes": [
+   {
+    "id": "entity_types",
+    "mcp_tool": "list_entity_types",
+    "method": "GET",
+    "path": "/api/v1/editions/sf2e-player-core/entity-types"
+   },
+   {
+    "id": "entities",
+    "mcp_tool": "query_entities",
+    "method": "GET",
+    "path": "/api/v1/editions/sf2e-player-core/entities"
+   },
+   {
+    "id": "sections",
+    "mcp_tool": "get_section",
+    "method": "GET",
+    "path": "/api/v1/editions/sf2e-player-core/sections"
+   }
+  ]
+ },
+ "resolution/en": {
+  "catalog": {
+   "sha256": "eb33ba22c5a65869ec80cbee5fd48f4eabc5c47601995d87625157818ca0469e",
+   "version": "1.0.0"
+  },
+  "data": {
+   "dc_scale": [
+    {
+     "dc": 10,
+     "key": "untrained"
+    },
+    {
+     "dc": 15,
+     "key": "trained"
+    },
+    {
+     "dc": 20,
+     "key": "expert"
+    },
+    {
+     "dc": 30,
+     "key": "master"
+    },
+    {
+     "dc": 40,
+     "key": "legendary"
+    }
+   ],
+   "kernel": {
+    "ability_modifier": {
+     "kind": "modifier"
+    },
+    "bonus_types": [
+     "circumstance",
+     "item",
+     "status"
+    ],
+    "critical_margin": 10,
+    "degrees": [
+     "critical_failure",
+     "failure",
+     "success",
+     "critical_success"
+    ],
+    "dice": {
+     "count": 1,
+     "faces": 20
+    },
+    "id": "d20_degrees",
+    "modes": {
+     "normal": {
+      "count": 1,
+      "keep": "single"
+     }
+    },
+    "modes_cancel": false,
+    "natural_results": {
+     "ability_check": {
+      "1": "degree_down",
+      "20": "degree_up"
+     },
+     "attack_roll": {
+      "1": "degree_down",
+      "20": "degree_up"
+     },
+     "saving_throw": {
+      "1": "degree_down",
+      "20": "degree_up"
+     }
+    },
+    "success": "total_at_least_target"
+   },
+   "labels": {
+    "ability_check": "Check",
+    "attack_roll": "Attack roll",
+    "circumstance": "Circumstance",
+    "critical_failure": "Critical failure",
+    "critical_success": "Critical success",
+    "degree_down": "Natural 1: one degree worse",
+    "degree_up": "Natural 20: one degree better",
+    "expert": "Expert",
+    "failure": "Failure",
+    "item": "Item",
+    "legendary": "Legendary",
+    "master": "Master",
+    "saving_throw": "Saving throw",
+    "status": "Status",
+    "success": "Success",
+    "trained": "Trained",
+    "untrained": "Untrained"
+   },
+   "tests": {
+    "ability_check": {
+     "target": "dc"
+    },
+    "attack_roll": {
+     "target": "ac"
+    },
+    "saving_throw": {
+     "target": "dc"
+    }
+   }
+  },
+  "facet": "resolution",
+  "module": {
+   "id": "sf2e-player-core",
+   "sha256": "af48d54d33caa11ab227e429f93f653de957c4086d4d757be23c4fadc0e35275",
+   "version": "1.0.0"
+  },
+  "name": "Dice and resolution",
+  "routes": [
+   {
+    "id": "resolution",
+    "mcp_tool": "get_resolution_catalog",
+    "method": "GET",
+    "path": "/api/v1/editions/sf2e-player-core/resolution"
+   },
+   {
+    "id": "resolve",
+    "mcp_tool": "resolve_action",
+    "method": "POST",
+    "path": "/api/v1/editions/sf2e-player-core/resolve"
+   }
+  ]
+ },
+ "resolution/fr": {
+  "catalog": {
+   "sha256": "eb33ba22c5a65869ec80cbee5fd48f4eabc5c47601995d87625157818ca0469e",
+   "version": "1.0.0"
+  },
+  "data": {
+   "dc_scale": [
+    {
+     "dc": 10,
+     "key": "untrained"
+    },
+    {
+     "dc": 15,
+     "key": "trained"
+    },
+    {
+     "dc": 20,
+     "key": "expert"
+    },
+    {
+     "dc": 30,
+     "key": "master"
+    },
+    {
+     "dc": 40,
+     "key": "legendary"
+    }
+   ],
+   "kernel": {
+    "ability_modifier": {
+     "kind": "modifier"
+    },
+    "bonus_types": [
+     "circumstance",
+     "item",
+     "status"
+    ],
+    "critical_margin": 10,
+    "degrees": [
+     "critical_failure",
+     "failure",
+     "success",
+     "critical_success"
+    ],
+    "dice": {
+     "count": 1,
+     "faces": 20
+    },
+    "id": "d20_degrees",
+    "modes": {
+     "normal": {
+      "count": 1,
+      "keep": "single"
+     }
+    },
+    "modes_cancel": false,
+    "natural_results": {
+     "ability_check": {
+      "1": "degree_down",
+      "20": "degree_up"
+     },
+     "attack_roll": {
+      "1": "degree_down",
+      "20": "degree_up"
+     },
+     "saving_throw": {
+      "1": "degree_down",
+      "20": "degree_up"
+     }
+    },
+    "success": "total_at_least_target"
+   },
+   "labels": {
+    "ability_check": "Test",
+    "attack_roll": "Jet d'attaque",
+    "circumstance": "Circonstance",
+    "critical_failure": "Échec critique",
+    "critical_success": "Succès critique",
+    "degree_down": "1 naturel : un degré de moins",
+    "degree_up": "20 naturel : un degré de mieux",
+    "expert": "Expert",
+    "failure": "Échec",
+    "item": "Objet",
+    "legendary": "Légendaire",
+    "master": "Maître",
+    "saving_throw": "Jet de sauvegarde",
+    "status": "Statut",
+    "success": "Succès",
+    "trained": "Qualifié",
+    "untrained": "Inexpérimenté"
+   },
+   "tests": {
+    "ability_check": {
+     "target": "dc"
+    },
+    "attack_roll": {
+     "target": "ac"
+    },
+    "saving_throw": {
+     "target": "dc"
+    }
+   }
+  },
+  "facet": "resolution",
+  "module": {
+   "id": "sf2e-player-core",
+   "sha256": "af48d54d33caa11ab227e429f93f653de957c4086d4d757be23c4fadc0e35275",
+   "version": "1.0.0"
+  },
+  "name": "Dés et résolution",
+  "routes": [
+   {
+    "id": "resolution",
+    "mcp_tool": "get_resolution_catalog",
+    "method": "GET",
+    "path": "/api/v1/editions/sf2e-player-core/resolution"
+   },
+   {
+    "id": "resolve",
+    "mcp_tool": "resolve_action",
+    "method": "POST",
+    "path": "/api/v1/editions/sf2e-player-core/resolve"
+   }
+  ]
+ }
+}
