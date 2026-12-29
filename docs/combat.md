@@ -108,8 +108,11 @@ Ce qui suppose encore la 5e (liste de `rpg-rules/docs/systemes-de-regles.md`) :
 - vision dans le noir ;
 - compétences de marchandage et de crochetage.
 
-0,3 m par pied et formes de zones de repli ne servent plus que si rpg-rules ne répond pas : le module donne sa
-conversion (`grid`) et ses formes, libellées par `labels["shape/<forme>"]` (YVE-506).
+Coût d'un déplacement en mètres et formes de zones : 0,3 m par pied et formes de repli ne servent plus que si
+rpg-rules ne répond pas ; le module donne sa conversion (`grid`) et ses formes, libellées par
+`labels["shape/<forme>"]` (YVE-506, en 5e aussi : « Cône » au lieu de `cone`). L'outil Mesurer, les portées
+(`measures.py`, `ranges.py`) et l'affichage de la vitesse (`metres()` de `TurnEconomy.tsx`) gardent 0,3 m par pied,
+la valeur des deux modules publiés.
 
 Migration5 ajoute combat=null aux états historiques. L'ancienne phase combat
 advisoire de la v04 (sans initiative) est remise en narrative, avec incrément de
