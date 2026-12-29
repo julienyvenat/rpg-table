@@ -131,11 +131,11 @@ export function RulesRoll({table,catalog,rollers,targets,kinds=KINDS.map(k=>k[0]
         <label>Cible<select required value={target} onChange={e=>setTarget(e.target.value)}><option value="">Choisir…</option>
           {others.map(t=>{const b=source?range!.ranges.bands[t.id]:undefined;
             return <option key={t.id} value={t.id} className={b?.band==='out_of_range'?'out-of-range':undefined}>{label(t.name)}{b?` — ${rangeNote(b,range!.ranges.approximate)}`:''}</option>;})}</select></label>
-        <label>Bonus d’attaque<input type="number" min={-20} max={30} value={bonus} onChange={e=>setBonus(Number(e.target.value))}/></label>
+        <label>Bonus d’attaque<input type="number" min={-20} max={50} value={bonus} onChange={e=>setBonus(Number(e.target.value))}/></label>
       </>:<>
         <label>{saves?'Sauvegarde':'Caractéristique'}<select required value={ability} onChange={e=>setAbility(e.target.value)}><option value="">Choisir…</option>
           {choices.map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
-        <label>DD annoncé<input type="number" min={0} max={40} value={dc} onChange={e=>setDc(Number(e.target.value))}/></label>
+        <label>DD annoncé<input type="number" min={0} max={60} value={dc} onChange={e=>setDc(Number(e.target.value))}/></label>
       </>}
       <fieldset className="dice-mode"><legend>Dés</legend>
         <label className="check"><input type="radio" name={'dice-'+title} checked={mode==='server'} onChange={()=>setMode('server')}/>Dés de la table</label>
