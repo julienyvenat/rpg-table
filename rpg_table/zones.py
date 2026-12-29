@@ -371,7 +371,8 @@ class Zones:
                     if re.fullmatch(SLUG, name) and isinstance(spec, dict) and spec.get('geometry') in GEOMETRIES:
                         shapes[name] = {'geometry': spec['geometry'], 'width_ratio': spec.get('width_ratio', 1),
                                         'default_width_feet': spec.get('default_width_feet'),
-                                        'label': labels.get('shape:' + name) or labels.get(name) or name}
+                                        'label': labels.get('shape/' + name) or labels.get('shape:' + name)
+                                                 or labels.get(name) or name}
                 self.shapes[key] = {'shapes': shapes, 'coverage_threshold': zones.get('coverage_threshold'),
                                     'parameters': data.get('house_rule_parameters') or {}}
             except (TableError, httpx.HTTPError, ValueError, TypeError, AttributeError, OSError) as error:

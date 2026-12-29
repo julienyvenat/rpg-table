@@ -92,4 +92,22 @@ def test_a_starfinder_campaign_shows_three_actions_four_degrees_and_no_advantage
     # Un 20 naturel améliore le degré de tout test : la table peut le dire d'un dé lancé seul ; pas en 5e (attaque seule).
     assert view['natural_always'] == {'20': {'id': 'degree_up', 'label': '20 naturel : un degré de mieux'},
                                       '1': {'id': 'degree_down', 'label': '1 naturel : un degré de moins'}}
-    assert [c['name'] for c in view['coins']] == ['Crédit'] and view['meters_per_foot'] is None
+    assert [c['name'] for c in view['coins']] == ['Crédit'] and view['meters_per_foot'] is None  # module 1.0.0, sans grille
+
+
+def test_moving_in_metres_converts_with_the_feet_of_the_module(live, monkeypatch):
+    """SR-3 (YVE-506) : la table convertit les mètres de la carte avec `grid.zones.meters_per_foot` du module, et ne
+    garde 0,3 m par pied qu'à défaut. Ici un module à 0,25 m par pied : une case de 1,5 m coûte 6 pieds, pas 5."""
+    from copy import deepcopy
+    from tests.support.rules_module import FACETS
+    ids, metrics = configured(live, monkeypatch)
+    facets = deepcopy(FACETS)
+    for lang in ('en', 'fr'):
+        facets[f'grid/{lang}']['data']['zones']['meters_per_foot'] = 0.25
+    with_module(metrics, facets)
+    start(live, ids)
+    next_turn(live)  # the hero's turn
+    route = path(live, 'tokens/' + ids[0][6:] + '/move')
+    response = live.client.post(route, headers=auth(live, 'alice'), json=operation(snapshot(live)['version']) | {'x': 2, 'y': 1})
+    assert response.status_code == 200, response.text
+    assert snapshot(live)['combat']['moved_ft'] == 6

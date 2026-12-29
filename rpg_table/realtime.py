@@ -483,6 +483,7 @@ class Rooms:
                             if entry['token_id'] == token_id:
                                 entry['walk_speed_ft'] = speed
                     cells = climb = altitude = None
+                    per_foot = await self.meters_per_foot(context, rid) if action == 'move' and current.get('combat') else 0.3
                     if action in ('move', 'create'):
                         altitude = self.altitude_on_ground(context, current, token_id, command)
                     if action == 'move' and not (context['role'] == 'gm' and command.override_speed):
@@ -500,7 +501,8 @@ class Rooms:
                         if token is not None and (altitude[0] != (token.get('altitude_m') or 0) or altitude[1]):
                             climb = await self.climb(context, current, token, route, command, rid, owners, altitude[0])
                     candidate = change_state(current, action, command, token_id, actor=actor, role=context['role'], owners=owners,
-                                             cells=cells, climb=climb, altitude=altitude and altitude[0])
+                                             cells=cells, climb=climb, altitude=altitude and altitude[0],
+                                             meters_per_foot=per_foot)
                     target = candidate.tokens[-1] if action == 'create' else next(
                         (t for t in candidate.tokens if t.id == token_id), None) if action == 'patch' and \
                         'senses' in command.model_fields_set and command.senses is None else None
@@ -559,6 +561,14 @@ class Rooms:
             target = max(start, ground) if start > before else start  # a pit keeps its depth, as in lot 1
         return (max(target, ground) if ground > 0 else target), aloft
 
+    async def meters_per_foot(self, context, rid):
+        """Metres per foot of the campaign's rules module (`grid` facet, SR-3); 0.3 when the module gives none or does
+        not answer, as the « Mesurer » rule does."""
+        resolver = getattr(self, 'resolver', None)
+        module = await resolver.gateway.module(context['edition_id'], 'en', rid) if resolver is not None else None
+        value = (module or {}).get('meters_per_foot')
+        return value if type(value) in (int, float) and 0 < value <= 10 else 0.3
+
     async def climb(self, context, state, token, route, command, rid, owners, target):
         """HA-3: a move that changes altitude, or in the air, as rpg-rules allows it: flying if the creature can, otherwise
         climbing (each cell up or down costs more). Its path is the one around the walls; the altitude changes from the
@@ -579,7 +589,7 @@ class Rooms:
         points = [{'x': kept[0][0], 'y': kept[0][1], 'altitude_m': start}] + [
             {'x': x, 'y': y, 'altitude_m': target} for x, y in kept[1:]]
         grid = state['map']
-        cell_ft = grid['distance_per_cell'] / (0.3 if grid['unit'] == 'm' else 1)
+        cell_ft = grid['distance_per_cell'] / (await self.meters_per_foot(context, rid) if grid['unit'] == 'm' else 1)
         # Difficult terrain as the table counts it on the ground (MD-16), on top of what the engine measured.
         mud_ft = (route[1] - (len(route[0]) - 1)) * cell_ft if route else 0
         combat = state.get('combat')

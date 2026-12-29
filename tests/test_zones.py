@@ -35,7 +35,7 @@ class Rules:
         if request.method == 'GET':
             self.catalogs += 1
             return httpx.Response(200, json={'data': {'zones': {'shapes': SHAPES, 'coverage_threshold': 0.4},
-                                                      'labels': {'shape:sphere': 'Sphère'}, 'house_rule_parameters': {}}})
+                                                      'labels': {'shape/sphere': 'Sphère'}, 'house_rule_parameters': {}}})
         payload = json.loads(request.content)
         self.requests.append(payload)
         action, context = payload['action'], payload['context']

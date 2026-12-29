@@ -31,8 +31,8 @@ PUT /state ne peut ni forger ni remplacer le combat : utiliser ces commandes.
 
 Déplacement narratif libre dans la grille. En combat, joueur seulement son PJ
 public actuellement assigné et actif. Coût Chebyshev de chaque segment, cumulé
-par tour ; distance_per_cell en ft, ou mètres convertis à 1,5 m pour 5 ft (0,3 m/ft, comme
-rpg-rules et l'outil « Mesurer »). Vitesse
+par tour ; distance_per_cell en ft, ou mètres convertis avec `grid.zones.meters_per_foot` du
+module de la campagne (YVE-506 ; 0,3 m/ft, 1,5 m pour 5 ft, si le module ne répond pas, comme l'outil « Mesurer »). Vitesse
 relue depuis la vraie source avant chaque déplacement ; zéro interdit tout pas.
 Budget dépassé :409 movement_exceeded ; hors tour :409. Pendant le glissement,
 la carte affiche la distance parcourue et le déplacement restant (MD-4, MD-6, voir
@@ -105,10 +105,11 @@ Ce qui suppose encore la 5e (liste de `rpg-rules/docs/systemes-de-regles.md`) :
 - jets cachés (modes avantage / désavantage, réussite binaire) ;
 - initiative `1d20` ;
 - jet brut quand la fiche est injoignable ;
-- 0,3 m par pied quand `grid` manque ;
 - vision dans le noir ;
-- formes de zones de repli ;
 - compétences de marchandage et de crochetage.
+
+0,3 m par pied et formes de zones de repli ne servent plus que si rpg-rules ne répond pas : le module donne sa
+conversion (`grid`) et ses formes, libellées par `labels["shape/<forme>"]` (YVE-506).
 
 Migration5 ajoute combat=null aux états historiques. L'ancienne phase combat
 advisoire de la v04 (sans initiative) est remise en narrative, avec incrément de
