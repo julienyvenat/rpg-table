@@ -103,7 +103,7 @@ export function SessionTranscripts({table}:{table:Table}){
   useEffect(()=>{api(table.base+'/recording/transcripts').then(body=>setItems(body.items||[])).catch(()=>setFailed(true));},[table.base]);
   const read=(item:Item)=>{api(table.base+'/recording/transcripts/'+item.recording_id).then(setOpen).catch(()=>setFailed(true));};
   const time=(value:string)=>new Date(value).toLocaleTimeString(table.lang==='en'?'en-GB':'fr-FR',{hour:'2-digit',minute:'2-digit'});
-  return <details className="session-transcripts">
+  return <details className="panel session-transcripts">
     <summary>{text.transcripts}</summary>
     {failed&&<small role="status">{text.unavailable}</small>}
     {items&&!items.length&&<small>{text.none}</small>}

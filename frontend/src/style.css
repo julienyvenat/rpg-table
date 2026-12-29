@@ -486,3 +486,7 @@ article.undone p{text-decoration:line-through;opacity:.65}
 .mic-button{touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}.mic-button[aria-pressed=true]{background:#b3402f;color:#fff}.mic-notice{flex-basis:100%;margin:0}
 .heard-check,.external-consent{display:grid;gap:.6rem;padding:.7rem;margin-top:.6rem;border:1px solid #d4af64;border-radius:9px;background:#29292f}
 .external-consent{flex-basis:100%}.external-consent p{margin:0}
+/* Saisie vocale, lot 5 : transcription de la séance (bandeau d'accord, transcriptions du MJ). */
+.session-transcripts summary{cursor:pointer;min-height:44px;display:flex;align-items:center}.session-transcripts button,.session-recording button{min-height:44px}
+.session-recording{display:flex;flex-wrap:wrap;gap:.4rem;align-items:center}.session-recording-question{display:flex;flex-wrap:wrap;gap:.4rem;align-items:center}.session-recording-question p{flex-basis:100%;margin:0}
+.session-transcript{margin:.4rem 0;padding-left:1.2rem}.session-transcript time{color:#a3a2ad;font-size:.8rem}
