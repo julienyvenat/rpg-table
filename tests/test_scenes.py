@@ -226,6 +226,7 @@ def test_a_prepared_scene_plays_without_any_ai_call_and_its_files_follow_diffusi
     text = json.dumps(events) + json.dumps(stage)
     assert 'PROMPT_SECRET' not in text and 'LIGNE_PAS_ENCORE_JOUEE' not in text  # la réplique n'est pas encore jouée
     assert live.client.get(path(live, 'scenes/files/dock-line/0'), headers=auth(live, 'alice')).status_code == 404
+    settled(table)  # le suivi d'usage suit la réponse au MJ (YVE-512)
     usage = [c for c in codex.calls if c[0] == 'POST' and c[1] == '/scenario-usage']
     assert usage and usage[0][3]['scenario_id'] == 'scenario/light' and 'scene/dock' in usage[0][3]['resource_ids']
     # Même opération rejouée : même reçu, rien de diffusé deux fois.
