@@ -8,6 +8,7 @@ import type {VoiceChat} from '../voice/voiceChat';
 import type {Table} from '../hooks/useTable';
 
 type Lang='en'|'fr';
+const STATES=['off','asking','waiting','on','refused','closed'];
 type Recording={state:'off'|'asking'|'waiting'|'on'|'refused'|'closed';mine:boolean|null;accepted:number;expected:number;role?:string};
 const TEXT={
   fr:{propose:'Proposer la transcription de la séance',proposeHint:'Enregistrée puis transcrite après la partie, avec qui parle, si tous les joueurs acceptent. Texte pour le MJ seul, audio effacé.',
@@ -34,7 +35,8 @@ const TEXT={
 
 export function useSessionRecording(table:Table){
   const [recording,setRecording]=useState<Recording|null>(null);
-  const refresh=useCallback(()=>{api(table.base+'/recording').then(setRecording).catch(()=>{});},[table.base]);
+  // Un serveur d'avant ce lot (ou une réponse inattendue) : rien d'affiché, rien d'enregistré.
+  const refresh=useCallback(()=>{api(table.base+'/recording').then(body=>setRecording(STATES.includes(body?.state)?body:null)).catch(()=>{});},[table.base]);
   useEffect(()=>{refresh();return table.game.voice.subscribe(type=>{if(type==='recording.updated')refresh();});},[refresh,table.game.voice]);
   // Un joueur qui arrive ou part change qui doit répondre : on relit l'état à chaque présence.
   useEffect(()=>{refresh();},[refresh,table.game.online.join(',')]);
