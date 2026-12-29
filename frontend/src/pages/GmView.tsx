@@ -11,6 +11,7 @@ import {Feed,Initiative,ModePill,ConnectionLost,Notice,PartyBar,RulesAbsent} fro
 import {AiIndicator,HostConsole,useAiControl} from '../components/HostConsole';
 import {ReportProblem} from '../components/ReportProblem';
 import {CampaignMemory} from '../components/CampaignMemory';
+import {SessionRecordingBar,SessionTranscripts} from '../components/SessionRecording';
 import {AmbianceConsole} from '../components/Ambiance';
 import {AMBIANCE_LABELS} from '../hooks/useAmbiance';
 import {GameEvent} from '../components/GameEvent';
@@ -135,7 +136,9 @@ export function GmView({table}:{table:Table}){
       <RulesAbsent table={table} gm/>
       {aiTable&&<AiIndicator control={control}/>}
       {aiTable&&<HostConsole table={table} players={players} members={members}/>}
+      <SessionRecordingBar table={table}/>
       <CampaignMemory table={table}/>
+      <SessionTranscripts table={table}/>
       {!host&&<QuickBar table={table} players={players} send={send} audio={audio}/>}
       <AmbianceConsole table={table}/>
       <ScreenConsole table={table}/>

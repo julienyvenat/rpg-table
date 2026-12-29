@@ -233,6 +233,8 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
 
     from rpg_table.transcription import attach_transcription
     attach_transcription(app, rooms, actor, query)  # saisie vocale (CDC Saisie vocale avec Whisper, lot 2)
+    from rpg_table.session_recording import attach_session_recording
+    attach_session_recording(app, rooms, actor, query)  # saisie vocale, lot 5 : transcription de la séance après coup
 
     from rpg_table.ambiance import attach_ambiance
     attach_ambiance(app, rooms, actor, query, settings)

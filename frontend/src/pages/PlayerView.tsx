@@ -1,6 +1,7 @@
 /** Phone-first player screen (390 px): no big map, one mode at a time, chosen by the GM. */
 import {HealthLight} from '../components/HealthLight';
 import {VoiceChatButton} from '../components/VoiceChat';
+import {SessionRecordingBar} from '../components/SessionRecording';
 import {useEffect,useRef,useState} from 'react';
 import type {ReactNode} from 'react';
 import {GameClock} from '../components/RulesPanel';
@@ -116,6 +117,7 @@ export function PlayerView({table}:{table:Table}){
     {view==='zone'&&own&&<ZonePad table={table} caster={own.id} spells={spells} onClose={()=>setView(null)}/>}
     {moving&&own&&<ZonePad table={table} caster={own.id} spells={moving.spell?[moving.spell]:[]} moving={moving} onClose={()=>setMoving(null)}/>}
     <main className="player-main">
+      <SessionRecordingBar table={table}/>
       <Notice table={table}/>
       <ConnectionLost table={table}/>
       <HostStandIn table={table}/>
