@@ -211,13 +211,27 @@ def project_hidden_roll(item, role):
         result['roll_id'] = None  # JU-3: the player tapped, only the GM sees the die and the total
     elif item.get('result'):
         result['result'] = {key: item['result'].get(key) for key in PUBLIC_RESULT}
+        if item['status'] == 'revealed' and item['result'].get('outcome_label'):
+            result['result']['outcome_label'] = item['result']['outcome_label']  # the degree's name, like the outcome itself
     return result
 
 
 def outcome_of(result, difficulty):
+    """Repli sans moteur de règles : réussite si le total atteint la difficulté, sinon échec, sans degré."""
     if difficulty is None or result is None:
         return None
     return 'success' if result['total'] >= difficulty else 'failure'
+
+
+def d20_modifier(expression):
+    """Modificateur d'un jet d'un seul d20 (`1d20+3`) ; None pour toute autre expression, que le moteur ne juge pas."""
+    terms = parse(expression).terms
+    if terms[0] != (1, 1, 20) or any(sides for _, _, sides in terms[1:]):
+        return None
+    return sum(sign * amount for sign, amount, _ in terms[1:])
+
+
+SUCCESSES = ('success', 'critical_success')
 
 
 def group_rule(catalog):
@@ -241,7 +255,7 @@ def group_outcome(rule, members):
     rolled = [member for member in members if member.outcome is not None]
     if rule is None or not rolled:
         return None, {'members': len(rolled), 'successes': None, 'required': None}
-    successes = sum(member.outcome == 'success' for member in rolled)
+    successes = sum(member.outcome in SUCCESSES for member in rolled)
     required = -(-len(rolled) * rule['numerator'] // rule['denominator'])
     return ('success' if successes >= required else 'failure'), {'members': len(rolled), 'successes': successes,
         'required': required}
@@ -261,6 +275,11 @@ TEXT = {
 }
 
 
+def outcome_word(row, words):
+    """The outcome as the rules module names it (« Succès critique »), else the table's own word."""
+    return (row.result or {}).get('outcome_label') or words[row.outcome]
+
+
 def journal_text(row, step, members=None):
     words = TEXT.get(row.lang, TEXT['en'])
     parts = [words[step] + (' · ' + row.label if row.label else '')]
@@ -274,7 +293,7 @@ def journal_text(row, step, members=None):
         if row.difficulty is not None:
             parts.append(f"{words['dc']} {row.difficulty}")
         if row.outcome:
-            parts.append(words[row.outcome])
+            parts.append(outcome_word(row, words))
         elif row.difficulty is None and step in ('group_rolled', 'resolved'):
             parts.append(words['gm_decides'])
         elif step == 'group_rolled' or (step == 'resolved' and not row.outcome):
@@ -289,7 +308,7 @@ def journal_text(row, step, members=None):
     if row.difficulty is not None:
         parts.append(f"{words['dc']} {row.difficulty}")
     if row.outcome:
-        parts.append(words[row.outcome])
+        parts.append(outcome_word(row, words))
     if step == 'cancelled' and row.cancel_reason:
         parts.append(row.cancel_reason)
     return ' · '.join(parts)
@@ -343,7 +362,7 @@ class HiddenRollStore:
             'text': journal_text(row, step, members), 'visibility': visibility,
             'data': {'hidden_roll': view or hidden_view(row), 'step': step, 'source_ref': 'table:table/' + row.session_id}}))
 
-    def hidden_draw(self, db, room, row, actor_sub, operation, visibility, *, mode='normal', entered=None):
+    def hidden_draw(self, db, room, row, actor_sub, operation, visibility, *, mode='normal', entered=None, judge=None):
         """Server die (SEC-3) as an authoritative roll: secret (gm) or the player's public die and total. A real die:
         the faces read, checked against the expression (JU-8); advantage or disadvantage applies to a d20 only."""
         from rpg_table.store import RollRecord, JournalDelivery, roll_view
@@ -369,10 +388,26 @@ class HiddenRollStore:
         row.roll_id = ident
         row.result = {key: result[key] for key in ('expression', 'source', 'terms', 'dice', 'kept', 'modifier',
             'total', 'mode', 'natural', 'crit')}
-        row.outcome = outcome_of(row.result, row.difficulty)
+        if row.difficulty is not None:
+            # The outcome comes from the campaign's rules engine (`judge`: its verdict for each face of the d20, read
+            # before the draw); without a verdict the roll falls back to success or failure and says so.
+            verdict = (judge or {}).get(result['natural']) if result['natural'] is not None else None
+            if verdict:
+                row.outcome = verdict['outcome']
+                row.result = row.result | {'outcome_source': 'rules'} | (
+                    {'outcome_label': verdict['label']} if verdict.get('label') else {})
+            else:
+                row.outcome = outcome_of(row.result, row.difficulty)
+                row.result = row.result | {'outcome_source': 'fallback'}
         row.rolled_at = row.updated_at = now()
         row.status = 'rolled'
         return roll_view(record)
+
+    def hidden_peek(self, session_id, ident):
+        """The roll about to be drawn: (kind, expression, difficulty, lang), None if unknown."""
+        with Session(self.engine) as db:
+            row = db.get(HiddenRoll, ident)
+            return (row.kind, row.expression, row.difficulty, row.lang) if row is not None and row.session_id == session_id else None
 
     def hidden_room(self, db, session_id, campaign):
         from rpg_table.store import RoomRecord
@@ -420,7 +455,7 @@ class HiddenRollStore:
         return rows
 
     def hidden_create(self, session_id, campaign, actor_sub, command, *, author_kind, target_sub=None, character_ref=None,
-                      members=None, rule=None, expression=None):
+                      members=None, rule=None, expression=None, judge=None):
         """JC-1 / JC-2 / JC-10: a secret roll is drawn at once; a requested or group roll waits for its players."""
         # The retry hash keeps the GM's own expression: a sheet bonus read again (changed, sheet down) still replays.
         typed = parse(command.expression)
@@ -454,14 +489,14 @@ class HiddenRollStore:
                 sheet_check=command.check, secret=command.secret, created_at=stamp, updated_at=stamp)
             rolls = []
             if command.kind == 'secret':
-                rolls.append(self.hidden_draw(db, room, row, actor_sub, operation, 'gm', entered=command.entered))
+                rolls.append(self.hidden_draw(db, room, row, actor_sub, operation, 'gm', entered=command.entered, judge=judge))
             self.hidden_journal(db, row, 'secret' if command.kind == 'secret' else 'requested', 'gm')
             db.add_all([room, row, HiddenRollOperation(id=str(uuid4()), session_id=session_id, actor_sub=actor_sub,
                 operation_id=operation, command_hash=digest(request), hidden_roll_id=row.id, created_at=stamp)])
             db.commit()
             return [hidden_view(row)], rolls, True
 
-    def hidden_step(self, session_id, campaign, actor_sub, ident, step, command, *, check=None):
+    def hidden_step(self, session_id, campaign, actor_sub, ident, step, command, *, check=None, judge=None):
         """roll (target player), resolve, reveal and cancel (GM). Returns changed views, new roll events, created."""
         request = command.model_dump(mode='json') | {'step': step, 'hidden_roll_id': ident}
         operation = str(command.operation_id)
@@ -487,7 +522,7 @@ class HiddenRollStore:
                 if row.kind != 'requested' or row.status != 'requested':
                     raise TableError(409)
                 rolls.append(self.hidden_draw(db, room, row, actor_sub, operation, 'gm' if row.secret else 'public',
-                    mode=command.mode, entered=command.entered))
+                    mode=command.mode, entered=command.entered, judge=judge))
                 self.hidden_journal(db, row, 'rolled', 'gm')
                 if group is not None and group.status == 'requested':
                     db.flush()
@@ -526,7 +561,7 @@ class HiddenRollStore:
                     redo_operation = str(uuid5(UUID(operation), 'hidden-roll-redo'))
                     if self.any_operation_used(db, session_id, actor_sub, redo_operation):
                         raise TableError(409)
-                    rolls.append(self.hidden_draw(db, room, redo, actor_sub, redo_operation, 'gm'))
+                    rolls.append(self.hidden_draw(db, room, redo, actor_sub, redo_operation, 'gm', judge=judge))
                 self.hidden_journal(db, row, 'cancelled', 'gm')
                 self.hidden_journal(db, redo, 'secret' if redo.kind == 'secret' else 'requested', 'gm')
                 changed.append(redo)
@@ -685,6 +720,15 @@ class HiddenRolls:
             return None
         return await resolver.gateway.group_rule(context.get('edition_id'), lang, rid)
 
+    async def judge(self, context, expression, difficulty, lang, rid):
+        """What the campaign's rules engine makes of each natural die for this roll (modifier, difficulty); None when it
+        cannot say, and the roll falls back to success or failure."""
+        resolver = getattr(self.rooms, 'resolver', None)
+        modifier = d20_modifier(expression)
+        if resolver is None or modifier is None:
+            return None
+        return await resolver.gateway.check_outcomes(context.get('edition_id'), modifier, difficulty, lang, rid)
+
     async def create(self, actor, session_id, command, rid):
         from rpg_table.auth import scope
         from rpg_table.realtime import Room
@@ -714,9 +758,12 @@ class HiddenRolls:
                 from rpg_table.claude_gm import cites_difficulty
                 if cites_difficulty(command.label or ''):
                     raise TableError(422, code='hidden_difficulty_cited')  # libellé montré aux joueurs (CM-8)
+            judge = None
+            if command.kind == 'secret' and command.difficulty is not None:
+                judge = await self.judge(context, command.expression, command.difficulty, command.lang, rid)
             views, rolls, created = self.rooms.store.hidden_create(session_id, context['campaign_ref'], actor['sub'],
                 command, author_kind=author_kind, target_sub=target_sub, character_ref=character_ref, members=members,
-                rule=rule, expression=expression)
+                rule=rule, expression=expression, judge=judge)
             if created:
                 await self.publish(session_id, views, rolls)
         return self.reply(views, 'gm')
@@ -747,8 +794,16 @@ class HiddenRolls:
                 if not (user and row.secret and command.entered is not None and context['role'] == 'gm'
                         and context['gm_type'] != 'ai'):
                     raise TableError(404)
+            judge = None
+            drawn = self.rooms.store.hidden_peek(session_id, ident) if step in ('roll', 'cancel') else None
+            if drawn and (step == 'roll' or drawn[0] == 'secret'):
+                # A cancelled secret roll is redrawn here with the corrections of the cancellation.
+                expression = getattr(command, 'expression', None) or drawn[1]
+                difficulty = drawn[2] if getattr(command, 'difficulty', None) is None else command.difficulty
+                if difficulty is not None:
+                    judge = await self.judge(context, expression, difficulty, drawn[3], rid)
             views, rolls, created = self.rooms.store.hidden_step(session_id, context['campaign_ref'], actor['sub'],
-                ident, step, command, check=check)
+                ident, step, command, check=check, judge=judge)
             if created:
                 await self.publish(session_id, views, rolls)
         if step == 'roll' and created and context['gm_type'] == 'ai':

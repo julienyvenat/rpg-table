@@ -36,6 +36,7 @@ const diceOf=(expression='')=>{const both=/ (adv|dis)$/.test(expression),sides:n
   for(const m of expression.matchAll(/(\d*)d(\d+)/g))for(let i=0;i<(both?2:Number(m[1]||1))&&sides.length<20;i++)sides.push(Number(m[2]));
   return sides;};
 const what=(item:HiddenRoll,lang:'fr'|'en')=>item.label||(item.check?checkName(item.check,lang):'');
+const wins=(outcome?:string|null)=>outcome==='success'||outcome==='critical_success';
 const counted=(summary?:Partial<GroupSummary>|null)=>summary&&summary.successes!=null?`${summary.successes}/${summary.members} réussites (requis ${summary.required})`:'';
 
 export function TableRolls({table,rolls,nameOf,tv=false}:{table:Table;rolls:HiddenRolls;nameOf:(subject:string)=>string;tv?:boolean}){
@@ -56,9 +57,9 @@ export function TableRolls({table,rolls,nameOf,tv=false}:{table:Table;rolls:Hidd
     {others.map(item=><p key={item.hidden_roll_id} className="roll-waiting" role="status">⏳ {t.waitingFor(nameOf(item.target_sub||''))}{item.label?' · '+item.label:''}</p>)}
     {revealed.map(item=>item.kind==='group'
       ?<p key={item.hidden_roll_id} className="roll-revealed group"><strong>{t.revealed} · {t.group}{item.label?' · '+item.label:''}</strong>
-        <span>{item.result?.successes!=null?t.successes(item.result.successes,item.result.members||0):'—'}{item.difficulty!=null?` ${t.against} ${t.dc} ${item.difficulty}`:''}{item.outcome?' · '+t[item.outcome]:''}</span></p>
+        <span>{item.result?.successes!=null?t.successes(item.result.successes,item.result.members||0):'—'}{item.difficulty!=null?` ${t.against} ${t.dc} ${item.difficulty}`:''}{item.outcome?' · '+(item.result?.outcome_label||t[item.outcome as 'success'|'failure']):''}</span></p>
       :<p key={item.hidden_roll_id} className="roll-revealed"><strong>{t.revealed}{item.label?' · '+item.label:''}</strong>
-      <span>{item.kind==='requested'?nameOf(item.target_sub||'')+' : ':''}{item.result?.total??'—'}{item.difficulty!=null?` ${t.against} ${t.dc} ${item.difficulty}`:''}{item.outcome?' · '+t[item.outcome]:''}</span></p>)}
+      <span>{item.kind==='requested'?nameOf(item.target_sub||'')+' : ':''}{item.result?.total??'—'}{item.difficulty!=null?` ${t.against} ${t.dc} ${item.difficulty}`:''}{item.outcome?' · '+(item.result?.outcome_label||t[item.outcome as 'success'|'failure']):''}</span></p>)}
   </section>;
 }
 
@@ -122,7 +123,7 @@ export function GmHiddenRolls({table,rolls,players,host=false}:{table:Table;roll
     return <li key={item.hidden_roll_id} className={'group-member '+item.status}><span>{nameOf(item.target_sub)}</span>
       {!host&&item.secret&&item.status==='requested'&&item.author_kind==='human'&&<TypedDie item={item} send={send} lang={table.lang}/>}
       <span>{item.result?<>{item.expression} → [{(item.result.dice||[]).join(', ')}] {signed(item.bonus??item.result.modifier??0)} = <b>{item.result.total}</b></>:<>{item.expression} · en attente du dé</>}
-        {item.outcome&&<> · <b className={item.outcome==='success'?'ok':'ko'}>{item.outcome==='success'?'réussite':'échec'}</b></>}</span>
+        {item.outcome&&<> · <b className={wins(item.outcome)?'ok':'ko'}>{item.result?.outcome_label||(wins(item.outcome)?'réussite':'échec')}</b>{item.result?.outcome_source==='fallback'&&<small title="Le moteur de règles n'a pas répondu : réussite ou échec seulement"> (repli)</small>}</>}</span>
       <span className={'status-tag '+item.status}>{STATUS[item.status]}</span>
       {!host&&open&&<span className="controls">{item.status==='rolled'&&<button className="secondary small" onClick={()=>send('hidden_roll.resolve',{hidden_roll_id:item.hidden_roll_id})}>Issue narrée</button>}
         <button className="quiet small" onClick={()=>{setCancelling(item.hidden_roll_id);setWhy('');}}>Refaire ce jet</button></span>}
@@ -166,7 +167,7 @@ export function GmHiddenRolls({table,rolls,players,host=false}:{table:Table;roll
           <div className="hidden-roll-head"><strong>Jet de groupe{item.label?' · '+item.label:''}</strong>
             <span className={'status-tag '+item.status}>{STATUS[item.status]}</span>{item.author_kind==='ai'&&<span className="tag">MJ IA</span>}</div>
           <p className="hidden-roll-detail">{item.difficulty!=null?`DD ${item.difficulty}`:'Sans DD'}{item.secret?' · secret':''} · {counted(summary)||(item.status==='requested'?`${members.filter(m=>m.result).length}/${members.filter(m=>m.status!=='cancelled').length} jets`:'')}
-            {item.outcome?<> · <b className={item.outcome==='success'?'ok':'ko'}>{item.outcome==='success'?'réussite du groupe':'échec du groupe'}</b></>:item.status!=='requested'&&!item.outcome?<> · le MJ tranche</>:null}
+            {item.outcome?<> · <b className={wins(item.outcome)?'ok':'ko'}>{wins(item.outcome)?'réussite du groupe':'échec du groupe'}</b></>:item.status!=='requested'&&!item.outcome?<> · le MJ tranche</>:null}
             <small> · {time(item.rolled_at||item.created_at)}</small></p>
           <ul className="group-member-list">{members.map(memberLine)}</ul>
           <p className="muted small">{item.reason}{rule?` · Règle : ${rule.citation?.title||rule.ref}${rule.citation?.source?' ('+rule.citation.source+')':''}`:' · Règle de groupe indisponible : le MJ tranche'}{item.rule_ref?` · DD : ${item.rule_ref}`:''}</p>
@@ -182,7 +183,7 @@ export function GmHiddenRolls({table,rolls,players,host=false}:{table:Table;roll
           {item.secret&&<span className="tag">secret</span>}
           <span className={'status-tag '+item.status}>{STATUS[item.status]}</span>{item.author_kind==='ai'&&<span className="tag">MJ IA</span>}</div>
         <p className="hidden-roll-detail">{item.result?<>{item.expression} → [{(item.result.dice||[]).join(', ')}] {signed(item.bonus??item.result.modifier??0)} = <b>{item.result.total}</b></>:<>{item.expression} · en attente du dé</>}
-          {item.difficulty!=null&&<> · DD {item.difficulty}</>}{item.outcome&&<> · <b className={item.outcome==='success'?'ok':'ko'}>{item.outcome==='success'?'réussite':'échec'}</b></>}
+          {item.difficulty!=null&&<> · DD {item.difficulty}</>}{item.outcome&&<> · <b className={wins(item.outcome)?'ok':'ko'}>{item.result?.outcome_label||(wins(item.outcome)?'réussite':'échec')}</b>{item.result?.outcome_source==='fallback'&&<small title="Le moteur de règles n'a pas répondu : réussite ou échec seulement"> (repli)</small>}</>}
           <small> · {time(item.rolled_at||item.created_at)}</small></p>
         {(item.reason||item.rule_ref)&&<p className="muted small">{item.reason}{item.rule_ref?` · Règle : ${item.rule_ref}`:''}</p>}
         {item.status==='cancelled'&&<p className="muted small">Annulé{item.cancel_reason?' : '+item.cancel_reason:''} · à refaire{item.replaced_by?' (nouveau jet ci-dessus)':''}</p>}

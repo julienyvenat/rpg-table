@@ -11,13 +11,14 @@ import type {Table} from './useTable';
 export type GroupRule={ref?:string;numerator?:number;denominator?:number;citation?:{title?:string;source?:string}};
 export type GroupSummary={members:number;successes:number|null;required:number|null};
 export type HiddenRoll={hidden_roll_id:string;kind:'secret'|'requested'|'group';group_id?:string|null;status:'requested'|'rolled'|'resolved'|'revealed'|'cancelled';
-  label?:string;expression?:string;difficulty?:number|null;outcome?:'success'|'failure'|null;reason?:string;rule_ref?:string|null;
+  label?:string;expression?:string;difficulty?:number|null;outcome?:string|null;  // as the rules engine names it: success, failure, or a degree (critical_success…)
+  reason?:string;rule_ref?:string|null;
   author_kind:'human'|'ai';target_sub?:string|null;character_ref?:string|null;roll_id?:string|null;replaces?:string|null;replaced_by?:string|null;
   cancel_reason?:string|null;
   // Jets en un clic, lot 3: the sheet roll asked for (« skill/perception »), and a secret request (only the GM sees the die).
   check?:string|null;secret?:boolean;
   // A die for a secret or requested roll; {rule, summary} for a group (GM), its counts once revealed (players).
-  result?:{total?:number;dice?:number[];modifier?:number;natural?:number|null;crit?:string|null;rule?:GroupRule|null;summary?:GroupSummary|null}&Partial<GroupSummary>|null;bonus?:number|null;
+  result?:{total?:number;dice?:number[];modifier?:number;natural?:number|null;crit?:string|null;outcome_label?:string;outcome_source?:'rules'|'fallback';rule?:GroupRule|null;summary?:GroupSummary|null}&Partial<GroupSummary>|null;bonus?:number|null;
   created_at:string;updated_at:string;rolled_at?:string|null;resolved_at?:string|null;revealed_at?:string|null;cancelled_at?:string|null};
 
 // The indicator stays up long enough to be seen by the whole table (JC-3, IA-4).
