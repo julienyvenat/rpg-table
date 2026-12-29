@@ -118,3 +118,12 @@ def test_the_voice_chat_microphone_is_sent_minute_by_minute_while_recorded(serve
     assert len(service.pieces) == 1
     assert not table.errors, table.errors
     context.close()
+
+
+def test_a_player_who_agreed_can_withdraw(server, browser):
+    """SV-13 : un refus en cours de route suffit, même après avoir accepté."""
+    context, page, table, service = open_screen(server, browser, 'player', ALICE, current='on', mine=True)
+    page.get_by_role('button', name='Retirer mon accord (arrête et efface l’enregistrement)').click()
+    expect(page.get_by_text('Transcription de la séance refusée : rien n’est enregistré')).to_be_visible()
+    assert service.calls == [('PUT', '/consent', {'accept': False})]
+    context.close()

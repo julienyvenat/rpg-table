@@ -8,6 +8,8 @@ from uuid import uuid4
 
 import pytest
 
+from rpg_table.errors import TableError
+
 from tests.test_battlemap import operation
 from tests.test_rules_engine import state as table_state
 from tests.test_rooms import auth, live, path, resume, until  # noqa: F401 (fixture)
@@ -153,3 +155,73 @@ def test_the_transcript_is_for_the_gm_only(live, media):
     live.app.state.session_recording.media = elsewhere
     assert live.client.get(path(live, 'recording/transcripts/' + other), headers=auth(live)).status_code == 404
 
+
+
+def test_a_player_who_leaves_without_answering_still_holds_it(live, media):
+    """SV-13 : un téléphone qui se verrouille pendant la question ne sort pas de la liste de ceux qui doivent accepter."""
+    with ExitStack() as stack:
+        alice = stack.enter_context(ws(live, 'alice'))
+        resume(alice)
+        with ws(live, 'bob') as bob:
+            resume(bob)
+            ask(live)
+            assert state(live)['expected'] == 2
+        assert answer(live, 'alice', True).json()['state'] == 'asking'
+        assert piece(live).status_code == 409
+    assert not any(call[0] == 'POST' for call in media)
+
+
+def test_a_refusal_whose_erasure_fails_is_never_closed_for_the_night(live, media):
+    service = live.app.state.session_recording
+    calls = media
+    original = service.media
+
+    async def failing(method, path_, rid, **kwargs):
+        if method == 'DELETE':
+            calls.append((method, path_, None, None, False))
+            raise TableError(503, code='recording_unavailable')
+        return await original(method, path_, rid, **kwargs)
+    service.media = failing
+    with ExitStack() as stack:
+        alice = stack.enter_context(ws(live, 'alice'))
+        resume(alice)
+        ask(live); answer(live, 'alice', True)
+        assert answer(live, 'alice', False).json()['state'] == 'refused'
+        response = live.client.post(path(live, 'end'), headers=auth(live), json=operation(table_state(live)['version']))
+        assert response.status_code == 200, response.text
+    assert not any(p.endswith('/close') for _, p, *_ in calls)
+    assert [c[0] for c in calls].count('DELETE') >= 2  # réessayé, à la fin de partie aussi
+
+
+def test_the_tv_neither_offers_nor_answers(live, media):
+    tv = paired_tv(live)
+    csrf = {'X-CSRF-Token': tv.browser.csrf(tv.cookie)}
+    assert live.client.post(path(live, 'recording/request'), headers=tv.headers(**csrf)).status_code == 403
+    assert live.client.put(path(live, 'recording/consent'), headers=tv.headers(**csrf), json={'accept': True}).status_code == 403
+    assert live.client.get(path(live, 'recording/transcripts'), headers=tv.headers()).status_code == 403
+
+
+def test_media_answers_become_guided_codes():
+    """Le relais vers rpg-media : 404 reste 404, 409 arrête l'écran, 413/422 refusent le morceau, le reste est une panne."""
+    import asyncio
+    from types import SimpleNamespace
+
+    import httpx
+    from rpg_table.session_recording import SessionRecording
+
+    async def token(*args, **kwargs):
+        return 'service-token'
+    sources = SimpleNamespace(_token=token, transports={}, transport=None, origins={'media': 'http://media'})
+    for status, expected in ((404, (404, 'not_found')), (409, (409, 'recording_off')), (413, (422, 'recording_rejected')),
+                             (422, (422, 'recording_rejected')), (500, (503, 'recording_unavailable'))):
+        service = SessionRecording(SimpleNamespace(hub=None, sources=sources),
+                                   transport=httpx.MockTransport(lambda request, status=status: httpx.Response(status, json={})))
+        try:
+            asyncio.run(service.media('POST', '/api/v1/session-recordings', 'rid', json={}))
+        except TableError as error:
+            assert (error.status, error.code) == expected, status
+        else:
+            raise AssertionError(status)
+    ok = SessionRecording(SimpleNamespace(hub=None, sources=sources),
+                          transport=httpx.MockTransport(lambda request: httpx.Response(201, json={'recording_id': 'r'})))
+    assert asyncio.run(ok.media('POST', '/x', 'rid', json={})) == {'recording_id': 'r'}

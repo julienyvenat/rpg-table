@@ -9,12 +9,16 @@ Code : `rpg_table/session_recording.py`, `frontend/src/components/SessionRecordi
 
 - **Désactivée par défaut.** Le MJ (compte `gm` : MJ humain ou hôte d'une table au MJ IA) la propose avec « Proposer la
   transcription de la séance ».
-- Chaque **joueur présent** (connecté à la partie avec son compte ; ni la télé, ni un observateur, ni le MJ) répond sur
-  son écran : « J'accepte » ou « Je refuse ».
-- L'enregistrement ne tourne que si **tous les joueurs présents ont accepté**. Un joueur qui arrive ensuite le
+- Chaque **joueur de la partie** répond sur son écran : « J'accepte » ou « Je refuse ». Doivent accepter tous les joueurs
+  vus connectés avec leur compte depuis la proposition (ni la télé, ni un observateur, ni le MJ), **même partis
+  entre-temps** : un téléphone qui se verrouille pendant la question ne sort pas de la liste.
+- Un joueur qui a accepté peut **retirer son accord** à tout moment : c'est un refus.
+- L'enregistrement ne tourne que si **tous ces joueurs ont accepté**. Un joueur qui arrive ensuite le
   **suspend** tant qu'il n'a pas répondu ; personne n'est enregistré pendant ce temps.
 - **Un seul refus l'arrête pour toute la séance** : la table demande à rpg-media d'effacer tout l'enregistrement
-  (audio et texte), et le MJ ne peut plus le reproposer dans cette séance.
+  (audio et texte), et le MJ ne peut plus le reproposer dans cette séance. Si rpg-media ne répond pas, l'effacement est
+  réessayé en tâche de fond, et la fin de partie l'efface au lieu de le fermer : un enregistrement refusé n'est jamais
+  transcrit.
 - Les réponses vivent en mémoire, par séance : un redémarrage de la table arrête l'enregistrement.
 - Tous les écrans, télé comprise, montrent « ● Séance enregistrée pour la transcription » tant qu'elle tourne.
 
@@ -23,7 +27,8 @@ Code : `rpg_table/session_recording.py`, `frontend/src/components/SessionRecordi
 - Seuls les écrans **entrés dans le chat vocal avec un micro** enregistrent : la télé du salon (« Salon »), les joueurs
   à distance, le MJ. Sans chat vocal, rien n'est enregistré.
 - L'écran enregistre une copie de son micro, **ouverte seulement quand la table l'entend** : micro coupé, touche relâchée
-  en « appuyer pour parler » ou échange privé avec le MJ, c'est du silence. Un morceau d'une minute (Opus 32 kbit/s)
+  en « appuyer pour parler », échange privé avec le MJ ou extrait dit au MJ IA, c'est du silence. Un morceau refusé
+  (partie en pause, joueur arrivé qui n'a pas répondu) arrête ce micro ; il repart 30 s plus tard si c'est encore « on ». Un morceau d'une minute (Opus 32 kbit/s)
   part à `POST /api/v1/sessions/{id}/recording/pieces` ; l'appareil n'en garde rien. Arrêt (refus, fin, micro perdu) :
   le morceau en cours est jeté.
 - La table relaie chaque morceau à rpg-media avec **qui parle** : le compte du joueur et le nom de son personnage, « MJ »,

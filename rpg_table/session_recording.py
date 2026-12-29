@@ -45,6 +45,8 @@ class Recording:
     closed: bool = False
     answers: dict = field(default_factory=dict)  # sub du joueur -> bool
     media_id: str | None = None
+    # Tous les joueurs vus dans la partie depuis la proposition : un téléphone qui se verrouille ne sort pas de la liste.
+    seen: set = field(default_factory=set)
     labels: dict = field(default_factory=dict)  # sub -> libellé lu par le MJ
 
 
@@ -54,6 +56,7 @@ class SessionRecording:
         self.transport, self.timeout = transport, timeout
         self.sessions: dict[str, Recording] = {}
         self.locks: dict[str, asyncio.Lock] = {}
+        self.retries: set = set()
 
     def lock(self, session):
         return self.locks.setdefault(session, asyncio.Lock())
@@ -69,6 +72,11 @@ class SessionRecording:
                 if peer.actor.get('token_use') == 'user' and peer.role == 'player' and '_observer' not in peer.actor
                 and peer.view != 'tv'}
 
+    def expected(self, session, current):
+        """Qui doit avoir accepté : tous les joueurs vus depuis la proposition, présents ou partis entre-temps."""
+        current.seen |= self.present_players(session)
+        return set(current.seen)
+
     def state(self, session):
         current = self.sessions.get(session)
         if current is None or not current.requested:
@@ -77,15 +85,16 @@ class SessionRecording:
             return 'refused'
         if current.closed:
             return 'closed'
-        expected = self.present_players(session)
+        expected = self.expected(session, current)
         if not expected or any(current.answers.get(sub) is not True for sub in expected):
             return 'asking' if current.media_id is None else 'waiting'
         return 'on'
 
     def view(self, session, sub):
         current = self.sessions.get(session) or Recording()
-        expected = self.present_players(session)
-        return {'state': self.state(session), 'mine': current.answers.get(sub),
+        state = self.state(session)
+        expected = current.seen if current.requested else set()
+        return {'state': state, 'mine': current.answers.get(sub),
                 'accepted': sum(1 for player in expected if current.answers.get(player) is True),
                 'expected': len(expected)}
 
@@ -128,16 +137,40 @@ class SessionRecording:
             if current.refused:
                 return self.view(session, actor['sub'])
             current.answers[actor['sub']] = body.accept
-            if not body.accept:
-                # SV-13 : un refus suffit ; ce qui a déjà été enregistré part avec lui.
-                current.refused = True
-                if current.media_id is not None:
-                    await self.media('DELETE', f'/api/v1/session-recordings/{current.media_id}', rid)
-                    current.media_id = None
-            else:
-                await self.opened(session, context, current, rid)
-        await self.announce(session)
+            current.seen.add(actor['sub'])
+            try:
+                if not body.accept:
+                    # SV-13 : un refus suffit ; ce qui a déjà été enregistré part avec lui.
+                    current.refused = True
+                    await self.erase(session, current, rid)
+                else:
+                    await self.opened(session, context, current, rid)
+            finally:
+                await self.announce(session)
         return self.view(session, actor['sub'])
+
+    async def erase(self, session, current, rid, *, tries=10, wait=30.0):
+        """Effacement chez rpg-media après un refus, réessayé en tâche de fond tant qu'il échoue : un enregistrement refusé
+        n'est jamais fermé (donc jamais transcrit) par la table."""
+        if current.media_id is None:
+            return
+        for attempt in range(tries):
+            try:
+                await self.media('DELETE', f'/api/v1/session-recordings/{current.media_id}', rid)
+            except TableError as error:
+                if error.status == 404:
+                    break  # déjà effacé
+                if attempt == 0:
+                    task = asyncio.create_task(self.erase(session, current, rid, tries=tries - 1, wait=wait))
+                    self.retries.add(task)
+                    task.add_done_callback(self.retries.discard)
+                    return
+                await asyncio.sleep(wait)
+                continue
+            break
+        else:
+            return
+        current.media_id = None
 
     async def opened(self, session, context, current, rid):
         """Ouvert chez rpg-media au premier moment où tous les joueurs présents ont accepté, jamais avant."""
@@ -161,8 +194,6 @@ class SessionRecording:
         current = self.sessions.get(session)
         if self.state(session) != 'on' or current is None:
             raise TableError(409, code='recording_off')
-        async with self.lock(session):
-            media_id = await self.opened(session, context, current, rid)
         try:
             audio = base64.b64decode(body.audio, validate=True)
         except (binascii.Error, ValueError):
@@ -171,8 +202,14 @@ class SessionRecording:
             raise TableError(422, code='recording_rejected')
         del audio
         speaker_sub, speaker = await self.speaker(actor, session, context, current, rid)
-        await self.media('POST', f'/api/v1/session-recordings/{media_id}/segments', rid, json={
-            'speaker_sub': speaker_sub, 'speaker': speaker, 'started_at': body.started_at.isoformat(), 'audio': body.audio})
+        # Sous le verrou de la séance, revérifié : un refus ou une arrivée passés pendant ce temps arrêtent le morceau.
+        async with self.lock(session):
+            if self.state(session) != 'on':
+                raise TableError(409, code='recording_off')
+            media_id = await self.opened(session, context, current, rid)
+            await self.media('POST', f'/api/v1/session-recordings/{media_id}/segments', rid, json={
+                'speaker_sub': speaker_sub, 'speaker': speaker, 'started_at': body.started_at.isoformat(),
+                'audio': body.audio})
         return {}
 
     async def speaker(self, actor, session, context, current, rid):
@@ -208,7 +245,9 @@ class SessionRecording:
         if current is None:
             return
         current.closed = True
-        if current.media_id is not None:
+        if current.refused:
+            await self.erase(session, current, rid)  # refusé : effacé, jamais fermé pour la nuit
+        elif current.media_id is not None:
             try:
                 await self.media('POST', f'/api/v1/session-recordings/{current.media_id}/close', rid)
             except TableError:

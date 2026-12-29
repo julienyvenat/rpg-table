@@ -218,7 +218,7 @@ export class VoiceChat{
     if(!track||this.status!=='on'||this.holding)return false;
     const secrets=to.map(id=>this.links.get(id)?.secret?.track).filter((t):t is MediaStreamTrack=>Boolean(t));
     if(!secrets.length)return false;
-    track.enabled=false;
+    track.enabled=false;if(this.session)this.session.copy.enabled=false;  // un échange privé n'est jamais enregistré
     for(const secret of secrets)secret.enabled=true;
     this.privateTo=[...to];this.holding=true;this.changed();return true;
   }
@@ -231,7 +231,7 @@ export class VoiceChat{
     try{this.recorder=new MediaRecorder(new MediaStream([copy]));}catch{copy.stop();return false;}
     this.recorder.ondataavailable=event=>{if(event.data.size)chunks.push(event.data);};
     this.recorder.onstop=()=>{copy.stop();this.clip=chunks.length?new Blob(chunks,{type:chunks[0].type}):null;this.changed();};
-    track.enabled=false;
+    track.enabled=false;if(this.session)this.session.copy.enabled=false;
     this.recorder.start();this.holding=true;this.changed();return true;
   }
 

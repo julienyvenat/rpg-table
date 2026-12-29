@@ -16,7 +16,7 @@ const TEXT={
     waiting:'Transcription en pause : un joueur arrivé n’a pas encore répondu',refused:'Transcription de la séance refusée : rien n’est enregistré',
     closed:'Séance close : la transcription se fera cette nuit',
     question:'Le MJ propose d’enregistrer la séance pour la transcrire après la partie (avec qui parle). Le texte sera lu par le MJ seul et l’audio effacé dès la transcription. Un seul refus suffit à l’annuler.',
-    accept:'J’accepte',refuse:'Je refuse',mic:'Votre micro du chat vocal est enregistré.',
+    accept:'J’accepte',refuse:'Je refuse',withdraw:'Retirer mon accord (arrête et efface l’enregistrement)',mic:'Votre micro du chat vocal est enregistré.',
     transcripts:'Transcriptions des séances',none:'Aucune séance transcrite pour l’instant.',read:'Lire',
     status:{recording:'en cours',pending:'en attente (cette nuit)',running:'en cours de transcription',done:'transcrite',failed:'échec, audio effacé'} as Record<string,string>,
     unavailable:'Transcription indisponible pour l’instant.'},
@@ -26,7 +26,7 @@ const TEXT={
     waiting:'Transcription paused: a player who arrived has not answered yet',refused:'Session transcription refused: nothing is recorded',
     closed:'Session closed: the transcription will run tonight',
     question:'The GM offers to record the session and transcribe it after the game (with who speaks). Only the GM will read the text, and the audio is erased once transcribed. A single refusal cancels it.',
-    accept:'I agree',refuse:'I refuse',mic:'Your voice chat microphone is being recorded.',
+    accept:'I agree',refuse:'I refuse',withdraw:'Withdraw my consent (stops and erases the recording)',mic:'Your voice chat microphone is being recorded.',
     transcripts:'Session transcripts',none:'No session transcribed yet.',read:'Read',
     status:{recording:'recording',pending:'waiting (tonight)',running:'transcribing',done:'transcribed',failed:'failed, audio erased'} as Record<string,string>,
     unavailable:'Transcription unavailable for now.'},
@@ -64,12 +64,16 @@ export function SessionRecordingBar({table}:{table:Table}){
       <button type="button" className="da-button small" disabled={busy} onClick={()=>send('/recording/consent','PUT',{accept:true})}>{text.accept}</button>
       <button type="button" className="secondary small" disabled={busy} onClick={()=>send('/recording/consent','PUT',{accept:false})}>{text.refuse}</button>
     </div>}
+    {player&&recording.mine===true&&(state==='asking'||state==='waiting'||state==='on')&&
+      <button type="button" className="secondary small" disabled={busy} onClick={()=>send('/recording/consent','PUT',{accept:false})}>{text.withdraw}</button>}
   </div>;
 }
 
 /** Dans le chat vocal : tant que l'enregistrement tourne et que ce micro est ouvert, un morceau part chaque minute. */
 export function SessionRecorder({table,chat}:{table:Table;chat:VoiceChat}){
   const [recording,refresh]=useSessionRecording(table);
+  // Un morceau refusé (partie en pause, arrivée d'un joueur…) arrête ce micro ; il repart plus tard si c'est encore « on ».
+  const [attempt,retry]=useState(0);
   const live=recording?.state==='on'&&chat.status==='on'&&chat.mic==='on'&&chat.quality==='ok';
   const csrf=useRef(table.me?.csrf_token);csrf.current=table.me?.csrf_token;
   useEffect(()=>{
@@ -80,12 +84,12 @@ export function SessionRecorder({table,chat}:{table:Table;chat:VoiceChat}){
           const audio=await base64(piece);
           await api(table.base+'/recording/pieces',{method:'POST',body:JSON.stringify({started_at:startedAt,audio})},csrf.current);
         }catch(error){
-          if((error as {status?:number}).status===409){chat.stopSession();refresh();}  // arrêtée entre-temps (refus, fin, arrivée)
+          if((error as {status?:number}).status===409){chat.stopSession();refresh();setTimeout(()=>retry(n=>n+1),30_000);}
         }
       })();
     });
     return()=>chat.stopSession();
-  },[live,chat,table.base,refresh]);
+  },[live,chat,table.base,refresh,attempt]);
   return chat.sessionRecording?<small className="session-recording-mic" role="status">{(TEXT[table.lang as Lang]||TEXT.fr).mic}</small>:null;
 }
 
