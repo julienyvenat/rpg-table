@@ -8,6 +8,7 @@ import {VoiceChat} from '../voice/voiceChat';
 import type {VoicePeer} from '../voice/voiceChat';
 import type {Table} from '../hooks/useTable';
 import {GuidedMessage} from './GuidedMessage';
+import {SessionRecorder} from './SessionRecording';
 
 type Lang='en'|'fr';
 const TEXT={
@@ -89,6 +90,7 @@ export function VoiceChatButton({table,tv=false}:{table:Table;tv?:boolean}){
       <button type="button" className="da-button" onClick={()=>{void chat.reconnect();}}>{text.reconnect}</button>
     </div>}
     {chat.status==='on'&&!fallback&&<VoiceDock chat={chat} table={table} text={text}/>}
+    {chat.status==='on'&&!table.context?.observer&&<SessionRecorder table={table} chat={chat}/>}
   </span>;
 }
 

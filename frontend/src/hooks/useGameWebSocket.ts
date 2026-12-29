@@ -147,6 +147,8 @@ export function useGameWebSocket(session:string,enabled:boolean,onExpire:()=>boo
           if(event.type==='session.ready'){drawings.current.color=typeof event.payload?.drawing_color==='string'?event.payload.drawing_color:null;for(const command of pending.current.values())ws.send(JSON.stringify(command));voice.current.emit('ready',null);return;}
           if(voice.current.owns(event.request_id)){if(event.type==='error')voice.current.emit('error',event.payload?.error?.code||'request_failed');return;}
           if(event.type.startsWith('voice.')){voice.current.emit(event.type,event.payload);return;}
+          // Transcription de la séance (saisie vocale, lot 5) : même canal, éphémère ; chaque écran relit son état.
+          if(event.type==='recording.updated'){voice.current.emit(event.type,event.payload);return;}
           if(event.type==='ack'){pending.current.delete(event.request_id||'');return;}
           if(event.type==='error'){pending.current.delete(event.request_id||'');setError(event.payload?.error?.code||'request_failed');return;}
           if(event.type==='presence.updated'){setOnline(Array.isArray(event.payload.subjects)?event.payload.subjects.filter((v:unknown)=>typeof v==='string'):[]);setStandIn(typeof event.payload.stand_in==='string'?event.payload.stand_in:null);return;}

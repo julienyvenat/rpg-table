@@ -22,6 +22,7 @@ type Send=(type:string,payload:Record<string,unknown>)=>boolean;
 
 // Réglages locaux de cet appareil (CV-4, CV-6) : jamais envoyés à la table.
 const VOLUMES='rpg-table.voice.volumes',PUSH='rpg-table.voice.push-to-talk';
+const PIECE_MS=60_000; // un morceau d'enregistrement de séance par minute (rpg-media : 90 s au plus)
 const SPEAK_LEVEL=0.02,SPEAK_HOLD_MS=400,POLL_MS=100; // niveau efficace (0..1) au-delà duquel quelqu'un parle ; maintien contre les à-coups
 const read=(key:string)=>{try{return JSON.parse(localStorage.getItem(key)||'null');}catch{return null;}};
 const write=(key:string,value:unknown)=>{try{localStorage.setItem(key,JSON.stringify(value));}catch{/* stockage refusé : le réglage ne dure que cette page */}};
@@ -40,6 +41,7 @@ export class VoiceChat{
   /** MJ IA : dernier extrait enregistré sur cet appareil, jamais envoyé ici (sa retranscription est le lot 3). */
   clip:Blob|null=null;
   private recorder:MediaRecorder|null=null;
+  private session:{copy:MediaStreamTrack;recorder:MediaRecorder|null;timer:ReturnType<typeof setTimeout>|null}|null=null;
   /** Repli à l'écrit (CV-13) : `weak` (perte, gigue ou aller-retour) ou `lost` (ICE coupé) ; seule une reconnexion y met fin. */
   quality:Quality='ok';
   /** Micro coupé par la personne elle-même (CV-3) ; « appuyer pour parler » (CV-6) et la touche tenue. */
@@ -139,6 +141,7 @@ export class VoiceChat{
   private route(){
     const track=this.stream?.getAudioTracks()[0];if(!track)return;
     track.enabled=this.sending&&!this.holding;  // pendant un échange privé, la piste publique reste coupée
+    if(this.session)this.session.copy.enabled=track.enabled;  // l'enregistrement de séance n'entend que ce que la table entend
     for(const link of this.links.values())void this.carry(link);
   }
   private async carry(link:Link){
@@ -200,7 +203,7 @@ export class VoiceChat{
   }
 
   /** Rend le micro au navigateur (son voyant s'éteint) : en quittant, et dès que le chat vocal est plein ou en panne. */
-  private release(){this.endPrivate();for(const track of this.stream?.getTracks()||[])track.stop();this.stream=null;}
+  private release(){this.stopSession();this.endPrivate();for(const track of this.stream?.getTracks()||[])track.stop();this.stream=null;}
 
   private kindOf(id:string){return this.peers.find(p=>p.peer_id===id)?.kind;}
   /** Une piste privée seulement entre un joueur et un MJ, jamais avec la télé ni entre joueurs. */
@@ -245,11 +248,41 @@ export class VoiceChat{
   /** Lot 3 (CV-12) : l'extrait n'est remis qu'une fois, puis oublié par l'appareil. */
   takeClip(){const clip=this.clip;this.clip=null;return clip;}
 
+  /** Saisie vocale, lot 5 (SV-12) : enregistrement de la séance, accepté par tous les joueurs. Une copie du micro, ouverte
+   *  seulement quand la table l'entend (ni micro coupé, ni échange privé, ni touche relâchée en « appuyer pour parler »),
+   *  remise par morceaux d'une minute, chacun lisible seul ; l'appareil n'en garde rien. */
+  recordSession(onPiece:(piece:Blob,startedAt:string)=>void){
+    const track=this.stream?.getAudioTracks()[0];
+    if(this.session||!track||this.status!=='on'||typeof MediaRecorder==='undefined')return false;
+    const copy=track.clone();copy.enabled=track.enabled;
+    const stream=new MediaStream([copy]);
+    const session={copy,recorder:null as MediaRecorder|null,timer:null as ReturnType<typeof setTimeout>|null};
+    const next=()=>{
+      const chunks:Blob[]=[],startedAt=new Date().toISOString();
+      let recorder:MediaRecorder;
+      try{recorder=new MediaRecorder(stream,{audioBitsPerSecond:32000});}catch{this.stopSession();return;}
+      recorder.ondataavailable=event=>{if(event.data.size)chunks.push(event.data);};
+      // Arrêtée (refus, fin, micro perdu) : le morceau en cours est jeté, rien ne part après.
+      recorder.onstop=()=>{if(chunks.length&&this.session===session)onPiece(new Blob(chunks,{type:chunks[0].type}),startedAt);};
+      recorder.start();session.recorder=recorder;
+      session.timer=setTimeout(()=>{recorder.stop();if(this.session===session)next();},PIECE_MS);
+    };
+    this.session=session;next();this.changed();return true;
+  }
+  stopSession(){
+    const session=this.session;if(!session)return;
+    this.session=null;
+    if(session.timer)clearTimeout(session.timer);
+    if(session.recorder&&session.recorder.state!=='inactive')session.recorder.stop();
+    session.copy.stop();this.changed();
+  }
+  get sessionRecording(){return this.session!==null;}
+
   /** État de chaque connexion, pour l'écran : `connected` quand le son passe. */
   state(peer:string){return this.links.get(peer)?.pc.connectionState||'new';}
 
   private closeLinks(){for(const id of [...this.links.keys()])this.drop(id);}
-  private close(){this.stopRecording();this.unwatch();this.closeLinks();this.peers=[];this.self='';}
+  private close(){this.stopSession();this.stopRecording();this.unwatch();this.closeLinks();this.peers=[];this.self='';}
   private drop(id:string){
     const link=this.links.get(id);if(!link)return;
     link.meter?.source.disconnect();this.lastVoice.delete(id);
