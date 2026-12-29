@@ -24,10 +24,11 @@ class Rules:
         self.requests, self.down = [], False
 
     def __call__(self, request):
+        if request.method != 'GET' or request.url.path != '/api/v1/editions/dnd5e-srd-5.2.1/resolution':
+            raise httpx.ConnectError('only the catalog is served')  # module and resolve: the engine does not answer
         self.requests.append(str(request.url))
         if self.down:
             raise httpx.ConnectError('down')
-        assert request.method == 'GET' and request.url.path == '/api/v1/editions/dnd5e-srd-5.2.1/resolution'
         return httpx.Response(200, json={'data': CATALOG, 'lang': request.url.params['lang'], 'license': 'CC-BY-4.0'})
 
 

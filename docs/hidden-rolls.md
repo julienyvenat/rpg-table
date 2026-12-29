@@ -102,10 +102,27 @@ l'annulation, `visibility: public` pour la révélation.
 
 Textes de l'indicateur et du rappel en français et en anglais (`lang` de la table).
 
+## Issue d'un jet à difficulté selon le module de la campagne (CDC Systèmes de règles multiples, SR-1)
+
+L'issue d'un jet caché qui a une difficulté et un seul d20 (`1d20+bonus`) vient du moteur de règles de la campagne, pas de
+la table. Avant le tirage, la table envoie à rpg-rules (`POST /api/v1/editions/{édition}/resolve`) un `ability_check` au
+DD du jet, avec un `rollers` au modificateur du jet et les vingt faces du dé déjà posées ; la réponse donne l'issue de
+chaque face, et le tirage retient celle du dé tiré (aucun dé n'est tiré par le moteur, RM-3).
+
+- `outcome` garde le nom du moteur : `critical_success`, `success`, `failure`, `critical_failure` (Starfinder 2e),
+  `success` ou `failure` (5e : `degree` absent, `success` booléen). Le groupe compte `success` et `critical_success`.
+- `result.outcome_label` : le libellé du degré, pris dans `degrees` de la vue du module, dans la langue du jet ; il
+  sert au journal du MJ. Les joueurs ne le reçoivent qu'avec la révélation.
+- `result.outcome_source` (MJ seul) : `rules`, ou `fallback` quand rpg-rules ne répond pas ou que le jet n'est pas un
+  seul d20 : l'issue est alors « réussite si total ≥ DD, sinon échec », sans degré, et l'interface du MJ le signale.
+- Le DD, l'issue, le libellé et la source restent côté MJ jusqu'à la révélation, comme avant.
+
 ## Tests
 
 - `tests/test_hidden_rolls.py` : tirage et issue, projection, aucune fuite par rôle sur REST, MCP et WebSocket,
   reprise, révélation, annulation, liste TV.
+- `tests/test_hidden_rolls_systems.py` : Starfinder (+15 contre DD 15 : un 10 donne `critical_success`, un 1 donne
+  `failure`), 5e inchangée, repli sans rpg-rules, aucun DD ni degré chez les joueurs avant la révélation, groupe.
 - `tests/test_hidden_group_rolls.py` (lot 4) : règle lue dans le catalogue de rpg-rules, issue de groupe, jet de groupe
   à 3 joueurs sans fuite par REST, MCP et WebSocket, détail complet côté MJ / console de l'hôte, joueur absent,
   annulation du groupe et d'un membre, rpg-rules indisponible, cibles et rejeu.

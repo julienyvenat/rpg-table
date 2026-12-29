@@ -323,6 +323,35 @@ class RulesGateway:
         except (httpx.HTTPError, OSError, ValueError, TypeError, KeyError):
             return fallback('rules_unavailable', request['action'])
 
+    async def check_outcomes(self, edition, modifier, dc, lang, rid):
+        """The engine's verdict for each face of the d20 on an ability check at this modifier and DC, as
+        {face: {outcome, label}}: the table never judges a hidden roll itself (SR-1). The degree is kept when the engine
+        names one, else success or failure; labels come from the module's `degrees`. None when the engine cannot say."""
+        module = await self.module(edition, lang, rid)
+        faces = ((module or {}).get('dice') or {}).get('faces')
+        abilities = (module or {}).get('abilities')
+        if not abilities or faces != 20 or not -100 <= modifier <= 100:
+            return None
+        names = {f'face{face}': face for face in range(1, faces + 1)}
+        request = {'contract_version': '1', 'context': {'phase': 'out_of_combat', 'creatures': [{'id': name} for name in names]},
+                   'action': {'kind': 'ability_check', 'ability': abilities[0]['id'], 'dc': dc,
+                              'rollers': [{'creature': name, 'modifier': modifier} for name in names]},
+                   'rolls': [{'id': f'ability_check:{name}', 'dice': [face]} for name, face in names.items()]}
+        data = await self.resolve(edition, request, lang, rid)
+        if data.get('outcome') != 'effects':
+            return None
+        labels = {d['id']: d['label'] for d in module['degrees']}
+        found = {}
+        for effect in data.get('effects') or []:
+            if not isinstance(effect, dict) or effect.get('brick') != 'outcome.d20_test':
+                continue
+            face = names.get(str(effect.get('roll_id')).removeprefix('ability_check:'))
+            outcome = effect.get('degree') if isinstance(effect.get('degree'), str) else (
+                {True: 'success', False: 'failure'}.get(effect.get('success')))
+            if face is not None and outcome is not None:
+                found[face] = {'outcome': outcome[:40], 'label': labels.get(outcome)}
+        return found if len(found) == faces else None
+
     async def monster(self, edition, slug, rid):
         key = (edition, slug)
         if key not in self.monsters:
