@@ -13,6 +13,8 @@ import type {Token} from '../types';
 import type {Catalog} from './Conditions';
 import type {HiddenRoll} from '../hooks/useHiddenRolls';
 import {impossible,RollNotices,useDiceMode} from './RulesRolls';
+import {useRulesModule} from '../hooks/useRulesModule';
+import type {RulesModule} from '../hooks/useRulesModule';
 import type {RollNotice} from './RulesRolls';
 
 type Mode='normal'|'advantage'|'disadvantage';
@@ -107,6 +109,11 @@ export function OneClickRolls({table,catalog,token,targets,attacks=false,request
   const [target,setTarget]=useState(''),[current,setCurrent]=useState<Roll|null>(null),[proposal,setProposal]=useState<Proposal|null>(null);
   const [chosen,setChosen]=useState<Mode>('normal'),[typed,setTyped]=useState<number[]>([0]),[result,setResult]=useState<any>(null),[raw,setRaw]=useState<any>(null);
   const [request,setRequest]=useState<HiddenRoll|null>(null),[done,setDone]=useState('');
+  // The campaign's rules module says which modes exist (no advantage in Starfinder 2e) and the die's faces (SR-12);
+  // not read yet: the modes and the die of the contract.
+  const module=useRulesModule(table);
+  const modes:Mode[]=module.modes.length?module.modes.map(m=>m.id as Mode):['normal','advantage','disadvantage'];
+  const sides=module.dice?.faces||20,dieText=(text:string)=>text.replace('d20','d'+sides);
   if(!token)return null;
   const {checks,attacks:weapons,unavailable}=rollsOf(options,catalog,token,table.lang,target);
   // Lot 3: the GM's open requests for a roll of this sheet light their button up (JU-2).
@@ -125,7 +132,7 @@ export function OneClickRolls({table,catalog,token,targets,attacks=false,request
   // Rules engine unreachable or unable to decide: the table rolls the raw total (server dice, or the faces typed).
   const fallback=async(roll:Roll,mode:Mode,entered?:number[])=>{
     if(request)return respond(request,mode,entered);
-    const expression=`1d20${signed(roll.bonus).replace('−','-')}${mode==='normal'?'':mode==='advantage'?' adv':' dis'}`;
+    const expression=`1d${sides}${signed(roll.bonus).replace('−','-')}${mode==='normal'?'':mode==='advantage'?' adv':' dis'}`;
     const answer=await table.mutate('/rolls',{expression,reason:roll.label,lang:table.lang,...(entered?{entered}:{})});
     if(answer)setRaw(answer);
   };
@@ -158,8 +165,8 @@ export function OneClickRolls({table,catalog,token,targets,attacks=false,request
     if(dice.mode==='server'&&mode==='normal'&&!notice)await(ask?respond(ask,'normal'):finish(roll,'normal'));
   };
   const pick=(mode:Mode)=>{setChosen(mode);setTyped(mode==='normal'?[0]:[0,0]);};
-  const wrong=typed.find(v=>v&&(v<1||v>20));
-  const ready=typed.every(v=>v>=1&&v<=20);
+  const wrong=typed.find(v=>v&&(v<1||v>sides));
+  const ready=typed.every(v=>v>=1&&v<=sides);
   const busy=table.busy||!dice.loaded||!table.game.snapshot||table.game.snapshot.version<1;
   const list=attacks?weapons:checks;
   return <section className="panel one-click" aria-label={attacks?t.attacks:t.skills}>
@@ -183,15 +190,15 @@ export function OneClickRolls({table,catalog,token,targets,attacks=false,request
         if(dice.mode==='server')finish(current,chosen);else if(ready)(proposal.id?finish(current,chosen,proposal.id,typed):fallback(current,chosen,typed));}}>
       <p className="eyebrow">{current.label} {signed(current.bonus)}</p>
       {proposal.notice&&<p className="small notice" role="status">{proposal.notice.message}</p>}
-      <div className="roll-modes" role="group">{(['normal','advantage','disadvantage'] as const).map(m=><button key={m} type="button"
-        className={chosen===m?'toggle on':'toggle'} aria-pressed={chosen===m} onClick={()=>pick(m)}>{t[m]}{proposal.mode===m&&proposal.id?` (${t.proposed})`:''}</button>)}</div>
-      {dice.mode==='manual'&&typed.map((value,i)=><label key={i}>{typed.length>1?(i?t.second:t.first):t.die}
-        <input className="die-input" type="number" inputMode="numeric" pattern="[0-9]*" min={1} max={20} required autoFocus={i===0} value={value||''}
+      {modes.length>1&&<div className="roll-modes" role="group">{modes.map(m=><button key={m} type="button"
+        className={chosen===m?'toggle on':'toggle'} aria-pressed={chosen===m} onClick={()=>pick(m)}>{t[m]}{proposal.mode===m&&proposal.id?` (${t.proposed})`:''}</button>)}</div>}
+      {dice.mode==='manual'&&typed.map((value,i)=><label key={i}>{dieText(typed.length>1?(i?t.second:t.first):t.die)}
+        <input className="die-input" type="number" inputMode="numeric" pattern="[0-9]*" min={1} max={sides} required autoFocus={i===0} value={value||''}
           onChange={e=>setTyped(old=>old.map((v,j)=>j===i?Number(e.target.value):v))}/></label>)}
-      {wrong!==undefined&&<p className="error" role="alert">{impossible(wrong,1,20,table.lang)}</p>}
+      {wrong!==undefined&&<p className="error" role="alert">{impossible(wrong,1,sides,table.lang)}</p>}
       <div className="controls"><button disabled={busy||dice.mode==='manual'&&!ready}>{dice.mode==='manual'?t.send:t.roll}</button></div>
     </form>}
-    {current&&result&&<OneClickResult result={result} roll={current} attack={attacks} lang={table.lang}/>}
+    {current&&result&&<OneClickResult result={result} roll={current} attack={attacks} lang={table.lang} module={module}/>}
     {attacks&&current?.damage&&hit(result)&&<DamageRoll key={result.resolution_id} table={table} token={token} roll={current} attack={result}
       manual={dice.mode==='manual'} busy={busy}/>}
     {current&&raw&&<p className="roll-total" role="status">{t.down} {raw.total}</p>}
@@ -272,17 +279,19 @@ function RawRoll({table,busy,manual}:{table:Table;busy:boolean;manual:boolean}){
   </form>;
 }
 
-function OneClickResult({result,roll,attack,lang}:{result:any;roll:Roll;attack:boolean;lang:'fr'|'en'}){
+function OneClickResult({result,roll,attack,lang,module}:{result:any;roll:Roll;attack:boolean;lang:'fr'|'en';module:RulesModule}){
   const t=TEXT[lang];
   if(result.outcome==='gm_referral')return <p className="small" role="status">{t.referral}</p>;
   const test=(result.rules?.effects||[]).find((e:any)=>e.brick==='outcome.d20_test');
   if(!test)return <RollNotices notices={result.notices}/>;
-  const verdict=attack?(test.success?t.hit:t.miss):test.success===null||test.success===undefined?t.gm:test.success?t.success:t.failure;
+  // A degree of success given by the rules (four in Starfinder 2e) is said with the module's name, critical included.
+  const degree=test.degree?module.degrees.find(d=>d.id===test.degree)?.label||test.degree:null;
+  const verdict=degree||(attack?(test.success?t.hit:t.miss):test.success===null||test.success===undefined?t.gm:test.success?t.success:t.failure);
   return <div className="roll-result" role="status">
     <p className="eyebrow">{roll.label}</p>
     <p className="die">{test.kept}{Array.isArray(test.dice)&&test.dice.length>1&&<small> ({test.dice.join(', ')})</small>}</p>
     <p>{typeof test.modifier==='number'&&<>{signed(test.modifier)} = </>}<strong data-field="total">{test.total}</strong></p>
-    <p className="verdict"><strong>{verdict}</strong>{test.critical?` — ${t.critical}`:''}</p>
+    <p className="verdict"><strong>{verdict}</strong>{test.critical&&!degree?` — ${t.critical}`:''}</p>
     <RollNotices notices={result.notices}/>
   </div>;
 }

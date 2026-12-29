@@ -86,6 +86,30 @@ d'un prix), `meters_per_foot`. `available: false` en texte seul ou si rpg-rules 
 l'interface n'affiche alors ni pastilles ni repos. Un repos (`POST /clock`, `rest`) doit être
 un `id` de `rests` (sinon 422) ; sa durée est celle de son `unit`.
 
+Lot 4 (Starfinder 2e, SR-12, SR-13) : la vue ajoute `saves` (sauvegardes propres au module,
+Vigueur / Réflexes / Volonté) et `natural_always` (résultat naturel valable pour tous les tests
+du module, ex. « 20 naturel : un degré de mieux » ; vide en 5e, où le critique ne vaut que pour
+l'attaque). L'interface en tire :
+
+- les modes de jet proposés (`modes`) : aucun bouton Avantage / Désavantage si le module n'a que
+  `normal` ;
+- les bornes du vrai dé (`dice.faces`) ;
+- le nom du degré de réussite rendu par rpg-rules (`degree` de l'effet, libellé de `degrees`), à
+  la place de « touché / raté » ;
+- les sauvegardes du jet avec les règles (`saves`) ;
+- le libellé d'un 20 ou d'un 1 naturel sur le plateau de dés (`natural_always`).
+
+Les pastilles suivent `per_turn` (trois actions et une réaction en Starfinder 2e).
+
+Ce qui suppose encore la 5e (liste de `rpg-rules/docs/systemes-de-regles.md`) :
+- jets cachés (modes avantage / désavantage, réussite binaire) ;
+- initiative `1d20` ;
+- jet brut quand la fiche est injoignable ;
+- 0,3 m par pied quand `grid` manque ;
+- vision dans le noir ;
+- formes de zones de repli ;
+- compétences de marchandage et de crochetage.
+
 Migration5 ajoute combat=null aux états historiques. L'ancienne phase combat
 advisoire de la v04 (sans initiative) est remise en narrative, avec incrément de
 version ; carte, jetons, événements et dés sont préservés. Les empreintes des

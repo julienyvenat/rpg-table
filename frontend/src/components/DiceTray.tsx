@@ -3,7 +3,7 @@ import {useEffect,useState} from 'react';
 import type {Event} from '../types';
 import {playCue,prefersReducedMotion} from '../fx';
 
-type Shown={key:string;expression:string;total:number;reason:string;who:string;crit:string|null;sides:number;secret:boolean;revealed:boolean};
+type Shown={key:string;expression:string;total:number;reason:string;who:string;crit:string|null;natural:number|null;sides:number;secret:boolean;revealed:boolean};
 
 const sidesOf=(payload:any)=>{const term=(payload.terms||[]).find((item:any)=>item.sides);return Number(term?.sides)||20;};
 
@@ -13,13 +13,16 @@ export function useDiceTray(visual:boolean,sound:boolean,nameOf:(subject:string)
     if(event.type!=='roll.result')return;
     const payload=event.payload||{};
     const reveal=!visual||prefersReducedMotion();
-    setQueue(old=>[...old.slice(-3),{key:event.event_id||String(event.seq),expression:String(payload.expression||''),total:Number(payload.total),reason:typeof payload.reason==='string'?payload.reason:'',who:nameOf(payload.actor_sub),crit:payload.crit||null,sides:sidesOf(payload),secret:payload.visibility==='gm',revealed:reveal}]);
+    setQueue(old=>[...old.slice(-3),{key:event.event_id||String(event.seq),expression:String(payload.expression||''),total:Number(payload.total),reason:typeof payload.reason==='string'?payload.reason:'',who:nameOf(payload.actor_sub),crit:payload.crit||null,natural:typeof payload.natural==='number'?payload.natural:null,sides:sidesOf(payload),secret:payload.visibility==='gm',revealed:reveal}]);
     playCue('dice',sound);
   };
   return {queue,setQueue,push};
 }
 
-export function DiceTray({queue,setQueue,sound}:{queue:Shown[];setQueue:(update:(old:Shown[])=>Shown[])=>void;sound:boolean}){
+/** `naturals`: what a natural face means for every test of the campaign's rules module (« 20 naturel : un degré de mieux »
+ *  in Starfinder 2e); without one, a natural 20 or 1 of a d20 keeps the tray's critical wording. */
+export function DiceTray({queue,setQueue,sound,naturals}:{queue:Shown[];setQueue:(update:(old:Shown[])=>Shown[])=>void;sound:boolean;
+  naturals?:Record<string,{id:string;label:string}>}){
   const current=queue[0];
   const [face,setFace]=useState(1);
   useEffect(()=>{
@@ -30,7 +33,9 @@ export function DiceTray({queue,setQueue,sound}:{queue:Shown[];setQueue:(update:
     return()=>{clearInterval(spin);clearTimeout(stop);};
   },[current?.key,current?.revealed]);
   if(!current)return null;
-  const label=current.crit==='crit'?'Réussite critique !':current.crit==='fumble'?'Échec critique !':'';
+  const said=naturals&&Object.keys(naturals).length>0;
+  const label=said?(current.crit&&current.natural!==null?naturals![String(current.natural)]?.label||'':'')
+    :current.crit==='crit'?'Réussite critique !':current.crit==='fumble'?'Échec critique !':'';
   return <div className={['dice-tray',current.revealed?'revealed':'rolling',current.crit||''].filter(Boolean).join(' ')} onClick={()=>setQueue(old=>old.slice(1))}>
     <div className={'die d'+current.sides} aria-hidden="true"><span>{current.revealed?current.total:face}</span></div>
     <div className="dice-text" role="status" aria-live="polite">

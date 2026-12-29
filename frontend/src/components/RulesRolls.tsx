@@ -8,6 +8,8 @@ import type {Table} from '../hooks/useTable';
 import type {Token} from '../types';
 import type {Catalog} from './Conditions';
 import {AskGm,latestRequest,rangeNote} from './Ranges';
+import {useRulesModule} from '../hooks/useRulesModule';
+import type {RulesModule} from '../hooks/useRulesModule';
 import type {RangeRequest,Ranges,Weapon} from './Ranges';
 
 export type RollNotice={roll:string;creature?:string|null;mode?:string|null;message:string;reroll:boolean;entered?:number[];kept?:number;
@@ -75,12 +77,14 @@ export function useDiceMode(table:Table){
   return {...modes,mode:modes.effective,setMine:(mode:'server'|'manual'|null)=>put('me',mode),setCampaign:(mode:'server'|'manual')=>put('campaign',mode)};
 }
 
-function summary(result:any,kind:string){
+function summary(result:any,kind:string,module:RulesModule){
   if(!result)return '';
   if(result.outcome==='gm_referral')return result.rules?.referral?.reason==='rules_unavailable'?'Moteur de règles injoignable : le MJ tranche.':'Renvoyé au MJ : les règles ne peuvent pas trancher.';
   if(result.outcome==='roll_required')return result.server_rolls?.length?'':'Lancez vos dés.';
   const tests=(result.rules?.effects||[]).filter((e:any)=>e.brick==='outcome.d20_test');
-  return tests.map((t:any)=>t.automatic==='fail'?'Échec automatique.':`Total ${t.total} : ${t.success?(kind==='attack_roll'?'touché':'réussite'):(kind==='attack_roll'?'raté':'échec')}${t.critical?' (critique)':''}.`).join(' ');
+  // A degree of success given by the rules (four in Starfinder 2e) is said with the module's name.
+  const degree=(t:any)=>t.degree?(module.degrees.find(d=>d.id===t.degree)?.label||t.degree).toLowerCase():null;
+  return tests.map((t:any)=>t.automatic==='fail'?'Échec automatique.':`Total ${t.total} : ${degree(t)||`${t.success?(kind==='attack_roll'?'touché':'réussite'):(kind==='attack_roll'?'raté':'échec')}${t.critical?' (critique)':''}`}.`).join(' ');
 }
 
 const KINDS:[string,string][]=[['attack_roll','Attaque'],['saving_throw','Sauvegarde'],['ability_check','Test de caractéristique']];
@@ -92,7 +96,10 @@ export function RulesRoll({table,catalog,rollers,targets,kinds=KINDS.map(k=>k[0]
   const snapshot=table.game.snapshot!;
   const [kind,setKind]=useState(kinds[0]),[roller,setRoller]=useState(rollers[0]?.id||''),[target,setTarget]=useState(''),[bonus,setBonus]=useState(0);
   const [ability,setAbility]=useState(''),[dc,setDc]=useState(10),dice=useDiceMode(table),mode=dice.mode,setMode=dice.setMine,[result,setResult]=useState<any>(null);
-  const body=useRef<Record<string,unknown>|null>(null);
+  const body=useRef<Record<string,unknown>|null>(null),module=useRulesModule(table);
+  // A saving throw of the module's own saves when it has some (Fortitude, Reflex, Will in Starfinder 2e), else an ability.
+  const saves=kind==='saving_throw'&&module.saves.length>0,choices=saves?module.saves.map(s=>({id:s.id,name:s.label})):catalog.abilities;
+  useEffect(()=>{if(!choices.some(c=>c.id===ability))setAbility('');},[kind,saves]);// eslint-disable-line react-hooks/exhaustive-deps
   useEffect(()=>{if(!rollers.some(t=>t.id===roller))setRoller(rollers[0]?.id||'');},[rollers,roller]);
   const others=useMemo(()=>targets.filter(t=>t.id!==roller),[targets,roller]);
   // CDC Mesure des distances, lot 2: the weapon's range checked by the table (MD-7), an exception granted by the GM (MD-13).
@@ -124,11 +131,11 @@ export function RulesRoll({table,catalog,rollers,targets,kinds=KINDS.map(k=>k[0]
         <label>Cible<select required value={target} onChange={e=>setTarget(e.target.value)}><option value="">Choisir…</option>
           {others.map(t=>{const b=source?range!.ranges.bands[t.id]:undefined;
             return <option key={t.id} value={t.id} className={b?.band==='out_of_range'?'out-of-range':undefined}>{label(t.name)}{b?` — ${rangeNote(b,range!.ranges.approximate)}`:''}</option>;})}</select></label>
-        <label>Bonus d’attaque<input type="number" min={-20} max={30} value={bonus} onChange={e=>setBonus(Number(e.target.value))}/></label>
+        <label>Bonus d’attaque<input type="number" min={-20} max={50} value={bonus} onChange={e=>setBonus(Number(e.target.value))}/></label>
       </>:<>
-        <label>Caractéristique<select required value={ability} onChange={e=>setAbility(e.target.value)}><option value="">Choisir…</option>
-          {catalog.abilities.map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
-        <label>DD annoncé<input type="number" min={0} max={40} value={dc} onChange={e=>setDc(Number(e.target.value))}/></label>
+        <label>{saves?'Sauvegarde':'Caractéristique'}<select required value={ability} onChange={e=>setAbility(e.target.value)}><option value="">Choisir…</option>
+          {choices.map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
+        <label>DD annoncé<input type="number" min={0} max={60} value={dc} onChange={e=>setDc(Number(e.target.value))}/></label>
       </>}
       <fieldset className="dice-mode"><legend>Dés</legend>
         <label className="check"><input type="radio" name={'dice-'+title} checked={mode==='server'} onChange={()=>setMode('server')}/>Dés de la table</label>
@@ -138,7 +145,7 @@ export function RulesRoll({table,catalog,rollers,targets,kinds=KINDS.map(k=>k[0]
     </form>
     {asked.length>0&&<RealDice rolls={asked} notices={result.notices} reroll={result.reroll} busy={table.busy} onSubmit={rolls=>send({rolls})}/>}
     {asked.length===0&&<RollNotices notices={result?.notices}/>}
-    {result&&summary(result,kind)&&<p className="small" role="status">{summary(result,kind)}</p>}
+    {result&&summary(result,kind,module)&&<p className="small" role="status">{summary(result,kind,module)}</p>}
   </section>;
 }
 
