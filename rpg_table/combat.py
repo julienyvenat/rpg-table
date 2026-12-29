@@ -143,9 +143,10 @@ def remove_combatant(state, token_id):
         combat.get('spent', {}).pop(combat['active_token_id'], None)
 
 
-def move_in_combat(state, token, command, role, cells=None, climb=None):
+def move_in_combat(state, token, command, role, cells=None, climb=None, meters_per_foot=0.3):
     """`cells`: length of the path around the walls (lot 6, MV-26); the straight distance without walls. `climb`: a
-    move in height (HA-3), `(cost in feet, speed of its mode in feet)` as rpg-rules measured them."""
+    move in height (HA-3), `(cost in feet, speed of its mode in feet)` as rpg-rules measured them. `meters_per_foot`:
+    the `grid` facet of the campaign's rules module (SR-3); 0.3 (1.5 m for 5 ft) when the module gives none."""
     combat = state.get('combat')
     if not combat:
         raise TableError(409)
@@ -158,7 +159,7 @@ def move_in_combat(state, token, command, role, cells=None, climb=None):
         cells = max(abs(command.x - token['x']), abs(command.y - token['y']))
     cost = Decimal(cells) * Decimal(str(state['map']['distance_per_cell']))
     if state['map']['unit'] == 'm':
-        cost /= Decimal('0.3')  # 1,5 m pour 5 pieds, comme rpg-rules (`zones.meters_per_foot`) et la règle « Mesurer »
+        cost /= Decimal(str(meters_per_foot))  # `zones.meters_per_foot` du module, comme la règle « Mesurer »
     speed = Decimal(str(entry['walk_speed_ft']))
     if climb is not None:
         # Flying uses its own speed; the table already set it to 0 for a creature its conditions stop.

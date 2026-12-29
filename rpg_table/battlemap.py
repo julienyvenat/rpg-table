@@ -78,7 +78,8 @@ class Move(Versioned):
         return self
 
 
-def change_state(state, action, command, token_id, *, actor, role, owners, cells=None, climb=None, altitude=None):
+def change_state(state, action, command, token_id, *, actor, role, owners, cells=None, climb=None, altitude=None,
+                 meters_per_foot=0.3):
     """Apply only after operation lookup/version check in the write transaction. `altitude`: where a created or moved
     token stands, the ground of an altitude zone included (HA-6); None leaves it as the command says."""
     # owner_sub is derived afresh; never accepted as an input field.
@@ -116,7 +117,7 @@ def change_state(state, action, command, token_id, *, actor, role, owners, cells
             payload.pop('override_speed', None)
             if state['phase'] == 'combat':
                 from rpg_table.combat import move_in_combat
-                move_in_combat(state, token, command, role, cells, climb)
+                move_in_combat(state, token, command, role, cells, climb, meters_per_foot)
             token.update(payload)
             if altitude is not None:
                 token['altitude_m'] = altitude
