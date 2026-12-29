@@ -4,7 +4,7 @@ from decimal import Decimal
 import math
 import json
 import re
-from typing import Annotated, Literal
+from typing import Annotated
 
 from pydantic import Field, StrictBool, field_validator
 
@@ -25,14 +25,18 @@ class Start(Versioned):
 
 
 class Spend(Versioned):
-    """Marks an action, a bonus action or a reaction used (or unused after a mistaken tap), CB-DA-5."""
+    """Marks one action pip of the rules module used (or unused after a mistaken tap), CB-DA-5 and SR-12."""
     token_id: str = Field(pattern=r'^[0-9a-f-]{36}$')
-    resource: Literal['action', 'bonus', 'reaction']
+    resource: str = Field(pattern=r'^[a-z][a-z0-9_]{0,39}$')
     used: StrictBool = True
 
 
-def spend(state, command, *, role, actor_sub, owners):
-    """Action and bonus action on the combatant's own turn; a reaction at any time, once until its next turn."""
+def spend(state, command, *, role, actor_sub, owners, economy):
+    """`economy`: the module's pips (`per_turn`). Each is used up to its count, on the combatant's own turn unless its
+    timing is `any_time`, and comes back at the start of the combatant's next turn."""
+    slot = next((s for s in economy if s['id'] == command.resource), None)
+    if slot is None:
+        raise TableError(422)
     combat = state.get('combat')
     if not combat:
         raise TableError(409)
@@ -44,12 +48,16 @@ def spend(state, command, *, role, actor_sub, owners):
         raise TableError(404)  # a hidden combatant does not exist for players, as for every token command
     if role != 'gm' and (not token['source_ref'].startswith('characters:') or owners.get(token['source_ref']) != actor_sub):
         raise TableError(403)
-    if command.resource != 'reaction' and combat['active_token_id'] != token_id:
+    if slot['timing'] != 'any_time' and combat['active_token_id'] != token_id:
         raise TableError(409)
-    used = set(combat.setdefault('spent', {}).get(token_id, []))
-    (used.add if command.used else used.discard)(command.resource)
+    used = list(combat.setdefault('spent', {}).get(token_id, []))
+    if command.used and used.count(slot['id']) < slot['count']:
+        used.append(slot['id'])
+    elif not command.used and slot['id'] in used:
+        used.remove(slot['id'])
+    order = [s['id'] for s in economy]
     if used:
-        combat['spent'][token_id] = [r for r in ('action', 'bonus', 'reaction') if r in used]
+        combat['spent'][token_id] = sorted(used, key=lambda r: order.index(r) if r in order else len(order))
     else:
         combat['spent'].pop(token_id, None)
 
@@ -112,7 +120,7 @@ def next_combat(state):
     if index == 0:
         combat['round'] += 1
     combat['moved_ft'] = 0
-    combat.setdefault('spent', {}).pop(ids[index], None)  # its action, bonus action and reaction come back
+    combat.setdefault('spent', {}).pop(ids[index], None)  # its action pips come back
 
 
 def remove_combatant(state, token_id):

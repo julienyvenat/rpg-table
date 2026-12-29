@@ -13,6 +13,7 @@ import pytest
 
 from rpg_table.errors import TableError
 from tests.support.real_hub import StateReferences
+from tests.support.rules_module import module_response
 from tests.test_battlemap import operation, owned
 from tests.test_rooms import auth, live, path  # noqa: F401 (fixture)
 from tests.test_state import body
@@ -23,10 +24,14 @@ class Rules:
 
     def __init__(self):
         self.requests, self.down = [], False
+        self.facets = None  # the 5e module; a test may serve another one (tests/support/rules_module.py)
 
     def __call__(self, request):
         if self.down:
             raise httpx.ConnectError('down')
+        module = module_response(request, self.facets)  # the campaign's rules module: rests, action pips (SR-3)
+        if module is not None:
+            return module
         payload = json.loads(request.content)
         self.requests.append(payload)
         action, rolls = payload['action'], {r['id']: r for r in payload.get('rolls', [])}

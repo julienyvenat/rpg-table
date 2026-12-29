@@ -33,6 +33,8 @@ MAX_STEPS = 4
 MAX_RESPONSE = 1024 * 1024
 TEXT_LIMIT = 4000
 CATALOG_TTL = 300  # seconds: a changed rules definition reaches the table without a restart (ET-0)
+MODULE_FACETS = ('resolution', 'action_economy', 'abilities_skills', 'currency', 'grid')
+IDENT = re.compile(r'[a-z][a-z0-9_]{0,39}')
 ROLL_EXPRESSIONS = {'single': '1d20', 'highest': '1d20 adv', 'lowest': '1d20 dis'}
 
 
@@ -83,7 +85,7 @@ class ClockCommand(Strict):
     seconds: StrictInt | None = Field(default=None, ge=0, le=10 ** 9)
     duration: dict | None = None
     activity: dict | None = None
-    rest: Literal['short', 'long'] | None = None
+    rest: str | None = Field(default=None, pattern=r'^[a-z][a-z0-9_]{0,39}$')  # a rest of the rules module (`rests`)
     visible: StrictBool | None = None
     lang: Literal['en', 'fr'] = 'en'
 
@@ -211,6 +213,51 @@ def fallback(reason, action, detail=None):
 TEXT_ONLY = 'text-only'
 
 
+def text(value, limit=60):
+    return str(value)[:limit] if isinstance(value, (str, int)) else ''
+
+
+def items(value, limit=40):
+    return [v for v in value[:limit] if isinstance(v, dict) and IDENT.fullmatch(str(v.get('id', '')))] if isinstance(value, list) else []
+
+
+def module_view(module, facets):
+    """What the table shows and checks from the campaign's rules module (SR-3), in one language; nothing is assumed
+    for a facet the module does not provide."""
+    resolution, economy = facets.get('resolution') or {}, facets.get('action_economy') or {}
+    abilities, currency, grid = facets.get('abilities_skills') or {}, facets.get('currency') or {}, facets.get('grid') or {}
+    labels, kernel = resolution.get('labels') or {}, resolution.get('kernel') or {}
+    modes = list(kernel.get('modes') or {})
+    natural = {test: {str(face): {'id': text(result, 40), 'label': text(labels.get(result, result))}
+                      for face, result in faces.items()} for test, faces in (kernel.get('natural_results') or {}).items()
+               if isinstance(faces, dict)}
+    dice = kernel.get('dice') if isinstance(kernel.get('dice'), dict) else None
+    coins = (currency.get('trade') or {}).get('coins') or {}
+    coin_labels = currency.get('coin_labels') or {}
+    return {
+        'module': {'id': text(module.get('id'), 80), 'version': text(module.get('version'), 20)},
+        'dice': {'count': dice.get('count'), 'faces': dice.get('faces')} if dice else None,
+        'modes': [{'id': m, 'label': text(labels.get(m, m))} for m in sorted(modes, key=lambda m: m != 'normal')],
+        'degrees': [{'id': d, 'label': text(labels.get(d, d))} for d in kernel.get('degrees') or [] if isinstance(d, str)],
+        'natural_results': natural,
+        'per_turn': [{'id': s['id'], 'count': s['count'] if type(s.get('count')) is int and 0 < s['count'] <= 10 else 1,
+                      'timing': 'any_time' if s.get('timing') == 'any_time' else 'own_turn', 'label': text(s.get('label') or s['id'])}
+                     for s in items(economy.get('per_turn'), 10)],
+        'movement': {'label': text((economy.get('movement') or {}).get('label'))} if economy.get('movement') else None,
+        'rests': [{'id': r['id'], 'unit': text(r.get('unit'), 40), 'label': text(r.get('label') or r['id'])}
+                  for r in items(economy.get('rests'), 10)],
+        'abilities': [{'id': a, 'label': text((abilities.get('labels') or {}).get(a, a)),
+                       'abbreviation': text((abilities.get('abbreviations') or {}).get(a, a), 8)}
+                      for a in (abilities.get('abilities') or [])[:20] if isinstance(a, str) and IDENT.fullmatch(a)],
+        'skills': [{'id': k['id'], 'ability': text(k.get('ability'), 40), 'label': text(k.get('label') or k['id'])}
+                   for k in items(abilities.get('skills'), 60)],
+        'coins': sorted(({'id': c, 'value': v, 'name': text((coin_labels.get(c) or {}).get('name') or c),
+                          'abbreviation': text((coin_labels.get(c) or {}).get('abbreviation') or c, 8)}
+                         for c, v in coins.items() if IDENT.fullmatch(c) and type(v) is int and v > 0), key=lambda c: -c['value']),
+        'meters_per_foot': (grid.get('zones') or {}).get('meters_per_foot'),
+    }
+
+
 class RulesGateway:
     """Fixed-origin calls to rpg-rules; fixed-path sheet reads and writes to rpg-characters."""
 
@@ -221,6 +268,7 @@ class RulesGateway:
         self.catalogs = {}
         self.group_rules = {}
         self.ranges = {}
+        self.modules = {}
 
     @property
     def sources(self):
@@ -296,6 +344,33 @@ class RulesGateway:
                  'end_triggers': [str(e.get('description') or e.get('brick'))[:300] for e in c.get('end_triggers') or [] if isinstance(e, dict)][:20]}
                 for c in items[:200] if isinstance(c, dict) and isinstance(c.get('id'), str)]}
         return self.catalogs[key][1]
+
+    async def module(self, edition, lang, rid):
+        """The campaign's rules module as the table reads it (`module_view`); None for text only or if rpg-rules is
+        unreachable (asked again next time). A facet the module does not provide (404) stays empty."""
+        if edition == TEXT_ONLY or not re.fullmatch(r'[a-z0-9]+(?:[_.-][a-z0-9]+)*', edition or ''):
+            return None
+        key = (edition, lang)
+        if key not in self.modules or time.monotonic() - self.modules[key][0] > CATALOG_TTL:
+            facets, module = {}, None
+            try:
+                for facet in MODULE_FACETS:
+                    try:
+                        body = await self.call('GET', f'/api/v1/editions/{edition}/module/{facet}', rid, params={'lang': lang})
+                    except TableError as error:
+                        if error.status != 404:
+                            raise
+                        continue
+                    data = body.get('data') or {}
+                    module = module or data.get('module')
+                    facets[facet] = data.get('data') if isinstance(data.get('data'), dict) else {}
+                if not isinstance(module, dict):
+                    return None
+                view = module_view(module, facets)
+            except (TableError, httpx.HTTPError, OSError, ValueError, TypeError, AttributeError, KeyError):
+                return None
+            self.modules[key] = time.monotonic(), view
+        return deepcopy(self.modules[key][1])
 
     async def group_rule(self, edition, lang, rid):
         """Group success rule of the edition (resolution catalog `group_check`) with its citation; None if unknown."""
@@ -1351,6 +1426,13 @@ class Resolver:
             return {'available': False, 'conditions': [], 'abilities': [], 'catalog': None, 'round_seconds': round_seconds}
         return {'available': True, **catalog, 'round_seconds': round_seconds}
 
+    async def module(self, actor, session_id, lang, rid):
+        """The campaign's rules module (SR-3): action economy, rests, dice, abilities, skills and coins to show; public
+        rules, read by every member. `available: false` for text only or while rpg-rules does not answer."""
+        context = await self.rooms.hub.authorize(actor, session_id, rid, permission='read', running=False)
+        view = await self.gateway.module(context['edition_id'], lang, rid)
+        return {'available': view is not None, **(view or {})}
+
     async def pose(self, actor, session_id, command, rid):
         """Pose a condition (ET-1): rpg-rules decides with the target's save, immunities and stacking (ET-2, ET-3)."""
         if command.manual:
@@ -1602,10 +1684,14 @@ class Resolver:
                 if type(seconds) is not int:
                     # Not convertible or not validated: the GM states the seconds (referral returned).
                     return {'outcome': 'gm_referral', 'rules': estimate, 'version': current['version'], 'clock': state['clock']}
-            elif command.rest and seconds is None:
-                # PI-9: a rest alone is a GM action that takes its rules length (short_rest/long_rest);
+            module = await self.gateway.module(edition, 'en', rid)
+            rests = {r['id']: r['unit'] for r in module['rests']} if module else {}
+            if command.rest and module and command.rest not in rests:
+                raise TableError(422)  # not a rest of the campaign's rules module
+            if command.rest and seconds is None:
+                # PI-9: a rest alone is a GM action that takes its rules length (the module's unit, e.g. long_rest);
                 # `seconds: 0` records a rest within time that has already passed (after an ellipse).
-                seconds = await self.gateway.seconds(edition, command.rest + '_rest', rid)
+                seconds = await self.gateway.seconds(edition, rests[command.rest], rid) if command.rest in rests else None
                 if seconds is None:
                     return {'outcome': 'gm_referral', 'rules': None, 'version': current['version'], 'clock': state['clock']}
             result = {'outcome': 'effects', 'estimate': estimate, 'expired': [], 'ended': [], 'due': []}
@@ -1631,7 +1717,8 @@ class Resolver:
                                                server, actor, session_id, rid, step_prefix='rest:', visibility_of=hidden_rolls)
                 apply_response(state, data, sheets)
                 result['ended'] = [e for e in data.get('effects', []) if e.get('brick') == 'effect.remove_condition']
-            short_rest = await self.gateway.seconds(edition, 'short_rest', rid)
+            lengths = [await self.gateway.seconds(edition, unit, rid) for unit in rests.values()]
+            short_rest = min((length for length in lengths if length), default=None)  # the module's shortest rest
             # « À l'ellipse, liste des états expirés et question sur le repos » (décision du 24/11).
             result['ask_rest'] = bool(seconds and short_rest and seconds >= short_rest and not command.rest
                                       and state['phase'] != 'combat')

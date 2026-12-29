@@ -16,7 +16,7 @@ from rpg_table.keep_alive import KeepAlive
 # observateur admis, celles de la télé, toujours en vue publique (`view=tv`) quand la route a une vue. Rien d'autre :
 # une route absente d'ici, une écriture, le MCP ou une commande WebSocket hors `OBSERVER_COMMANDS` lui sont refusés.
 # Seule exception (lot 2, OB-8) : le chat des observateurs, un canal à part que lui seul écrit (`OBSERVER_WRITES`).
-OBSERVER_READS = re.compile(r'/api/v1/sessions/[0-9a-f-]{36}(?P<path>/ws|/browser-context|/observer-chat|/conditions/catalog|/zones/catalog'
+OBSERVER_READS = re.compile(r'/api/v1/sessions/[0-9a-f-]{36}(?P<path>/ws|/browser-context|/observer-chat|/conditions/catalog|/rules/module|/zones/catalog'
     r'|/travel|/scenes/files/[^/]+/\d+|/assets/[0-9a-f-]{36}/file|(?P<public>/party|/media|/media/[0-9a-f-]{36}/file'
     r'|/hidden-rolls|/zones|/measures|/scenes/stage|/world-map|/world-map/[^/]+/image|/voice/[0-9a-f-]{36}'
     r'|/voice/[0-9a-f-]{36}/\d+|/npc/[0-9a-f-]{36}/(?:audio|portrait)|/ambiance/source|/ambiance/library'

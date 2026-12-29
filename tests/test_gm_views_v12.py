@@ -29,6 +29,8 @@ class TimedRules(Rules):
         self.units = dict(UNITS)
 
     def __call__(self, request):
+        if request.method == 'GET':
+            return super().__call__(request)
         payload = json.loads(request.content)
         action = payload['action']
         if action['kind'] == 'convert_duration':
@@ -194,3 +196,19 @@ def test_partial_notes_keep_the_scene_and_a_hidden_clock_hides_the_rest_length(t
         change = until(alice, 'state.updated')['payload']['change']
         assert change == {'type': 'clock.advanced', 'visible': False}
         assert until(gm, 'state.updated')['payload']['change']['seconds'] == 28800
+
+
+def test_rests_are_those_of_the_rules_module(table):
+    """SR-3: the table offers and checks the module's rests; their length is the module's time unit."""
+    from tests.support.rules_module import other_module
+    live, rules, _ = table
+    rules.facets = other_module(json.loads(json.dumps(rules_module_economy()['per_turn'])),
+                                rests=[{'id': 'long', 'unit': 'day', 'label': 'Repos long'}])
+    clock(live, status=422, rest='short')
+    assert clock(live, rest='long')['clock']['seconds'] == 86400
+    assert {'kind': 'convert_duration', 'duration': {'amount': 1, 'unit': 'day'}} in [r['action'] for r in rules.requests]
+
+
+def rules_module_economy():
+    from tests.support.rules_module import FACETS
+    return FACETS['action_economy/en']['data']
