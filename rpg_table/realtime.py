@@ -78,6 +78,8 @@ class Peer:
     checked: float = -1e9
     delivered: float = -1e9
     seen_role: str = 'player'
+    # Trames déjà en file lors du dernier contrôle d'accès : produites avant lui, il les couvre (YVE-500, reprise à 0).
+    covered: int = 0
     # Aller-retour ping/pong mesuré par le client et renvoyé dans le ping suivant (page santé lot 1).
     latency_ms: int | None = None
     # Chat vocal (lot 0) : identifiant de cet écran dans le chat vocal de la partie, tant qu'il y est.
@@ -225,18 +227,26 @@ class Rooms:
         try:
             while True:
                 message = await peer.queue.get()
+                covered, peer.covered = peer.covered > 0, max(0, peer.covered - 1)
                 if message.get('type') == 'zone.preview.marker':
                     message = peer.previews.pop(message['key'], None)
                     if message is None:
                         continue
-                if message.get('transient') and time() < peer.actor['exp'] and monotonic() - peer.delivered < PREVIEW_RECHECK:
+                # A live preview frame may replace its marker after the check: it keeps its own rule.
+                if time() < peer.actor['exp'] and (monotonic() - peer.delivered < PREVIEW_RECHECK if message.get('transient')
+                                                   else covered):
                     role = peer.seen_role
                 else:
-                    # Membership/session/expiration checked at delivery as well as command time.
+                    # Membership/session/expiration checked at delivery as well as command time. One check covers the
+                    # frames already waiting, all produced before it: a resume at 0 replays its history (hundreds of
+                    # frames, the queue holds 100) without one hub round trip per frame holding the table (YVE-500).
+                    # Counted before the check: a frame produced during its round trips is checked again.
+                    waiting = peer.queue.qsize()
                     if self.browser is not None:
                         await self.browser.validate_actor(peer.actor)
                     context = await self.hub.authorize(peer.actor, peer.session_id, request_id(), permission='read')
                     role, peer.seen_role, peer.delivered = context['role'], context['role'], monotonic()
+                    peer.covered = waiting
                 if str(message.get('type', '')).startswith('observer_chat.'):
                     # Chat des observateurs (OB-8) : un observateur admis le reçoit tel quel (contrôlé à l'instant), nul autre.
                     if '_observer' in peer.actor:
@@ -1221,8 +1231,11 @@ class Rooms:
                     await self.queue(peer, {'v': 1, 'type': 'hidden_rolls.snapshot', 'payload': {'items': hidden}})
                 after = resume.after_seq
                 while after < snapshot['last_seq']:
+                    # Read on the event loop on purpose: many writers broadcast outside the room lock, and a yield here
+                    # would lose their live events for this screen (newer than the snapshot, before it joins the room).
+                    # A full queue (over 100 frames) still yields below, as before.
                     events, _ = self.store.messages(session_id, after, limit=50, role=audience, subject=subject,
-                                                    seer=peer.seer(context['role']))
+                                                    seer=peer.seer(context['role']), counted=False)
                     if not events:
                         break
                     for event in events:
