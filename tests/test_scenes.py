@@ -536,6 +536,53 @@ def test_a_launch_over_one_second_says_which_step_was_slow(table):
     assert slow_lines[-1]['authorize_ms'] < 1000 and slow_lines[-1]['publish_ms'] < 1000
 
 
+def settled(table):
+    """Attend les travaux lancés après la réponse au MJ (préchargement, suivi d'usage)."""
+    async def wait():
+        while table.scenes.background:
+            await asyncio.gather(*table.scenes.background, return_exceptions=True)
+    table.live.client.portal.call(wait)
+
+
+def test_the_launch_answers_after_diffusion_without_waiting_for_files_or_usage(table):
+    """Correction préprod YVE-512 : le MJ a sa réponse dès la diffusion ; le préchargement des fichiers et le suivi d'usage
+    suivent, un échec n'y touche ni la scène ni la partie, et ils s'arrêtent proprement avec le service."""
+    from time import monotonic
+    from rpg_table.logging_utils import JOURNAL
+    live, codex = table.live, table.codex
+    held = []
+
+    async def slow(request):
+        if '/media/' in request.url.path or request.url.path.endswith('/scenario-usage') and request.method == 'POST':
+            held.append(request.url.path)
+            await asyncio.sleep(30)
+        return codex(request)
+    table.scenes.sources.transport = httpx.MockTransport(slow)
+    begin = monotonic()
+    assert post(live, '/dock/launch').status_code == 200
+    assert monotonic() - begin < 5, 'le lancement attend encore le préchargement ou le suivi d’usage'
+    stage = live.client.get(path(live, 'scenes/stage'), headers=auth(live, 'alice')).json()
+    assert stage['scene'] == {'id': 'scene/dock', 'title': 'Le quai'}
+    pending = tuple(table.scenes.background)
+    assert pending and all(not task.done() for task in pending)
+    live.client.portal.call(table.scenes.close)
+    assert all(task.cancelled() for task in pending) and not table.scenes.background
+
+    # Un échec inattendu du préchargement : journalisé, la scène et la partie continuent.
+    async def broken(request):
+        if '/media/' in request.url.path:
+            raise RuntimeError('panne inattendue')
+        return codex(request)
+    table.scenes.sources.transport = httpx.MockTransport(broken)
+    table.scenes.files.clear()
+    assert post(live, '/dock/launch').status_code == 200
+    settled(table)
+    failed = [json.loads(text) for _, text in JOURNAL.lines if '"scene.background_failed"' in text]
+    assert failed and failed[-1]['level'] == 'WARNING' and 'panne' not in failed[-1].get('message', '')
+    assert live.client.get(path(live, 'scenes/stage'), headers=auth(live, 'alice')).json()['scene']['id'] == 'scene/dock'
+    assert post(live, '/off-script', {'off_script': True}).status_code == 200
+
+
 def test_prepared_loot_is_never_played_to_players_and_improvised_loot_goes_to_the_campaign_version(table):
     """Butin, lot 2 (BU-8, BU-9) : un butin préparé n'est jamais diffusé par la table (il passe par l'inventaire du
     groupe) ; le butin improvisé par le MJ ou le MJ IA est écrit dans la version de la campagne, sans doublon."""

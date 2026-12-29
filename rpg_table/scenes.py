@@ -197,6 +197,7 @@ class Scenes:
         self.decks = {}  # (universe, campaign, owner) -> (expires, ready elements) : lecture sans attente du codex
         self.files = OrderedDict()  # (universe, element, n) -> (bytes, mime), 32 fichiers au plus
         self.stops = {}  # session -> arrêt des textes d'attente du tour du MJ IA en cours
+        self.background = set()  # préchargements et suivi d'usage lancés après la réponse au MJ
         self.lock = asyncio.Lock()
         from rpg_table.upcoming import Upcoming
         self.upcoming = Upcoming(self)  # panneau « À venir » du MJ (accès rapide aux tables, lot 6)
@@ -323,6 +324,24 @@ class Scenes:
         for element_id, index in items:
             with suppress(TableError):
                 await self.file(context, element_id, index, rid)
+
+    def later(self, work, *args):
+        """Après la réponse au MJ (YVE-512) : un échec ne touche ni la scène ni la partie ; arrêté par ``close``."""
+        async def run():
+            try:
+                await work(*args)
+            except Exception as error:  # noqa: BLE001 - la scène est déjà diffusée
+                log_event('scene.background_failed', 'Scene follow-up work failed', 'WARNING',
+                          work=work.__name__, error=type(error).__name__)
+        task = asyncio.create_task(run())
+        self.background.add(task)
+        task.add_done_callback(self.background.discard)
+
+    async def close(self):
+        tasks = tuple(self.background)
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
 
     async def usage(self, context, resource_ids, rid):
         """Suivi d'usage du scénario (PS-15), au mieux : un codex indisponible ne bloque jamais la partie."""
@@ -531,8 +550,9 @@ class Scenes:
                                    music or next((i for i in items if i.get('kind') == 'music'), None), command, rid)
         with suppress(TableError):
             await self.elements(context, 'universe/' + self.universe(context), rid, kind='waiting_text')
-        await self.prefetch(context, [(item['id'], 0) for item in (image, music, narration) if item and assets(item)], rid)
-        await self.usage(context, [scene_id, *diffused], rid)
+        # Fichiers et suivi d'usage ne retardent pas la réponse : les écrans ont déjà la scène (YVE-512).
+        self.later(self.prefetch, context, [(item['id'], 0) for item in (image, music, narration) if item and assets(item)], rid)
+        self.later(self.usage, context, [scene_id, *diffused], rid)
         return response
 
     async def play(self, actor, session, command, rid):
