@@ -135,6 +135,7 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
             await claude.close()
             await light.close()
             await recovery.close()
+            await scenes.close()  # préchargements et suivi d'usage en cours
             await rooms.close()
             for transport in (hub.transport, getattr(sources, 'transport', None)):
                 if isinstance(transport, KeepAlive):
