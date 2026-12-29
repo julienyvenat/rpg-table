@@ -41,7 +41,7 @@ ralliement de la télé (lien du salon, joueurs connectés).
 ## Ce qu'il fait (OB-2) : rien, par liste blanche
 
 - **REST** : seulement `GET` (ou `HEAD`) des lectures de la télé (`OBSERVER_READS`) : `browser-context`,
-  `conditions/catalog`, `zones/catalog`, `travel`, `scenes/files/…`, `assets/{id}/file`, et avec `view=tv` obligatoire :
+  `conditions/catalog`, `rules/module`, `zones/catalog`, `travel`, `scenes/files/…`, `assets/{id}/file`, et avec `view=tv` obligatoire :
   `party`, `media`, `media/{id}/file`, `hidden-rolls`, `zones`, `measures`, `scenes/stage`, `world-map`,
   `world-map/{carte}/image`, `voice/{événement}[/{n}]`, `npc/{événement}/audio|portrait`, `ambiance/source`,
   `ambiance/library`, `ambiance/tracks/{piste}`. Toute autre route, toute écriture → 403.

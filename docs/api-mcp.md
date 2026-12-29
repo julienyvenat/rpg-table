@@ -83,7 +83,7 @@ source, langues et informations légales sont conservées dans les sorties autor
 | `roll` | `session_id`, `operation_id`, `expression`, `visibility?`, `reason?`, `lang?` | state pour public ; write MJ pour secret |
 | `start_combat` | `session_id`, `operation_id`, `expected_version`, `token_ids` refs `token/UUID` | write MJ |
 | `next_turn` | `session_id`, `operation_id`, `expected_version` | write MJ |
-| `spend_action` | `session_id`, `token_id`, `resource`, `operation_id`, `expected_version`, `used` | MJ, ou joueur pour son PJ |
+| `spend_action` | `session_id`, `token_id`, `resource` (pastille du module de règles, ex. `action`), `operation_id`, `expected_version`, `used` | MJ, ou joueur pour son PJ |
 | `identify_token` | `session_id`, `token_id`, `operation_id`, `expected_version`, `identified` | write MJ |
 | `end_combat` | `session_id`, `operation_id`, `expected_version` | write MJ |
 | `set_mode` | `session_id`, `operation_id`, `expected_version`, `mode` narration/exploration/combat | write MJ |

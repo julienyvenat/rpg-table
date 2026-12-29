@@ -109,10 +109,10 @@ def test_lot3_initiative_hexagon_silhouette_and_action_diamonds(harness):
         unknown = bar.locator('.combatant.unknown')
         expect(unknown).to_contain_text('Créature inconnue')
         assert unknown.locator('svg.shade').count() == 1 and unknown.locator('img').count() == 0 and 'Loup' not in bar.inner_text()
-        # Three diamonds; the spent action is greyed and announced as used.
+        # The three diamonds of the 5e module (SR-12); the spent action is greyed and announced as used.
         economy = page.get_by_role('group', name='Économie d’action')
         assert [b.get_attribute('aria-label') for b in economy.get_by_role('button').all()] == [
-            'Action utilisée', 'Bonus disponible', 'Réaction disponible']
+            'Action utilisée', 'Action bonus disponible', 'Réaction disponible']
         assert 'da-used' in economy.locator('.da-diamond').first.get_attribute('class')
         assert [page.evaluate("e => getComputedStyle(e).clipPath", d) for d in economy.locator('.da-diamond').element_handles()] == [
             'polygon(50% 0px, 100% 50%, 50% 100%, 0px 50%)'] * 3

@@ -37,6 +37,7 @@ def test_the_table_serves_the_module_of_the_campaign(live, monkeypatch):
     assert view['abilities'][4] == {'id': 'wis', 'label': 'Sagesse', 'abbreviation': 'SAG'}
     assert {'id': 'stealth', 'ability': 'dex', 'label': 'Discrétion'} in view['skills'] and len(view['skills']) == 18
     assert [c['abbreviation'] for c in view['coins']] == ['pp', 'po', 'pe', 'pa', 'pc'] and view['coins'][1]['value'] == 100
+    assert view['change'] == ['gp', 'sp', 'cp']  # a price is shown in these coins
     assert view['meters_per_foot'] == 0.3
     assert module(live, 'alice', 'en')['abilities'][4]['abbreviation'] == 'WIS'
 

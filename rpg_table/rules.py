@@ -254,6 +254,7 @@ def module_view(module, facets):
         'coins': sorted(({'id': c, 'value': v, 'name': text((coin_labels.get(c) or {}).get('name') or c),
                           'abbreviation': text((coin_labels.get(c) or {}).get('abbreviation') or c, 8)}
                          for c, v in coins.items() if IDENT.fullmatch(c) and type(v) is int and v > 0), key=lambda c: -c['value']),
+        'change': [c for c in (currency.get('trade') or {}).get('change') or [] if c in coins][:10],  # coins a price is shown in
         'meters_per_foot': (grid.get('zones') or {}).get('meters_per_foot'),
     }
 

@@ -18,6 +18,7 @@ import {GmSilence} from '../components/GuidedMessage';
 import {AiProviderLine,useAiProvider} from '../components/AiProvider';
 import {InitiativeBar} from '../components/InitiativeBar';
 import {TurnEconomy,metres,shown} from '../components/TurnEconomy';
+import {useRulesModule} from '../hooks/useRulesModule';
 import {TableRolls} from '../components/HiddenRolls';
 import {LootPanel} from '../components/Loot';
 import {MarketPanel} from '../components/Market';
@@ -205,7 +206,7 @@ function QuickActions({scope,act,busy}:{scope:string;act:(text:string)=>Promise<
 }
 
 function CombatSheet({table,character,act,catalog}:{table:Table;character?:Character;act:(text:string)=>Promise<boolean>|boolean;catalog:Catalog}){
-  const snapshot=table.game.snapshot!,combat=snapshot.combat;
+  const snapshot=table.game.snapshot!,combat=snapshot.combat,module=useRulesModule(table);
   const own=snapshot.tokens.find(t=>t.source_ref===character?.ref||t.owner_sub===table.me!.subject&&t.source_ref.startsWith('characters:'));
   const active=Boolean(combat&&own&&combat.active_token_id===own.id);
   const entry=combat?.order.find(e=>e.token_id===own?.id);
@@ -225,7 +226,7 @@ function CombatSheet({table,character,act,catalog}:{table:Table;character?:Chara
       {character&&<HpBar character={character}/>}
       <ConditionList token={own} snapshot={snapshot} catalog={catalog}/>
       <Concentration table={table} token={own}/>
-      <TurnEconomy snapshot={snapshot} token={own} lang={table.lang} editable send={(type,payload)=>table.game.send(type,{operation_id:op(),expected_version:snapshot.version,...payload})}
+      <TurnEconomy snapshot={snapshot} token={own} lang={table.lang} module={module} editable send={(type,payload)=>table.game.send(type,{operation_id:op(),expected_version:snapshot.version,...payload})}
         onEndTurn={()=>table.game.send('combat.end_turn',{operation_id:op(),expected_version:snapshot.version})}/>
       <dl className="stats-grid"><div><dt>CA</dt><dd>{character?.ac??'—'}</dd></div>{!entry&&<div><dt>Déplacement</dt><dd>{character?.speed_ft?shown(metres(character.speed_ft)):'—'}</dd></div>}</dl>
       {character?.detail&&<Resources detail={character.detail}/>}

@@ -10,24 +10,29 @@ import {api} from '../api';
 import {op} from '../modes';
 import type {Market,MarketLine,MarketStall} from '../hooks/useMarket';
 import type {Table} from '../hooks/useTable';
+import {useRulesModule,type RulesModule} from '../hooks/useRulesModule';
 
 const TEXT={
   fr:{title:'Marchand',buy:'Acheter',party:'avec la caisse',sell:'Vendre',haggle:'Marchander',sold:'Épuisé',refused:'Refusé',noPrice:'Prix à demander',
-    skills:{persuasion:'Persuasion',deception:'Tromperie',intimidation:'Intimidation'} as Record<string,string>,won:'Marchandage réussi',lost:'Marchandage raté',
+    won:'Marchandage réussi',lost:'Marchandage raté',
     yours:'À vendre',noBuy:'Ce marchand ne rachète rien.',nothing:'Rien à vendre.',open:'Ouvrir un étal',none:'Aucun marchand préparé dans le scénario.',
     close:'Fermer l’étal',price:'Prix (pc)',set:'Fixer',refuse:'Refuser',accept:'Accepter',show:'Montrer',hide:'Cacher',hidden:'caché',dc:'DD du marchandage',
     log:'Derniers échanges',bought:'achète',soldBy:'vend',bag:'sac commun',you:'vous'},
   en:{title:'Merchant',buy:'Buy',party:'with the party purse',sell:'Sell',haggle:'Haggle',sold:'Sold out',refused:'Refused',noPrice:'Ask the price',
-    skills:{persuasion:'Persuasion',deception:'Deception',intimidation:'Intimidation'} as Record<string,string>,won:'Haggling worked',lost:'Haggling failed',
+    won:'Haggling worked',lost:'Haggling failed',
     yours:'For sale',noBuy:'This merchant buys nothing.',nothing:'Nothing to sell.',open:'Open a stall',none:'No merchant prepared in the scenario.',
     close:'Close the stall',price:'Price (cp)',set:'Set',refuse:'Refuse',accept:'Accept',show:'Show',hide:'Hide',hidden:'hidden',dc:'Haggle DC',
     log:'Latest trades',bought:'buys',soldBy:'sells',bag:'party bag',you:'you'},
 };
-/** Prix en pièces : po, pa, pc (conversion d'affichage seulement ; les prix viennent du moteur de règles). */
-export const coins=(cp:number|null,lang:'en'|'fr')=>{
+/** Prix dans les pièces de rendu de la monnaie du module de règles (`change`, ex. po, pa, pc en 5e) ; affichage seulement :
+ *  les prix viennent du moteur de règles, en plus petite pièce. */
+export const coins=(cp:number|null,module:RulesModule)=>{
   if(cp===null)return '—';
-  const parts:[number,string][]=[[Math.floor(cp/100),lang==='fr'?'po':'gp'],[Math.floor(cp%100/10),lang==='fr'?'pa':'sp'],[cp%10,lang==='fr'?'pc':'cp']];
-  return parts.filter(([n])=>n>0).map(([n,c])=>`${n} ${c}`).join(' ')||`0 ${lang==='fr'?'pc':'cp'}`;
+  const change=module.change.map(id=>module.coins.find(c=>c.id===id)).filter((c):c is RulesModule['coins'][number]=>Boolean(c));
+  if(!change.length)return String(cp);
+  let left=cp;
+  const parts=change.map(c=>{const n=Math.floor(left/c.value);left-=n*c.value;return [n,c.abbreviation] as const;});
+  return parts.filter(([n])=>n>0).map(([n,c])=>`${n} ${c}`).join(' ')||`0 ${change.at(-1)!.abbreviation}`;
 };
 
 type Props={table:Table;market:Market;nameOf:(ref:string)=>string;gm?:boolean};
@@ -43,7 +48,7 @@ export function MarketPanel({table,market,nameOf,gm=false}:Props){
 }
 
 function Stall({table,stall,nameOf,gm}:{table:Table;stall:MarketStall;nameOf:(ref:string)=>string;gm:boolean}){
-  const t=TEXT[table.lang],mine=table.context?.character_ref||'';
+  const t=TEXT[table.lang],mine=table.context?.character_ref||'',module=useRulesModule(table);
   // Un échange envoyé bloque son bouton jusqu'à la prochaine mise à jour de l'étal : pas de double achat.
   const [sent,setSent]=useState<{at:string;keys:string[]}>({at:'',keys:[]});
   const waiting=(key:string)=>sent.at===stall.updated_at&&sent.keys.includes(key);
@@ -58,7 +63,7 @@ function Stall({table,stall,nameOf,gm}:{table:Table;stall:MarketStall;nameOf:(re
     <ul className="list market-lines">{stall.stock.map(line=><li key={line.line_id} className={line.hidden?'muted':''}>
       <div className="market-item"><strong>{line.name}{line.quantity>1?` ×${line.quantity}`:''}{line.hidden?` · ${t.hidden}`:''}</strong>
         {line.description&&<small>{line.description}</small>}
-        <small>{line.refused?t.refused:line.price_cp===null?t.noPrice:coins(price('buy',line.line_id,line.price_cp),table.lang)}</small>
+        <small>{line.refused?t.refused:line.price_cp===null?t.noPrice:coins(price('buy',line.line_id,line.price_cp),module)}</small>
         <HaggleNote table={table} h={haggled('buy',line.line_id)}/></div>
       {!gm&&mine&&<Buy table={table} line={line} send={send} haggled={Boolean(haggled('buy',line.line_id))} waiting={waiting(line.line_id)}/>}
       {gm&&<Answer table={table} send={send} target={{line_id:line.line_id}} line={line}/>}
@@ -66,7 +71,7 @@ function Stall({table,stall,nameOf,gm}:{table:Table;stall:MarketStall;nameOf:(re
     <h4>{t.yours}</h4>
     {!stall.buys?<p className="muted">{t.noBuy}</p>:sellable.length?<ul className="list market-lines">{sellable.map(([item,q])=><li key={item}>
       <div className="market-item"><strong>{q.name}{q.quantity>1?` ×${q.quantity}`:''}</strong>
-        <small>{q.holder==='party'?t.bag:q.holder===mine?t.you:nameOf(q.holder)} · {q.refused?t.refused:q.price_cp===null?t.noPrice:coins(price('sell',item,q.price_cp),table.lang)}</small>
+        <small>{q.holder==='party'?t.bag:q.holder===mine?t.you:nameOf(q.holder)} · {q.refused?t.refused:q.price_cp===null?t.noPrice:coins(price('sell',item,q.price_cp),module)}</small>
         <HaggleNote table={table} h={haggled('sell',item)}/></div>
       {!gm&&mine&&<div className="market-actions">
         <button disabled={q.refused||q.price_cp===null||waiting(item)} onClick={()=>send('market.trade',{operation_id:op(),side:'sell',item_id:item,quantity:1,payer:q.holder==='party'?'party':'character'})}>{t.sell}</button>
@@ -76,7 +81,7 @@ function Stall({table,stall,nameOf,gm}:{table:Table;stall:MarketStall;nameOf:(re
           ...(q.holder==='party'?{payer:'party'}:{payer:'character',character_ref:q.holder})})}>{t.sell}</button></div>}
     </li>)}</ul>:<p className="muted">{t.nothing}</p>}
     {stall.trades.length>0&&<details className="market-log"><summary>{t.log}</summary><ul className="list">{stall.trades.slice(-5).reverse().map(row=><li key={row.operation_id}>
-      <small>{row.character_ref?(row.character_ref===mine?t.you:nameOf(row.character_ref)):t.bag} {row.side==='buy'?t.bought:t.soldBy} {row.name}{row.quantity>1?` ×${row.quantity}`:''} · {coins(row.price_cp,table.lang)}</small></li>)}</ul></details>}
+      <small>{row.character_ref?(row.character_ref===mine?t.you:nameOf(row.character_ref)):t.bag} {row.side==='buy'?t.bought:t.soldBy} {row.name}{row.quantity>1?` ×${row.quantity}`:''} · {coins(row.price_cp,module)}</small></li>)}</ul></details>}
     {gm&&<div className="controls"><button className="secondary" onClick={()=>send('market.close',{})}>{t.close}</button></div>}
   </article>;
 }
@@ -96,9 +101,9 @@ function Buy({table,line,send,haggled,waiting}:{table:Table;line:MarketLine;send
 }
 
 function Haggle({table,onPick}:{table:Table;onPick:(skill:string)=>void}){
-  const t=TEXT[table.lang];
+  const t=TEXT[table.lang],skills=useRulesModule(table).skills;
   return <details className="market-haggle"><summary>{t.haggle}</summary>
-    {['persuasion','deception','intimidation'].map(skill=><button key={skill} className="secondary small" onClick={()=>onPick(skill)}>{t.skills[skill]}</button>)}</details>;
+    {['persuasion','deception','intimidation'].map(skill=><button key={skill} className="secondary small" onClick={()=>onPick(skill)}>{skills.find(k=>k.id===skill)?.label||skill}</button>)}</details>;
 }
 
 /** BU-19 : le MJ joue le marchand. */

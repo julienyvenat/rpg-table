@@ -4,6 +4,7 @@ import {useCallback,useEffect,useState} from 'react';
 import {api} from '../api';
 import {label,pretty} from '../modes';
 import type {Table} from '../hooks/useTable';
+import {useRulesModule,type RulesModule} from '../hooks/useRulesModule';
 
 type Referral={id:string;seq:number;status:'open'|'decided'|'dismissed';reason:string;label:string|null;subject:string|null;action_kind:string;
   referral:{rules?:{ref:string;title?:string;page?:number;text_md?:string}[]};decision:string|null;created_at:string};
@@ -59,7 +60,7 @@ export function RulesPanel({table,readonly=false,steps=true}:{table:Table;readon
     if(await table.mutate(`/referrals/${item.id.replace('referral/','')}/decision`,{decision:drafts[item.id]||(status==='dismissed'?'Ignoré':'Tranché'),status}))load();
   };
   const conditions=snapshot.tokens.flatMap(t=>(t.rules?.conditions||[]).map((c:any)=>({token:label(t.name),id:c.id as string,level:c.level as number|null})));
-  const open=items.filter(i=>i.status==='open');
+  const open=items.filter(i=>i.status==='open'),rests=useRulesModule(table).rests;
   return <section className="panel rules-panel" aria-label="Règles">
     <div className="section-title"><h2>Règles</h2><span>{clockText(snapshot.clock?.seconds)}{snapshot.clock&&!snapshot.clock.visible?' · cachée aux joueurs':''}</span></div>
     {!readonly&&<div className="controls clock-controls">
@@ -67,7 +68,7 @@ export function RulesPanel({table,readonly=false,steps=true}:{table:Table;readon
         <button key={text as string} className="quiet" disabled={table.busy} onClick={()=>clock.advance(body as Record<string,unknown>)}>{text as string}</button>)}
       <button className="quiet" disabled={table.busy} onClick={()=>clock.advance({visible:!snapshot.clock?.visible})}>{snapshot.clock?.visible?'Cacher l’horloge':'Montrer l’horloge'}</button>
     </div>}
-    {!readonly&&<RestQuestion clock={clock}/>}
+    {!readonly&&<RestQuestion clock={clock} rests={rests}/>}
     {clock.expired!==null&&clock.expired.length>0&&<p className="muted small">États terminés : {clock.expired.join(', ')}</p>}
     {conditions.length>0&&<><h3>États actifs</h3><ul className="list">{conditions.map((c,i)=><li key={i}><span>{c.token}</span><small>{c.id.replace('condition/','')}{c.level?` (niveau ${c.level})`:''}</small></li>)}</ul></>}
     <h3>Renvoyé au MJ {open.length>0&&<b className="badge">{open.length}</b>}</h3>
@@ -84,10 +85,10 @@ export function RulesPanel({table,readonly=false,steps=true}:{table:Table;readon
 }
 
 /** « À l'ellipse, question sur le repos » (décision du 24/11): the rest is taken within the time already passed. */
-function RestQuestion({clock}:{clock:ReturnType<typeof useClock>}){
-  if(!clock.ask)return null;
+function RestQuestion({clock,rests}:{clock:ReturnType<typeof useClock>;rests:RulesModule['rests']}){
+  if(!clock.ask||!rests.length)return null;
   return <aside className="advice" role="status"><strong>Du temps a passé : proposer un repos ?</strong>
-    <div className="controls"><button onClick={()=>{clock.dismiss();clock.advance({rest:'short',seconds:0});}}>Repos court</button><button onClick={()=>{clock.dismiss();clock.advance({rest:'long',seconds:0});}}>Repos long</button><button className="quiet" onClick={clock.dismiss}>Non</button></div></aside>;
+    <div className="controls">{rests.map(rest=><button key={rest.id} onClick={()=>{clock.dismiss();clock.advance({rest:rest.id,seconds:0});}}>{rest.label}</button>)}<button className="quiet" onClick={clock.dismiss}>Non</button></div></aside>;
 }
 
 const ELLIPSES:[string,{amount:number;unit:string}][]=[['10 minutes',{amount:10,unit:'minute'}],['1 heure',{amount:1,unit:'hour'}],['8 heures',{amount:8,unit:'hour'}],['1 jour',{amount:1,unit:'day'}]];
@@ -96,7 +97,7 @@ const ELLIPSES:[string,{amount:number;unit:string}][]=[['10 minutes',{amount:10,
  *  rpg-rules, which ends the expired states, and the view lists them. */
 export function TimePanel({table}:{table:Table}){
   const snapshot=table.game.snapshot!;
-  const clock=useClock(table);
+  const clock=useClock(table),rests=useRulesModule(table).rests;
   const [amount,setAmount]=useState(2),[unit,setUnit]=useState('hour'),[span,setSpan]=useState<[number,number]|null>(null);
   const now=snapshot.clock?.seconds??0;
   const run=async(body:Record<string,unknown>)=>{const result=await clock.advance(body);if(result?.clock)setSpan([now,result.clock.seconds]);};
@@ -108,9 +109,9 @@ export function TimePanel({table}:{table:Table}){
       <label>Durée<input type="number" min={1} max={999} required value={amount} onChange={e=>setAmount(Number(e.target.value))}/></label>
       <label>Unité<select value={unit} onChange={e=>setUnit(e.target.value)}><option value="minute">minutes</option><option value="hour">heures</option><option value="day">jours</option></select></label>
       <button className="secondary" disabled={table.busy}>Faire l’ellipse</button></form>
-    <h3>Repos</h3>
-    <div className="controls"><button disabled={table.busy} onClick={()=>run({rest:'short'})}>Repos court</button><button disabled={table.busy} onClick={()=>run({rest:'long'})}>Repos long</button></div>
-    <RestQuestion clock={clock}/>
+    {rests.length>0&&<><h3>Repos</h3>
+    <div className="controls">{rests.map(rest=><button key={rest.id} disabled={table.busy} onClick={()=>run({rest:rest.id})}>{rest.label}</button>)}</div></>}
+    <RestQuestion clock={clock} rests={rests}/>
     {clock.referral&&<p role="alert">Le moteur de règles ne connaît pas cette durée : avancez l’horloge à la main.</p>}
     {clock.expired!==null&&!clock.referral&&<div className="time-result" role="status">
       {span&&<p className="small">{clockText(span[0])} → <strong>{clockText(span[1])}</strong></p>}

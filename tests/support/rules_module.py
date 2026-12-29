@@ -41,3 +41,10 @@ def serving_module(facets=None):
             raise httpx.ConnectError('down')
         return response
     return handler
+
+
+def table_view(lang='fr'):
+    """What the table serves at GET …/rules/module for the 5e module (browser harnesses)."""
+    from rpg_table.rules import MODULE_FACETS, module_view
+    return {'available': True, **module_view(FACETS[f'resolution/{lang}']['module'],
+                                              {f: FACETS[f'{f}/{lang}']['data'] for f in MODULE_FACETS})}
