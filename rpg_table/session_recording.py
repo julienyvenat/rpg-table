@@ -123,9 +123,10 @@ class SessionRecording:
             if current.refused or current.closed:
                 raise TableError(409, code='recording_refused' if current.refused else 'recording_closed')
             current.requested = True
-            # Les joueurs de la séance au hub, connectés ou non à cet instant (téléphone verrouillé) : tous doivent répondre.
-            current.seen |= {p['user_id'] for p in context.get('participants') or []
-                             if isinstance(p, dict) and p.get('role') == 'player' and isinstance(p.get('user_id'), str)}
+            # Tous les joueurs de la campagne au hub, connectés ou non (téléphone verrouillé depuis longtemps) : chacun doit
+            # répondre. Un joueur absent ce soir empêche donc l'enregistrement, jamais l'inverse.
+            members = await self.hub.members(context['campaign_ref'], rid)
+            current.seen |= {sub for sub, member in members.items() if member.get('role') == 'player'}
         await self.announce(session)
         return self.view(session, actor['sub'])
 

@@ -205,11 +205,11 @@ def test_a_refusal_whose_erasure_fails_is_retried_and_never_closed_for_the_night
     assert not any(call[1].endswith('/close') for call in media)
 
 
-def test_a_player_of_the_session_offline_at_the_proposal_must_answer_too(live, media):
+def test_a_player_of_the_campaign_offline_at_the_proposal_must_answer_too(live, media):
     with ExitStack() as stack:
         alice = stack.enter_context(ws(live, 'alice'))
         resume(alice)
-        ask(live)  # bob est participant de la séance au hub, mais pas connecté à la table
+        ask(live)  # bob est joueur de la campagne au hub, mais pas connecté à la table
         assert state(live)['expected'] == 2
         assert answer(live, 'alice', True).json()['state'] == 'asking'
         assert piece(live).status_code == 409
@@ -247,3 +247,20 @@ def test_media_answers_become_guided_codes():
     ok = SessionRecording(SimpleNamespace(hub=None, sources=sources),
                           transport=httpx.MockTransport(lambda request: httpx.Response(201, json={'recording_id': 'r'})))
     assert asyncio.run(ok.media('POST', '/x', 'rid', json={})) == {'recording_id': 'r'}
+
+
+def test_a_campaign_player_missing_from_the_session_participants_counts_too(live, media, monkeypatch):
+    """Absent depuis plus de 90 s, un joueur sort des participants de la séance au hub, pas de la campagne."""
+    hub = live.app.state.session_recording.hub
+    real = hub.members
+
+    async def members(campaign, rid):
+        return await real(campaign, rid) | {'user/carol': {'user_id': 'user/carol', 'role': 'player', 'character_ref': None}}
+    monkeypatch.setattr(hub, 'members', members)
+    with ExitStack() as stack:
+        alice, bob = stack.enter_context(ws(live, 'alice')), stack.enter_context(ws(live, 'bob'))
+        resume(alice); resume(bob)
+        ask(live)
+        answer(live, 'alice', True)
+        assert answer(live, 'bob', True).json() | {'mine': None} == {'state': 'asking', 'mine': None, 'accepted': 2, 'expected': 3}
+        assert piece(live).status_code == 409
