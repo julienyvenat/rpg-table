@@ -840,6 +840,10 @@ class Rooms:
         if action == 'session.end' and created and self.browser is not None:
             # Fin de partie : les télés sont détachées tout de suite (CDC Écran salle, risque « écran laissé appairé »).
             await self.drop_tvs(self.browser.release_session_tvs(session_id))
+        recording = getattr(self, 'session_recording', None)
+        if action == 'session.end' and created and recording is not None:
+            # Transcription de la séance (saisie vocale, lot 5) : l'enregistrement se ferme, rpg-media le transcrit la nuit.
+            await recording.close(session_id, rid)
         return {'operation_id': str(command.operation_id), 'event_id': event['event_id'],
             'version': event['payload']['version'], 'seq': event['seq'],
             'status': {'session.pause': 'paused', 'session.resume': 'running', 'session.end': 'ended'}[action]}
