@@ -20,10 +20,11 @@ export function useDiceTray(visual:boolean,sound:boolean,nameOf:(subject:string)
 }
 
 /** `naturals`: what a natural face means for every test of the campaign's rules module (« 20 naturel : un degré de mieux »
- *  in Starfinder 2e); without one, a natural 20 or 1 of a d20 keeps the tray's critical wording. */
-export function DiceTray({queue,setQueue,sound,naturals}:{queue:Shown[];setQueue:(update:(old:Shown[])=>Shown[])=>void;sound:boolean;
-  naturals?:Record<string,{id:string;label:string}>}){
-  const current=queue[0];
+ *  in Starfinder 2e); a module read that says nothing keeps the tray's critical wording (5e). `moduleRead`: the module was
+ *  read; without it nothing says what a natural 20 or 1 means here, so nothing is called critical. */
+export function DiceTray({queue,setQueue,sound,naturals,moduleRead=false}:{queue:Shown[];setQueue:(update:(old:Shown[])=>Shown[])=>void;sound:boolean;
+  naturals?:Record<string,{id:string;label:string}>;moduleRead?:boolean}){
+  const head=queue[0],current=head&&{...head,crit:moduleRead?head.crit:null};
   const [face,setFace]=useState(1);
   useEffect(()=>{
     if(!current)return;
@@ -31,7 +32,7 @@ export function DiceTray({queue,setQueue,sound,naturals}:{queue:Shown[];setQueue
     const spin=setInterval(()=>setFace(1+Math.floor(Math.random()*current.sides)),70);
     const stop=setTimeout(()=>{clearInterval(spin);setQueue(old=>old.map((item,index)=>index===0?{...item,revealed:true}:item));if(current.crit)playCue(current.crit==='crit'?'crit':'fumble',sound);},900);
     return()=>{clearInterval(spin);clearTimeout(stop);};
-  },[current?.key,current?.revealed]);
+  },[current?.key,current?.revealed,current?.crit]);
   if(!current)return null;
   const said=naturals&&Object.keys(naturals).length>0;
   const label=said?(current.crit&&current.natural!==null?naturals![String(current.natural)]?.label||'':'')

@@ -113,8 +113,18 @@ chaque face, et le tirage retient celle du dé tiré (aucun dé n'est tiré par 
   `success` ou `failure` (5e : `degree` absent, `success` booléen). Le groupe compte `success` et `critical_success`.
 - `result.outcome_label` : le libellé du degré, pris dans `degrees` de la vue du module, dans la langue du jet ; il
   sert au journal du MJ. Les joueurs ne le reçoivent qu'avec la révélation.
-- `result.outcome_source` (MJ seul) : `rules`, ou `fallback` quand rpg-rules ne répond pas ou que le jet n'est pas un
-  seul d20 : l'issue est alors « réussite si total ≥ DD, sinon échec », sans degré, et l'interface du MJ le signale.
+- Un degré que le module ne nomme pas (absent de `degrees`) n'a pas de `outcome_label` : le journal et l'écran disent
+  « réussite » s'il compte comme un succès (`success`, `critical_success`), sinon « échec ».
+- `result.outcome_source` (MJ seul) : `rules` (le moteur a jugé le dé), `fallback` (le moteur a été interrogé et n'a pas
+  répondu : l'issue est « réussite si total ≥ DD, sinon échec », sans degré, et l'interface du MJ écrit « (repli) ») ou
+  `not_judged` (le jet n'est pas un seul d20, la campagne est en texte seul ou son module n'a pas de d20 : le moteur n'est
+  pas interrogé, même issue, rien n'est signalé).
+- Le MJ IA ne reçoit plus `crit` pour un jet, **en 5e comme en Starfinder 2e** : un 20 ou un 1 naturel n'a pas le même
+  effet selon le module (en Starfinder 2e il déplace d'un degré, ce n'est pas un critique) ; il lit `natural` et l'`outcome`
+  du moteur. Le résultat stocké d'un jet caché ne porte plus `crit` (ni la vue MJ REST, ni `list_hidden_rolls`, ni l'outil
+  `hidden_roll`) ; seul le plateau de dés (`evaluate`) le calcule encore.
+- Le plateau de dés et le fil de jets de la télé n'appellent « critique » un 20 ou un 1 que si le module de la campagne a été
+  lu (5e : libellé critique ; Starfinder 2e : `natural_always`). Module injoignable : rien de critique.
 - Le DD, l'issue, le libellé et la source restent côté MJ jusqu'à la révélation, comme avant.
 
 ## Tests

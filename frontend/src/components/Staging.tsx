@@ -37,7 +37,7 @@ export type StagingState=ReturnType<typeof useStaging>;
 export function Staging({table,staging}:{table:Table;staging:StagingState}){
   const module=useRulesModule(table);
   return <><CombatBanner snapshot={table.game.snapshot} subject={table.me?.subject||''} lang={table.lang} sound={staging.fx.sound}/>
-    <DiceTray queue={staging.dice.queue} setQueue={staging.dice.setQueue} sound={staging.fx.sound} naturals={module.natural_always}/></>;
+    <DiceTray queue={staging.dice.queue} setQueue={staging.dice.setQueue} sound={staging.fx.sound} naturals={module.natural_always} moduleRead={module.available}/></>;
 }
 
 export function FxSettings({fx,children}:{fx:Settings;children?:ReactNode}){

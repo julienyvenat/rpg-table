@@ -24,8 +24,12 @@ class Rules:
         self.requests, self.down = [], False
 
     def __call__(self, request):
+        # The catalog is served; the module and the resolution are asked for (a hidden roll is judged by the engine) and the
+        # engine does not answer. Any other path is a bug of the table.
         if request.method != 'GET' or request.url.path != '/api/v1/editions/dnd5e-srd-5.2.1/resolution':
-            raise httpx.ConnectError('only the catalog is served')  # module and resolve: the engine does not answer
+            assert request.url.path.startswith('/api/v1/editions/dnd5e-srd-5.2.1/module/') \
+                or (request.method == 'POST' and request.url.path == '/api/v1/editions/dnd5e-srd-5.2.1/resolve'), request.url.path
+            raise httpx.ConnectError('the engine does not answer')
         self.requests.append(str(request.url))
         if self.down:
             raise httpx.ConnectError('down')
@@ -438,3 +442,34 @@ def test_a_players_roll_for_the_ai_gm_queues_its_narration_turn(group, monkeypat
     human = live.client.post(path(live, 'hidden-rolls'), headers=auth(live), json={'operation_id': str(uuid4()), 'kind': 'secret',
         'expression': '1d20', 'label': 'x'})
     assert human.status_code == 409 and len(queued) == 2
+
+
+def test_a_starfinder_group_is_judged_by_the_engine_and_counts_every_degree_of_success(group, monkeypatch):
+    from tests.test_hidden_rolls_systems import Engine
+    live, rules = group
+    engine = Engine()
+
+    class Starfinder(Rules):
+        """The catalog from `Rules`; the module and the resolution from the Starfinder engine double."""
+
+        def __call__(self, request):
+            if request.url.path == '/api/v1/editions/dnd5e-srd-5.2.1/resolution':
+                return rules(request)
+            return engine(request)
+
+    live.app.state.rooms.sources = Sources(Starfinder())
+    dice(monkeypatch, 20, 14, 1)
+    created = live.client.post(path(live, 'hidden-rolls'), headers=auth(live),
+                               json=group_body(live, expression='1d20+10', members=[
+                                   {'target': live.alice.id, 'expression': '1d20+10'}, {'target': live.bob.id},
+                                   {'target': live.carol.id, 'expression': '1d20+10'}])).json()
+    for member, who in zip(created['members'], ('alice', 'bob', 'carol')):
+        assert step(live, member['hidden_roll_id'], 'roll', who).status_code == 200
+    assert len(engine.requests) == 3  # un jugement par jet, jamais par la table
+    detail = {m['target_sub']: m['outcome'] for m in members_of(live, created['hidden_roll_id'])}
+    # DD 15 : 30 (un 20) est critique, 15 (bob, +1) réussit, 11 avec un 1 naturel est un échec critique.
+    assert detail == {live.alice.id: 'critical_success', live.bob.id: 'success', live.carol.id: 'critical_failure'}
+    head = next(i for i in live.client.get(path(live, 'hidden-rolls'), headers=auth(live)).json()['items']
+                if i['kind'] == 'group')
+    # Deux membres sur trois réussissent (le critique compte) : le groupe, qui en demande la moitié, réussit.
+    assert head['result']['summary'] == {'members': 3, 'successes': 2, 'required': 2} and head['outcome'] == 'success'

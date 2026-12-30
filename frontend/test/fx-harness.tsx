@@ -23,16 +23,16 @@ const MODULE:RulesModule={...NO_MODULE,available:true,movement:{label:'Déplacem
   {id:'reaction',count:1,timing:'any_time',label:'Réaction'}]};
 
 function App(){
-  const [snapshot,setSnapshot]=useState<Snapshot>(base),[events,setEvents]=useState<Event[]>([]),[visual,setVisual]=useState(true);
+  const [snapshot,setSnapshot]=useState<Snapshot>(base),[events,setEvents]=useState<Event[]>([]),[visual,setVisual]=useState(true),[moduleRead,setModuleRead]=useState(true);
   const dice=useDiceTray(visual,false,subject=>subject==='user/alice'?'Vous':'Le MJ');
   useFreshEvents(events,true,event=>dice.push(event));
-  window.harness={setSnapshot,setVisual,push:(event:Event)=>setEvents(old=>[...old,event]),base};
+  window.harness={setSnapshot,setVisual,setModuleRead,push:(event:Event)=>setEvents(old=>[...old,event]),base};
   return <main className={'play'+(visual?' fx':'')}>
     {snapshot.combat&&<InitiativeBar snapshot={snapshot} subject="user/alice" lang="fr" session="s"/>}
     <TurnEconomy snapshot={snapshot} token={snapshot.tokens.find(t=>t.id===snapshot.combat?.active_token_id)} lang="fr" module={MODULE}/>
     <StoryStage events={events} scenes={[]} base="/api" visual={visual} card={null}/>
     <CombatBanner snapshot={snapshot} subject="user/alice" lang="fr" sound={false}/>
-    <DiceTray queue={dice.queue} setQueue={dice.setQueue} sound={false}/>
+    <DiceTray queue={dice.queue} setQueue={dice.setQueue} sound={false} moduleRead={moduleRead}/>
   </main>;
 }
 createRoot(document.getElementById('root')!).render(<App/>);

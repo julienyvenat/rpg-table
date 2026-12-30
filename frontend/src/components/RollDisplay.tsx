@@ -64,8 +64,9 @@ export function RollLine({event,table,subject,host=false,lang}:{event:Event;tabl
 }
 
 /** Latest public rolls on the TV: each new (or corrected) roll shows for a few seconds. `since` is the table's last sequence
- *  number when the TV arrived: the history replayed after it is not shown again. */
-export function TvRolls({events,lang,nameOf,since}:{events:Event[];lang:Lang;nameOf:(subject:string)=>string;since:number}){
+ *  number when the TV arrived: the history replayed after it is not shown again. `moduleRead`: without the campaign's rules
+ *  module nothing says what a natural 20 or 1 means, so no roll is called critical. */
+export function TvRolls({events,lang,nameOf,since,moduleRead=false}:{events:Event[];lang:Lang;nameOf:(subject:string)=>string;since:number;moduleRead?:boolean}){
   const keyOf=(e:Event)=>`${e.payload.roll_id}:${(e.payload.corrections||[]).length}`;
   const start=useRef(since);
   const rolls=events.filter(e=>e.type==='roll.result'&&e.payload.visibility==='public'&&(e.seq||0)>start.current);
@@ -82,7 +83,7 @@ export function TvRolls({events,lang,nameOf,since}:{events:Event[];lang:Lang;nam
   },[latest]);
   if(!shown.length)return null;
   return <section className="tv-roll-feed" aria-live="polite" aria-label={lang==='en'?'Rolls':'Jets'}>
-    {shown.map(e=>{const p=e.payload,crit=p.crit;
+    {shown.map(e=>{const p=e.payload,crit=moduleRead?p.crit:null;
       return <div key={keyOf(e)} className={'tv-roll'+(crit?' '+crit:'')} role="status">
         <RollSource source={p.source} lang={lang}/>
         <span className="tv-roll-who">{nameOf(p.actor_sub)}{p.reason?' · '+String(p.reason).split(' · ')[0]:''}</span>
