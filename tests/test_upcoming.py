@@ -38,7 +38,7 @@ def upcoming(table, monkeypatch):
             for distance, scene in enumerate(follows.get(request.url.params['scene_id'], ())):
                 scenes.append({'id': scene, 'distance': distance, 'secret': distance > 0, 'prepared': [
                     {'id': e['id'], 'kind': e['kind'], 'key': e['key'], 'npc_id': e.get('npc_id'), 'status': e['status'],
-                     'ready': True, 'media': (e.get('media') or {}).get('assets', []), 'corrected': bool(e.get('corrected')),
+                     'ready': e.get('ready', True), 'media': (e.get('media') or {}).get('assets', []), 'corrected': bool(e.get('corrected')),
                      'improvised': False} for e in self.elements if e['owner_id'] == scene]})
             return httpx.Response(200, json={'universe_id': 'aria', 'scene_id': request.url.params['scene_id'], 'depth': 1,
                                              'scenes': scenes})
@@ -109,6 +109,25 @@ def test_a_validated_element_is_marked_and_a_corrected_one_appears_corrected(upc
     lines = [e['payload']['text'] for e in stage if e['type'] == 'narration.published']
     assert lines[-1] == 'Mara souffle : « Ne bougez plus. »'
     assert item(live, 'prepared/dock-line')['status'] == 'appeared'
+
+
+def test_a_corrected_narration_without_voice_is_ready_and_read_live_at_launch(upcoming):
+    """YVE-516 : le codex dit prête une narration corrigée sans voix enregistrée (la voix ne disait plus ce texte) ; le
+    panneau la montre prête, et le lancement de la scène la publie sans voix enregistrée : les écrans la lisent en direct.
+    Une réplique non corrigée dont la voix n'est pas encore là reste « non prête »."""
+    live, codex = upcoming.live, upcoming.codex
+    codex.elements.append({'id': 'prepared/cliff-narration', 'owner_id': 'scene/cliff', 'kind': 'narration', 'key': 'main',
+                           'text': {'fr': 'Le vent tourne. (Corrigé à la table.)'}, 'media': None, 'status': 'ready',
+                           'revision': 2, 'corrected': True, 'ready': True})
+    next(e for e in codex.elements if e['id'] == 'prepared/dock-line')['ready'] = False
+    narration = item(live, 'prepared/cliff-narration')
+    assert narration['ready'] and narration['status'] == 'corrected' and narration['media'] == 0
+    assert item(live, 'prepared/dock-line')['ready'] is False
+    assert post(live, '/cliff/launch').status_code == 200
+    events = live.client.get(path(live, 'events') + '?limit=200', headers=auth(live, 'alice')).json()['items']
+    [read] = [e['payload'] for e in events if e['type'] == 'narration.published'
+              and e['payload']['prepared']['element_id'] == 'prepared/cliff-narration']
+    assert read['text'] == 'Le vent tourne. (Corrigé à la table.)' and read['prepared']['voice'] is None
 
 
 def test_an_unknown_or_uncorrectable_element_is_refused_and_a_stale_correction_does_not_block_the_table(upcoming):
