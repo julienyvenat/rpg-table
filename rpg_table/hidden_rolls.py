@@ -27,6 +27,7 @@ from sqlmodel import SQLModel, Field as Column_, Session, select
 
 from rpg_table.dice import parse, evaluate
 from rpg_table.errors import TableError
+from rpg_table.rules import TEXT_ONLY
 from rpg_table.schemas import Strict
 
 STATUSES = ('requested', 'rolled', 'resolved', 'revealed', 'cancelled')
@@ -38,7 +39,7 @@ PUBLIC_REQUESTED = ('hidden_roll_id', 'kind', 'status', 'label', 'expression', '
     'check', 'secret', 'author_kind', 'roll_id', 'replaces', 'replaced_by', 'group_id', 'lang', 'created_at', 'updated_at', 'rolled_at')
 # A secret GM roll only shows that the GM is rolling (« Le MJ lance les dés… »).
 PUBLIC_SECRET = ('hidden_roll_id', 'kind', 'status', 'author_kind', 'created_at', 'updated_at')
-PUBLIC_RESULT = ('expression', 'dice', 'kept', 'modifier', 'total', 'mode', 'natural', 'crit')
+PUBLIC_RESULT = ('expression', 'dice', 'kept', 'modifier', 'total', 'mode', 'natural')
 # The reason and the cited rule stay with the GM even after a reveal (JC-5 reveals result, difficulty, outcome).
 REVEALED = PUBLIC_REQUESTED + ('difficulty', 'outcome', 'revealed_at')
 # Roll of the sheet a request lights up (lot 1 `roll-options` keys: skill/perception, save/dexterity, ability/strength).
@@ -388,7 +389,7 @@ class HiddenRollStore:
                 'text': row.label, 'visibility': 'public', 'data': payload | {'source_ref': 'table:table/' + row.session_id}}))
         row.roll_id = ident
         row.result = {key: result[key] for key in ('expression', 'source', 'terms', 'dice', 'kept', 'modifier',
-            'total', 'mode', 'natural', 'crit')}
+            'total', 'mode', 'natural')}
         if row.difficulty is not None:
             # The outcome comes from the campaign's rules engine (`judge`: its verdict for each face of the d20, read
             # before the draw); without a verdict the roll falls back to success or failure and says so.
@@ -725,11 +726,14 @@ class HiddenRolls:
     async def judge(self, context, expression, difficulty, lang, rid):
         """What the campaign's rules engine makes of each natural die for this roll (modifier, difficulty). {} when the
         engine was asked and could not say: the roll falls back to success or failure, and says so. None when it was not
-        asked (not a single d20, no rules service): the roll is not judged by the engine."""
+        asked (not a single d20, no rules service, text only, a module without a d20): the roll is not judged by the engine."""
         resolver = getattr(self.rooms, 'resolver', None)
         modifier = d20_modifier(expression)
-        if resolver is None or modifier is None:
+        if resolver is None or modifier is None or context.get('edition_id') == TEXT_ONLY:
             return None
+        module = await resolver.gateway.module(context.get('edition_id'), lang, rid)
+        if module is not None and (not module.get('abilities') or ((module.get('dice') or {}).get('faces')) != 20):
+            return None  # the module has no d20 test to judge with
         return await resolver.gateway.check_outcomes(context.get('edition_id'), modifier, difficulty, lang, rid) or {}
 
     async def create(self, actor, session_id, command, rid):

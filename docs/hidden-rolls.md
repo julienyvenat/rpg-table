@@ -117,9 +117,14 @@ chaque face, et le tirage retient celle du dé tiré (aucun dé n'est tiré par 
   « réussite » s'il compte comme un succès (`success`, `critical_success`), sinon « échec ».
 - `result.outcome_source` (MJ seul) : `rules` (le moteur a jugé le dé), `fallback` (le moteur a été interrogé et n'a pas
   répondu : l'issue est « réussite si total ≥ DD, sinon échec », sans degré, et l'interface du MJ écrit « (repli) ») ou
-  `not_judged` (le jet n'est pas un seul d20 : le moteur n'est pas interrogé, même issue, rien n'est signalé).
-- Le MJ IA ne reçoit plus `crit` pour un jet : un 20 ou un 1 naturel n'a pas le même effet selon le module (en
-  Starfinder 2e il déplace d'un degré, ce n'est pas un critique) ; il lit `natural` et l'`outcome` du moteur.
+  `not_judged` (le jet n'est pas un seul d20, la campagne est en texte seul ou son module n'a pas de d20 : le moteur n'est
+  pas interrogé, même issue, rien n'est signalé).
+- Le MJ IA ne reçoit plus `crit` pour un jet, **en 5e comme en Starfinder 2e** : un 20 ou un 1 naturel n'a pas le même
+  effet selon le module (en Starfinder 2e il déplace d'un degré, ce n'est pas un critique) ; il lit `natural` et l'`outcome`
+  du moteur. Le résultat stocké d'un jet caché ne porte plus `crit` (ni la vue MJ REST, ni `list_hidden_rolls`, ni l'outil
+  `hidden_roll`) ; seul le plateau de dés (`evaluate`) le calcule encore.
+- Le plateau de dés et le fil de jets de la télé n'appellent « critique » un 20 ou un 1 que si le module de la campagne a été
+  lu (5e : libellé critique ; Starfinder 2e : `natural_always`). Module injoignable : rien de critique.
 - Le DD, l'issue, le libellé et la source restent côté MJ jusqu'à la révélation, comme avant.
 
 ## Tests

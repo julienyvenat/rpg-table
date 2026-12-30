@@ -26,8 +26,9 @@ class Rules:
     def __call__(self, request):
         # The catalog is served; the module and the resolution are asked for (a hidden roll is judged by the engine) and the
         # engine does not answer. Any other path is a bug of the table.
-        if request.url.path != '/api/v1/editions/dnd5e-srd-5.2.1/resolution':
-            assert '/module/' in request.url.path or request.url.path.endswith('/resolve'), request.url.path
+        if request.method != 'GET' or request.url.path != '/api/v1/editions/dnd5e-srd-5.2.1/resolution':
+            assert request.url.path.startswith('/api/v1/editions/dnd5e-srd-5.2.1/module/') \
+                or (request.method == 'POST' and request.url.path == '/api/v1/editions/dnd5e-srd-5.2.1/resolve'), request.url.path
             raise httpx.ConnectError('the engine does not answer')
         self.requests.append(str(request.url))
         if self.down:

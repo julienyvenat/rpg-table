@@ -117,7 +117,7 @@ function TvScreen({table}:{table:Table}){
     {ambiance.credit&&<small className="credit">♪ {ambiance.credit}</small>}
     {mode!=='narration'&&<WaitingLine events={game.events} className="subtitle waiting"/>}
     <TableRolls table={table} rolls={rolls} nameOf={nameOf} tv/>
-    <TvRolls events={game.events} lang={table.lang} nameOf={nameOf} since={snapshot.last_seq}/>
+    <TvRolls events={game.events} lang={table.lang} nameOf={nameOf} since={snapshot.last_seq} moduleRead={module.available}/>
     <TvRandomDraw events={game.events}/>
     <footer className="tv-party"><PartyBar table={table} compact/></footer>
     {table.context?.observer&&<ObserverChat table={table}/>/* OB-8 : le seul champ de saisie d'un observateur, jamais vers la table */}

@@ -206,3 +206,41 @@ def test_the_ai_gm_is_not_told_of_a_critical_for_a_natural_20_that_only_succeeds
     assert rolled['outcome'] == 'success' and rolled['result']['natural'] == 20
     item = ClaudeGm.roll_item(rolled, {})
     assert item['natural'] == 20 and item['outcome'] == 'success' and 'crit' not in item
+
+
+def test_a_text_only_campaign_is_not_judged_and_is_not_called_a_fallback(live, monkeypatch):
+    from tests.test_text_only import text_only
+    double = engine(live)
+    text_only(live)
+    die(monkeypatch, 10)
+    rolled = post_roll(live, expression='1d20+15', difficulty=15)
+    assert rolled['outcome'] == 'success' and rolled['result']['outcome_source'] == 'not_judged'
+    assert double.requests == []  # pas de moteur de règles en texte seul : rien n'est demandé
+
+
+def test_a_module_without_a_d20_is_not_judged_and_is_not_called_a_fallback(live, monkeypatch):
+    facets = deepcopy(SF2E)
+    for lang in ('en', 'fr'):
+        facets[f'resolution/{lang}']['data']['kernel']['dice'] = {'count': 2, 'faces': 6}
+    double = engine(live, facets=facets)
+    die(monkeypatch, 4)
+    rolled = post_roll(live, expression='1d20+15', difficulty=15)
+    assert rolled['result']['outcome_source'] == 'not_judged' and double.requests == []
+
+
+def test_the_gm_view_of_a_hidden_roll_carries_no_crit(live, monkeypatch):
+    engine(live)
+    die(monkeypatch, 20)
+    rolled = post_roll(live, expression='1d20+0', difficulty=25)  # un 20 naturel qui ne fait que réussir
+    assert rolled['outcome'] == 'success' and 'crit' not in rolled['result']
+    listed = live.client.get(path(live, 'hidden-rolls'), headers=auth(live)).json()['items']
+    assert listed and all('crit' not in (item['result'] or {}) for item in listed)
+
+
+def test_the_ai_gm_is_not_told_of_a_critical_in_5e_either(live, monkeypatch):
+    from rpg_table.claude_gm import ClaudeGm
+    engine(live, system='5e')
+    die(monkeypatch, 20)
+    rolled = post_roll(live, expression='1d20+0', difficulty=10)
+    item = ClaudeGm.roll_item(rolled, {})
+    assert item['natural'] == 20 and item['outcome'] == 'success' and 'crit' not in item and 'crit' not in rolled['result']

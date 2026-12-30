@@ -149,6 +149,20 @@ def test_dice_suspense_then_authoritative_total_and_criticals(harness):
         browser.close()
 
 
+def test_dice_call_nothing_critical_while_the_rules_module_is_not_read(harness):
+    with sync_playwright() as p:
+        browser, page, errors = open_page(p, harness)
+        page.evaluate('harness.setModuleRead(false)')
+        page.evaluate(ROLL, 'crit')
+        tray = page.locator('.dice-tray.revealed')
+        expect(tray).to_be_visible(timeout=3000)
+        expect(tray.locator('strong')).to_have_text('23')
+        assert 'crit' not in tray.get_attribute('class') and tray.locator('.crit-label').count() == 0
+        assert 'critique' not in tray.inner_text()
+        assert not errors, errors
+        browser.close()
+
+
 NARRATE = '''(text) => harness.push({type: 'narration.published', event_id: crypto.randomUUID(), seq: Date.now(), payload: {text, visibility: 'public'}})'''
 
 
