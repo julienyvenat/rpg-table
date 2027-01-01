@@ -2,7 +2,7 @@
  *  touch, or a long touch without any tool, DP-1, DP-5), draw by hand, a line, an arrow or a circle in one's own colour
  *  (DP-2, DP-3), seen by the whole group and the TV (DP-6); drawings fade after 8 s unless pinned (DP-4). Lot 1: the GM
  *  shows a private drawing to the group (DP-7), clears every drawing, and switches drawing off for players (DP-9). */
-import {useCallback,useEffect,useState} from 'react';
+import {useCallback,useEffect,useMemo,useState} from 'react';
 import type {DrawGesture,DrawTool} from './BattleMap';
 import type {Table} from '../hooks/useTable';
 
@@ -42,7 +42,8 @@ export function useDrawingTool(table:Table,gm=false){
   const mine=shown.find(d=>d.pinned&&(d.author_sub===me||gm));
   const secretOne=gm?shown.find(d=>d.visibility==='private'&&d.author_sub===me):undefined;
   const playersOn=snapshot?.player_drawing!==false;
-  const drawTool=tool?{tool,visibility} as DrawTool:null;
+  // The same object while the tool stays: the map drops the gesture under the finger when its tool changes (YVE-545).
+  const drawTool=useMemo(()=>tool?{tool,visibility} as DrawTool:null,[tool,visibility]);
   const error=text.errors[table.game.error];
   const close=()=>{setOpen(false);setTool(null);};
   const toolbar=off

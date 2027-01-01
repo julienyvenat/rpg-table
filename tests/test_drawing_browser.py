@@ -226,3 +226,73 @@ def test_player_tool_is_greyed_while_the_gm_switched_drawing_off(server, browser
     page.get_by_text('Touchez la carte : un signal apparaît chez tout le monde.').wait_for()
     assert not table.errors, table.errors
     page.close()
+
+
+def test_a_stroke_survives_the_updates_that_arrive_while_drawing(server, browser):
+    """YVE-545 : pendant un tracé au doigt, l'écho de la table, le trait d'un autre joueur et un nouvel état arrivent ;
+    le trait suit toujours le doigt, la page ne défile pas, et le dessin fini part entier vers les autres écrans.
+    Même chose avec la ligne."""
+    page = browser.new_page(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True)
+    table = Table(page, 'player', ALICE, seen())
+    table.server = server
+    open_map(page, table)
+    page.get_by_role('button', name='✏️ Dessiner').click()
+    page.get_by_role('button', name='〰️ Main levée').click()
+    scroll = page.evaluate('scrollY')
+    touch = page.context.new_cdp_session(page)
+
+    def finger(kind, x, y):
+        points = [] if kind == 'touchEnd' else [{'x': x, 'y': y}]
+        touch.send('Input.dispatchTouchEvent', {'type': kind, 'touchPoints': points})
+
+    def updates(step):
+        # What the table sends to every screen while this one draws: its echo of this stroke, a stroke of Bob, a new
+        # state of the game (a token moved elsewhere).
+        [frame, *_] = sent(table, 'drawing.stroke')[-1:] or [None]
+        if frame:
+            send(table, 'drawing.stroke', {**frame['payload'], 'author_sub': ALICE, 'color': ORANGE})
+        send(table, 'drawing.stroke', drawing('7a1d1c1e-0000-4000-8000-0000000000b0', 'freehand', ((9, 1), (9.5, 1.5 + step / 10)),
+                                              author_sub='user/bob', color='#3fa7ff'))
+        table.push('state.updated', {'state': seen() | {'version': 6 + step}, 'version': 6 + step, 'change': {'type': 'token.moved'}}, 10 + step)
+
+    def tip(ident):
+        return page.evaluate('''([host, ident]) => { const line = document.querySelector(host).shadowRoot
+            .querySelector(`.draw-layer [data-drawing="${ident}"] .ink`); return line && line.getAttribute('points').split(' ').at(-1); }''',
+                             [MAP, ident])
+
+    start, end = (1.5, 6.5), (7.5, 2.5)
+    finger('touchStart', *cell_point(page, MAP, *start))
+    for step in range(1, 11):
+        x, y = start[0] + (end[0] - start[0]) * step / 10, start[1] + (end[1] - start[1]) * step / 10
+        finger('touchMove', *cell_point(page, MAP, x, y))
+        page.wait_for_timeout(60)
+        updates(step)
+        page.wait_for_timeout(40)
+        ident = sent(table, 'drawing.stroke')[-1]['payload']['drawing_id']
+        # The stroke under the finger is still this device's own, and it reaches the finger.
+        assert tip(ident) is not None, f'stroke lost at step {step}'
+        tx, ty = map(float, tip(ident).split(','))
+        assert abs(tx - x) < .3 and abs(ty - y) < .3, (step, tip(ident))
+    finger('touchEnd', 0, 0)
+    done = table.command('drawing.create')['payload']
+    assert done['shape'] == 'freehand' and done['drawing_id'] == ident
+    assert near(done['points'][0], *start) and abs(done['points'][-1]['x'] - end[0]) < .3 and abs(done['points'][-1]['y'] - end[1]) < .3
+    assert len(done['points']) >= 10
+    assert all(f['payload']['drawing_id'] == ident for f in sent(table, 'drawing.stroke'))
+    assert page.evaluate('scrollY') == scroll  # DP-5: the finger draws, the page does not scroll
+    assert sent(table, 'token.move') == []
+
+    # The line too: updates in the middle of the gesture, the finished line still goes out.
+    page.get_by_role('button', name='➖ Ligne').click()
+    page.mouse.move(*cell_point(page, MAP, 2.5, 1.5))
+    page.mouse.down()
+    for step in range(1, 6):
+        page.mouse.move(*cell_point(page, MAP, 2.5 + step, 1.5), steps=2)
+        page.wait_for_timeout(60)
+        updates(20 + step)
+    page.mouse.up()
+    line = table.command('drawing.create')['payload']
+    assert line['shape'] == 'line' and line['drawing_id'] != ident
+    assert near(line['points'][0], 2.5, 1.5) and near(line['points'][1], 7.5, 1.5)
+    assert not table.errors, table.errors
+    page.close()
