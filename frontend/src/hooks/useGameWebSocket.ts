@@ -160,7 +160,7 @@ export function useGameWebSocket(session:string,enabled:boolean,onExpire:()=>boo
           if(event.type.startsWith('voice.')){voice.current.emit(event.type,event.payload);return;}
           // Transcription de la séance (saisie vocale, lot 5) : même canal, éphémère ; chaque écran relit son état.
           if(event.type==='recording.updated'){voice.current.emit(event.type,event.payload);return;}
-          if(event.type==='ack'){const sent=pending.current.get(event.request_id||'');pending.current.delete(event.request_id||'');if(sent&&LOCAL_REFUSALS.has(sent.type))setRefusal(old=>old?.type===sent.type?null:old);return;}
+          if(event.type==='ack'){const sent=pending.current.get(event.request_id||'');pending.current.delete(event.request_id||'');if(sent&&LOCAL_REFUSALS.has(sent.type))setRefusal(null);return;}
           if(event.type==='error'){const sent=pending.current.get(event.request_id||'');pending.current.delete(event.request_id||'');const code=event.payload?.error?.code||'request_failed';
             if(sent&&LOCAL_REFUSALS.has(sent.type)){const details=event.payload?.error?.details;setRefusal({type:sent.type,code,details:Array.isArray(details)?details:[],payload:sent.payload});return;}
             setError(code);return;}
