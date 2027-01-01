@@ -27,7 +27,7 @@ def brunhild(stack):
         'edition_id': EDITION, 'expected_version': 0, 'operation_id': str(uuid4()),
         'build': {'class_ref': 'class/fighter', 'species_ref': 'species/dwarf', 'background_ref': 'background/soldier'}}).json()
     stack.api('characters', 'POST', '/api/v1/characters/' + created['id'].split('/')[-1] + '/state', token, json={
-        'kind': 'initialize', 'expected_version': created['version'], 'operation_id': str(uuid4())})
+        'kind': 'initialize', 'expected_version': created['version'], 'wear_armor': True, 'operation_id': str(uuid4())})
     return 'characters:' + created['id']
 
 

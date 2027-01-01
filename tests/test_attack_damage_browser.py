@@ -129,3 +129,27 @@ def test_engine_down_at_damage_each_real_die_goes_to_the_gm(server, browser):
     panel.get_by_text('Dégâts bruts, le MJ les applique : 8.').wait_for()
     assert not table.errors, table.errors
     page.close()
+
+
+def test_the_first_weapon_greys_an_out_of_range_target_before_any_tap(server, browser):
+    """YVE-537 : la portée de la première arme de la fiche s'affiche dès l'arrivée ; hors de portée, « Demander au MJ »."""
+    page = browser.new_page(viewport={'width': 390, 'height': 844})
+    table = Table(page, 'player', ALICE, state('combat', combat=COMBAT))
+    routes(page, [], answers(14))
+    asked = []
+
+    def ranges(route):
+        asked.append(route.request.post_data_json['source'])
+        band = {'target': GOBLIN['id'], 'band': 'out_of_range', 'disadvantage': False, 'distance_meters': 6, 'distance_cells': 4,
+                'normal_meters': 1.5, 'long_meters': None}
+        route.fulfill(status=200, content_type='application/json', body=json.dumps({'approximate': False, 'targets': [band]}))
+    page.route('**/ranges', ranges)
+    page.route('**/range-requests**', lambda route: route.fulfill(status=200, content_type='application/json',
+                                                                  body=json.dumps({'items': []})))
+    page.goto(f'{server}/sessions/{SESSION}')
+    page.locator('.target.out-of-range', has_text='Gobelin').wait_for()
+    assert asked[0] == {'item': 'equipment/longsword'}
+    page.get_by_role('region', name='Attaquer').get_by_role('radio', name='Gobelin').check()
+    page.get_by_role('button', name='Demander au MJ').wait_for()
+    assert not table.errors, table.errors
+    page.close()

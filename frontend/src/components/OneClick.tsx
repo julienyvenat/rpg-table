@@ -118,6 +118,9 @@ export function OneClickRolls({table,catalog,token,targets,attacks=false,request
   const module=useRulesModule(table);
   const modes:Mode[]=module.modes.length?module.modes.map(m=>m.id as Mode):['normal','advantage','disadvantage'];
   const sides=module.dice?.faces||20,dieText=(text:string)=>text.replace('d20','d'+sides);
+  // The first weapon gives the range shown before any tap (MD-7): an out-of-range target is greyed at once.
+  const first=attacks&&!current?options?.attacks.find(a=>a.kind==='weapon'&&a.attack_bonus!==null&&a.ref?.startsWith('equipment/')):undefined;
+  useEffect(()=>{if(first)onWeapon?.({label:first.name||first.ref!,source:{item:first.ref!}});},[first?.id]);// eslint-disable-line react-hooks/exhaustive-deps
   if(!token)return null;
   const {checks,attacks:weapons,unavailable}=rollsOf(options,catalog,token,table.lang,target);
   // Lot 3: the GM's open requests for a roll of this sheet light their button up (JU-2).

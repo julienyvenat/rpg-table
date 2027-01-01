@@ -242,7 +242,7 @@ function CombatSheet({table,character,act,catalog}:{table:Table;character?:Chara
       {own&&<OneClickRolls table={table} catalog={catalog} token={own} targets={targets} attacks target={target} onWeapon={setWeapon} exceptionFor={exceptionFor}/>}
     </section>
     <TellGm act={act} busy={table.busy}/>
-    {own&&<details className="panel other-attack"><summary>Autre jet d’attaque (bonus à saisir)</summary>
+    {own&&<details className="panel other-attack" onToggle={e=>{if((e.target as HTMLDetailsElement).open)setWeapon({label:''});}}><summary>Autre jet d’attaque (bonus à saisir)</summary>
       <label>Arme ou sort, pour la portée<select value={weapon.label} onChange={e=>setWeapon(others.find(o=>o.label===e.target.value)||{label:''})}>
         <option value="">Sans portée</option>{others.map(o=><option key={o.label}>{o.label}</option>)}</select></label>
       <RulesRoll table={table} catalog={catalog} rollers={[own]} targets={targets} kinds={['attack_roll']} title="Jet d’attaque"
