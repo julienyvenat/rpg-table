@@ -87,6 +87,8 @@ def after(world, hub, session, player):
     player.reload()
     expect(player.get_by_role('heading', name=ENDED, exact=True)).to_be_visible(timeout=20000)
     expect(player.get_by_text('Votre place autour de la table')).to_have_count(0)
+    expect(player.get_by_role('link', name='Mon carnet (PDF)')).to_have_attribute(  # séance close : carnet toujours là
+        'href', '/api/v1/sessions/' + session + '/notebook/pdf?lang=fr')
     consent = hub + '/oauth/authorize?' + urlencode({
         'client_id': 'table-presence', 'redirect_uri': world.table_url + '/auth/presence/callback',
         'code_challenge': 'a' * 43, 'code_challenge_method': 'S256', 'state': 's' * 43, 'session_ref': 'session/' + session})

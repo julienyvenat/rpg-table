@@ -33,6 +33,9 @@ export function useTable(view:'default'|'tv'='default'){
   connected.current=game.connected;
   useEffect(()=>{if(game.events.some(event=>event.payload?.change?.type==='session.end'))setFinished(true);},[game.events]);
   const refresh=useCallback(async()=>{const value=await api(base+'/browser-context');setContext(value);return value as Context;},[base]);
+  // Fin reçue en direct : le contexte est relu une fois (chat des observateurs lisible, OB-9), plus de relecture ensuite.
+  // Pas la télé : détachée à la fin, sa relecture la renverrait sur /tv au lieu de l'écran de fin.
+  useEffect(()=>{if(finished&&view!=='tv')refresh().catch(()=>{});},[finished,view,refresh]);
   useEffect(()=>{let active=true;Promise.all([api('/auth/me'),refresh()]).then(([value])=>{if(active)setMe(value);}).catch(err=>{if(active)setError(err.message);}).finally(()=>{if(active)setLoading(false);});return()=>{active=false;};},[refresh]);
   useEffect(()=>{if(!me)return;const timer=setTimeout(expire,Math.min(2**31-1,Math.max(0,me.expires_at*1000-Date.now()-1200)));/* setTimeout fires at once beyond 2^31-1 ms. */return()=>clearTimeout(timer);},[me,expire]);
   useEffect(()=>{if(!context||expired)return;const timer=setInterval(()=>{if(over.current||document.visibilityState!=='visible'&&!connected.current)return;if(context.presence_ready&&me&&!context.observer)api(base+'/heartbeat',{method:'POST',body:'{}'},me.csrf_token).then(()=>{stale.current=false;return refresh();}).catch(err=>{

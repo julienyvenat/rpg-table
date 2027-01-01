@@ -361,3 +361,32 @@ def test_gm_close_asks_the_hub_first_and_ends_the_table_only_then(browser_app,hu
     assert response.status_code==(200 if presence>0 else 401), response.text
     hub=[('hub','PATCH','/api/v1/sessions/'+session,'server-presence-token',{'expected_version':3,'state':'closed'})]
     assert calls==(hub if patched else [])+([('table','session.end',7)] if ended else [])
+
+
+def test_a_closed_game_still_gives_the_player_their_notebook(browser_app):
+    """YVE-544 : séance close, les présents ne sont plus listés ; l'écran de fin garde « Mon carnet (PDF) » grâce au
+    personnage du membre au hub (comme la route du carnet), jamais celui d'un autre."""
+    app,origin,tokens=browser_app
+    cookie,session,campaign='closed-main-cookie',str(uuid4()),str(uuid4())
+    with app.state.browser.db() as db:
+        db.execute('INSERT INTO browser_session VALUES (?,?,?,?)',(digest(cookie),'secret-server-token','user/alice',time()+900))
+    context={'role':'player','campaign_ref':'campaign/'+campaign,'gm_type':'human',
+             'session':{'id':'session/'+session,'state':'closed','name':'Le phare'},'participants':[]}
+    async def authorize(actor,ident,rid,**kwargs):
+        return context
+    async def owners(value,ident,rid):
+        return {}
+    async def rules_notice(value,rid):
+        return None
+    async def request(method,path,rid,*,params=None,**kwargs):
+        if not path.endswith('/members'):
+            return {}
+        return {'items':[{'user_id':'user/bob','role':'player','character_ref':'characters:character/bob'},
+                         {'user_id':'user/alice','role':'player','character_ref':'characters:character/hero'}],
+                'total':2,'limit':200,'offset':0}
+    app.state.hub.authorize,app.state.hub.owners,app.state.sources.rules_notice=authorize,owners,rules_notice
+    app.state.hub.request=request
+    with TestClient(app,base_url=origin) as client:
+        client.cookies.set(app.state.browser.cookie,cookie)
+        body=client.get('/api/v1/sessions/'+session+'/browser-context').json()
+    assert body['character_ref']=='characters:character/hero' and 'characters:character/bob' not in str(body)

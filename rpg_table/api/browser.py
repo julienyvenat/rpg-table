@@ -398,6 +398,13 @@ def attach_browser(app, browser):
             # OT-3 : l'ouverture de la page d'un joueur relance une préparation inachevée.
             with suppress(TableError):
                 await app.state.preparation.resume(str(ident), request_id(), own)
+        if (own is None and value['session']['state'] == 'closed' and value['role'] == 'player' and not observer
+                and actor.get('token_use') == 'user'):
+            # YVE-544 : séance close, ses présents ne sont plus listés ; l'écran de fin garde le carnet du joueur, avec son
+            # personnage de membre au hub (comme la route du carnet).
+            with suppress(TableError):
+                ref = (await app.state.hub.members(value['campaign_ref'], request_id())).get(actor['sub'], {}).get('character_ref')
+                own = ref if isinstance(ref, str) and ref.startswith('characters:character/') else None
         try:
             app.state.store.snapshot(str(ident), value['campaign_ref'], role=value['role'])
             table_ready = True
