@@ -183,7 +183,7 @@ def test_a_roll_name_never_gives_away_an_unidentified_creature():
     assert roll_reason(attack, roll, tokens, 'fr', 'public') == 'Attaque · Cimeterre · Créature inconnue'
     assert roll_reason(attack, roll, tokens, 'fr', 'gm') == 'Attaque · Cimeterre · Gwen'
     check = {'kind': 'ability_check', 'ability': 'intelligence', 'label': 'Intelligence'}
-    assert roll_reason(check, {'creature': 'token/9', 'test': 'ability_check'}, tokens, 'fr', 'public') == "Test d'Intelligence"
+    assert roll_reason(check, {'creature': 'token/9', 'test': 'ability_check'}, tokens, 'fr', 'public') == 'Test d’Intelligence'
     skill = {'kind': 'ability_check', 'ability': 'str', 'skill': 'athletics'}
     assert roll_reason(skill, {'test': 'ability_check'}, tokens, 'en', 'public') == 'Athletics check'
 

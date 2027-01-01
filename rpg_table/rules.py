@@ -515,7 +515,7 @@ def roll_reason(action, roll, tokens, lang, visibility):
     ability = ABILITY_NAMES.get(str(roll.get('ability') or action.get('ability') or '')[:3])
     subject = (skill or ability or ('', ''))[0 if fr else 1]
     if test in ('saving_throw', 'ability_check') and subject:
-        title = (('Sauvegarde ' if test == 'saving_throw' else 'Test ') + ("d'" if subject[0] in 'AEIOUÉH' else 'de ') + subject
+        title = (('Sauvegarde ' if test == 'saving_throw' else 'Test ') + ('d’' if subject[0] in 'AEIOUÉH' else 'de ') + subject
                  if fr else f"{subject} {'saving throw' if test == 'saving_throw' else 'check'}")
     else:
         title = TEST_NAMES.get(test, ('', ''))[0 if fr else 1]
