@@ -35,7 +35,8 @@ from rpg_table.dice import RollCommand, RollCorrection
 from rpg_table.drawings import GmPointer
 from rpg_table.battlemap import MapPatch, FogPatch, TokenCreate, TokenPatch, Versioned, Move
 from rpg_table.combat import Start, Spend
-from rpg_table.vision_store import AmbianceSet, LightToggle, TerrainUpdate, WallsUpdate, ExplorationEdit
+from rpg_table.scene3d import AMBIANCE as scene3d_names, ELEMENT as scene3d_element, STATE as scene3d_state
+from rpg_table.vision_store import map_key, AmbianceSet, LightToggle, PropSet, TerrainUpdate, WallsUpdate, ExplorationEdit
 from rpg_table.doors import DoorUpdate, DoorUse
 from rpg_table.table_modes import ModeSet, FogUpdate, NotesUpdate, ElementCreate, ElementPatch, EffectsSet
 from rpg_table.actions import AgentSetup, ActionCommand, Operation, RosterSync
@@ -466,6 +467,70 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
         principal = await actor(request)
         rooms.rate(principal['sub'])
         return await rooms.door_command(principal, str(ident), body, request.state.request_id)
+
+    # Cartes en 3D (lot 2) : le MJ donne un état à un élément mobile (coffre, rocher) ; les images passent par la table,
+    # rôle par rôle : l'ambiance en cours et les calques que l'écran a le droit de recevoir, rien d'autre.
+    @app.post('/api/v1/sessions/{ident}/scene3d/props')
+    async def scene3d_prop(ident: UUID, body: PropSet, request: Request):
+        return await vision_command(ident, body, request, 'scene3d.prop')
+
+    async def scene3d_snapshot(ident, request, view):
+        principal = await actor(request)
+        context = await hub.authorize(principal, str(ident), request.state.request_id, permission='read', running=False)
+        role = 'player' if view == 'tv' else context['role']
+        snapshot = store.snapshot(str(ident), context['campaign_ref'], role=role, subject=viewer(principal, context['role']))
+        found = store.map_scene(context['campaign_ref'], map_key(snapshot))
+        if not snapshot.get('scene3d') or found is None:
+            raise TableError(404)
+        return principal, context, role, snapshot, found[1]
+
+    async def scene3d_bytes(ident, request, context, scene, picture):
+        import hashlib
+        cached = store.scene_files.get(picture['sha256'])
+        if cached is None:
+            raw, mime = await rooms.sources.map_file(scene['source'], picture['file'], context, request.state.request_id)
+            if hashlib.sha256(raw).hexdigest() != picture['sha256']:
+                raise TableError(503)  # the codex gave another file than the one this map was described with
+            if len(raw) <= 2 * 1048576:
+                store.scene_files[picture['sha256']] = raw, mime
+                while len(store.scene_files) > 32:
+                    store.scene_files.popitem(last=False)
+        else:
+            raw, mime = cached
+        return raw, mime
+
+    @app.get('/api/v1/sessions/{ident}/scene3d/base')
+    async def scene3d_base(ident: UUID, request: Request, ambiance: str = Query(pattern=scene3d_names), view: Literal['default', 'tv'] = 'default'):
+        query(request, {'ambiance', 'view'})
+        principal, context, role, snapshot, scene = await scene3d_snapshot(ident, request, view)
+        picture = next((item for item in scene['ambiances'] if item['name'] == ambiance), None)
+        if picture is None:
+            raise TableError(404)
+        raw, mime = await scene3d_bytes(ident, request, context, scene, picture)
+        from rpg_table.fog import mask, needed
+        if role != 'gm' and (needed(snapshot['fog']) or 'vision' in snapshot):
+            # Like a 2D map: fogged and unexplored cells are erased from the bytes themselves.
+            raw, mime = mask(raw, snapshot['map'], snapshot['fog'], (snapshot.get('vision') or {}).get('cells'))
+        await hub.authorize(principal, str(ident), request.state.request_id, permission='read', running=False)
+        return Response(raw, media_type=mime, headers={'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'})
+
+    @app.get('/api/v1/sessions/{ident}/scene3d/layer')
+    async def scene3d_layer(ident: UUID, request: Request, ambiance: str = Query(pattern=scene3d_names),
+                            element: str = Query(pattern=scene3d_element), state: str | None = Query(default=None, pattern=scene3d_state),
+                            view: Literal['default', 'tv'] = 'default'):
+        query(request, {'ambiance', 'element', 'state', 'view'})
+        principal, context, role, snapshot, scene = await scene3d_snapshot(ident, request, view)
+        # Only a layer the audience's own view holds, in the ambiance it shows: the view is the permission.
+        shown = snapshot['scene3d']
+        if ambiance != shown['ambiance'] or not any(item['element'] == element and item['state'] == state for item in shown['layers']):
+            raise TableError(404)
+        layer = next(item for item in scene['layers'] if item['element'] == element and item['state'] == state)
+        picture = layer['files'].get(ambiance)
+        if picture is None:
+            raise TableError(404)
+        raw, mime = await scene3d_bytes(ident, request, context, scene, picture)
+        await hub.authorize(principal, str(ident), request.state.request_id, permission='read', running=False)
+        return Response(raw, media_type=mime, headers={'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'})
 
     async def combat_command(ident, body, request, action):
         query(request, set())

@@ -127,6 +127,9 @@ export class BattleMap extends HTMLElement {
       .viewport { position:relative; width:100%; height: var(--map-height, min(65vh,560px)); min-height:260px; overflow:hidden; background:radial-gradient(circle at 50% 40%,#24232b,var(--ink) 80%); border:1px solid var(--da-line, #3a3944); border-radius:8px; touch-action:none; }
       .viewport.fog-mode { cursor:crosshair; }
       .board { position:absolute; transform-origin:0 0; background-color:#1f1f25; background-repeat:no-repeat; background-size:100% 100%; box-shadow:0 10px 40px #0009; }
+      .scene3d { position:absolute; inset:0; pointer-events:none; overflow:hidden; }
+      .scene3d img { position:absolute; display:block; width:100%; height:100%; user-select:none; -webkit-user-drag:none; }
+      :host([scene3d]) .door-layer .door { display:none; }
       .grid { position:absolute; inset:0; pointer-events:none; background-image:linear-gradient(to right,#ecebf124 1px,transparent 1px),linear-gradient(to bottom,#ecebf124 1px,transparent 1px); }
       .fog { position:absolute; pointer-events:none; background:#05080b; box-shadow:0 0 18px 6px #05080b; }
       :host([gm]) .fog { background:repeating-linear-gradient(45deg,#05080bb0 0 8px,#0d1a22b0 8px 16px); box-shadow:none; outline:1px dashed #8fb3c0; }
@@ -335,6 +338,35 @@ export class BattleMap extends HTMLElement {
     // The shared TV asks for the public, server-masked image even when a GM signed in on it.
     return `/api/v1/sessions/${this.sessionId}/assets/${match[1]}/file${this.view === 'tv' ? '?view=tv' : ''}`;
   }
+  /** Address of the picture (`base`) or of a layer of the 3D scene the server describes in `state.scene3d`; the table serves
+   *  them by role, so a layer this screen holds no entry for is never asked. */
+  sceneURL(kind, scene, layer) {
+    if (!scene?.ambiance || !/^[0-9a-f-]{36}$/.test(this.sessionId || '')) return null;
+    const query = new URLSearchParams({ambiance: scene.ambiance});
+    if (kind === 'layer') { query.set('element', layer.element); if (layer.state != null) query.set('state', layer.state); }
+    if (this.view === 'tv') query.set('view', 'tv');
+    return `/api/v1/sessions/${this.sessionId}/scene3d/${kind}?${query}`;
+  }
+  renderScene() {
+    const scene = this.state.scene3d;
+    this.toggleAttribute('scene3d', Boolean(scene));
+    if (!scene) { this.sceneLayer?.remove(); this.sceneLayer = null; return; }
+    if (!this.sceneLayer) {
+      this.sceneLayer = document.createElement('div'); this.sceneLayer.className = 'scene3d'; this.sceneLayer.setAttribute('aria-hidden', 'true');
+      this.board.prepend(this.sceneLayer);
+    }
+    const kept = new Set();
+    for (const layer of scene.layers || []) {
+      const [x0, y0, x1, y1] = layer.bbox, src = this.sceneURL('layer', scene, layer), key = layer.element;
+      kept.add(key);
+      let image = this.sceneLayer.querySelector(`img[data-element="${CSS.escape(key)}"]`);
+      if (!image) { image = document.createElement('img'); image.alt = ''; image.draggable = false; image.dataset.element = key; this.sceneLayer.append(image); }
+      // Only the layer whose state changed is fetched again: the picture of the map stays.
+      if (image.dataset.src !== src) { image.dataset.src = src; image.dataset.state = layer.state ?? ''; image.src = src; }
+      Object.assign(image.style, {left: `${x0 * 100}%`, top: `${y0 * 100}%`, width: `${(x1 - x0) * 100}%`, height: `${(y1 - y0) * 100}%`});
+    }
+    for (const image of [...this.sceneLayer.children]) if (!kept.has(image.dataset.element)) image.remove();
+  }
   editable(token) {
     return this.role === 'gm' || token.visibility === 'public' && token.owner_sub === this.subject && token.source_ref.startsWith('characters:');
   }
@@ -351,8 +383,10 @@ export class BattleMap extends HTMLElement {
     if (this.role !== 'gm' && this.fogMode) this.setFogMode(null);
     this.board.style.width = `${map.width * cell}px`;
     this.board.style.height = `${map.height * cell}px`;
-    const url = this.assetURL(map.asset_ref);
+    // Décors en 3D (lot 2) : l'image de l'ambiance en cours, puis un calque par élément mobile dans son état ; une 2D reste telle quelle.
+    const url = this.sceneURL('base', this.state.scene3d) || this.assetURL(map.asset_ref);
     this.board.style.backgroundImage = url ? `url("${url}")` : 'none';
+    this.renderScene();
     this.board.querySelector('.grid').style.backgroundSize = kind === 'region' ? `${cell * Math.sqrt(3)}px ${cell * 3}px` : `${cell}px ${cell}px`;
     this.board.querySelectorAll('.element,.reveal-fog,.party-pin').forEach(n => n.remove());
     for (const element of this.state.elements || []) {
