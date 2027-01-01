@@ -26,6 +26,7 @@ import {useRulesModule} from '../hooks/useRulesModule';
 import {PresentationView} from '../components/PresentationView';
 import {PresentationConsole} from '../components/PresentationConsole';
 import {ScreenConsole} from '../components/RoomScreen';
+import {TvLink} from '../components/TvLink';
 import {Prepared} from '../components/PreparedScenes';
 import {Upcoming} from '../components/Upcoming';
 import {RandomTablesPanel} from '../components/RandomTables';
@@ -143,6 +144,7 @@ export function GmView({table}:{table:Table}){
       {!host&&<QuickBar table={table} players={players} send={send} audio={audio}/>}
       <AmbianceConsole table={table}/>
       <ScreenConsole table={table}/>
+      <TvLink table={table}/>
       <GmHiddenRolls table={table} rolls={rolls} players={players} host={host}/>
       {!host&&<RandomTablesPanel table={table}/>}
       <LootPanel table={table} loot={loot} gm nameOf={ref=>table.party?.characters.find(c=>c.ref===ref)?.name||choices.names[ref]||ref.slice(-8)}/>

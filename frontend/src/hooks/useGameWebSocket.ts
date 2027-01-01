@@ -111,8 +111,11 @@ export class VoiceFeed{
     return()=>this.target.removeEventListener('voice',handler);
   }
 }
-/** onExpire (1008 close, or 4401 when the host detaches a TV) resolves whether the socket may reconnect: a transient outage keeps the presence. */
-export function useGameWebSocket(session:string,enabled:boolean,onExpire:()=>boolean|void|Promise<boolean|void>,lang:'en'|'fr'='fr',view:'default'|'tv'='default',subject?:string){
+/** Onglet caché (YVE-539) : un joueur garde sa place ce délai, puis la connexion se ferme pour économiser sa batterie. */
+export const HIDDEN_GRACE_MS=120000;
+/** onExpire (1008 close, or 4401 when the host detaches a TV) resolves whether the socket may reconnect: a transient outage keeps the presence.
+ *  stay : écran qui reste à la table onglet caché (MJ, télé) ; les autres la quittent après HIDDEN_GRACE_MS caché. */
+export function useGameWebSocket(session:string,enabled:boolean,onExpire:()=>boolean|void|Promise<boolean|void>,lang:'en'|'fr'='fr',view:'default'|'tv'='default',subject?:string,stay=false){
   const [online,setOnline]=useState<string[]>([]);
   // Remplaçant de l'hôte (messages d'erreur guidés, lot 3) : sujet qui tient ses boutons pendant son absence.
   const [standIn,setStandIn]=useState<string|null>(null);
@@ -125,18 +128,22 @@ export function useGameWebSocket(session:string,enabled:boolean,onExpire:()=>boo
   const voice=useRef(new VoiceFeed());
   const socket=useRef<WebSocket|null>(null),sequence=useRef(0),pending=useRef(new Map<string,any>()),seen=useRef(new Set<string>()),expire=useRef(onExpire);
   expire.current=onExpire;
+  const staying=useRef(stay);
+  staying.current=stay;
   useEffect(()=>{
     const key=session+':'+(subject||'');
     if(identity.current!==key){identity.current=key;sequence.current=0;pending.current.clear();seen.current.clear();setEvents([]);setSnapshot(null);setOnline([]);setStandIn(null);setHealth(null);setError('');zones.current.reset();measures.current.reset();drawings.current.reset();}
     if(!enabled)return;
     let stopped=false,retry:ReturnType<typeof setTimeout>|undefined,heartbeat:ReturnType<typeof setInterval>|undefined;
+    // Écran parti après son délai de grâce, onglet caché : il revient quand on le rouvre.
+    let parked=false,grace:ReturnType<typeof setTimeout>|undefined;
     let backoff=1000;
     const connect=()=>{
-      if(stopped||document.visibilityState!=='visible')return;
+      if(stopped||parked)return;
       const ws=new WebSocket(`${location.protocol==='https:'?'wss:':'ws:'}//${location.host}/api/v1/sessions/${session}/ws`,'rpg-table.v1');socket.current=ws;
       // Page santé lot 1 : l'aller-retour ping→pong mesuré ici part dans le ping suivant (latency_ms).
       let ping={id:'',at:0},latency:number|undefined;
-      ws.onopen=()=>{backoff=1000;setConnected(true);setError('');ws.send(JSON.stringify({v:1,type:'resume',request_id:crypto.randomUUID(),payload:{after_seq:sequence.current,lang,view}}));heartbeat=setInterval(()=>{if(ws.readyState===WebSocket.OPEN&&document.visibilityState==='visible'){ping={id:crypto.randomUUID(),at:performance.now()};ws.send(JSON.stringify({v:1,type:'ping',request_id:ping.id,payload:latency===undefined?{}:{latency_ms:latency}}));}},25000);};
+      ws.onopen=()=>{backoff=1000;setConnected(true);setError('');ws.send(JSON.stringify({v:1,type:'resume',request_id:crypto.randomUUID(),payload:{after_seq:sequence.current,lang,view}}));heartbeat=setInterval(()=>{if(ws.readyState===WebSocket.OPEN){ping={id:crypto.randomUUID(),at:performance.now()};ws.send(JSON.stringify({v:1,type:'ping',request_id:ping.id,payload:latency===undefined?{}:{latency_ms:latency}}));}},25000);};
       ws.onmessage=message=>{
         if(stopped||socket.current!==ws)return;
         try{
@@ -174,13 +181,19 @@ export function useGameWebSocket(session:string,enabled:boolean,onExpire:()=>boo
         }catch{setError('invalid_message');}
       };
       ws.onerror=()=>{};
-      ws.onclose=event=>{if(stopped||socket.current!==ws)return;setConnected(false);setHealth(null);if(heartbeat)clearInterval(heartbeat);if(document.visibilityState!=='visible')return;const schedule=()=>{if(stopped)return;retry=setTimeout(connect,backoff);backoff=Math.min(backoff*2,2500);/* ME-13 : chaque nouvel essai part en moins de 3 s */};if(event.code===1008||event.code===4401){void Promise.resolve(expire.current()).then(allowed=>{if(allowed)schedule();}).catch(schedule);return;}schedule();};
+      ws.onclose=event=>{if(stopped||socket.current!==ws)return;setConnected(false);setHealth(null);if(heartbeat)clearInterval(heartbeat);if(parked)return;const schedule=()=>{if(stopped)return;retry=setTimeout(connect,backoff);backoff=Math.min(backoff*2,2500);/* ME-13 : chaque nouvel essai part en moins de 3 s */};if(event.code===1008||event.code===4401){void Promise.resolve(expire.current()).then(allowed=>{if(allowed)schedule();}).catch(schedule);return;}schedule();};
     };
-    const visibility=()=>{if(document.visibilityState==='visible'){if(!socket.current||socket.current.readyState>WebSocket.OPEN)connect();}else{if(retry)clearTimeout(retry);socket.current?.close();}};
+    // YVE-539 : changer d'onglet ne quitte plus la table (l'hôte n'est pas annoncé parti, la télé suit le MJ) ; seul un
+    // écran qui ne reste pas (téléphone d'un joueur) part après son délai de grâce, et revient en se rouvrant.
+    const visibility=()=>{
+      if(grace){clearTimeout(grace);grace=undefined;}
+      if(document.visibilityState==='visible'){parked=false;if(!socket.current||socket.current.readyState>WebSocket.OPEN){if(retry)clearTimeout(retry);backoff=1000;connect();}}
+      else if(!staying.current)grace=setTimeout(()=>{grace=undefined;if(document.visibilityState==='visible'||staying.current)return;parked=true;if(retry)clearTimeout(retry);socket.current?.close();},HIDDEN_GRACE_MS);
+    };
     // Messages guidés, lot 2 (ME-13) : dès que le réseau revient, on reconnecte sans attendre la fin du délai.
-    const online=()=>{if(stopped||document.visibilityState!=='visible')return;if(!socket.current||socket.current.readyState>WebSocket.OPEN){if(retry)clearTimeout(retry);backoff=1000;connect();}};
-    document.addEventListener('visibilitychange',visibility);window.addEventListener('online',online);connect();
-    return()=>{document.removeEventListener('visibilitychange',visibility);window.removeEventListener('online',online);stopped=true;if(retry)clearTimeout(retry);if(heartbeat)clearInterval(heartbeat);socket.current?.close();socket.current=null;setConnected(false);};
+    const online=()=>{if(stopped||parked)return;if(!socket.current||socket.current.readyState>WebSocket.OPEN){if(retry)clearTimeout(retry);backoff=1000;connect();}};
+    document.addEventListener('visibilitychange',visibility);window.addEventListener('online',online);connect();if(document.visibilityState!=='visible')visibility();
+    return()=>{document.removeEventListener('visibilitychange',visibility);window.removeEventListener('online',online);stopped=true;if(retry)clearTimeout(retry);if(grace)clearTimeout(grace);if(heartbeat)clearInterval(heartbeat);socket.current?.close();socket.current=null;setConnected(false);};
   },[session,enabled,lang,view,subject]);
   const send=useCallback((type:string,payload:Record<string,unknown>)=>{const ws=socket.current;if(!ws||ws.readyState!==WebSocket.OPEN){setError('connection_required');return false;}if(pending.current.size>=100){setError('connection_required');return false;}const command={v:1,type,request_id:crypto.randomUUID(),payload};pending.current.set(command.request_id,command);ws.send(JSON.stringify(command));return true;},[]);
   // Fire-and-forget frames (live zone templates): never queued for replay, never acknowledged by the table.
