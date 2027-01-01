@@ -273,7 +273,7 @@ p.waiting{color:var(--muted,#a3a2ad);font-style:italic;margin:.3rem 0}
 .combatant.unknown .who{font-style:italic;color:var(--muted)}
 .turn-economy{display:flex;flex-wrap:wrap;align-items:center;gap:.6rem 1.2rem;margin:0 0 .75rem;padding:.6rem .8rem;border:1px solid var(--line);border-radius:12px;background:var(--panel)}
 .turn-economy.active{border-color:var(--gold)}
-.economy{display:flex;gap:.3rem}
+.economy{display:flex;flex-wrap:wrap;gap:.3rem}
 .economy .resource{flex-direction:column;gap:.2rem;min-width:64px;padding:.2rem .3rem;border:0;background:transparent;color:var(--text);font:600 .68rem/1.1 var(--da-font-ui);letter-spacing:.1em;text-transform:uppercase}
 .economy .resource:disabled{opacity:1}.economy .resource .da-diamond{--da-size:38px;font-size:1rem}
 .economy .resource.used .name{color:var(--muted);text-decoration:line-through}
