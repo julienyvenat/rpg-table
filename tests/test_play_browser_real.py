@@ -42,7 +42,7 @@ def test_real_sso_two_players_mobile_authority_replay_and_logout(tmp_path):
                 page = context.new_page(); pages[user] = page
                 page.clock.install()
                 page.on('pageerror', lambda error: failures.append(str(error)))
-                page.on('console', lambda message: failures.append(message.text+' ('+urlsplit(message.location.get('url','')).path+')') if message.type=='error' else None)
+                page.on('console', lambda message: failures.append(message.text+' ('+urlsplit(message.location.get('url','')).path+')') if message.type=='error' and not message.location.get('url','').endswith('/recap') else None)  # pas encore de résumé : 404 attendu
                 page.on('request', lambda request: requests.append((request.url,request.headers)))
                 page.goto(world.table_url+'/sessions/'+world.base.split('/')[-1])
                 # Accès rapide : le MJ et les joueurs qui ont leur fiche dans la campagne rejoignent leur place sans clic.
@@ -54,8 +54,11 @@ def test_real_sso_two_players_mobile_authority_replay_and_logout(tmp_path):
             # A player's GET has not implicitly initialized any table.
             assert world.client.get(world.base+'/state',headers=world.gm).status_code == 404
             gm.get_by_role('button',name='Préparer la table',exact=True).click()
-            for page in pages.values():
-                expect(page.get_by_text('En direct',exact=True)).to_be_visible(timeout=15000)
+            expect(gm.get_by_text('En direct',exact=True)).to_be_visible(timeout=15000)
+            for page in (alice,bob):  # YVE-552 : « En direct » ne s'affiche plus côté joueur quand tout va bien
+                expect(page.get_by_role('textbox',name='Que fais-tu ?')).to_be_visible(timeout=15000)
+                expect(page.get_by_text('En direct',exact=True)).to_have_count(0)
+                page.get_by_role('button',name='Passer',exact=True).click()  # première arrivée : le tutoriel de 3 cartes
             # v1.2: the Pions panel only exists in Exploration; new tokens are secret by default.
             mode=gm.get_by_role('group',name='Mode de la table')
             mode.get_by_role('button',name='Exploration',exact=True).click()
@@ -98,9 +101,9 @@ def test_real_sso_two_players_mobile_authority_replay_and_logout(tmp_path):
             expect(tray).to_contain_text('1d20+2',timeout=5000)
             expect(alice.locator('.dice-tray.revealed')).to_contain_text('Observer le chemin',timeout=5000)
             mode.get_by_role('button',name='Narration',exact=True).click()
-            expect(alice.get_by_text('Jet autoritaire',exact=True)).to_be_visible()
-            alice.get_by_label('Votre message',exact=True).fill('Deux joueurs, une vraie table.')
-            alice.get_by_role('button',name='Envoyer le message').click()
+            expect(alice.get_by_role('log',name='Fil de l’aventure').get_by_text('Observer le chemin')).to_be_visible()  # le jet de la table est dans le récit
+            alice.get_by_role('textbox',name='Que fais-tu ?').fill('Deux joueurs, une vraie table.')
+            alice.get_by_role('button',name='Envoyer',exact=True).click()
             expect(bob.get_by_text('Deux joueurs, une vraie table.',exact=True)).to_be_visible()
             gm.get_by_label('Récit officiel').fill('La porte s’ouvre sur la vallée.')
             gm.get_by_role('button',name='Publier la narration').click()
@@ -163,13 +166,14 @@ def test_real_sso_two_players_mobile_authority_replay_and_logout(tmp_path):
             # Fresh connection replays once, preserving private/public projection.
             bob.bring_to_front()
             bob.reload()
-            expect(bob.get_by_text('En direct',exact=True)).to_be_visible(timeout=15000)
+            expect(bob.get_by_role('textbox',name='Que fais-tu ?')).to_be_visible(timeout=15000)
             expect(bob.get_by_text('Deux joueurs, une vraie table.',exact=True)).to_have_count(1,timeout=15000)
             assert 'GM_SECRET_BROWSER' not in bob.content()
             for name,page in pages.items():
                 page.screenshot(path=str(tmp_path/(name+'-390.png')), full_page=True)
             assert not failures, failures
-            assert not any('access_token=' in url or 'token=' in url or 'authorization' in headers for url,headers in requests)
+            # `?token=token/<id>` de roll-options nomme un pion de la table, pas un justificatif.
+            assert not [url for url,headers in requests if 'access_token=' in url or ('token=' in url and 'token=token%2F' not in url) or 'authorization' in headers]
             bob.clock.fast_forward(900000)
             expect(bob.get_by_role('link',name='Se reconnecter avec RPG Hub')).to_be_visible()
             # Capture valid cookie/CSRF only in the test runner, never page storage.
