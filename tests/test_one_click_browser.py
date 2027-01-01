@@ -4,6 +4,7 @@ dés gardé au serveur et retrouvé sur un autre appareil (JU-1, JU-4 à JU-6, J
 Même harnais scripté que test_conditions_rolls_browser.py : la fiche, le mode de dés et le moteur répondent par des routes.
 """
 import json
+import re
 
 from tests.test_conditions_browser import wait
 from tests.test_modes_browser import open_entry, ALICE, HERO_TOKEN, SESSION, Table, browser, server, state  # noqa: F401
@@ -58,7 +59,7 @@ def test_perception_with_real_dice_and_proposed_advantage(server, browser):
     panel.get_by_role('button', name='Vrai dé').click()
     panel.get_by_role('button', name='Vrai dé', pressed=True).wait_for()
     assert modes['mine'] == 'manual'
-    panel.get_by_role('button', name='Perception +5').click()
+    panel.get_by_role('button', name=re.compile('^Perception')).click()
     wait(page, resolved)
     action = resolved[0]['action']
     assert resolved[0]['dice'] == 'manual' and 'rolls' not in resolved[0]
@@ -113,7 +114,7 @@ def test_engine_unreachable_gives_a_raw_total_and_the_sheet_down_never_blocks(se
     page.goto(f'{server}/sessions/{SESSION}')
     open_entry(page, 'Ma fiche')
     panel = page.locator('section.one-click')
-    panel.get_by_role('button', name='Perception +5').click()
+    panel.get_by_role('button', name=re.compile('^Perception')).click()
     wait(page, rolled)
     assert rolled[0]['expression'] == '1d20+5' and rolled[0]['reason'] == 'Perception' and 'entered' not in rolled[0]
     panel.get_by_text('Moteur de règles injoignable : total brut, le MJ tranche. 17').wait_for()
@@ -159,6 +160,6 @@ def test_the_sheet_rolls_in_exploration_and_combat_name_save_and_check_apart(ser
     table.push('state.updated', {'state': state('combat'), 'version': 7, 'change': {'type': 'mode.set', 'mode': 'combat'}}, 5)
     page.get_by_role('button', name='Retour au récit').click()
     open_entry(page, 'Ma fiche')
-    page.locator('section.one-click').get_by_role('button', name='Perception +5').wait_for()
+    page.locator('section.one-click').get_by_role('button', name=re.compile('^Perception')).wait_for()
     assert not table.errors, table.errors
     page.close()

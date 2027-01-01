@@ -228,14 +228,15 @@ export function SheetRolls({table,catalog,token,requests=[]}:{table:Table;catalo
   if(!token)return null;
   const line=(roll:Roll)=><li key={roll.key}><button type="button" className={'roll-line'+(current?.key===roll.key?' chosen':'')+(requestOf(roll)?' requested':'')}
     aria-describedby={requestOf(roll)?'asked-'+roll.key:undefined} disabled={busy} onClick={()=>r.start(roll)}>
-    <span className="roll-name">{roll.label}{roll.ability&&<small className="muted"> {roll.ability}</small>}</span>
+    <span className="roll-name">{roll.key.startsWith('save/')?roll.title:roll.label}{roll.ability&&roll.key.startsWith('skill/')&&<small className="muted"> {roll.ability}</small>}</span>{' '}
     <span className="roll-bonus"><strong>{signed(roll.bonus)}</strong><span className="roll-die" aria-hidden="true">⚄</span></span>
     {requestOf(roll)&&<span id={'asked-'+roll.key} className="sr-only">{t.asked}</span>}</button></li>;
   const of=(kind:string)=>checks.filter(c=>c.key.startsWith(kind+'/'));
   const abilities=of('ability'),skills=of('skill'),saves=of('save');
   // « Maîtrisée » : le bonus dépasse celui du test brut de sa caractéristique (la fiche ne le dit pas autrement).
   const base=(roll:Roll)=>abilities.find(a=>a.key==='ability/'+roll.abilityKey)?.bonus;
-  const trained=skills.filter(s=>{const plain=base(s);return plain!==undefined&&s.bonus>plain;}),others=skills.filter(s=>!trained.includes(s));
+  // Sans test de caractéristique pour comparer, rien ne se range : toutes les compétences restent en vue.
+  const trained=abilities.length?skills.filter(s=>{const plain=base(s);return plain!==undefined&&s.bonus>plain;}):skills,others=skills.filter(s=>!trained.includes(s));
   const wasked=requests.filter(q=>q.status==='requested'&&q.check);
   return <section className="panel one-click sheet-rolls" aria-label="Lancer un jet">
     <h2>🎲 {t.throwRoll}</h2>

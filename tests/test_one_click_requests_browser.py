@@ -55,7 +55,7 @@ def test_requested_perception_lights_the_sheet_button_and_takes_the_real_dice(se
     panel = fiche(page)
     panel.get_by_role('status').filter(has_text='Le MJ demande : Perception').wait_for()
     # The request comes with the hidden rolls, the sheet's buttons with /roll-options: wait for the button, not the notice.
-    lit = panel.locator('button.roll-button.requested')
+    lit = panel.locator('button.roll-line.requested')
     lit.wait_for()
     assert lit.count() == 1 and 'Perception' in lit.inner_text()
     table.shot('one-click-request-lit')
@@ -89,7 +89,7 @@ def test_secret_request_the_player_taps_or_the_gm_rolls_the_real_die(server, bro
     page.goto(f'{server}/sessions/{SESSION}')
     panel = fiche(page)
     panel.get_by_role('status').filter(has_text='Jet secret').wait_for()
-    panel.locator('button.roll-button.requested').click()
+    panel.locator('button.roll-line.requested').click()
     wait(page, replies)
     # The engine's proposal still applies (advantage from Inspiration here); nothing is shown but « sent to the GM ».
     assert replies[0][1]['mode'] == 'advantage' and 'entered' not in replies[0][1]
@@ -108,8 +108,8 @@ def test_secret_request_the_player_taps_or_the_gm_rolls_the_real_die(server, bro
     assert rolls.get_by_role('button', name=re.compile('^Lancer')).count() == 0
     sheet = fiche(real)
     sheet.get_by_text('Jet secret au vrai dé : le MJ lance ton dé.', exact=False).wait_for()
-    sheet.locator('button.roll-button', has_text='Perception').wait_for()  # the sheet's buttons are there, none lit
-    assert sheet.locator('button.roll-button.requested').count() == 0
+    sheet.locator('button.roll-line', has_text='Perception').wait_for()  # the sheet's buttons are there, none lit
+    assert sheet.locator('button.roll-line.requested').count() == 0
     assert not other.errors, other.errors
     real.close()
 
