@@ -296,3 +296,22 @@ def test_a_stroke_survives_the_updates_that_arrive_while_drawing(server, browser
     assert near(line['points'][0], 2.5, 1.5) and near(line['points'][1], 7.5, 1.5)
     assert not table.errors, table.errors
     page.close()
+
+
+def test_the_gm_switching_drawing_off_mid_stroke_still_drops_it(server, browser):
+    """YVE-545, l'inverse : un vrai changement d'outil (le MJ coupe le dessin des joueurs) annule le geste en cours."""
+    page = browser.new_page(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True)
+    table = Table(page, 'player', ALICE, seen())
+    table.server = server
+    open_map(page, table)
+    page.get_by_role('button', name='✏️ Dessiner').click()
+    page.get_by_role('button', name='➖ Ligne').click()
+    slide(page, MAP, (2.5, 1.5), (6.5, 1.5), release=False)
+    assert [d['shape'] for d in layer(page, MAP, '.drawing.live')] == ['line']
+    table.push('state.updated', {'state': seen() | {'player_drawing': False}, 'version': 6, 'change': {'type': 'player_drawing.set'}}, 4)
+    page.get_by_text('Le MJ a coupé le dessin pour les joueurs.').wait_for()
+    page.mouse.up()
+    page.wait_for_timeout(200)
+    assert sent(table, 'drawing.create') == [] and layer(page, MAP, '.drawing.mine') == []
+    assert not table.errors, table.errors
+    page.close()
