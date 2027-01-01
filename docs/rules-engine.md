@@ -18,7 +18,9 @@ La table ne connaît aucune règle de jeu. Pour chaque action, elle :
    La lecture lente finit en arrière-plan et sert à l'action suivante (`rpg_table/last_known.py`) ;
 2. appelle `POST {rules}/api/v1/editions/{édition}/resolve` ;
 3. pour une réponse `roll_required`, **lance elle-même** les dés demandés (tirage serveur enregistré comme tout
-   jet de la table, journalisé au hub) puis renvoie la même action avec les dés, jusqu'à quatre allers-retours
+   jet de la table, journalisé au hub, avec le bonus que rpg-rules a donné — `modifier` d'un test d20, `bonus` des
+   dégâts — et un motif lisible, « Sauvegarde de Force · Brunhild », jamais l'identifiant du jet : YVE-542) puis
+   renvoie la même action avec les dés, jusqu'à quatre allers-retours
    (RM-5). Avec `dice: "manual"`, elle renvoie la liste des jets au joueur, qui saisit ses vrais dés (`rolls`) ;
 4. applique les briques qui la concernent, puis transmet à rpg-characters la part de la fiche.
 
