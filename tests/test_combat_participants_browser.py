@@ -89,6 +89,12 @@ def test_the_gm_leaves_out_a_token_without_stats_fights_then_removes_it_everywhe
     version = table.host.get('/state').json()['version']
     gm.get_by_role('button', name='Tour suivant').click()
     assert until(gm, lambda: (gm.evaluate(VERSION) or 0) > version)
+    # Pendant le combat aussi, le MJ retire un pion : il quitte l'initiative, le combat continue.
+    launcher.locator('summary', has_text='Pions sur la carte').click()
+    gm.once('dialog', lambda dialog: dialog.accept())
+    launcher.get_by_role('button', name='Retirer Gwen').click()
+    assert until(gm, lambda: [e['token_id'] for e in table.host.get('/state').json()['combat']['order']] == [ids['Brunhild']])
+    assert until(gm, lambda: not launcher.get_by_role('button', name='Retirer Gwen').count())
     gm.get_by_role('button', name='Terminer le combat').click()
 
     # Après le combat : la table propose de revenir en exploration, en un clic.
@@ -107,13 +113,13 @@ def test_the_gm_leaves_out_a_token_without_stats_fights_then_removes_it_everywhe
     gm.once('dialog', lambda dialog: dialog.dismiss())
     remove.click()
     gm.wait_for_timeout(300)
-    assert len(table.host.get('/state').json()['tokens']) == 3
+    assert len(table.host.get('/state').json()['tokens']) == 2
     messages = []
     gm.once('dialog', lambda dialog: (messages.append(dialog.message), dialog.accept()))
     remove.click()
     assert until(gm, lambda: not gm.get_by_role('button', name='Retirer Corentin').count())
     assert 'Corentin' in messages[0] and 'tous les écrans' in messages[0]
-    assert [t['name']['fr'] for t in table.host.get('/state').json()['tokens']] == ['Brunhild', 'Gwen']
+    assert [t['name']['fr'] for t in table.host.get('/state').json()['tokens']] == ['Brunhild']
     assert until(phone, lambda: phone.evaluate(TOKENS) == ['Brunhild'])
     shot(phone, 'yve543-4-telephone')
     assert gm.errors == [] and phone.errors == []
