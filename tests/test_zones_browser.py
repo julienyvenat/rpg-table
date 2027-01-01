@@ -9,7 +9,7 @@ import json
 import math
 import statistics
 
-from tests.test_modes_browser import see_map, ALICE, COMBAT, GM, PARTY, SESSION, Table, browser, server, state  # noqa: F401 (fixtures)
+from tests.test_modes_browser import back_to_story, open_entry, see_map, ALICE, COMBAT, GM, PARTY, SESSION, Table, browser, server, state  # noqa: F401 (fixtures)
 
 HERO_ID, GOBLIN_ID = 'token/00000000-0000-4000-8000-000000000001', 'token/00000000-0000-4000-8000-000000000002'
 SHAPES = {'sphere': {'geometry': 'radius', 'width_ratio': 1, 'default_width_feet': None, 'label': 'Sphère'},
@@ -92,6 +92,7 @@ def test_player_places_a_fireball_with_the_touch_pad(server, browser):
     table = Table(page, 'player', ALICE, state('combat', combat=COMBAT))
     calls = zones_api(page)
     page.goto(f'{server}/sessions/{SESSION}')
+    open_entry(page, 'Sorts et zones')  # YVE-552 : la zone d'effet est dans ☰ Sorts et zones
     page.get_by_role('button', name='Placer une zone').click()
     pad = '.zone-pad rpg-battlemap'
     page.locator(pad).wait_for()
@@ -152,6 +153,7 @@ def test_free_placement_on_a_map_without_grid(server, browser):
     table = Table(page, 'player', ALICE, snapshot)
     calls = zones_api(page, snap=False)
     page.goto(f'{server}/sessions/{SESSION}')
+    open_entry(page, 'Sorts et zones')  # YVE-552 : la zone d'effet est dans ☰ Sorts et zones
     page.get_by_role('button', name='Placer une zone').click()
     pad = '.zone-pad rpg-battlemap'
     page.get_by_text('Carte sans quadrillage : placement libre.').wait_for()
@@ -323,15 +325,18 @@ def test_lingering_zone_stays_on_the_tv_and_the_phone_and_disappears_when_it_end
     items = [CLOUD]
     posted = active_zones(phone, items)
     phone.goto(f'{server}/sessions/{SESSION}')
+    open_entry(phone, 'Sorts et zones')  # YVE-552 : les zones actives sont dans ☰ Sorts et zones
     panel = phone.locator('.zones-panel', has_text='Zones sur la carte')
     panel.get_by_text('Nuage puant · Lyra').wait_for()
     assert 'Finit si la concentration est rompue' in panel.inner_text()
     assert panel.get_by_role('button', name='Déplacer').count() == 0  # the rules do not let this cloud move
+    back_to_story(phone)
     see_map(phone)
     host = '.map-screen rpg-battlemap'
     phone.wait_for_function(f"document.querySelector('{host}').shadowRoot.querySelectorAll('.zone-layer .zone.lingering').length === 1")
     table.shot('see-the-map-390-lingering')
     phone.get_by_role('button', name='Fermer la carte').click()
+    open_entry(phone, 'Sorts et zones')
     panel.get_by_role('button', name='Mettre fin').click()
     for _ in range(40):
         if posted:

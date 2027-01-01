@@ -6,7 +6,7 @@ import json
 
 import pytest
 
-from tests.test_modes_browser import ALICE, SESSION, Table, browser, server, state, touch_targets_ok  # noqa: F401
+from tests.test_modes_browser import ALICE, SESSION, Table, browser, open_entry, server, state, touch_targets_ok  # noqa: F401
 
 pytest.importorskip('playwright.sync_api')
 from playwright.sync_api import expect  # noqa: E402
@@ -95,6 +95,7 @@ def test_a_refusal_shows_that_nothing_is_recorded(server, browser):
 def test_the_voice_chat_microphone_is_sent_minute_by_minute_while_recorded(server, browser):
     context, page, table, service = open_screen(server, browser, 'player', ALICE, current='on', mine=True)
     page.clock.install()
+    open_entry(page, 'Chat vocal')  # YVE-552 : le chat vocal est dans ☰
     page.get_by_role('button', name='Rejoindre le chat vocal').click()
     table.command('voice.join')
     table.socket.send(json.dumps({'v': 1, 'type': 'voice.joined', 'transient': True, 'payload': {
