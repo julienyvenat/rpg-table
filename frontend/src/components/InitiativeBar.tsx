@@ -1,5 +1,5 @@
 /** CB-DA-3: turn order across the top — portraits in order, the active combatant in a large gold hexagon, round counter. */
-import {useEffect,useRef} from 'react';
+import {useEffect,useRef,useState} from 'react';
 import type {Snapshot,Token} from '../types';
 import {useSettled} from '../hooks/useSettled';
 
@@ -18,14 +18,28 @@ export function Portrait({token,session,lang,gm=false}:{token?:Token;session:str
   return match&&settled?<img src={`/api/v1/sessions/${session}/assets/${match[1]}/file`} alt="" decoding="async" fetchPriority="low"/>:<span className="initials">{initials(tokenName(token,lang))}</span>;
 }
 
-export function InitiativeBar({snapshot,subject,lang,session,gm=false}:{snapshot:Snapshot;subject:string;lang:'en'|'fr';session:string;gm?:boolean}){
-  const combat=snapshot.combat,list=useRef<HTMLOListElement>(null);
+export function InitiativeBar({snapshot,subject,lang,session,gm=false,compact=false}:{snapshot:Snapshot;subject:string;lang:'en'|'fr';session:string;gm?:boolean;compact?:boolean}){
+  const combat=snapshot.combat,list=useRef<HTMLOListElement>(null),[open,setOpen]=useState<string|null>(null);
   useEffect(()=>{list.current?.querySelector('.active')?.scrollIntoView({block:'nearest',inline:'center',behavior:'smooth'});},[combat?.active_token_id,combat?.round]);
   if(!combat)return null;
   const tokens=new Map(snapshot.tokens.map(token=>[token.id,token]));
   const active=combat.active_token_id?tokens.get(combat.active_token_id):undefined;
   const mine=active&&active.owner_sub===subject&&active.source_ref.startsWith('characters:');
   const name=(token?:Token)=>tokenName(token,lang);
+  // Téléphone (YVE-553) : une rangée d'hexagones dans l'ordre du combat ; un toucher en donne le détail.
+  if(compact){
+    const detail=combat.order.find(e=>e.token_id===open),shownToken=detail?tokens.get(detail.token_id):undefined;
+    return <section className="initiative-bar hex-row" aria-label="Ordre d’initiative">
+      <ol ref={list} className="initiative-list">{combat.order.map((entry,index)=>{const token=tokens.get(entry.token_id),isActive=entry.token_id===combat.active_token_id;
+        const kind=token?.source_ref?.startsWith('characters:')?'ally':'foe',own=token?.owner_sub===subject&&kind==='ally';
+        return <li key={entry.token_id} className={['combatant',kind,isActive?'active':'',own?'own':'',unidentified(token)?'unknown':''].filter(Boolean).join(' ')} aria-current={isActive?'true':undefined}>
+          <button type="button" className="hex-button" aria-pressed={open===entry.token_id} aria-label={`${index+1}. ${name(token)}${own?' (vous)':''}${isActive?', joue maintenant':''}`}
+            onClick={()=>setOpen(open===entry.token_id?null:entry.token_id)}>
+            <span className="avatar da-hex-frame"><Portrait token={token} session={session} lang={lang} gm={gm}/></span></button></li>;})}</ol>
+      {detail&&<p className="hex-detail" role="status"><strong>{name(shownToken)}</strong>{tokens.get(detail.token_id)?.owner_sub===subject&&' · vous'} · initiative {detail.initiative}
+        {detail.token_id===combat.active_token_id?' · joue maintenant':''}</p>}
+    </section>;
+  }
   return <section className="initiative-bar" aria-label="Ordre d’initiative">
     <div className="initiative-head">
       <span className="round">Round {combat.round}</span>

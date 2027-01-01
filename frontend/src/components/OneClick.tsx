@@ -5,7 +5,7 @@
  *  La fiche (rpg-characters) dit ce qui se lance et avec quel bonus ; rpg-rules propose l'avantage avec sa raison, garde le
  *  bon dé et dit le résultat. La table ne calcule aucune règle : elle demande d'abord le jet sans dé (mode proposé),
  *  puis l'envoie avec le mode gardé ou corrigé. Moteur injoignable : total brut tiré par la table, le MJ tranche. */
-import {useEffect,useState} from 'react';
+import {useEffect,useRef,useState} from 'react';
 import {api} from '../api';
 import {label} from '../modes';
 import type {Table} from '../hooks/useTable';
@@ -21,9 +21,9 @@ import type {RangeSource,Weapon} from './Ranges';
 type Mode='normal'|'advantage'|'disadvantage';
 type Check={check:string;ability:string|null;bonus:number|null};
 type Part={dice:string;bonus:number;damage_type:string};
-type Attack={id:string;kind:'weapon'|'spell';ref?:string;name?:string;class?:string;attack_bonus:number|null;damage?:Part[]};
+type Attack={id:string;kind:'weapon'|'spell';equipped?:boolean;ref?:string;name?:string;class?:string;attack_bonus:number|null;damage?:Part[]};
 type Options={available:boolean;checks:Check[];attacks:Attack[]};
-type Roll={key:string;label:string;title:string;bonus:number;action:Record<string,unknown>;range?:{item:string};damage?:Part[]};
+type Roll={key:string;label:string;title:string;bonus:number;action:Record<string,unknown>;range?:{item:string}|{spell:string};damage?:Part[];ability?:string;abilityKey?:string;kind?:'weapon'|'spell';equipped?:boolean};
 type Proposal={id:string;mode:Mode;notice?:RollNotice};
 
 const TEXT={
@@ -33,14 +33,18 @@ const TEXT={
     hit:'Touché',miss:'Raté',success:'Réussite',failure:'Échec',gm:'Le MJ tranche',critical:'critique !',down:'Moteur de règles injoignable : total brut, le MJ tranche.',
     sheet:'Fiche injoignable : jets indisponibles pour le moment.',damage:'Dégâts',throw:'Lance {dice}',total:'Total de vos dés',
     asked:'Le MJ demande',lit:'touche le bouton allumé',secret:'Jet secret',sent:'Jet secret envoyé au MJ : lui seul voit le résultat.',gmRolls:'Jet secret au vrai dé : le MJ lance ton dé.',
-    dealt:'Dégâts infligés :',critDice:'Critique : lance {dice}.',rawDamage:'Dégâts bruts, le MJ les applique :',unavailable:'Bonus indisponible (effet non modélisé) :',raw:'Jet brut',bonus:'Bonus',rawNote:'Le MJ tranche avec ce total.',spell:'Attaque de sort',weapon:'2. Arme : le jet part au toucher',noWeapon:'Aucune arme sur la fiche : « Autre jet d’attaque » ou « Décrire mon action au MJ ».',referral:'Renvoyé au MJ : les règles ne peuvent pas trancher.'},
+    dealt:'Dégâts infligés :',critDice:'Critique : lance {dice}.',rawDamage:'Dégâts bruts, le MJ les applique :',unavailable:'Bonus indisponible (effet non modélisé) :',raw:'Jet brut',bonus:'Bonus',rawNote:'Le MJ tranche avec ce total.',spell:'Attaque de sort',weapon:'2. Arme : le jet part au toucher',noWeapon:'Aucune arme sur la fiche : « Autre jet d’attaque » ou « Décrire mon action au MJ ».',referral:'Renvoyé au MJ : les règles ne peuvent pas trancher.',
+    tapResult:'Tape ton résultat',throwRoll:'Lancer un jet',touchRoll:'Touche une ligne : le dé est lancé.',touchReal:'Touche une ligne, puis tape le résultat de ton dé.',allSkills:'Toutes les compétences',
+    attack:'Attaquer',tapMine:'Taper mon résultat',whoTarget:'1 · Qui vises-tu ?',withWhat:'2 · Avec quoi ?',other:'Autre…',noTarget:'Aucun ennemi visible.',slotsLeft:'Emplacements',noSpell:'Aucun sort sur la fiche.',inZone:'Zone d’effet : place le gabarit'},
   en:{saves:'Saving throws',skills:'Skills',abilities:'Abilities',attacks:'Attacks',dice:'Dice',server:'Table dice',manual:'Real die',
     campaign:'Campaign setting',back:'Back to the campaign setting',normal:'Normal',advantage:'Advantage',disadvantage:'Disadvantage',
     proposed:'proposed',roll:'Roll',send:'Confirm',die:'Your d20',first:'First d20',second:'Second d20',target:'Target',choose:'Choose…',
     hit:'Hit',miss:'Miss',success:'Success',failure:'Failure',gm:'The GM decides',critical:'critical!',down:'Rules engine unreachable: raw total, the GM decides.',
     sheet:'Sheet unreachable: rolls unavailable for now.',damage:'Damage',throw:'Roll {dice}',total:'Total of your dice',
     asked:'The GM asks for',lit:'tap the lit button',secret:'Secret roll',sent:'Secret roll sent to the GM: only the GM sees the result.',gmRolls:'Secret roll with a real die: the GM rolls your die.',
-    dealt:'Damage dealt:',critDice:'Critical: roll {dice}.',rawDamage:'Raw damage, the GM applies it:',unavailable:'Bonus unavailable (effect not modelled):',raw:'Raw roll',bonus:'Bonus',rawNote:'The GM decides with this total.',spell:'Spell attack',weapon:'2. Weapon: tapping it rolls',noWeapon:'No weapon on the sheet: « Autre jet d’attaque » or « Décrire mon action au MJ ».',referral:'Referred to the GM: the rules cannot decide.'},
+    dealt:'Damage dealt:',critDice:'Critical: roll {dice}.',rawDamage:'Raw damage, the GM applies it:',unavailable:'Bonus unavailable (effect not modelled):',raw:'Raw roll',bonus:'Bonus',rawNote:'The GM decides with this total.',spell:'Spell attack',weapon:'2. Weapon: tapping it rolls',noWeapon:'No weapon on the sheet: « Autre jet d’attaque » or « Décrire mon action au MJ ».',referral:'Referred to the GM: the rules cannot decide.',
+    tapResult:'Type your result',throwRoll:'Roll',touchRoll:'Tap a line: the die is rolled.',touchReal:'Tap a line, then type the result of your die.',allSkills:'All skills',
+    attack:'Attack',tapMine:'Type my result',whoTarget:'1 · Who do you target?',withWhat:'2 · With what?',other:'Other…',noTarget:'No visible enemy.',slotsLeft:'Slots',noSpell:'No spell on the sheet.',inZone:'Area of effect: place the template'},
 };
 // Display names only: which roll exists and its bonus come from the sheet.
 export const NAMES:Record<string,[string,string]>={strength:['Force','Strength'],dexterity:['Dextérité','Dexterity'],constitution:['Constitution','Constitution'],
@@ -85,7 +89,7 @@ export function CampaignDiceMode({table}:{table:Table}){
   </fieldset>;
 }
 
-function rollsOf(options:Options|null,catalog:Catalog,token:Token,lang:'fr'|'en',target:string){
+function rollsOf(options:Options|null,catalog:Catalog,token:Token,lang:'fr'|'en',target:string,short:(ability:string)=>string){
   const name=(key:string)=>NAMES[key]?.[lang==='fr'?0:1]||key.replace(/_/g,' ');
   const engine=(ability:string)=>catalog.abilities.find(a=>ability.startsWith(a.id))?.id||ability;
   const roller=(extra={})=>({user:token.id,rollers:[{creature:token.id,...extra}]});
@@ -97,38 +101,33 @@ function rollsOf(options:Options|null,catalog:Catalog,token:Token,lang:'fr'|'en'
     const action=kind==='save'?{kind:'saving_throw',ability:engine(c.ability)}:{kind:'ability_check',ability:engine(c.ability),...(kind==='skill'?{skill:key}:{})};
     // The sheet's bonus is declared: the engine keeps it (Jack of All Trades, order grants, exhaustion included).
     const title=rollTitle(kind,name(key),lang);
-    checks.push({key:c.check,label:name(key),title,bonus:c.bonus,action:{...action,label:title,...roller({modifier:c.bonus})}});
+    checks.push({key:c.check,label:name(key),title,bonus:c.bonus,ability:short(c.ability),abilityKey:c.ability,action:{...action,label:title,...roller({modifier:c.bonus})}});
   }
   for(const a of options?.attacks||[]){
     if(a.attack_bonus===null){unavailable.push(a.kind==='spell'?TEXT[lang].spell:a.name||a.id);continue;}
     const text=a.kind==='spell'?TEXT[lang].spell:a.name||a.ref||a.id;
-    attacks.push({key:a.id,label:text,title:text,bonus:a.attack_bonus,damage:a.damage?.length?a.damage:undefined,range:a.kind==='weapon'&&a.ref?.startsWith('equipment/')?{item:a.ref}:undefined,
+    attacks.push({key:a.id,label:text,title:text,bonus:a.attack_bonus,kind:a.kind,equipped:a.equipped,damage:a.damage?.length?a.damage:undefined,range:a.kind==='weapon'&&a.ref?.startsWith('equipment/')?{item:a.ref}:undefined,
       action:{kind:'attack_roll',label:text,target,...roller({modifier:a.attack_bonus})}});
   }
   return {checks,attacks,unavailable};
 }
 
-/** « Perception +5 » : one tap. Advantage proposed with its reason, kept or changed in one tap; real dice typed. */
-/** Attacks: `target` given by the combat screen (YVE-537: one target list) hides the own choice; `onWeapon` learns the
- *  weapon tapped (its range), `exceptionFor` gives the range exception the GM granted for it (MD-13). */
-export function OneClickRolls({table,catalog,token,targets,attacks=false,requests=[],target:given,onWeapon,exceptionFor,rangeKey=0}:{table:Table;catalog:Catalog;token?:Token;targets?:Token[];attacks?:boolean;requests?:HiddenRoll[];
-  target?:string;onWeapon?:(weapon:Weapon)=>void;exceptionFor?:(source:RangeSource)=>string|undefined;rangeKey?:number}){
+/** Hook du jet : une ligne de la fiche ou le bouton « Attaquer » le lance d'un toucher. Le mode proposé par les règles (avec sa raison)
+ *  se garde ou se corrige ; le sélecteur Normal / Avantage / Désavantage de la fiche s'impose au jet suivant puis revient à Normal
+ *  (YVE-553). `target` et `onWeapon` : la cible et la portée de l'attaque ; `exceptionFor` : l'exception de portée accordée (MD-13). */
+export function useRoller({table,catalog,token,attacks=false,requests=[],target='',onWeapon,exceptionFor}:{table:Table;catalog:Catalog;token?:Token;attacks?:boolean;requests?:HiddenRoll[];
+  target?:string;onWeapon?:(weapon:Weapon)=>void;exceptionFor?:(source:RangeSource)=>string|undefined}){
   const t=TEXT[table.lang],dice=useDiceMode(table),options=useRollOptions(table,token?.id);
-  const [own,setTarget]=useState(''),target=given??own,[current,setCurrent]=useState<Roll|null>(null),[proposal,setProposal]=useState<Proposal|null>(null);
+  const [current,setCurrent]=useState<Roll|null>(null),[proposal,setProposal]=useState<Proposal|null>(null);
   const [chosen,setChosen]=useState<Mode>('normal'),[typed,setTyped]=useState<number[]>([0]),[result,setResult]=useState<any>(null),[raw,setRaw]=useState<any>(null);
-  const [request,setRequest]=useState<HiddenRoll|null>(null),[done,setDone]=useState('');
+  const [request,setRequest]=useState<HiddenRoll|null>(null),[done,setDone]=useState(''),[picked,setPicked]=useState<Mode>('normal');
   // The campaign's rules module says which modes exist (no advantage in Starfinder 2e) and the die's faces (SR-12);
   // not read yet: the modes and the die of the contract.
   const module=useRulesModule(table);
   const modes:Mode[]=module.modes.length?module.modes.map(m=>m.id as Mode):['normal','advantage','disadvantage'];
   const sides=module.dice?.faces||20,dieText=(text:string)=>text.replace('d20','d'+sides);
-  // The first weapon gives the range shown before any tap (MD-7): an out-of-range target is greyed at once.
-  const first=attacks&&!current?options?.attacks.find(a=>a.kind==='weapon'&&a.attack_bonus!==null&&a.ref?.startsWith('equipment/')):undefined;
-  // `rangeKey` changes when « Autre jet d'attaque » closes: the weapon tapped last, or the first one, gives the range again.
-  useEffect(()=>{if(current&&attacks)onWeapon?.({label:current.label,source:current.range});
-    else if(first)onWeapon?.({label:first.name||first.ref!,source:{item:first.ref!}});},[first?.id,rangeKey]);// eslint-disable-line react-hooks/exhaustive-deps
-  if(!token)return null;
-  const {checks,attacks:weapons,unavailable}=rollsOf(options,catalog,token,table.lang,target);
+  const short=(ability:string)=>module.abilities.find(a=>a.id===ability)?.abbreviation||(NAMES[ability]?.[table.lang==='fr'?0:1]||ability).slice(0,3).toUpperCase();
+  const {checks,attacks:weapons,unavailable}=token?rollsOf(options,catalog,token,table.lang,target,short):{checks:[] as Roll[],attacks:[] as Roll[],unavailable:[] as string[]};
   // Lot 3: the GM's open requests for a roll of this sheet light their button up (JU-2).
   const requestOf=(roll:Roll)=>attacks?undefined:requests.find(r=>r.status==='requested'&&r.check===roll.key&&!gmRollsIt(r,dice.mode));
   const respond=async(ask:HiddenRoll,mode:Mode,faces?:number[])=>{
@@ -159,7 +158,8 @@ export function OneClickRolls({table,catalog,token,targets,attacks=false,request
     setProposal(null);setResult(answer);
   };
   const start=async(roll:Roll)=>{
-    const ask=requestOf(roll)||null;
+    const ask=requestOf(roll)||null,forced=picked!=='normal'&&modes.includes(picked)?picked:null;
+    setPicked('normal');  // the selector serves one roll, then goes back to Normal
     setCurrent(roll);setProposal(null);setResult(null);setRaw(null);setRequest(ask);setDone('');
     if(attacks)onWeapon?.({label:roll.label,source:roll.range});
     const preview=await resolve(roll,{dice:'manual',apply:false});  // a look at the proposal: nothing applied nor queued
@@ -168,57 +168,91 @@ export function OneClickRolls({table,catalog,token,targets,attacks=false,request
     const proposed=preview.outcome==='roll_required'?((preview.rules?.rolls||[])[0]?.mode||'normal') as Mode:'normal';
     if(ask?.secret)return respond(ask,proposed);
     if(preview.outcome==='gm_referral'){
-      if(['rules_unavailable','invalid_request'].includes(preview.rules?.referral?.reason)){setProposal({id:'',mode:'normal'});setChosen('normal');setTyped([0]);
-        if(dice.mode==='server')await(ask?respond(ask,'normal'):fallback(roll,'normal'));return;}
+      if(['rules_unavailable','invalid_request'].includes(preview.rules?.referral?.reason)){const mode=forced||'normal';
+        setProposal({id:'',mode:'normal'});setChosen(mode);setTyped(mode==='normal'?[0]:[0,0]);
+        if(dice.mode==='server')await(ask?respond(ask,mode):fallback(roll,mode));return;}
       return setResult(preview);
     }
     const asked=(preview.rules?.rolls||[])[0];
     if(preview.outcome!=='roll_required'||!asked)return setResult(preview);
-    const mode=(asked.mode||'normal') as Mode,notice=(preview.notices as RollNotice[]|undefined)?.find(n=>n.roll===asked.id);
-    setProposal({id:asked.id,mode,notice});setChosen(mode);setTyped(mode==='normal'?[0]:[0,0]);
-    // Nothing proposed and the table rolls: the single tap was enough.
-    if(dice.mode==='server'&&mode==='normal'&&!notice)await(ask?respond(ask,'normal'):finish(roll,'normal'));
+    const proposedMode=(asked.mode||'normal') as Mode,mode=forced||proposedMode,notice=(preview.notices as RollNotice[]|undefined)?.find(n=>n.roll===asked.id);
+    setProposal({id:asked.id,mode:proposedMode,notice});setChosen(mode);setTyped(mode==='normal'?[0]:[0,0]);
+    // Nothing proposed to explain and the table rolls: the single tap was enough.
+    if(dice.mode==='server'&&!notice&&(mode==='normal'||forced))await(ask?respond(ask,mode):finish(roll,mode));
   };
   const pick=(mode:Mode)=>{setChosen(mode);setTyped(mode==='normal'?[0]:[0,0]);};
   const wrong=typed.find(v=>v&&(v<1||v>sides));
   const ready=typed.every(v=>v>=1&&v<=sides);
   const busy=table.busy||!dice.loaded||!table.game.snapshot||table.game.snapshot.version<1;
-  const list=attacks?weapons:checks;
-  return <section className="panel one-click" aria-label={attacks?t.attacks:t.skills}>
-    <h2>{attacks?(given===undefined?t.attacks:t.weapon):'🎲 '+t.skills}</h2>
-    <DiceModeChoice table={table} dice={dice}/>
-    {options&&!options.available&&<p className="muted small" role="status">{t.sheet}</p>}
-    {unavailable.length>0&&<p className="muted small">{t.unavailable} {unavailable.join(', ')}</p>}
-    {!attacks&&requests.filter(r=>r.status==='requested'&&r.check).map(r=><p key={r.hidden_roll_id} className="roll-asked" role="status">
-      🎲 <strong>{t.asked} : {r.label||checkName(r.check!,table.lang)}</strong>{r.secret?` · ${t.secret}`:''} — {gmRollsIt(r,dice.mode)?t.gmRolls:t.lit}</p>)}
-    {!attacks&&options&&(!options.available||unavailable.length>0)&&<RawRoll table={table} busy={busy} manual={dice.mode==='manual'}/>}
-    {attacks&&given===undefined&&<label>{t.target}<select value={target} onChange={e=>setTarget(e.target.value)}><option value="">{t.choose}</option>
-      {(targets||[]).filter(x=>x.id!==token.id).map(x=><option key={x.id} value={x.id}>{label(x.name)}</option>)}</select></label>}
-    {attacks&&options&&!list.length&&<p className="muted small">{t.noWeapon}</p>}
-    {attacks?<div className="roll-buttons">{list.map(r=><button key={r.key} type="button" className={current?.key===r.key?'roll-button chosen':'roll-button'}
-        disabled={busy||!target} onClick={()=>start(r)}>{r.label} <strong>{signed(r.bonus)}</strong></button>)}</div>
-      :(['save','skill','ability'] as const).map(kind=>{const items=list.filter(r=>r.key.startsWith(kind+'/'));
-        return items.length>0&&<details key={kind} open={kind==='skill'||items.some(r=>!!requestOf(r))}><summary>{kind==='save'?t.saves:kind==='skill'?t.skills:t.abilities}</summary>
-          <div className="roll-buttons">{items.map(r=><button key={r.key} type="button" className={'roll-button'+(current?.key===r.key?' chosen':'')+(requestOf(r)?' requested':'')}
-            aria-describedby={requestOf(r)?'asked-'+r.key:undefined} disabled={busy} onClick={()=>start(r)}>{r.title} <strong>{signed(r.bonus)}</strong>
-            {requestOf(r)&&<span id={'asked-'+r.key} className="sr-only">{t.asked}</span>}</button>)}</div></details>;})}
+  return {t,dice,options,module,modes,sides,dieText,checks,weapons,unavailable,requestOf,current,proposal,chosen,typed,setTyped,result,raw,request,done,picked,setPicked,
+    start,finish,fallback,pick,wrong,ready,busy,attacks};
+}
+export type Roller=ReturnType<typeof useRoller>;
+
+/** Normal / Avantage / Désavantage : choisi avant le jet, il revient à Normal dès que le jet part. */
+export function ModePicker({r}:{r:Roller}){
+  if(r.modes.length<2)return null;
+  return <div className="roll-modes mode-picker" role="group" aria-label="Mode du prochain jet">{r.modes.map(m=><button key={m} type="button"
+    className={r.picked===m?'toggle on':'toggle'} aria-pressed={r.picked===m} onClick={()=>r.setPicked(m)}>{r.t[m]}</button>)}</div>;
+}
+
+/** Ce qui suit le toucher : le mode proposé avec sa raison (ou la saisie du vrai dé), le résultat en grand, les dégâts. */
+export function RollFlow({table,token,r,auto=false}:{table:Table;token:Token;r:Roller;auto?:boolean}){
+  const {t,dice,current,proposal,chosen,typed,result,raw,done,modes,busy,wrong,ready,sides,dieText}=r;
+  const manual=dice.mode==='manual';
+  return <>
     {current&&proposal&&<form className="fields proposal" onSubmit={e=>{e.preventDefault();
-        if(dice.mode==='server')finish(current,chosen);else if(ready)(proposal.id?finish(current,chosen,proposal.id,typed):fallback(current,chosen,typed));}}>
-      <p className="eyebrow">{current.title} {signed(current.bonus)}</p>
+        if(!manual)r.finish(current,chosen);else if(ready)(proposal.id?r.finish(current,chosen,proposal.id,typed):r.fallback(current,chosen,typed));}}>
+      <p className="eyebrow">{manual?t.tapResult+' · ':''}{current.title} {signed(current.bonus)}</p>
       {proposal.notice&&<p className="small notice" role="status">{proposal.notice.message}</p>}
       {modes.length>1&&<div className="roll-modes" role="group">{modes.map(m=><button key={m} type="button"
-        className={chosen===m?'toggle on':'toggle'} aria-pressed={chosen===m} onClick={()=>pick(m)}>{t[m]}{proposal.mode===m&&proposal.id?` (${t.proposed})`:''}</button>)}</div>}
-      {dice.mode==='manual'&&typed.map((value,i)=><label key={i}>{dieText(typed.length>1?(i?t.second:t.first):t.die)}
+        className={chosen===m?'toggle on':'toggle'} aria-pressed={chosen===m} onClick={()=>r.pick(m)}>{t[m]}{proposal.mode===m&&proposal.id?` (${t.proposed})`:''}</button>)}</div>}
+      {manual&&typed.map((value,i)=><label key={i}>{dieText(typed.length>1?(i?t.second:t.first):t.die)}
         <input className="die-input" type="number" inputMode="numeric" pattern="[0-9]*" min={1} max={sides} required autoFocus={i===0} value={value||''}
-          onChange={e=>setTyped(old=>old.map((v,j)=>j===i?Number(e.target.value):v))}/></label>)}
+          onChange={e=>r.setTyped(old=>old.map((v,j)=>j===i?Number(e.target.value):v))}/></label>)}
       {wrong!==undefined&&<p className="error" role="alert">{impossible(wrong,1,sides,table.lang)}</p>}
-      <div className="controls"><button disabled={busy||dice.mode==='manual'&&!ready}>{dice.mode==='manual'?t.send:t.roll}</button></div>
+      <div className="controls"><button disabled={busy||manual&&!ready}>{manual?t.send:t.roll}</button></div>
     </form>}
-    {current&&result&&<OneClickResult result={result} roll={current} attack={attacks} lang={table.lang} module={module}/>}
-    {attacks&&current?.damage&&hit(result)&&<DamageRoll key={result.resolution_id} table={table} token={token} roll={current} attack={result}
-      manual={dice.mode==='manual'} busy={busy}/>}
+    {current&&result&&<OneClickResult result={result} roll={current} attack={r.attacks} lang={table.lang} module={r.module}/>}
+    {r.attacks&&current?.damage&&hit(result)&&<DamageRoll key={result.resolution_id} table={table} token={token} roll={current} attack={result}
+      manual={manual} busy={busy} auto={auto&&!manual}/>}
     {current&&raw&&<p className="roll-total" role="status">{t.down} {raw.total}</p>}
     {done&&!result&&<p className="roll-total" role="status">{t.sent}</p>}
+  </>;
+}
+
+/** ☰ Ma fiche, « Lancer un jet » : une ligne = un jet (caractéristiques, compétences maîtrisées en tête, puis les autres, sauvegardes).
+ *  Un toucher lance le dé ; aux vrais dés la ligne ouvre « Tape ton résultat ». Le jet rejoint le récit (journal des résolutions). */
+export function SheetRolls({table,catalog,token,requests=[]}:{table:Table;catalog:Catalog;token?:Token;requests?:HiddenRoll[]}){
+  const r=useRoller({table,catalog,token,requests}),{t,options,checks,unavailable,requestOf,busy,current,dice}=r;
+  if(!token)return null;
+  const line=(roll:Roll)=><li key={roll.key}><button type="button" className={'roll-line'+(current?.key===roll.key?' chosen':'')+(requestOf(roll)?' requested':'')}
+    aria-describedby={requestOf(roll)?'asked-'+roll.key:undefined} disabled={busy} onClick={()=>r.start(roll)}>
+    <span className="roll-name">{roll.label}{roll.ability&&<small className="muted"> {roll.ability}</small>}</span>
+    <span className="roll-bonus"><strong>{signed(roll.bonus)}</strong><span className="roll-die" aria-hidden="true">⚄</span></span>
+    {requestOf(roll)&&<span id={'asked-'+roll.key} className="sr-only">{t.asked}</span>}</button></li>;
+  const of=(kind:string)=>checks.filter(c=>c.key.startsWith(kind+'/'));
+  const abilities=of('ability'),skills=of('skill'),saves=of('save');
+  // « Maîtrisée » : le bonus dépasse celui du test brut de sa caractéristique (la fiche ne le dit pas autrement).
+  const base=(roll:Roll)=>abilities.find(a=>a.key==='ability/'+roll.abilityKey)?.bonus;
+  const trained=skills.filter(s=>{const plain=base(s);return plain!==undefined&&s.bonus>plain;}),others=skills.filter(s=>!trained.includes(s));
+  const wasked=requests.filter(q=>q.status==='requested'&&q.check);
+  return <section className="panel one-click sheet-rolls" aria-label="Lancer un jet">
+    <h2>🎲 {t.throwRoll}</h2>
+    <p className="muted small">{dice.mode==='manual'?t.touchReal:t.touchRoll}</p>
+    {options&&!options.available&&<p className="muted small" role="status">{t.sheet}</p>}
+    {unavailable.length>0&&<p className="muted small">{t.unavailable} {unavailable.join(', ')}</p>}
+    {wasked.map(q=><p key={q.hidden_roll_id} className="roll-asked" role="status">
+      🎲 <strong>{t.asked} : {q.label||checkName(q.check!,table.lang)}</strong>{q.secret?` · ${t.secret}`:''} — {gmRollsIt(q,dice.mode)?t.gmRolls:t.lit}</p>)}
+    <ModePicker r={r}/>
+    <DiceModeChoice table={table} dice={dice}/>
+    {options&&(!options.available||unavailable.length>0)&&<RawRoll table={table} busy={busy} manual={dice.mode==='manual'}/>}
+    {abilities.length>0&&<ul className="roll-tiles" aria-label={t.abilities}>{abilities.map(a=><li key={a.key}><button type="button" className={'roll-tile'+(current?.key===a.key?' chosen':'')+(r.requestOf(a)?' requested':'')}
+      disabled={busy} onClick={()=>r.start(a)}><small>{a.label}</small><strong>{signed(a.bonus)}</strong></button></li>)}</ul>}
+    {trained.length>0&&<><h3 className="step">{t.skills}</h3><ul className="roll-lines">{trained.map(line)}</ul></>}
+    {others.length>0&&<details open={r.requestOf(others[0])!==undefined||others.some(o=>!!requestOf(o))}><summary>{t.allSkills} ({skills.length})</summary><ul className="roll-lines">{others.map(line)}</ul></details>}
+    {saves.length>0&&<details open={saves.some(s=>!!requestOf(s))}><summary>{t.saves}</summary><ul className="roll-lines">{saves.map(line)}</ul></details>}
+    {token&&<RollFlow table={table} token={token} r={r}/>}
   </section>;
 }
 
@@ -228,7 +262,7 @@ type Ask={id:string;dice:{count:number;faces:number}};
 /** JU-10, JU-14: the hit lights the damage button. The table names the target and the critical of the recorded attack;
  *  rpg-rules says how many dice to roll for each part (doubled on a critical), real dice give their total per part.
  *  Rules engine unreachable: the table rolls the raw damage (real dice: each die typed), the GM applies it. */
-function DamageRoll({table,token,roll,attack,manual,busy}:{table:Table;token:Token;roll:Roll;attack:any;manual:boolean;busy:boolean}){
+function DamageRoll({table,token,roll,attack,manual,busy,auto=false}:{table:Table;token:Token;roll:Roll;attack:any;manual:boolean;busy:boolean;auto?:boolean}){
   const t=TEXT[table.lang];
   const [asks,setAsks]=useState<Ask[]|null>(null),[typed,setTyped]=useState<number[]>([]);
   const [done,setDone]=useState<any>(null),[raw,setRaw]=useState<number|null>(null);
@@ -258,8 +292,11 @@ function DamageRoll({table,token,roll,attack,manual,busy}:{table:Table;token:Tok
   const ready=Boolean(asks&&typed.every(v=>v>0)&&wrong===undefined);
   const total=(done?.rules?.effects||[]).filter((e:any)=>e.brick==='outcome.damage').reduce((n:number,e:any)=>n+(e.total||0),0);
   const engine=Boolean(asks?.[0]?.id);
+  // Dés de la table : le toucher d'« Attaquer » a tout dit, les dégâts partent dès que l'attaque touche (YVE-553).
+  const started=useRef(false);
+  useEffect(()=>{if(auto&&!started.current){started.current=true;void start();}},[]);// eslint-disable-line react-hooks/exhaustive-deps
   return <div className="damage-roll">
-    {!asks&&!done&&raw===null&&<div className="controls"><button type="button" className="roll-button lit" disabled={busy} onClick={start}>
+    {!auto&&!asks&&!done&&raw===null&&<div className="controls"><button type="button" className="roll-button lit" disabled={busy} onClick={start}>
       {t.damage} {parts.map(p=>p.dice).join(' + ')}</button></div>}
     {asks&&!done&&raw===null&&<form className="fields" onSubmit={async e=>{e.preventDefault();if(!ready)return;
         if(!engine)return rawRoll(typed);
@@ -305,8 +342,8 @@ function OneClickResult({result,roll,attack,lang,module}:{result:any;roll:Roll;a
   const verdict=degree||(attack?(test.success?t.hit:t.miss):test.success===null||test.success===undefined?t.gm:test.success?t.success:t.failure);
   return <div className="roll-result" role="status">
     <p className="eyebrow">{roll.title}</p>
-    <p className="die">{test.kept}{Array.isArray(test.dice)&&test.dice.length>1&&<small> ({test.dice.join(', ')})</small>}</p>
-    <p>{typeof test.modifier==='number'&&<>{signed(test.modifier)} = </>}<strong data-field="total">{test.total}</strong></p>
+    <p className="die"><span data-field="die">{test.kept}</span>{typeof test.modifier==='number'&&test.modifier!==0&&<> {signed(test.modifier)}</>} = <strong data-field="total">{test.total}</strong></p>
+    {Array.isArray(test.dice)&&test.dice.length>1&&<p className="small muted">{test.dice.join(' · ')}</p>}
     <p className="verdict"><strong>{verdict}</strong>{test.critical&&!degree?` — ${t.critical}`:''}</p>
     <RollNotices notices={result.notices}/>
   </div>;

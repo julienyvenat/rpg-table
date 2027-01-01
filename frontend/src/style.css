@@ -547,3 +547,39 @@ article.undone p{text-decoration:line-through;opacity:.65}
 /* YVE-544 : fin de séance (confirmation du MJ, écran « La partie est terminée »). */
 .end-confirm{position:fixed;z-index:60;left:50%;top:18vh;transform:translateX(-50%);width:min(92vw,460px);box-shadow:0 12px 40px #000a}
 .welcome.ended nav.controls{display:flex;flex-wrap:wrap;gap:.6rem;margin-top:1.2rem}
+
+/* Écrans simplifiés, lot 2 (YVE-547, maquette écrans 4 et 5) : la carte de tour, la rangée d'hexagones, les jets de la fiche. */
+.hex-row{margin:0 0 .6rem;padding:.4rem .5rem}.hex-row .initiative-list{padding:.3rem .2rem;gap:.35rem;justify-content:flex-start}
+.hex-row .combatant{display:block;min-width:0;max-width:none;padding:0;background:none;border:0;box-shadow:none;opacity:.72}
+.hex-row .combatant.active{opacity:1;background:none;box-shadow:none}.hex-row .combatant.foe .avatar{background:var(--danger)}
+.hex-row .hex-button{display:block;min-height:44px;min-width:44px;padding:0;border:0;background:none;border-radius:0}
+.hex-row .avatar.da-hex-frame{--da-size:40px;width:var(--da-size);height:calc(var(--da-size) * 1.1547);font-size:.75rem}
+.hex-row .combatant.active .avatar.da-hex-frame{--da-size:46px;filter:drop-shadow(0 0 6px #d4af6488)}
+.hex-row .hex-button[aria-pressed=true]{outline:2px solid var(--gold);outline-offset:2px;border-radius:8px}
+.hex-detail{margin:.2rem .3rem 0;font-size:.85rem;color:var(--muted)}.hex-detail strong{color:var(--text)}
+.turn-card.gold,.panel.gold{border-color:var(--gold);box-shadow:0 0 0 1px #d4af6455}
+.turn-card .turn-head{display:flex;justify-content:space-between;align-items:baseline;gap:.6rem}.turn-card .turn-head h2{margin:0 0 .4rem;color:var(--gold)}.turn-card.waiting .turn-head h2{color:var(--text)}
+.turn-card .step,.sheet-rolls .step{font:600 .78rem var(--da-font-ui);letter-spacing:.1em;text-transform:uppercase;color:var(--muted);margin:.9rem 0 .4rem}
+.turn-card .chips{gap:.4rem;margin:0}.turn-card .chip{display:inline-flex;align-items:center;gap:.3rem;min-height:44px;border:1px solid #4a4955;border-radius:999px;background:transparent;color:var(--text);font-weight:500}
+.turn-card .chip.on,.turn-card .chip[aria-checked=true]{border-color:var(--gold);color:var(--gold);background:var(--da-gold-soft)}
+.turn-card .chip small{color:var(--muted)}.turn-card .chip.out-of-range{opacity:.55;border-style:dashed}.turn-card .chip.out-of-range.chosen{opacity:.85}
+.turn-card .concentration-pill{margin:.4rem 0 0;min-height:36px}.turn-card .other-spells{margin-top:.5rem}.turn-card .slots{color:var(--muted);margin:.3rem 0}
+.turn-card .attack-button{width:100%;min-height:52px;margin:.9rem 0 .4rem;font-size:.95rem;letter-spacing:.06em;text-transform:uppercase}
+.turn-economy.compact{flex-wrap:nowrap;justify-content:space-between;gap:.3rem;margin:.6rem 0 0;padding:.3rem .4rem;border:0;background:none}
+.turn-economy.compact .economy{flex-wrap:nowrap;gap:.1rem}.turn-economy.compact .economy .resource{flex-direction:row;min-width:0;gap:.3rem;padding:.2rem .3rem;font-size:.66rem}
+.turn-economy.compact .economy .resource .da-diamond{--da-size:22px;font-size:.6rem}
+.turn-economy.compact .move-left{gap:.3rem;font-size:.8rem;white-space:nowrap}.turn-economy.compact .meter{display:none}
+.turn-economy.compact .end-turn{margin-left:0;min-height:36px;padding:.2rem .6rem;font-size:.7rem;background:transparent;border:1px solid #4a4955;color:var(--text)}
+.attack-result .roll-result{border:0;padding:.2rem 0;margin:0;text-align:center}.attack-result .roll-result .die{font-size:2.6rem;font-weight:800;margin:.2rem 0;font-family:var(--da-font-title)}
+.roll-result .verdict{letter-spacing:.14em;text-transform:uppercase;color:var(--ok);margin:.2rem 0}.attack-result .roll-total,.attack-result .damage-roll{text-align:center}
+.mode-picker{display:flex;gap:.3rem;margin:.6rem 0}.mode-picker .toggle{flex:1 1 0;min-width:0;padding-inline:.3rem}
+.sheet-rolls .roll-tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:.4rem;list-style:none;margin:.6rem 0;padding:0}
+.roll-tile{flex-direction:column;gap:0;min-height:56px;background:var(--da-surface-2,#29292f);color:var(--text);border:1px solid var(--line);width:100%}
+.roll-tile small{font-size:.7rem;letter-spacing:.1em;color:var(--muted)}.roll-tile strong{font-size:1.15rem}.roll-tile.chosen,.roll-line.chosen{border-color:var(--gold)}
+.roll-tile.requested,.roll-line.requested{border:2px solid var(--gold);box-shadow:0 0 0 3px #e9c98359;color:var(--da-gold-strong,var(--gold))}
+.roll-lines{list-style:none;margin:.2rem 0;padding:0;display:grid;gap:.3rem}
+.roll-line{width:100%;min-height:48px;justify-content:space-between;gap:.6rem;background:transparent;color:var(--text);border:1px solid var(--line);font-weight:500;text-align:left}
+.roll-line .roll-bonus{display:inline-flex;align-items:center;gap:.5rem}.roll-line .roll-die{color:var(--gold)}
+.sheet-rolls details>summary{min-height:44px;display:flex;align-items:center;cursor:pointer;color:var(--muted)}
+.sheet-more>summary,.other-roll>summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font-weight:600}
+.sheet-head .sheet-line{margin:.4rem 0 0}
