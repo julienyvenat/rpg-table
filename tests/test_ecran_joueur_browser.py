@@ -192,7 +192,7 @@ def test_quick_actions_are_pills_above_the_field_and_act_in_one_touch(server, br
     assert field.input_value() == ''
     # « Aller vers… » attend la suite : le champ se remplit, « Agir » envoie.
     page.get_by_role('button', name='Aller vers…').click()
-    assert field.input_value() == 'Je me déplace vers '
+    page.wait_for_function("document.querySelector('.composer textarea, .composer input[type=text]').value === 'Je me déplace vers '")
     field.fill('Je me déplace vers les rochers.')
     page.locator('.composer button.primary', has_text='Agir').click()
     assert table.command('chat.send')['payload']['text'] == 'Je me déplace vers les rochers.'
