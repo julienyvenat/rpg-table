@@ -1163,7 +1163,7 @@ class Resolver:
                     expression=expression, visibility=visibility,
                     reason=roll_reason(request['action'], roll, state['tokens'], command.lang, visibility), lang=command.lang)
                 # A replay (a fall finished after the rules came back) takes the roll already made for this step.
-                event, created = self.store.roll(session_id, context['campaign_ref'], actor['sub'], receipt, replay=True)
+                event, created = self.store.roll(session_id, context['campaign_ref'], actor['sub'], receipt, internal=True)
                 if created:
                     events.append(event)
                 entered.append({'id': roll['id'], 'dice': event['payload']['dice']})
@@ -1191,7 +1191,7 @@ class Resolver:
                 expression='1d20' + (f'{modifier:+d}' if modifier else '') + mode, visibility=visibility,
                 reason=roll_reason(command.action, roll, tokens, command.lang, visibility), lang=command.lang, entered=dice)
             try:
-                event, created = self.store.roll(session_id, context['campaign_ref'], actor['sub'], receipt, replay=True)
+                event, created = self.store.roll(session_id, context['campaign_ref'], actor['sub'], receipt, internal=True)
             except (TableError, ValueError):
                 continue
             if created:

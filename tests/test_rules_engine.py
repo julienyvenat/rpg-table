@@ -6,7 +6,7 @@ gm_referral). Le parcours complet avec le vrai rpg-rules est dans test_rules_eng
 import asyncio
 import json
 from types import SimpleNamespace
-from uuid import uuid4
+from uuid import uuid4, uuid5
 
 import httpx
 import pytest
@@ -194,11 +194,20 @@ def test_a_public_roll_of_a_creature_never_names_it(live):
     store, session, payload = live.app.state.store, path(live, 'state').split('/')[-2], roll['payload']
     with Session(store.engine) as db:
         campaign = db.get(RoomRecord, session).campaign_ref
-    again = RollCommand(operation_id=UUID(payload['operation_id']), expression='1d20+5', reason='Autre nom', lang='fr')
-    with pytest.raises(TableError):
-        store.roll(session, campaign, payload['actor_sub'], again)
-    replayed, created = store.roll(session, campaign, payload['actor_sub'], again, replay=True)
+    # Rejouée avec un autre nom et un autre bonus, l'étape garde son jet.
+    again = RollCommand(operation_id=UUID(payload['operation_id']), expression='1d20+2', reason='Autre nom', lang='fr')
+    replayed, created = store.roll(session, campaign, payload['actor_sub'], again, internal=True)
     assert not created and replayed['payload']['roll_id'] == payload['roll_id']
+    # Un jet envoyé par un client sous l'opération d'une étape à venir ne devient jamais le dé de cette étape.
+    forged = str(uuid5(UUID(payload['operation_id']), 'forged'))
+    response = live.client.post(path(live, 'rolls'), headers=auth(live, 'alice'),
+                                json={'operation_id': forged, 'expression': '1d20', 'entered': [20]})
+    assert response.status_code in (200, 201), response.text
+    step = RollCommand(operation_id=UUID(forged), expression='1d20', reason='Sauvegarde de Sagesse', lang='fr')
+    with pytest.raises(TableError):
+        store.roll(session, campaign, live.alice.id, step, internal=True)
+    with pytest.raises(TableError):
+        store.roll(session, campaign, payload['actor_sub'], again)  # sans la marque : l'empreinte d'un client, 409
 
 
 def test_a_public_roll_names_only_player_characters():

@@ -557,11 +557,14 @@ class Store(ActionStore, HiddenRollStore, VisionStore, ObserverChatStore):
             row = db.get(JournalDelivery, event_id)
             return row.status if row else 'not_applicable'
 
-    def roll(self, session_id, campaign, actor_sub, command, *, replay=False):
-        """`replay`: a roll the table makes for a step of its own (rules dice) keeps the one already recorded under this
-        operation, even if its name or bonus has changed since (YVE-542): the step is the same, never a second roll."""
+    def roll(self, session_id, campaign, actor_sub, command, *, internal=False):
+        """`internal`: a roll the table makes for a step of its own (rules dice). Its fingerprint leaves out the name and the
+        bonus, which may change before a replay (YVE-542): the step keeps its roll. It carries a mark no roll sent by a
+        client has, so a client never records in advance the die of a step (a forged 20 under a derived operation: 409)."""
         expression = parse(command.expression)
         request = command.hashed(expression.normalized)
+        if internal:
+            request = {'internal': True} | {k: v for k, v in request.items() if k not in ('expression', 'reason', 'lang')}
         command_hash = hashlib.sha256(json.dumps(request, sort_keys=True).encode()).hexdigest()
         operation = str(command.operation_id)
         with self.lock, Session(self.engine) as db:
@@ -576,7 +579,7 @@ class Store(ActionStore, HiddenRollStore, VisionStore, ObserverChatStore):
                     raise TableError(409)
             old = db.exec(select(RollRecord).where(RollRecord.session_id == session_id, RollRecord.actor_sub == actor_sub, RollRecord.operation_id == operation)).first()
             if old:
-                if old.command_hash != command_hash and not replay:
+                if old.command_hash != command_hash:
                     raise TableError(409)
                 return roll_view(old), False
             self.require_running(db, session_id)
