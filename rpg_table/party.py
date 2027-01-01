@@ -55,7 +55,9 @@ async def character_summary(sources, context, ref, owners, rid, *, full):
         return {'ref': ref, 'unavailable': True}
     derived, combat, state = body.get('derived') or {}, body.get('combat') or {}, body.get('state') or {}
     result = {'ref': ref, 'name': body.get('name') if isinstance(body.get('name'), str) else None,
-        'owner_sub': owners.get(ref), 'hp': hit_points(body), 'ac': number(derived.get('armor_class')),
+        'owner_sub': owners.get(ref), 'hp': hit_points(body),
+        # Progression sheets carry their armour class in `combat` (rpg-characters, YVE-537), simple sheets in `derived`.
+        'ac': number(combat['armor_class'] if combat.get('armor_class') is not None else derived.get('armor_class')),
         'speed_ft': combat.get('walk_speed_ft') if type(combat.get('walk_speed_ft')) in (int, float) else None,
         'conditions': [c for c in state.get('conditions') or [] if isinstance(c, str)][:20],
         'level': number(derived.get('total_level'))}  # rpg-characters : niveau total, toutes classes

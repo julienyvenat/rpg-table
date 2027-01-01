@@ -56,7 +56,9 @@ def start(browser, server, kept, critical=False):
     routes(page, resolved, answers(kept, critical))
     page.goto(f'{server}/sessions/{SESSION}')
     panel = page.locator('section.one-click')
-    panel.get_by_label('Cible').select_option(GOBLIN['id'])
+    # YVE-537 : une seule façon d'attaquer — la cible dans la liste du combat, puis l'arme ; plus de bouton « Attaquer ».
+    assert page.get_by_role('button', name='Attaquer', exact=True).count() == 0
+    page.get_by_role('region', name='Attaquer').get_by_role('radio', name='Gobelin').check()
     panel.get_by_role('button', name='Épée longue +5').click()
     wait(page, resolved)
     panel.get_by_text('Avantage appliqué : À terre').wait_for()
@@ -74,6 +76,7 @@ def test_longsword_with_real_dice_hits_then_damage_typed_and_applied(server, bro
     assert resolved[1]['rolls'] == [{'id': ATTACK, 'dice': [14, 7]}]
     panel.get_by_role('button', name='Dégâts 1d8').click()
     wait(page, resolved, 3)
+    assert resolved[0]['range'] == {'item': 'equipment/longsword'} and 'range_exception' not in resolved[0]
     asked = resolved[2]
     assert asked['attack'] == HIT and asked['apply'] is False and asked['dice'] == 'manual'
     assert asked['action'] == {'kind': 'damage', 'user': HERO_TOKEN['id'], 'label': 'Épée longue', 'damage': OPTIONS['attacks'][0]['damage']}

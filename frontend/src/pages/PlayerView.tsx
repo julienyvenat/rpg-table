@@ -47,7 +47,7 @@ import {keptScope,useKept,useKeptScroll} from '../hooks/useKept';
 import {Correct,XCard} from '../components/TableGuard';
 import {label,op,pretty} from '../modes';
 import {AskGm,RangeLine,latestRequest,rangeNote,useRangeRequests,useRanges,weaponsOf} from '../components/Ranges';
-import type {Weapon} from '../components/Ranges';
+import type {RangeSource,Weapon} from '../components/Ranges';
 import type {Table} from '../hooks/useTable';
 import {useViewTiming} from '../timings';
 import type {Character,Mode,Snapshot} from '../types';
@@ -211,14 +211,16 @@ function CombatSheet({table,character,act,catalog}:{table:Table;character?:Chara
   const active=Boolean(combat&&own&&combat.active_token_id===own.id);
   const entry=combat?.order.find(e=>e.token_id===own?.id);
   const targets=snapshot.tokens.filter(t=>!t.source_ref.startsWith('characters:')&&(!combat||combat.order.some(e=>e.token_id===t.id)));
-  // CDC Mesure des distances, lot 2: weapons and spells carry their range (MD-7); out of range is greyed, not hidden (MD-12).
-  const attacks:Weapon[]=[{label:'Attaque au corps à corps'},{label:'Attaque à distance'},...weaponsOf(character)];
-  const [target,setTarget]=useState(''),[attackName,setAttack]=useState(attacks[0].label);
-  const weapon=attacks.find(a=>a.label===attackName)||attacks[0],attack=weapon.label;
+  // YVE-537: one obvious way to attack. The target here, then a weapon of the sheet: roll, « Touché » or « Raté », damage
+  // applied to the target. CDC Mesure des distances, lot 2: the range is the last weapon tapped or picked (MD-7); out of
+  // range is greyed, not hidden (MD-12), and « Demander au MJ » asks for an exception the weapon then uses (MD-13).
+  const others=weaponsOf(character);
+  const [target,setTarget]=useState(''),[weapon,setWeapon]=useState<Weapon>({label:''});
   const ranges=useRanges(table,own?.id,weapon.source),requests=useRangeRequests(table);
   const chosen=snapshot.tokens.find(t=>t.id===target);
-  const band=chosen?ranges.bands[chosen.id]:undefined,request=chosen?latestRequest(requests,own?.id,chosen.id,weapon.source):undefined;
+  const band=chosen?ranges.bands[chosen.id]:undefined,request=chosen&&weapon.source?latestRequest(requests,own?.id,chosen.id,weapon.source):undefined;
   const blocked=band?.band==='out_of_range'&&request?.status!=='accepted';
+  const exceptionFor=(source:RangeSource)=>{const granted=chosen&&latestRequest(requests,own?.id,chosen.id,source);return granted?.status==='accepted'?granted.id:undefined;};
   const recent=useRollNotices(table);
   return <>
     {combat&&<InitiativeBar snapshot={snapshot} subject={table.me!.subject} lang={table.lang} session={table.session}/>}
@@ -231,23 +233,36 @@ function CombatSheet({table,character,act,catalog}:{table:Table;character?:Chara
       <dl className="stats-grid"><div><dt>CA</dt><dd>{character?.ac??'—'}</dd></div>{!entry&&<div><dt>Déplacement</dt><dd>{character?.speed_ft?shown(metres(character.speed_ft)):'—'}</dd></div>}</dl>
       {character?.detail&&<Resources detail={character.detail}/>}
     </section>
-    <section className="panel"><h2>Attaques et sorts</h2>
-      <label>Action<select value={attack} onChange={e=>setAttack(e.target.value)}>{attacks.map(a=><option key={a.label}>{a.label}</option>)}</select></label>
-      <RangeLine weapon={weapon} ranges={ranges}/>
-      <fieldset className="targets"><legend>Cible</legend>{targets.length?targets.map(t=>{const b=ranges.bands[t.id];
+    <section className="panel attack-panel" aria-label="Attaquer"><h2>Attaquer</h2>
+      <fieldset className="targets"><legend>1. Cible</legend>{targets.length?targets.map(t=>{const b=ranges.bands[t.id];
         return <label key={t.id} className={'target'+(target===t.id?' chosen':'')+(b?.band==='out_of_range'?' out-of-range':'')}><input type="radio" name="target" value={t.id} checked={target===t.id} onChange={()=>setTarget(t.id)}/>{label(t.name)}
           {b&&<small className="range-note">{rangeNote(b,ranges.approximate)}</small>}<ConditionList token={t} snapshot={snapshot} catalog={catalog}/></label>;}):<p className="muted">Aucun ennemi visible.</p>}</fieldset>
-      <p className="muted small">Avec les boutons d’attaque ci-dessous, les dégâts de votre arme s’appliquent à la cible dès que l’attaque touche.</p>
-      {blocked&&own&&chosen?<AskGm table={table} user={own.id} target={chosen.id} weapon={weapon} request={request}/>
-        :<div className="controls"><button disabled={!active||!chosen||table.busy} onClick={()=>act(`${attack} contre ${label(chosen!.name)}${request?.status==='accepted'?' (exception de portée accordée par le MJ)':''}.`)}>Attaquer</button>
-</div>}
+      <RangeLine weapon={weapon} ranges={ranges}/>
+      {blocked&&own&&chosen&&<AskGm table={table} user={own.id} target={chosen.id} weapon={weapon} request={request}/>}
+      {own&&<OneClickRolls table={table} catalog={catalog} token={own} targets={targets} attacks target={target} onWeapon={setWeapon} exceptionFor={exceptionFor}/>}
     </section>
-    {own&&<OneClickRolls table={table} catalog={catalog} token={own} targets={targets} attacks/>}
-    {own&&<RulesRoll table={table} catalog={catalog} rollers={[own]} targets={targets} kinds={['attack_roll']} title="Jet d’attaque"
-      range={{weapon,ranges,requests}}/>}
+    <TellGm act={act} busy={table.busy}/>
+    {own&&<details className="panel other-attack"><summary>Autre jet d’attaque (bonus à saisir)</summary>
+      <label>Arme ou sort, pour la portée<select value={weapon.label} onChange={e=>setWeapon(others.find(o=>o.label===e.target.value)||{label:''})}>
+        <option value="">Sans portée</option>{others.map(o=><option key={o.label}>{o.label}</option>)}</select></label>
+      <RulesRoll table={table} catalog={catalog} rollers={[own]} targets={targets} kinds={['attack_roll']} title="Jet d’attaque"
+        range={{weapon,ranges,requests}}/>
+    </details>}
     {recent.length>0&&<section className="panel"><h2>Derniers jets</h2><RollNotices notices={recent}/></section>}
     <section className="panel"><h2>Initiative</h2><Initiative snapshot={snapshot}/></section>
   </>;
+}
+
+/** YVE-537: an action without a rules roll goes to the GM as text, named for what it does, and says it was sent. */
+function TellGm({act,busy}:{act:(text:string)=>Promise<boolean>|boolean;busy:boolean}){
+  const [text,setText]=useState(''),[sent,setSent]=useState('');
+  return <details className="panel tell-gm"><summary>Décrire mon action au MJ</summary>
+    <p className="muted small">Une action sans jet de la fiche : le MJ la lit et décide.</p>
+    <form onSubmit={async e=>{e.preventDefault();const said=text.trim();if(said&&await act(said)){setSent(said);setText('');}}}>
+      <label>Mon action<textarea data-written-input rows={2} maxLength={2000} required value={text} onChange={e=>{setText(e.target.value);setSent('');}}/></label>
+      <button disabled={busy||!text.trim()}>Envoyer au MJ</button></form>
+    {sent&&<p className="small sent-to-gm" role="status">Envoyé au MJ : « {sent} »</p>}
+  </details>;
 }
 
 /** COM-5: the player says once (per session, on this device) whether they have a private audio; the server is told on every connection. */

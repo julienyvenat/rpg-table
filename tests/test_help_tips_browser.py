@@ -53,7 +53,7 @@ def test_tips_show_one_at_a_time_when_useful_and_never_come_back(server, browser
 
     switch(table, page, 'combat', 5, combat=COMBAT)
     page.get_by_text('C’est votre tour').wait_for()
-    assert '« Attaquer »' in tip(page).inner_text()
+    assert 'touchez votre arme, puis « Dégâts »' in tip(page).inner_text()
     assert not table.errors, table.errors
     page.close()
 

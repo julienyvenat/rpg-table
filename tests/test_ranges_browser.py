@@ -90,6 +90,7 @@ def test_out_of_range_target_is_greyed_and_the_gm_grants_an_exception(server, br
     page.get_by_text('C’est votre tour').wait_for()
 
     # MD-7: with Fire Bolt (as Lyra's sheet says), the goblin is greyed, out of range, still selectable (MD-12).
+    page.get_by_text('Autre jet d’attaque (bonus à saisir)').click()  # YVE-537 : replié sous les armes de la fiche
     page.locator('select', has=page.locator('option', has_text='fire bolt')).select_option('fire bolt')
     page.locator('.target.out-of-range', has_text='Gobelin').wait_for()
     assert '6 m (4 cases) · hors de portée (1,5 m)' in page.locator('.target', has_text='Gobelin').inner_text()
@@ -136,6 +137,7 @@ def test_an_exception_found_after_a_reload_waits_for_the_player(server, browser)
         status=200, content_type='application/json', body=json.dumps({'outcome': 'effects', 'rules': {'effects': []}, 'notices': []}))))
     page.goto(f'{server}/sessions/{SESSION}')
     page.get_by_text('C’est votre tour').wait_for()
+    page.get_by_text('Autre jet d’attaque (bonus à saisir)').click()  # YVE-537 : replié sous les armes de la fiche
     page.locator('select', has=page.locator('option', has_text='fire bolt')).select_option('fire bolt')
     roll = page.get_by_role('region', name='Jet d’attaque')
     roll.get_by_label('Cible').select_option(GOBLIN['id'])
