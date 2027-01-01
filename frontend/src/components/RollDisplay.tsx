@@ -92,3 +92,29 @@ export function TvRolls({events,lang,nameOf,since,moduleRead=false}:{events:Even
       </div>;})}
   </section>;
 }
+
+/** YVE-542 : le MJ voit aussitôt les jets des joueurs (secrets compris, marqués 🔒), avec le même détail que le téléphone et
+ *  la télé : en haut de son écran les derniers jets, et le jet qui vient d'arriver quelques secondes en bas de l'écran,
+ *  où qu'il soit dans la page. `since` : le dernier rang du plateau à l'arrivée, l'historique rejoué ne surgit pas. */
+export function GmRolls({events,lang,nameOf,subject,since}:{events:Event[];lang:Lang;nameOf:(subject:string)=>string;subject:string;since:number}){
+  const rolls=events.filter(e=>e.type==='roll.result'&&Array.isArray(e.payload.kept)&&e.payload.actor_sub!==subject);
+  const start=useRef(since),[fresh,setFresh]=useState<Event|null>(null);
+  const latest=rolls.at(-1),key=latest&&`${latest.payload.roll_id}:${(latest.payload.corrections||[]).length}`;
+  useEffect(()=>{
+    if(!latest||(latest.seq||0)<=start.current)return;
+    setFresh(latest);
+    const timer=setTimeout(()=>setFresh(null),8000);
+    return()=>clearTimeout(timer);
+  },[key]);// eslint-disable-line react-hooks/exhaustive-deps
+  if(!rolls.length)return null;
+  const line=(e:Event)=>{const p=e.payload,who=nameOf(p.actor_sub),reason=String(p.reason||'');
+    return <><span><RollSource source={p.source} lang={lang}/> {p.visibility==='gm'?'🔒 ':''}{reason.includes(who)?reason:[who,reason].filter(Boolean).join(' · ')}</span>
+      <strong data-field="detail">{rollDetail(p)}</strong></>;};
+  return <>
+    <section className="panel gm-rolls" aria-label={lang==='en'?'Latest rolls':'Derniers jets'}>
+      <h2>{lang==='en'?'Latest rolls':'Derniers jets'}</h2>
+      <ul className="list">{rolls.slice(-4).reverse().map(e=><li key={e.payload.roll_id} className={'gm-roll'+(e.payload.visibility==='gm'?' secret':'')}>{line(e)}</li>)}</ul>
+    </section>
+    {fresh&&<p className={'gm-roll-toast'+(fresh.payload.visibility==='gm'?' secret':'')} role="status">🎲 {line(fresh)}</p>}
+  </>;
+}

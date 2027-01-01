@@ -36,6 +36,33 @@ def test_tv_shows_a_public_roll_with_die_bonus_and_total_then_its_correction(ser
     page.close()
 
 
+def test_the_gm_sees_a_player_roll_at_once_with_its_detail(server, browser):
+    """YVE-542 : le jet d'un joueur arrive aussitôt en haut de l'écran du MJ (« Derniers jets ») et quelques secondes en
+    bas de l'écran, avec le même détail que la télé ; un jet secret y est marqué 🔒."""
+    page = browser.new_page(viewport={'width': 1440, 'height': 900})
+    table = Table(page, 'gm', GM, state(gm=True))
+    page.goto(f'{server}/sessions/{SESSION}')
+    page.locator('.gm-bar .mode-pill', has_text='Narration').wait_for()
+    assert page.get_by_role('region', name='Derniers jets').count() == 0
+    save = ROLL | {'reason': 'Sauvegarde de Force · Brunhild', 'expression': '1d20+5', 'source': 'server', 'dice': [14], 'kept': [14],
+                   'terms': [{'sign': 1, 'count': 1, 'sides': 20, 'dice': [14], 'kept': [14]}, {'modifier': 5}], 'mode': 'normal'}
+    table.push('roll.result', save, 4)
+    toast = page.locator('.gm-roll-toast')
+    toast.wait_for()
+    assert 'Sauvegarde de Force · Brunhild' in toast.inner_text() and '14 + 5 = 19' in toast.inner_text()
+    latest = page.get_by_role('region', name='Derniers jets')
+    assert latest.locator('[data-field="detail"]').inner_text() == '14 + 5 = 19'
+    table.push('roll.result', save | {'roll_id': 'roll/44444444-4444-4444-8444-444444444444', 'visibility': 'gm',
+                                      'reason': 'Test de Discrétion · Brunhild', 'total': 9, 'dice': [4], 'kept': [4]}, 5)
+    secret = latest.locator('li.secret', has_text='Test de Discrétion · Brunhild')
+    secret.wait_for()
+    assert '🔒' in secret.inner_text() and '4 + 5 = 9' in secret.inner_text()
+    assert latest.locator('li').count() == 2 and 'token/' not in latest.inner_text()
+    table.shot('gm-derniers-jets')
+    assert not table.errors, table.errors
+    page.close()
+
+
 def test_tv_ignores_the_history_replayed_on_connection(server, browser):
     """Un jet déjà au journal à l'arrivée de la télé (rang avant le dernier du plateau) ne s'affiche pas à nouveau."""
     page = browser.new_page(viewport={'width': 1920, 'height': 1080})

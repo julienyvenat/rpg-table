@@ -33,6 +33,7 @@ import {RandomTablesPanel} from '../components/RandomTables';
 import {GameClock,RulesPanel,TimePanel} from '../components/RulesPanel';
 import {DueConditions,PoseCondition,useConditionActions,useConditionCatalog} from '../components/Conditions';
 import {RulesRoll} from '../components/RulesRolls';
+import {GmRolls} from '../components/RollDisplay';
 import {CampaignDiceMode} from '../components/OneClick';
 import {GmRangeRequests} from '../components/Ranges';
 import {VisionControls} from '../components/Vision';
@@ -136,6 +137,7 @@ export function GmView({table}:{table:Table}){
       <ConnectionLost table={table}/>
       <TurnPause events={game.events} snapshot={game.snapshot} lang={table.lang} host/>
       <RulesAbsent table={table} gm/>
+      <GmRolls events={game.events} lang={table.lang} subject={me!.subject} since={snapshot.last_seq} nameOf={subject=>players.find(p=>p.subject===subject)?.label||(subject.startsWith('service/')?'MJ IA':table.lang==='en'?'A player':'Un joueur')}/>
       {aiTable&&<AiIndicator control={control}/>}
       {aiTable&&<HostConsole table={table} players={players} members={members}/>}
       <SessionRecordingBar table={table}/>
