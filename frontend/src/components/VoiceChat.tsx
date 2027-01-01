@@ -66,7 +66,32 @@ export function useVoiceChat(table:Table){
 }
 
 export function VoiceChatButton({table,tv=false}:{table:Table;tv?:boolean}){
-  const chat=useVoiceChat(table),text=TEXT[table.lang as Lang]||TEXT.fr;
+  return <VoiceChatPanel table={table} chat={useVoiceChat(table)} tv={tv}/>;
+}
+
+/** YVE-552 : pendant un appel, une pastille ◉ flotte au-dessus du champ de saisie pour couper ou rendre son micro. */
+export function VoiceMicPill({table,chat}:{table:Table;chat:VoiceChat}){
+  const text=TEXT[table.lang as Lang]||TEXT.fr;
+  if(chat.status!=='on'||chat.mic!=='on')return null;
+  const byGm=chat.mutedByGm,off=chat.selfMuted||byGm,label=byGm?text.byGm:off?text.unmute:text.mute;
+  return <button type="button" className={'voice-pill'+(off?' muted':'')} aria-pressed={off} disabled={byGm} aria-label={label} title={label}
+    onClick={()=>chat.setMuted(!chat.selfMuted)}>{off?'◌':'◉'}</button>;
+}
+
+/** Le chat vocal d'un écran qui garde lui-même l'appel (`useVoiceChat`), pour que l'appel survive à un changement d'écran. */
+/** Connexion trop faible ou perdue : le message guidé et la reconnexion (le joueur continue à l'écrit, CV-13). */
+export function VoiceFallback({table,chat}:{table:Table;chat:VoiceChat}){
+  const text=TEXT[table.lang as Lang]||TEXT.fr;
+  return <div className="voice-fallback" data-quality={chat.quality}>
+    <GuidedMessage id={chat.quality==='lost'?'voice_lost':'voice_weak'} lang={table.lang as Lang}/>
+    <button type="button" className="da-button" onClick={()=>{void chat.reconnect();}}>{text.reconnect}</button>
+  </div>;
+}
+export const voiceFallback=(chat:VoiceChat)=>chat.status==='on'&&chat.quality!=='ok';
+
+/** `hideFallback` : l'écran montre lui-même le repli ailleurs (carte du récit) ; `refocus` : la saisie reprend le focus quand cette valeur change. */
+export function VoiceChatPanel({table,chat,tv=false,hideFallback=false,refocus}:{table:Table;chat:VoiceChat;tv?:boolean;hideFallback?:boolean;refocus?:unknown}){
+  const text=TEXT[table.lang as Lang]||TEXT.fr;
   const active=chat.status==='on'||chat.status==='joining';
   const fallback=chat.status==='on'&&chat.quality!=='ok';
   // Le joueur ne voit ni code ni jargon : un message guidé, le texte au premier plan (CV-13). La télé n'a pas de saisie.
@@ -74,7 +99,7 @@ export function VoiceChatButton({table,tv=false}:{table:Table;tv?:boolean}){
     if(!fallback)return;
     const input=[...document.querySelectorAll<HTMLTextAreaElement>('textarea[data-written-input]')].find(item=>item.offsetParent)||null;
     input?.scrollIntoView({block:'center'});input?.focus();
-  },[fallback]);
+  },[fallback,refocus]);
   const names=chat.peers.filter(p=>p.peer_id!==chat.self&&p.quality&&p.quality!=='ok').map(p=>table.party?.characters.find(c=>c.owner_sub===p.subject)?.name||text.someone);
   const label=active?text.leave:tv?text.tv:text.join;
   const note=chat.status==='full'?text.full:chat.status==='failed'?text.failed:chat.status==='joining'?text.joining
@@ -85,10 +110,7 @@ export function VoiceChatButton({table,tv=false}:{table:Table;tv?:boolean}){
       onClick={()=>{if(active)chat.stop();else void chat.start();}}>{active?'🎙️ ✕':'🎙️'}</button>
     {note&&!fallback&&<small role="status">{note}</small>}
     {chat.status==='on'&&chat.mic==='on'&&!fallback&&!tv&&<PrivateTalk table={table} chat={chat} text={text}/>}
-    {fallback&&<div className="voice-fallback" data-quality={chat.quality}>
-      <GuidedMessage id={chat.quality==='lost'?'voice_lost':'voice_weak'} lang={table.lang as Lang}/>
-      <button type="button" className="da-button" onClick={()=>{void chat.reconnect();}}>{text.reconnect}</button>
-    </div>}
+    {fallback&&!hideFallback&&<VoiceFallback table={table} chat={chat}/>}
     {chat.status==='on'&&!fallback&&<VoiceDock chat={chat} table={table} text={text}/>}
     {chat.status==='on'&&!table.context?.observer&&<SessionRecorder table={table} chat={chat}/>}
   </span>;

@@ -1,4 +1,4 @@
-"""Parcours navigateur de l'onglet « Carnet » (CDC Carnet du joueur, lot 1), téléphone 390 px, contre la table scriptée de
+"""Parcours navigateur de l'écran « Carnet » (☰) (CDC Carnet du joueur, lot 1), téléphone 390 px, contre la table scriptée de
 test_modes_browser : écrire ou dicter une note (brouillon enregistré au fil de l'eau), la retrouver par la recherche, la
 partager au groupe ou à un joueur, lire le carnet de groupe, et le document que le MJ remet. Le serveur scripté tient le carnet
 en mémoire ; les garanties par rôle (jamais chez un autre joueur ni sur la télé) sont dans test_notebook.py.
@@ -8,7 +8,7 @@ import unicodedata
 
 import pytest
 
-from tests.test_modes_browser import ALICE, GM, SESSION, Table, browser, server, state, touch_targets_ok  # noqa: F401
+from tests.test_modes_browser import back_to_story, open_entry, ALICE, GM, SESSION, Table, browser, server, state, touch_targets_ok  # noqa: F401
 
 pytest.importorskip('playwright.sync_api')
 from playwright.sync_api import expect  # noqa: E402
@@ -67,7 +67,7 @@ class Book:
 
 
 def open_notebook(page):
-    page.get_by_role('navigation', name='Sections').get_by_role('button', name='Carnet').click()
+    open_entry(page, 'Carnet')  # YVE-552 : le carnet s'ouvre depuis ☰
     return page.get_by_role('region', name='Carnet')
 
 
@@ -103,7 +103,7 @@ def test_player_writes_searches_and_shares_a_note(server, browser):
     panel.get_by_role('button', name='Groupe', exact=True).click()
     panel.get_by_role('button', name='Le marchand balafré').wait_for()
     assert any('scope=group' in suffix for _, suffix, _ in book.calls)
-    assert touch_targets_ok(page, '.notebook button, .notebook input, .notebook select, .tabs button')
+    assert touch_targets_ok(page, '.notebook button, .notebook input, .notebook select, .menu-button')
     # CJ-11/CJ-3: nothing of the note went through the WebSocket.
     assert 'balafré' not in json.dumps(table.sent) and 'cartes' not in json.dumps(table.sent)
     assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')
@@ -123,7 +123,7 @@ def test_player_exports_the_notebook_as_a_pdf(server, browser):
     panel = open_notebook(page)
     button = panel.get_by_role('button', name='Exporter en PDF')
     expect(button).to_be_visible()
-    assert touch_targets_ok(page, '.notebook button, .notebook input, .notebook select, .tabs button')
+    assert touch_targets_ok(page, '.notebook button, .notebook input, .notebook select, .menu-button')
     assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')
     with page.expect_download() as download:
         button.click()
@@ -164,7 +164,7 @@ def test_a_document_handed_by_the_gm_is_announced_then_read_in_the_notebook(serv
     table = Table(page, 'player', ALICE, state())
     book = Book(page)
     page.goto(f'{server}/sessions/{SESSION}')
-    page.get_by_role('navigation', name='Sections').wait_for()
+    page.locator('.composer').wait_for()
     book.entries.append({'id': 'notebook-entry/00000000-0000-4000-8000-0000000000d1', 'kind': 'document', 'title': 'Carte du puits',
                          'content': 'Le coffre est sous le puits.', 'visibility': 'private', 'source': 'gm', 'version': 1, 'mine': True,
                          'updated_at': '2026-12-17T12:05:00Z'})
@@ -189,6 +189,7 @@ def test_the_notebook_tab_is_one_tap_away_in_every_mode(server, browser):
         Book(page)
         page.goto(f'{server}/sessions/{SESSION}')
         open_notebook(page).wait_for()
+        back_to_story(page)
         assert not table.errors, table.errors
     page.close()
 

@@ -40,8 +40,8 @@ export function Staging({table,staging}:{table:Table;staging:StagingState}){
     <DiceTray queue={staging.dice.queue} setQueue={staging.dice.setQueue} sound={staging.fx.sound} naturals={module.natural_always} moduleRead={module.available}/></>;
 }
 
-export function FxSettings({fx,children}:{fx:Settings;children?:ReactNode}){
-  return <details className="fx-settings"><summary>Effets</summary><div className="fx-panel">
+export function FxSettings({fx,children,open}:{fx:Settings;children?:ReactNode;open?:boolean}){
+  return <details className="fx-settings" open={open}><summary>Effets</summary><div className="fx-panel">
     <label className="check"><input type="checkbox" checked={fx.visual} onChange={event=>fx.setVisual(event.target.checked)}/>Animations de jeu</label>
     <label className="check"><input type="checkbox" checked={fx.feel&&!fx.reduced} disabled={!fx.visual||fx.reduced} onChange={event=>fx.setFeel(event.target.checked)}/>Tremblements et ralentis à l'impact</label>
     <label className="check"><input type="checkbox" checked={fx.reduced} onChange={event=>fx.setReduced(event.target.checked)}/>Réduire les animations (flashs, tremblements)</label>

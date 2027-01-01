@@ -42,13 +42,16 @@ function base64(blob:Blob):Promise<string>{
   return new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).split(',')[1]||'');reader.onerror=()=>reject(reader.error);reader.readAsDataURL(blob);});
 }
 
+const DIRECT_EVENT='rpg-table:direct-send';
 /** Réglage par joueur : envoi direct sans vérification (SV-7). Gardé dans ce navigateur, pour ce compte. */
 export function useDirectSend(subject:string|undefined):[boolean,(value:boolean)=>void]{
   const key='rpg-table-dictation-direct:'+(subject||'');
   const read=()=>{try{return localStorage.getItem(key)==='1';}catch{return false;}};
   const [direct,setDirect]=useState(read);
   useEffect(()=>setDirect(read()),[key]);  // eslint-disable-line react-hooks/exhaustive-deps
-  return [direct,value=>{setDirect(value);try{localStorage.setItem(key,value?'1':'0');}catch{/* stockage refusé : valable pour cet écran seulement */}}];
+  // Le champ du bas et ☰ Réglages (YVE-552) lisent le même réglage en même temps : un changement prévient l'autre.
+  useEffect(()=>{const sync=()=>setDirect(read());window.addEventListener(DIRECT_EVENT,sync);return()=>window.removeEventListener(DIRECT_EVENT,sync);},[key]);  // eslint-disable-line react-hooks/exhaustive-deps
+  return [direct,value=>{setDirect(value);try{localStorage.setItem(key,value?'1':'0');}catch{/* stockage refusé : valable pour cet écran seulement */}window.dispatchEvent(new Event(DIRECT_EVENT));}];
 }
 
 /** Maintenir pour parler. `onText` reçoit la phrase transcrite (service de la table ou, en repli, navigateur). */
@@ -137,7 +140,7 @@ export function useDictation(table:Pick<Table,'base'|'lang'|'me'>,onText:(text:s
 export const dictationText=(lang:'fr'|'en'):Words=>TEXT[lang];
 
 /** Le bouton, avec son message court sous lui. */
-export function MicButton({table,onText,disabled=false,className='secondary'}:{table:Table;onText:(text:string)=>void;disabled?:boolean;className?:string}){
+export function MicButton({table,onText,disabled=false,className='secondary',compact=false}:{table:Table;onText:(text:string)=>void;disabled?:boolean;className?:string;compact?:boolean}){
   const words=TEXT[table.lang],dictation=useDictation(table,onText),{phase}=dictation;
   const label=phase==='recording'?words.recording:phase==='sending'?words.sending:phase==='browser'?words.browser:words.hold;
   return <>
@@ -146,7 +149,8 @@ export function MicButton({table,onText,disabled=false,className='secondary'}:{t
       onPointerUp={dictation.stop} onPointerCancel={dictation.stop} onContextMenu={event=>event.preventDefault()}
       onKeyDown={event=>{if((event.key===' '||event.key==='Enter')&&!event.repeat&&phase==='idle'){event.preventDefault();void dictation.start();}}}
       onKeyUp={event=>{if(event.key===' '||event.key==='Enter'){event.preventDefault();dictation.stop();}}}
-      onClick={()=>{if(phase==='browser')dictation.cancelBrowser();}}>{label}</button>
+      onClick={()=>{if(phase==='browser')dictation.cancelBrowser();}}
+      {...(compact?{'aria-label':label,title:label}:{})}>{compact?(phase==='idle'?'◉':'●'):label}</button>
     <span className="mic-notice muted small" role="status" aria-live="polite">{dictation.notice?words[dictation.notice]:''}</span>
     {phase==='ask'&&<div className="external-consent" role="alertdialog" aria-label={words.external}><p>{words.external}</p>
       <div className="controls"><button type="button" autoFocus onClick={()=>void dictation.answer(true)}>{words.accept}</button><button type="button" className="quiet" onClick={()=>void dictation.answer(false)}>{words.refuse}</button></div></div>}

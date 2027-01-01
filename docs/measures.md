@@ -6,7 +6,7 @@ méthode des diagonales ni le pas de la grille du système : tout vient du moteu
 
 ## Parcours
 
-1. **« 📏 Mesurer »** : sur « Voir la carte » (téléphone d'un joueur, 390 px) et sous la carte du MJ. L'outil marche
+1. **« 📏 Mesurer »** : sur « ◈ Carte » (téléphone d'un joueur, 390 px) et sous la carte du MJ. L'outil marche
    aussi sur une carte en lecture seule : une mesure ne change rien à la partie.
 2. **Règle à glisser** (MD-1) : le doigt part d'une case et glisse jusqu'à une autre ; la règle va de centre de case à
    centre de case et affiche sa longueur à plat (« 9 m (6 cases) ») sous le doigt, sans rien envoyer à la table

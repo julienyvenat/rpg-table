@@ -104,6 +104,8 @@ class Table:
         self.page, self.sent, self.socket, self.resume = page, [], None, None
         self.errors = []
         page.on('pageerror', lambda e: self.errors.append(str(e)))
+        if role == 'player':  # YVE-552 : le joueur a déjà vu le tutoriel de 3 cartes, qui couvrirait l'écran (test_ecran_joueur_browser.py le joue)
+            page.add_init_script(f"localStorage.setItem('rpg-table.help:{subject}', JSON.stringify({{tutorial: true}}))")
         context = {'table_ready': True, 'agents_ready': False, 'agents_pending': False, 'session_id': SESSION, 'role': role,
             'subject': subject, 'session_state': 'running', 'gm_type': 'human', 'voice_enabled': False, 'name': 'Tonight',
             'character_ref': HERO if subject == ALICE else None, 'presence_ready': True,
@@ -159,6 +161,27 @@ class Table:
             self.page.screenshot(path=str(Path(target) / f'{name}.png'))
 
 
+def open_entry(page, name):
+    """YVE-552 : un écran du joueur s'ouvre depuis ☰ (il n'y a plus d'onglets)."""
+    page.get_by_role('button', name='Menu', exact=True).click()
+    page.get_by_role('dialog', name='Menu').get_by_role('button', name=name).click()
+
+
+def see_map(page):
+    """YVE-552 : « Voir la carte » est l'entrée ☰ Carte (et la pastille « ◈ Carte » en exploration et en combat)."""
+    page.get_by_role('button', name='Menu', exact=True).click()
+    page.get_by_role('dialog', name='Menu').get_by_role('button', name='Carte', exact=True).click()
+
+
+def back_to_story(page):
+    page.get_by_role('button', name='Retour au récit').click()
+
+
+# Pour les bancs qui n'ont pas de `Table` (vraie pile, WebSocket simulée à la main) : le tutoriel de 3 cartes est toujours « déjà vu ».
+HELP_SEEN_ANY = ("const kept = Storage.prototype.getItem; Storage.prototype.getItem = function (key) "
+                 "{ return String(key).startsWith('rpg-table.help:') ? '{\"tutorial\": true}' : kept.call(this, key); };")
+
+
 def touch_targets_ok(page, selector):
     # Checkboxes and radios are reached through their 44 px label.
     small = page.eval_on_selector_all(selector, '''nodes => nodes.filter(n => n.offsetParent)
@@ -176,11 +199,11 @@ def test_player_phone_follows_gm_modes_without_big_map(server, browser):
     assert table.resume['view'] == 'default'
     assert page.locator('rpg-battlemap').count() == 0
     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
-    assert [t.inner_text() for t in page.locator('.tabs button').all()] == ['Récit', 'Fiche', 'Inventaire', 'Lore', 'Carnet']
+    assert page.get_by_role('tab').count() == 0 and page.locator('nav.tabs').count() == 0  # YVE-552 : le récit est l'écran
     assert touch_targets_ok(page, 'button, input, select, textarea')
-    page.get_by_label('Au MJ seulement').check()
-    page.get_by_label('Message privé').fill('Je cache la clé.')
-    page.get_by_role('button', name='Envoyer en privé').click()
+    page.get_by_role('button', name='Au MJ seulement').click()
+    page.get_by_role('textbox', name='Que fais-tu ?').fill('Je cache la clé.')
+    page.locator('.composer button.primary').click()
     assert table.command('chat.send')['payload'] | {'operation_id': None} == {'operation_id': None, 'text': 'Je cache la clé.', 'channel': 'adventure', 'to': 'gm'}
     table.shot('player-narration-390')
 
@@ -189,13 +212,15 @@ def test_player_phone_follows_gm_modes_without_big_map(server, browser):
     assert page.locator('rpg-battlemap').count() == 0
     page.get_by_role('button', name='Observer').click()
     assert table.command('chat.send')['payload']['text'] == 'J’observe attentivement les environs.'
-    page.get_by_role('button', name='Découvertes').click()
+    page.get_by_role('button', name='Menu', exact=True).click()
+    page.get_by_role('button', name='Découvertes et lore').click()
     page.get_by_text('Traces de griffes').wait_for()
-    assert touch_targets_ok(page, '.quick button, .tabs button')
+    assert touch_targets_ok(page, '.composer-chips button, .menu-button')
+    page.get_by_role('button', name='Retour au récit').click()
     table.shot('player-exploration-390')
 
     table.push('state.updated', {'state': state('combat', combat=COMBAT), 'version': 7, 'change': {'type': 'mode.set', 'mode': 'combat'}}, 5)
-    page.get_by_text('C’est votre tour').wait_for()
+    page.get_by_role('heading', name='C’est votre tour').wait_for()
     # CB-DA-5: movement left in metres (30 ft = 9 m, 10 ft used), three action diamonds, hexagonal « Fin du tour » (CB-DA-6).
     assert '6 m / 9 m' in page.locator('.turn-economy').inner_text()
     assert page.get_by_role('group', name='Économie d’action').get_by_role('button').count() == 3

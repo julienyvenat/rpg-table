@@ -8,7 +8,7 @@ long range disadvantage, refusal, journal, AI GM) is covered by test_ranges.py.
 """
 import json
 
-from tests.test_modes_browser import ALICE, COMBAT, GM, GOBLIN, HERO_TOKEN, SESSION, Table, browser, server, state  # noqa: F401
+from tests.test_modes_browser import see_map, ALICE, COMBAT, GM, GOBLIN, HERO_TOKEN, SESSION, Table, browser, server, state  # noqa: F401
 from tests.test_zones_browser import cell_point
 
 MAP = '.map-screen rpg-battlemap'
@@ -36,7 +36,7 @@ def test_player_drags_their_token_and_sees_the_movement_left(server, browser):
     table = Table(page, 'player', ALICE, metric(state('combat', combat=COMBAT)))
     page.goto(f'{server}/sessions/{SESSION}')
     page.get_by_text('C’est votre tour').wait_for()
-    page.get_by_role('button', name='🗺 Voir la carte').click()
+    see_map(page)
     page.locator(MAP).wait_for()
     # MD-4: two cells of 1,5 m from (2, 3): 3 m moved, 3 m left of the 6 m Lyra still has.
     assert drag(page, (2, 3), (4, 3), release=False) == '3 m (2 cases) / reste 3 m'

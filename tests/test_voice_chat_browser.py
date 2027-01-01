@@ -149,6 +149,9 @@ def open_screen(browser, server, relay, who, *, tv=False, gm=False, refuse=False
     relay.attach(screen, 'tv' if tv else role, None if tv else who)
     page.goto(f'{server}/sessions/{SESSION}' + ('/tv' if tv else '') + ('?lang=en' if lang == 'en' else ''))
     names = ('Turn on the room microphone and sound', 'Join voice chat') if lang == 'en' else ('Activer le micro et le son du salon', 'Rejoindre le chat vocal')
+    if not (tv or gm):  # YVE-552 : sur le téléphone du joueur, le chat vocal est une entrée de ☰
+        page.get_by_role('button', name='Menu', exact=True).click()
+        page.get_by_role('button', name='Chat vocal').click()
     page.get_by_role('button', name=names[0] if tv else names[1]).click()
     return screen
 
@@ -200,7 +203,7 @@ def test_refused_microphone_still_hears_the_table_and_the_game_goes_on(browser, 
     alice.page.wait_for_timeout(1000)
     assert all(r['packets'] == 0 for r in alice.page.evaluate(STATS))  # rien ne vient d'un micro refusé
     # La partie continue : l'écran de Bob reste en direct, sans erreur de partie.
-    assert bob.page.locator('.connection.live').is_visible() and bob.errors == []
+    assert bob.page.locator('.bar').is_visible() and bob.errors == []
     for screen in (alice, bob):
         screen.page.context.close()
 
@@ -213,9 +216,14 @@ def test_full_voice_chat_gives_the_microphone_back_and_the_game_goes_on(browser,
     bob = open_screen(browser, server, relay, BOB)
     bob.page.locator('.voice-chat small', has_text='Chat vocal complet (8 participants)').wait_for()
     assert bob.page.evaluate(RELEASED)
-    assert bob.page.locator('.connection.live').is_visible() and bob.errors == []
+    assert bob.page.locator('.bar').is_visible() and bob.errors == []
     for screen in (alice, bob):
         screen.page.context.close()
+
+
+def voice_screen(page):
+    page.get_by_role('button', name='Menu', exact=True).click()
+    page.get_by_role('button', name='Chat vocal').click()
 
 
 def settled_in_writing(screen, case):
@@ -231,10 +239,10 @@ def settled_in_writing(screen, case):
     assert page.evaluate("""() => {const box = document.querySelector('[data-written-input]').getBoundingClientRect();
         return document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2).hasAttribute('data-written-input');}""")
     assert page.get_by_role('button', name='Reconnecter le chat vocal').is_visible()
-    assert page.locator('.connection.live').is_visible() and screen.errors == []
+    assert screen.errors == []
     # Le joueur écrit : rien ne bloque.
     page.locator('[data-written-input]').fill('Je continue par écrit.')
-    page.get_by_role('button', name='Agir').click()
+    page.locator('.composer button.primary').click()
     assert screen.command('chat.send')['payload']['text'] == 'Je continue par écrit.'
 
 
@@ -261,11 +269,12 @@ def test_weak_connection_cuts_the_audio_and_the_player_goes_on_in_writing_then_r
     for screen in (bob, tv):
         screen.page.locator('.voice-chat small', has_text='connexion trop faible').wait_for(timeout=10000)
         screen.page.wait_for_function("window.voicePcs.filter(pc => pc.connectionState !== 'closed').length === 1")
-        assert screen.errors == [] and (screen is tv or screen.page.locator('.connection.live').is_visible())
+        assert screen.errors == [] and (screen is tv or screen.page.locator('.bar').is_visible())
     heard(bob.page, 1)
     # Reconnexion manuelle : micro redemandé, nouvelle connexion, plus de message.
     alice.page.evaluate('window.voiceFake = null')
     alice.page.get_by_role('button', name='Reconnecter le chat vocal').click()
+    voice_screen(alice.page)  # repliée à l'écrit, Alice est sur le récit : le chat vocal est dans ☰
     alice.page.locator('.voice-chat small', has_text='Chat vocal : 3 participants').wait_for(timeout=10000)
     heard(alice.page, 2)
     assert alice.page.locator('.voice-fallback').count() == 0
@@ -294,7 +303,7 @@ def test_a_cut_ice_connection_falls_back_to_writing_in_english(browser, server):
     assert [state for _, state in relay.reported] == ['lost']
     assert alice.page.evaluate("document.activeElement.hasAttribute('data-written-input')")
     bob.page.locator('.voice-chat small', has_text='connexion trop faible').wait_for(timeout=10000)
-    assert bob.page.locator('.connection.live').is_visible() and alice.errors == [] and bob.errors == []
+    assert bob.page.locator('.bar').is_visible() and alice.errors == [] and bob.errors == []
     for screen in (alice, bob):
         screen.page.context.close()
 
@@ -465,3 +474,28 @@ def test_the_gm_mutes_a_player_who_sees_it_and_cannot_reopen_the_microphone(brow
     assert alice.errors == [] and bob.errors == [] and gm.errors == []
     for screen in (alice, bob, gm):
         screen.page.context.close()
+
+
+def test_during_a_call_a_pill_above_the_field_cuts_the_microphone(browser, server):
+    """YVE-552 : le chat vocal est dans ☰ ; pendant l'appel, une pastille ◉ flotte au-dessus du champ pour couper son micro."""
+    relay = Relay()
+    alice, bob = open_screen(browser, server, relay, ALICE), open_screen(browser, server, relay, BOB)
+    settled(alice.page, 1), settled(bob.page, 1)
+    alice.page.get_by_role('button', name='Retour au récit').click()  # l'appel continue quand on change d'écran
+    pill = alice.page.locator('.composer .voice-pill')
+    pill.wait_for()
+    assert pill.inner_text() == '◉' and pill.get_attribute('aria-pressed') == 'false'
+    assert alice.page.evaluate(SENDERS) == ['live']
+    pill.click()
+    alice.page.wait_for_function(f'JSON.stringify({SENDERS}) === \'[null]\'')
+    assert pill.get_attribute('aria-pressed') == 'true'
+    alice.page.get_by_role('button', name='Réactiver mon micro').click()
+    alice.page.wait_for_function(f'JSON.stringify({SENDERS}) === \'["live"]\'')
+    assert alice.page.locator('.composer .voice-pill').get_attribute('aria-pressed') == 'false'
+    # Raccrocher retire la pastille.
+    alice.page.get_by_role('button', name='Menu', exact=True).click()
+    alice.page.get_by_role('button', name='Chat vocal').click()
+    alice.page.get_by_role('button', name='Quitter le chat vocal').click()
+    alice.page.get_by_role('button', name='Retour au récit').click()
+    assert alice.page.locator('.voice-pill').count() == 0
+    assert alice.errors == [] and bob.errors == []

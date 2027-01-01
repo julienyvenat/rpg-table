@@ -4,7 +4,7 @@ Same scripted harness as test_modes_browser.py. The winged goblin flies at 9 m: 
 ground, readable on the phone and the TV. Lyra's player climbs with the arrows next to her token: the move goes to the
 table with the altitude, the table asks the rules (test_altitude.py). The TV never shows the arrows.
 """
-from tests.test_modes_browser import ALICE, COMBAT, GM, GOBLIN, SESSION, Table, browser, server, state  # noqa: F401
+from tests.test_modes_browser import see_map, ALICE, COMBAT, GM, GOBLIN, SESSION, Table, browser, server, state  # noqa: F401
 
 MAP = '.map-screen rpg-battlemap'
 
@@ -23,7 +23,7 @@ def test_player_sees_the_flyer_and_climbs_with_the_arrows(server, browser):
     table = Table(page, 'player', ALICE, flying(state('combat', combat=COMBAT)))
     page.goto(f'{server}/sessions/{SESSION}')
     page.get_by_text('C’est votre tour').wait_for()
-    page.get_by_role('button', name='🗺 Voir la carte').click()
+    see_map(page)
     page.locator(MAP).wait_for()
     # HA-1, HA-2: badge and shadow on the flyer only; the badge stays readable at 390 px (12 px, light on dark).
     badge = shadow(page, MAP, f'''const node = root.querySelector('.token[data-id="{GOBLIN['id']}"] .alt');

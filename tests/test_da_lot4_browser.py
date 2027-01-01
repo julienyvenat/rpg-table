@@ -14,7 +14,7 @@ from PIL import Image
 
 from tests.test_fog_browser import views  # noqa: F401 (fixture: a map with walls, lot 7)
 from tests.test_fog_browser import blueness, board_of, first, shade
-from tests.test_modes_browser import ALICE, GM, HERO, SESSION, Table, browser, server, state  # noqa: F401 (fixtures)
+from tests.test_modes_browser import see_map, ALICE, GM, HERO, SESSION, Table, browser, server, state  # noqa: F401 (fixtures)
 
 pytest.importorskip('playwright.sync_api')
 
@@ -72,7 +72,7 @@ def test_player_phone_sees_still_opaque_clouds_instead_of_a_black_mask(server, b
     page = browser.new_page(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True)
     table = Table(page, 'player', ALICE, alice)
     page.goto(f'{server}/sessions/{SESSION}')
-    page.get_by_role('button', name='Voir la carte').click()
+    see_map(page)
     board = board_of(page)
     # The clouds replace the flat black mask of the lot 1 fog (EX-DA-3).
     assert page.evaluate("""getComputedStyle(document.querySelector('rpg-battlemap').shadowRoot
@@ -187,7 +187,7 @@ def test_battlemap_outlines_what_the_characters_see(server, browser, views):  # 
     page = browser.new_page(viewport={'width': 1280, 'height': 900})
     table = Table(page, 'player', ALICE, alice)
     page.goto(f'{server}/sessions/{SESSION}')
-    page.get_by_role('button', name='Voir la carte').click()
+    see_map(page)
     board = board_of(page)
     assert int(dataset(page, 'sight')) > 0 and int(dataset(page, 'hexes')) > 0
     # An edge between a visible cell and an explored one, out of sight: the line is brighter than the bare grid there.

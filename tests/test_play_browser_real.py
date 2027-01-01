@@ -13,6 +13,7 @@ import pytest
 from playwright.sync_api import expect, sync_playwright
 
 from tests.support.human_stack import human_world
+from tests.test_modes_browser import see_map
 from tests.support.creation_choices import valid_choices
 
 
@@ -76,7 +77,7 @@ def test_real_sso_two_players_mobile_authority_replay_and_logout(tmp_path):
             # v1.2 authority projection: players only watch the public map (read only); the GM moves tokens.
             dialog=alice.get_by_role('dialog',name='Carte de la table')
             for page in (alice,bob):
-                page.get_by_role('button',name='🗺 Voir la carte').click()
+                see_map(page)
             expect(dialog.get_by_role('button',name='Elarion, 1, 1')).to_be_visible()
             expect(bob.get_by_role('dialog',name='Carte de la table').get_by_role('button',name='Liora, 3, 1')).to_be_visible()
             assert dialog.locator('rpg-battlemap').get_attribute('readonly') is not None

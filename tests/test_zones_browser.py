@@ -9,7 +9,7 @@ import json
 import math
 import statistics
 
-from tests.test_modes_browser import ALICE, COMBAT, GM, PARTY, SESSION, Table, browser, server, state  # noqa: F401 (fixtures)
+from tests.test_modes_browser import see_map, ALICE, COMBAT, GM, PARTY, SESSION, Table, browser, server, state  # noqa: F401 (fixtures)
 
 HERO_ID, GOBLIN_ID = 'token/00000000-0000-4000-8000-000000000001', 'token/00000000-0000-4000-8000-000000000002'
 SHAPES = {'sphere': {'geometry': 'radius', 'width_ratio': 1, 'default_width_feet': None, 'label': 'Sphère'},
@@ -193,7 +193,7 @@ def test_see_the_map_and_the_tv_draw_the_live_template_within_150_ms(server, bro
     table = Table(phone, 'player', ALICE, state('exploration'))
     zones_api(phone)
     phone.goto(f'{server}/sessions/{SESSION}')
-    phone.get_by_role('button', name='🗺 Voir la carte').click()
+    see_map(phone)
     host = '.map-screen rpg-battlemap'
     phone.locator(host).wait_for()
     assert phone.locator(host).get_attribute('readonly') is not None
@@ -327,7 +327,7 @@ def test_lingering_zone_stays_on_the_tv_and_the_phone_and_disappears_when_it_end
     panel.get_by_text('Nuage puant · Lyra').wait_for()
     assert 'Finit si la concentration est rompue' in panel.inner_text()
     assert panel.get_by_role('button', name='Déplacer').count() == 0  # the rules do not let this cloud move
-    phone.get_by_role('button', name='🗺 Voir la carte').click()
+    see_map(phone)
     host = '.map-screen rpg-battlemap'
     phone.wait_for_function(f"document.querySelector('{host}').shadowRoot.querySelectorAll('.zone-layer .zone.lingering').length === 1")
     table.shot('see-the-map-390-lingering')

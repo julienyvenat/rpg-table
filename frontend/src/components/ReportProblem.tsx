@@ -3,13 +3,13 @@
  * de sa dernière requête en échec. Seul l'admin le lit, dans la page santé ; aucune réponse automatique n'est promise.
  * v1.1 (ME-17 à ME-20) : capture de l'écran prise à l'ouverture (avant le formulaire), montrée et décochable ; l'état
  * technique part toujours ; la personne lit le numéro de son signalement. Capture d'un écran de MJ : admin seul. */
-import {useState} from 'react';
+import {useEffect,useState} from 'react';
 import type {Table} from '../hooks/useTable';
 import {lastFailedRequestId} from '../api';
 import {captureScreen,technicalState} from '../bugReport';
 import {GuidedMessage} from './GuidedMessage';
 
-export function ReportProblem({table,screen}:{table:Table;screen:'player'|'gm'|'host'}){
+export function ReportProblem({table,screen,auto=false}:{table:Table;screen:'player'|'gm'|'host';auto?:boolean}){
   const [open,setOpen]=useState(false);const [text,setText]=useState('');const [state,setState]=useState<'idle'|'capturing'|'busy'|'sent'|'failed'>('idle');
   const [capture,setCapture]=useState<string>();const [attach,setAttach]=useState(true);const [number,setNumber]=useState<number>();
   const en=table.lang==='en';
@@ -17,6 +17,8 @@ export function ReportProblem({table,screen}:{table:Table;screen:'player'|'gm'|'
     if(open){setOpen(false);setState('idle');setCapture(undefined);return;}
     setState('capturing');setAttach(true);setCapture(await captureScreen());setState('idle');setOpen(true);
   };
+  // `auto` (☰ Signaler un problème) : le formulaire s'ouvre d'emblée, avec la capture de l'écran d'où l'on vient d'appuyer.
+  useEffect(()=>{if(auto)void toggle();},[]);  // eslint-disable-line react-hooks/exhaustive-deps
   const send=async()=>{
     setState('busy');const requestId=lastFailedRequestId();
     const done=await table.mutate('/reports',{screen,text:text.trim(),...(requestId?{request_id:requestId}:{}),...(capture&&attach?{capture}:{}),state:technicalState()}) as {number?:unknown}|null;

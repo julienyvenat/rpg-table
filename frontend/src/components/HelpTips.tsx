@@ -1,42 +1,39 @@
-/** PRS-8: help bubbles of a player's first session, one at a time, when their button becomes useful.
- *  « Compris » puts a bubble away for good, « Couper l'aide » turns them all off; both are kept per player on this device. */
+/** PRS-8 puis YVE-547 (lot 1) : l'aide du joueur tient en un tutoriel de 3 cartes, à sa première arrivée, une seule fois.
+ *  Même mémoire que les anciennes bulles d'aide (par joueur, sur cet appareil) ; « Comment jouer » dans ☰ le rejoue. */
 import {useState} from 'react';
 
-export type TipId='prive'|'attaque'|'recit'|'jet'|'actions'|'carte';
-// Order of priority when several bubbles are useful at once.
-const TIPS:Record<TipId,{fr:string;en:string}>={
-  prive:{fr:'Le MJ vous écrit en privé : touchez le bandeau violet pour lire.',en:'The GM wrote to you privately: tap the purple banner to read.'},
-  attaque:{fr:'À vous de jouer : choisissez une cible, touchez votre arme, puis « Dégâts » si elle touche ; enfin « Fin du tour ».',en:'Your move: pick a target, tap your weapon, then « Dégâts » if it hits; then « Fin du tour ».'},
-  recit:{fr:'Écrivez ici ce que fait votre personnage : le MJ vous répond dans le récit.',en:'Write here what your character does: the GM answers in the story.'},
-  jet:{fr:'Le MJ demande un jet ? Choisissez la caractéristique, puis touchez « Lancer ».',en:'The GM asks for a roll? Pick the ability, then tap « Lancer ».'},
-  actions:{fr:'Touchez une action rapide, ou décrivez la vôtre puis « Agir ».',en:'Tap a quick action, or describe your own then « Agir ».'},
-  carte:{fr:'« Voir la carte » montre sur votre téléphone la carte de la télé.',en:'« Voir la carte » shows the TV map on your phone.'},
+type Lang='fr'|'en';
+const STEPS:Record<Lang,{name:string;title:(who:string)=>string;text:string}[]>={
+  fr:[{name:'Raconter',title:who=>`Tu joues ${who}`,text:'Le MJ raconte ici. Pour jouer, écris ce que fait ton personnage (ou dis-le avec ◉), puis touche le bouton doré.'},
+    {name:'Les dés',title:()=>'Les dés',text:'Quand le MJ demande un jet, une carte apparaît dans le récit avec un bouton doré : un toucher lance le bon jet. Tes propres jets sont dans ☰ Ma fiche et mes jets.'},
+    {name:'Le menu ☰',title:()=>'Le menu ☰',text:'Ta fiche, ton inventaire, la carte, le carnet, les réglages et « Comment jouer » sont dans ☰, en haut à gauche.'}],
+  en:[{name:'Tell',title:who=>`You play ${who}`,text:'The GM tells the story here. To play, write what your character does (or say it with ◉), then tap the gold button.'},
+    {name:'Dice',title:()=>'Dice',text:'When the GM asks for a roll, a card appears in the story with a gold button: one tap makes the right roll. Your own rolls are in ☰ My sheet and rolls.'},
+    {name:'The ☰ menu',title:()=>'The ☰ menu',text:'Your sheet, inventory, map, notebook, settings and “How to play” are in ☰, top left.'}],
 };
-const WORDS={fr:{label:'Bulle d’aide',ok:'Compris',off:'Couper l’aide',toggle:'Bulles d’aide',how:'Comment jouer'},en:{label:'Help bubble',ok:'Got it',off:'Turn help off',toggle:'Help bubbles',how:'How to play'}};
+const WORDS={fr:{label:'Tutoriel',welcome:'Bienvenue',skip:'Passer',next:'Suivant',done:'Compris'},en:{label:'Tutorial',welcome:'Welcome',skip:'Skip',next:'Next',done:'Got it'}};
 
-type Stored={on:boolean;seen:TipId[]};
-export type Help=Stored&{lang:'fr'|'en';hub:string;current:(useful:Partial<Record<TipId,boolean>>)=>TipId|null;done:(id:TipId)=>void;setOn:(on:boolean)=>void};
+export type Help={lang:Lang;shown:boolean;finish:()=>void;replay:()=>void};
 
-export function useHelpTips(subject:string,lang:'fr'|'en',hub:string):Help{
+export function useHelpTips(subject:string,lang:Lang):Help{
   const key=`rpg-table.help:${subject}`;
-  const [stored,setStored]=useState<Stored>(()=>{try{return {on:true,seen:[],...JSON.parse(localStorage.getItem(key)||'{}')};}catch{return {on:true,seen:[]};}});
-  const save=(next:Stored)=>{try{localStorage.setItem(key,JSON.stringify(next));}catch{}setStored(next);};
-  return {...stored,lang,hub,
-    current:useful=>stored.on?(Object.keys(TIPS) as TipId[]).find(id=>useful[id]&&!stored.seen.includes(id))||null:null,
-    done:id=>save({...stored,seen:[...stored.seen,id]}),
-    setOn:on=>save({...stored,on})};
+  const read=():{tutorial?:boolean;on?:boolean}=>{try{return JSON.parse(localStorage.getItem(key)||'{}')||{};}catch{return {};}};
+  // « Couper l'aide » des anciennes bulles vaut « déjà vu » : ce joueur n'a pas à revoir de tutoriel.
+  const [shown,setShown]=useState(()=>{const kept=read();return kept.tutorial!==true&&kept.on!==false;});
+  const finish=()=>{try{localStorage.setItem(key,JSON.stringify({...read(),tutorial:true}));}catch{/* stockage refusé : vu pour cet écran seulement */}setShown(false);};
+  return {lang,shown,finish,replay:()=>setShown(true)};
 }
 
-export function HelpTip({help,id,current}:{help:Help;id:TipId;current:TipId|null}){
-  if(id!==current)return null;
-  const words=WORDS[help.lang];
-  return <aside className="help-tip" role="note" aria-label={words.label}><p>💡 {TIPS[id][help.lang]}</p>
-    <div className="controls"><button className="small" onClick={()=>help.done(id)}>{words.ok}</button><button className="quiet small" onClick={()=>help.setOn(false)}>{words.off}</button></div></aside>;
-}
-
-/** Inside the « Effets » settings: switch the bubbles back on or off, and open « Comment jouer » on the hub. */
-export function HelpSettings({help}:{help:Help}){
-  const words=WORDS[help.lang];
-  return <><label className="check"><input type="checkbox" checked={help.on} onChange={event=>help.setOn(event.target.checked)}/>{words.toggle}</label>
-    <a className="how-to-play" href={help.hub+(help.lang==='en'?'/how-to-play':'/comment-jouer')} target="_blank" rel="noreferrer">{words.how}</a></>;
+export function Tutorial({help,character}:{help:Help;character?:string}){
+  const [step,setStep]=useState(0);
+  if(!help.shown)return null;
+  const words=WORDS[help.lang],steps=STEPS[help.lang],card=steps[step],last=step===steps.length-1;
+  const close=()=>{help.finish();setStep(0);};
+  return <div className="tutorial-scrim"><section className="tutorial" role="dialog" aria-modal="true" aria-label={words.label}>
+    <p className="eyebrow">{words.welcome} · {step+1} / {steps.length}</p>
+    <h2>{card.title(character||'…')}</h2><p>{card.text}</p>
+    <ol className="tutorial-steps">{steps.map((item,i)=><li key={item.name} aria-current={i===step?'step':undefined} className={i===step?'current':''}>{i+1} · {item.name}</li>)}</ol>
+    <div className="controls"><button type="button" className="secondary" onClick={close}>{words.skip}</button>
+      <button type="button" className="primary" onClick={()=>last?close():setStep(step+1)}>{last?words.done:words.next}</button></div>
+  </section></div>;
 }

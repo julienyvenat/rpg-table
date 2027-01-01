@@ -7,7 +7,7 @@ only what the server let through.
 import json
 from copy import deepcopy
 
-from tests.test_modes_browser import ALICE, COMBAT, GM, GOBLIN, HERO_TOKEN, SESSION, Table, browser, server, state  # noqa: F401
+from tests.test_modes_browser import back_to_story, open_entry, ALICE, COMBAT, GM, GOBLIN, HERO_TOKEN, SESSION, Table, browser, server, state  # noqa: F401
 
 CATALOG = {'available': True, 'round_seconds': 6, 'catalog': {'version': '1.3.0'},
            'abilities': [{'id': 'dex', 'name': 'Dextérité'}, {'id': 'con', 'name': 'Constitution'}],
@@ -104,14 +104,12 @@ def test_player_sees_their_conditions_on_the_sheet_and_poses_from_their_characte
     posted = []
     conditions_api(page, posted)
     page.goto(f'{server}/sessions/{SESSION}')
+    open_entry(page, 'Ma fiche')
     own = page.get_by_role('list', name='États de Lyra')
     own.locator('summary', has_text='À terre').click()
     own.get_by_text('Durée : Se relever met fin à l’état').wait_for()
     own.scroll_into_view_if_needed()
     table.shot('conditions-player-sheet')
-    target = page.get_by_role('list', name='États de Gobelin')
-    assert target.locator('summary').all_inner_texts() == ['Empoisonné']
-    assert 'Invisible' not in target.inner_text() and 'caché' not in target.inner_text()
     form = page.get_by_role('region', name='Poser un état')
     assert form.get_by_label('Caché aux joueurs').count() == 0 and form.get_by_label('Source').count() == 0
     form.get_by_label('Cible').select_option(label='Gobelin')
@@ -120,6 +118,10 @@ def test_player_sees_their_conditions_on_the_sheet_and_poses_from_their_characte
     wait(page, posted)
     _, body = posted[0]
     assert body['source'] == HERO_TOKEN['id'] and body['visibility'] == 'known' and 'save' not in body
-    page.get_by_role('button', name='Récit').click()
+    back_to_story(page)
+    # Le combat montre les états de l'ennemi, sans ceux que le MJ garde cachés.
+    target = page.get_by_role('list', name='États de Gobelin')
+    assert target.locator('summary').all_inner_texts() == ['Empoisonné']
+    assert 'Invisible' not in target.inner_text() and 'caché' not in target.inner_text()
     assert not table.errors, table.errors
     page.close()

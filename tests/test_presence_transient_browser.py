@@ -10,6 +10,8 @@ import pytest
 playwright = pytest.importorskip('playwright.sync_api')
 from playwright.sync_api import expect
 
+from tests.test_modes_browser import HELP_SEEN_ANY
+
 STATIC = Path(__file__).resolve().parents[1] / 'rpg_table/static'
 
 
@@ -100,6 +102,7 @@ class Authority:
 
 def prepare(page, authority):
     page.clock.install()
+    page.add_init_script(HELP_SEEN_ANY)
     page.add_init_script('''window.testSockets=[];window.WebSocket=class {
       static OPEN=1;readyState=1;
       constructor(){window.testSockets.push(this);setTimeout(()=>this.onopen?.(),0);}
@@ -113,7 +116,7 @@ def prepare(page, authority):
     page.route('**/*', authority.serve)
     page.goto(authority.url)
     expect(page.get_by_role('heading',name='Transient adventure',exact=True)).to_be_visible()
-    expect(page.get_by_text('En direct',exact=True)).to_be_visible()
+    expect(page.locator('.composer')).to_be_visible()
 
 
 def assert_presence_kept(page):
@@ -129,8 +132,8 @@ def test_heartbeat_503_keeps_presence_and_pending_action_without_reposting():
         page = browser.new_page(viewport={'width':390,'height':844})
         try:
             prepare(page,authority)
-            page.get_by_role('textbox',name='Votre message',exact=True).fill('Je cherche un passage.')
-            page.get_by_role('button',name='Agir avec le MJ IA',exact=True).click()
+            page.get_by_role('textbox',name='Que fais-tu ?',exact=True).fill('Je cherche un passage.')
+            page.locator('.composer button.primary').click()
             page.wait_for_function('() => document.querySelector("textarea").value === ""')
             assert len(authority.posts)==1
             authority.action_failures=1
@@ -143,8 +146,8 @@ def test_heartbeat_503_keeps_presence_and_pending_action_without_reposting():
             expect(page.get_by_role('heading',name='Transient adventure',exact=True)).to_be_visible()
             assert authority.heartbeat_calls>=1
             assert_presence_kept(page)
-            page.get_by_role('textbox',name='Votre message',exact=True).fill('Même intention, ne pas renvoyer.')
-            expect(page.get_by_role('button',name='Agir avec le MJ IA',exact=True)).to_be_disabled()
+            page.get_by_role('textbox',name='Que fais-tu ?',exact=True).fill('Même intention, ne pas renvoyer.')
+            expect(page.locator('.composer button.primary')).to_be_disabled()
             with page.expect_response(lambda r:r.url.endswith('/heartbeat') and r.status==200):
                 page.clock.fast_forward(31000)
             assert authority.heartbeat_calls>=2
@@ -172,7 +175,7 @@ def test_socket_1008_context_503_recovers_without_a_new_presence_authorization()
                 page.clock.fast_forward(31000)
             assert authority.context_calls>prior+1
             assert_presence_kept(page)
-            expect(page.get_by_text('En direct',exact=True)).to_be_visible()
+            expect(page.locator('.composer')).to_be_visible()
             assert not authority.posts
         finally:
             browser.close()
@@ -188,18 +191,18 @@ def test_reload_resumes_existing_action_and_never_submits_the_text_again(status)
         page=browser.new_page(viewport={'width':390,'height':844})
         try:
             prepare(page,authority)
-            page.get_by_role('textbox',name='Votre message',exact=True).fill('Ne pas dupliquer le tour déjà accepté.')
-            expect(page.get_by_role('button',name='Agir avec le MJ IA',exact=True)).to_be_disabled()
+            page.get_by_role('textbox',name='Que fais-tu ?',exact=True).fill('Ne pas dupliquer le tour déjà accepté.')
+            expect(page.locator('.composer button.primary')).to_be_disabled()
             assert_presence_kept(page)
             page.reload()
             expect(page.get_by_role('heading',name='Transient adventure',exact=True)).to_be_visible()
-            page.get_by_role('textbox',name='Votre message',exact=True).fill('Nouvelle saisie après rechargement.')
-            expect(page.get_by_role('button',name='Agir avec le MJ IA',exact=True)).to_be_disabled()
+            page.get_by_role('textbox',name='Que fais-tu ?',exact=True).fill('Nouvelle saisie après rechargement.')
+            expect(page.locator('.composer button.primary')).to_be_disabled()
             assert not authority.posts
             if status=='uncertain':
                 page.get_by_role('button',name='Vérifier le tour en cours',exact=True).click()
                 expect(page.get_by_role('button',name='Vérifier le tour en cours',exact=True)).to_have_count(0)
-                expect(page.get_by_role('button',name='Agir avec le MJ IA',exact=True)).to_be_enabled()
+                expect(page.locator('.composer button.primary')).to_be_enabled()
                 assert len(authority.reconciles)==1 and not authority.posts
         finally:
             browser.close()
@@ -213,16 +216,16 @@ def test_ambiguous_accepted_post_is_retried_with_the_original_operation_and_payl
         page=browser.new_page(viewport={'width':390,'height':844})
         try:
             prepare(page,authority)
-            page.get_by_role('textbox',name='Votre message',exact=True).fill('Je cherche un passage caché.')
+            page.get_by_role('textbox',name='Que fais-tu ?',exact=True).fill('Je cherche un passage caché.')
             with page.expect_response(lambda r:r.url.endswith('/actions') and r.request.method=='POST' and r.status==503):
-                page.get_by_role('button',name='Agir avec le MJ IA',exact=True).click()
+                page.locator('.composer button.primary').click()
             expect(page.get_by_role('button',name='Reprendre l’envoi de cette action',exact=True)).to_be_enabled()
             assert len(authority.posts)==1 and authority.action is not None
             assert_presence_kept(page)
-            page.get_by_role('textbox',name='Votre message',exact=True).fill('Texte modifié qui ne doit pas remplacer le tour accepté.')
+            page.get_by_role('textbox',name='Que fais-tu ?',exact=True).fill('Texte modifié qui ne doit pas remplacer le tour accepté.')
             with page.expect_response(lambda r:r.url.endswith('/actions') and r.request.method=='POST' and r.status==202):
                 page.get_by_role('button',name='Reprendre l’envoi de cette action',exact=True).click()
-            expect(page.get_by_role('button',name='Agir avec le MJ IA',exact=True)).to_be_disabled()
+            expect(page.locator('.composer button.primary')).to_be_disabled()
             assert len(authority.posts)==2 and authority.posts[0]==authority.posts[1]
             assert authority.posts[0]['text']=='Je cherche un passage caché.'
             assert authority.posts[0]['operation_id']==authority.action['operation_id']
@@ -239,14 +242,14 @@ def test_idle_1013_reconnects_the_socket_without_replaying_the_running_action():
         page=browser.new_page(viewport={'width':390,'height':844})
         try:
             prepare(page,authority)
-            page.get_by_role('textbox',name='Votre message',exact=True).fill('Attendre le tour en cours.')
-            expect(page.get_by_role('button',name='Agir avec le MJ IA',exact=True)).to_be_disabled()
+            page.get_by_role('textbox',name='Que fais-tu ?',exact=True).fill('Attendre le tour en cours.')
+            expect(page.locator('.composer button.primary')).to_be_disabled()
             page.evaluate('window.testSockets.at(-1).drop(1013)')
             page.clock.fast_forward(1100)
             page.wait_for_function('() => window.testSockets.length > 1')
-            expect(page.get_by_text('En direct',exact=True)).to_be_visible()
+            expect(page.locator('.composer')).to_be_visible()
             assert_presence_kept(page)
-            expect(page.get_by_role('button',name='Agir avec le MJ IA',exact=True)).to_be_disabled()
+            expect(page.locator('.composer button.primary')).to_be_disabled()
             assert not authority.posts and not authority.reconciles
         finally:
             browser.close()

@@ -6,7 +6,7 @@ Même harnais scripté que test_conditions_rolls_browser.py : la fiche, le mode 
 import json
 
 from tests.test_conditions_browser import wait
-from tests.test_modes_browser import ALICE, HERO_TOKEN, SESSION, Table, browser, server, state  # noqa: F401
+from tests.test_modes_browser import open_entry, ALICE, HERO_TOKEN, SESSION, Table, browser, server, state  # noqa: F401
 
 ROLL = 'ability_check:' + HERO_TOKEN['id']
 CATALOG = {'available': True, 'round_seconds': 6, 'catalog': {'version': '1.11.0'}, 'conditions': [],
@@ -53,7 +53,7 @@ def test_perception_with_real_dice_and_proposed_advantage(server, browser):
     table = Table(page, 'player', ALICE, state('narration'))
     routes(page, modes, resolved)
     page.goto(f'{server}/sessions/{SESSION}')
-    page.get_by_role('navigation', name='Sections').get_by_role('button', name='Fiche').click()
+    open_entry(page, 'Ma fiche')
     panel = page.locator('section.one-click')
     panel.get_by_role('button', name='Vrai dé').click()
     panel.get_by_role('button', name='Vrai dé', pressed=True).wait_for()
@@ -90,7 +90,7 @@ def test_perception_with_real_dice_and_proposed_advantage(server, browser):
     Table(other, 'player', ALICE, state('narration'))
     routes(other, modes, [])
     other.goto(f'{server}/sessions/{SESSION}')
-    other.get_by_role('navigation', name='Sections').get_by_role('button', name='Fiche').click()
+    open_entry(other, 'Ma fiche')
     other.locator('section.one-click').get_by_role('button', name='Vrai dé', pressed=True).wait_for()
     other.close()
 
@@ -111,7 +111,7 @@ def test_engine_unreachable_gives_a_raw_total_and_the_sheet_down_never_blocks(se
         route.fulfill(status=200, content_type='application/json', body=json.dumps({'total': 17, 'dice': [12], 'kept': [12]}))
     page.route('**/rolls', rolls)
     page.goto(f'{server}/sessions/{SESSION}')
-    page.get_by_role('navigation', name='Sections').get_by_role('button', name='Fiche').click()
+    open_entry(page, 'Ma fiche')
     panel = page.locator('section.one-click')
     panel.get_by_role('button', name='Perception +5').click()
     wait(page, rolled)
@@ -127,7 +127,7 @@ def test_engine_unreachable_gives_a_raw_total_and_the_sheet_down_never_blocks(se
         {'available': False, 'checks': [], 'attacks': []})))
     sheet_down.route('**/rolls', rolls)
     sheet_down.goto(f'{server}/sessions/{SESSION}')
-    sheet_down.get_by_role('navigation', name='Sections').get_by_role('button', name='Fiche').click()
+    open_entry(sheet_down, 'Ma fiche')
     raw = sheet_down.locator('section.one-click form.raw-roll')
     raw.get_by_label('Bonus').fill('3')
     raw.get_by_role('button', name='Jet brut').click()

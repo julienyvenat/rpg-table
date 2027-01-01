@@ -6,7 +6,7 @@ import json
 
 import pytest
 
-from tests.test_modes_browser import ALICE, SESSION, Table, browser, server, state, touch_targets_ok  # noqa: F401
+from tests.test_modes_browser import back_to_story, open_entry, ALICE, SESSION, Table, browser, server, state, touch_targets_ok  # noqa: F401
 from tests.test_notebook_browser import Book, open_notebook
 
 pytest.importorskip('playwright.sync_api')
@@ -119,16 +119,20 @@ def test_cancel_sends_nothing(server, browser):
 def test_direct_send_skips_the_check_and_is_kept_for_the_player(server, browser):
     """SV-7 : envoi direct en option, réglage gardé pour le joueur (rechargement compris), propre à chaque compte."""
     context, page, table, service = start(server, browser)
-    page.get_by_label('Envoyer directement ce que je dis, sans le relire').check()
+    direct = page.get_by_label('Envoyer directement ce que je dis, sans le relire')
+    open_entry(page, 'Réglages')  # YVE-552 : le réglage est dans ☰ Réglages
+    direct.check()
+    back_to_story(page)
     hold(page, '🎤 Maintenir pour parler')
     assert table.command('chat.send')['payload']['text'] == "Je m'approche du tavernier."
     expect(page.get_by_role('group', name='Vérifiez ce que vous avez dit')).to_have_count(0)
     page.reload()
-    expect(page.get_by_label('Envoyer directement ce que je dis, sans le relire')).to_be_checked()
+    open_entry(page, 'Réglages')
+    expect(direct).to_be_checked()
     assert page.evaluate("Object.keys(localStorage).filter(k => k.startsWith('rpg-table-dictation-direct:'))") == ['rpg-table-dictation-direct:' + ALICE]
-    page.get_by_label('Envoyer directement ce que je dis, sans le relire').uncheck()
-    page.reload()
-    expect(page.get_by_label('Envoyer directement ce que je dis, sans le relire')).not_to_be_checked()
+    direct.uncheck()
+    page.reload()  # l'écran ouvert est gardé au rechargement : on est toujours dans les réglages
+    expect(direct).not_to_be_checked()
     context.close()
 
 
@@ -152,8 +156,8 @@ def test_without_any_recognition_the_keyboard_stays_available(server, browser):
     service.failure = (503, 'transcription_saturated')
     hold(page, '🎤 Maintenir pour parler')
     page.get_by_text('La dictée est indisponible pour le moment. Écrivez au clavier.').wait_for()
-    page.get_by_label('Votre message').fill('Je tape au clavier.')
-    page.get_by_role('button', name='Envoyer le message').click()
+    page.get_by_label('Que fais-tu ?').fill('Je tape au clavier.')
+    page.get_by_role('button', name='Envoyer', exact=True).click()
     assert table.command('chat.send')['payload']['text'] == 'Je tape au clavier.'
     context.close()
 
@@ -168,8 +172,8 @@ def test_refusals_of_the_service_leave_the_keyboard_with_a_short_message(server,
     hold(page, '🎤 Maintenir pour parler')
     page.get_by_text(message).wait_for()
     assert page.evaluate('window.__speech') is None  # un refus n'est pas une panne : pas de seconde reconnaissance
-    page.get_by_label('Votre message').fill('Au clavier.')
-    expect(page.get_by_role('button', name='Envoyer le message')).to_be_enabled()
+    page.get_by_label('Que fais-tu ?').fill('Au clavier.')
+    expect(page.get_by_role('button', name='Envoyer', exact=True)).to_be_enabled()
     context.close()
 
 
@@ -179,8 +183,8 @@ def test_a_microphone_refused_by_the_browser_says_so_clearly(server, browser):
     page.get_by_role('button', name='🎤 Maintenir pour parler').click(delay=100)
     page.get_by_text('Le micro est refusé par votre navigateur. Autorisez-le pour ce site, ou écrivez au clavier.').wait_for()
     assert not service.requests
-    page.get_by_label('Votre message').fill('Au clavier.')
-    expect(page.get_by_role('button', name='Envoyer le message')).to_be_enabled()
+    page.get_by_label('Que fais-tu ?').fill('Au clavier.')
+    expect(page.get_by_role('button', name='Envoyer', exact=True)).to_be_enabled()
     context.close()
 
 
@@ -207,7 +211,7 @@ def test_dictation_in_the_notebook_uses_the_same_button(server, browser):
     expect(panel.get_by_label('Texte')).to_have_value('Il vend des cartes du puits')
     panel.get_by_text('Brouillon enregistré').wait_for()
     assert book.drafts[-1]['content'] == 'Il vend des cartes du puits'
-    assert touch_targets_ok(page, '.notebook button, .notebook input, .notebook select, .tabs button')
+    assert touch_targets_ok(page, '.notebook button, .notebook input, .notebook select, .menu-button')
     assert not [c for c in table.sent if c['type'] == 'chat.send']
     context.close()
 

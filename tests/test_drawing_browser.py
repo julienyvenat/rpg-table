@@ -6,7 +6,7 @@ covered by test_drawings.py.
 """
 import json
 
-from tests.test_modes_browser import ALICE, GM, SESSION, Table, browser, server, state, touch_targets_ok  # noqa: F401 (fixtures)
+from tests.test_modes_browser import see_map, ALICE, GM, SESSION, Table, browser, server, state, touch_targets_ok  # noqa: F401 (fixtures)
 from tests.test_zones_browser import cell_point
 
 MAP = '.map-screen rpg-battlemap'
@@ -58,7 +58,7 @@ def sent(table, kind):
 
 def open_map(page, table):
     page.goto(f'{table.server}/sessions/{SESSION}')
-    page.get_by_role('button', name='🗺 Voir la carte').click()
+    see_map(page)
     page.locator(MAP).wait_for()
 
 

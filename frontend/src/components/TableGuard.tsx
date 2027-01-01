@@ -3,19 +3,19 @@ import {useState} from 'react';
 import type {Table} from '../hooks/useTable';
 
 /** GF-8 : bouton discret, toute la partie. Personne, pas même l'hôte, ne sait qui l'a joué. */
-export function XCard({table}:{table:Table}){
+export function XCard({table,compact=false}:{table:Table;compact?:boolean}){
   const [sent,setSent]=useState(false);
   return <div className="x-card">
     <button type="button" className="quiet small" aria-label="Carte X : écarter ce passage, sans avoir à dire pourquoi"
       title="Carte X : la scène change de direction, sans que personne sache qui l’a jouée"
-      onClick={()=>{if(table.game.send('x_card.play',{})){setSent(true);window.setTimeout(()=>setSent(false),6000);}}}>✕ Carte X</button>
-    {sent&&<span className="muted small" role="status">Carte X jouée, anonymement : la scène va changer de direction.</span>}
+      onClick={()=>{if(table.game.send('x_card.play',{})){setSent(true);window.setTimeout(()=>setSent(false),6000);}}}>{compact?'X':'✕ Carte X'}</button>
+    {sent&&<span className="muted small x-sent" role="status">Carte X jouée, anonymement : la scène va changer de direction.</span>}
   </div>;
 }
 
 /** GF-12 : tout joueur signale une erreur du MJ IA en une phrase ; le MJ IA reformule son tour. */
-export function Correct({table}:{table:Table}){
-  const [open,setOpen]=useState(false),[text,setText]=useState(''),[sent,setSent]=useState(false);
+export function Correct({table,startOpen=false}:{table:Table;startOpen?:boolean}){
+  const [open,setOpen]=useState(startOpen),[text,setText]=useState(''),[sent,setSent]=useState(false);
   const ref=table.context?.character_ref;
   if(table.context?.gm_type!=='ai'||!ref)return null;
   const send=async()=>{if(!text.trim())return;if(await table.mutate('/corrections',{text:text.trim(),character_ref:ref,lang:table.lang})){setText('');setOpen(false);setSent(true);window.setTimeout(()=>setSent(false),6000);}};

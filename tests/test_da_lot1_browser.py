@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from tests.test_console_browser import Console, console_state, host
-from tests.test_modes_browser import ALICE, COMBAT, GM, SESSION, Table, browser, server, state  # noqa: F401 (fixtures)
+from tests.test_modes_browser import back_to_story, open_entry, ALICE, COMBAT, GM, SESSION, Table, browser, server, state  # noqa: F401 (fixtures)
 
 pytest.importorskip('playwright.sync_api')
 
@@ -50,27 +50,34 @@ def test_player_phone_390_every_mode(server, browser):
     page.locator('.mode-pill', has_text='Narration').wait_for()
     found = []
     audit(page, 'joueur narration', found)
-    page.locator('.fx-settings summary').click()  # réglages des effets, ouverts
-    audit(page, 'joueur narration effets', found, table)
-    page.locator('.fx-settings summary').click()
-    page.get_by_label('Au MJ seulement').check()  # formulaire privé (violet)
+    audit(page, 'joueur narration champ du bas', found, table)
+    page.get_by_role('button', name='Menu', exact=True).click()
+    audit(page, 'joueur narration menu', found, table)
+    page.keyboard.press('Escape')
+    open_entry(page, 'Réglages')  # réglages des effets, ouverts
+    audit(page, 'joueur narration réglages', found, table)
+    back_to_story(page)
+    page.get_by_role('button', name='Au MJ seulement').click()  # formulaire privé (violet)
     audit(page, 'joueur narration privé', found, table)
     # Fil du récit : narration, message privé envoyé au MJ et réponse privée du MJ (violet).
     table.push('narration.published', {'text': 'La porte de la crypte grince.'}, 4)
     table.push('chat.message', {'channel': 'adventure', 'to': 'gm', 'actor_sub': ALICE, 'text': 'Je cache la clé.'}, 5)
     table.push('chat.message', {'channel': 'adventure', 'to': ALICE, 'actor_sub': GM, 'text': 'Tu sens un courant d’air.'}, 6)
     page.get_by_text('Tu sens un courant d’air.').wait_for()
-    for tab in ('Fiche', 'Inventaire', 'Lore', 'Récit'):
-        page.locator('.tabs button', has_text=tab).click()
-        audit(page, f'joueur narration onglet {tab}', found, table)
+    audit(page, 'joueur narration récit', found, table)
+    for entry in ('Ma fiche', 'Inventaire', 'Sorts et zones', 'Découvertes et lore'):
+        open_entry(page, entry)
+        audit(page, f'joueur narration écran {entry}', found, table)
+        back_to_story(page)
     for mode in modes(table, page):
         audit(page, f'joueur {mode}', found, table)
         if mode == 'exploration':
-            page.get_by_role('button', name='Découvertes').click()
+            open_entry(page, 'Découvertes et lore')
             page.get_by_text('Traces de griffes').wait_for()
             audit(page, 'joueur exploration découvertes', found)
+            back_to_story(page)
         else:
-            page.get_by_text('C’est votre tour').wait_for()
+            page.get_by_role('heading', name='C’est votre tour').wait_for()
             page.get_by_role('radio', name='Gobelin').check()
             audit(page, 'joueur combat cible choisie', found, table)
     assert not found, '\n'.join(found)

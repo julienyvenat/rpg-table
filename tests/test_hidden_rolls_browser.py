@@ -165,7 +165,7 @@ def test_player_sees_the_indicator_rolls_waits_and_sees_the_reveal(server, brows
     table.push('hidden_roll.updated', player_roll(), 12)
     rolls = page.get_by_role('region', name='Jets du MJ')
     rolls.get_by_text('Le MJ te demande un jet · Perception').wait_for()
-    rolls.get_by_role('button', name='Lancer les dés').click()
+    rolls.get_by_role('button', name='Lancer Perception').click()
     command = table.command('hidden_roll.roll')['payload']
     assert command['hidden_roll_id'] == ASKED and set(command) == {'operation_id', 'hidden_roll_id'}
     table.push('hidden_roll.updated', player_roll('rolled', 3), 13)
@@ -230,7 +230,7 @@ def test_player_finds_a_pending_request_after_reconnecting(server, browser):
     listing(page, [player_roll(), player_roll('rolled', 3, hidden_roll_id=REDO, label='Athlétisme')])
     page.goto(f'{server}/sessions/{SESSION}')
     rolls = page.get_by_role('region', name='Jets du MJ')
-    rolls.get_by_role('button', name='Lancer les dés').wait_for()
+    rolls.get_by_role('button', name='Lancer Perception').wait_for()
     rolls.get_by_text('Ton jet · Athlétisme : 17').wait_for()
     assert rolls.get_by_text('En attente de la décision du MJ').count() == 1
     assert not table.errors, table.errors

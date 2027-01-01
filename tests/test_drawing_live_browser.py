@@ -8,6 +8,7 @@ from time import monotonic
 from uuid import uuid4
 
 from tests.test_hidden_tab_browser import open_as, seat
+from tests.test_modes_browser import see_map
 from tests.test_tv_browser import browser, shot, table  # noqa: F401 (fixtures)
 from tests.test_zones_browser import cell_point
 
@@ -40,7 +41,7 @@ def test_a_stroke_drawn_while_the_gm_updates_the_game_reaches_the_gm_whole(table
     phone.errors = []
     phone.on('pageerror', lambda error: phone.errors.append(str(error)))
     phone.goto(f'{table.origin}/sessions/{table.session}')
-    phone.get_by_role('button', name='🗺 Voir la carte').click()
+    see_map(phone)
     phone.locator(PHONE).wait_for(timeout=15000)
     phone.get_by_role('button', name='✏️ Dessiner').click()
     phone.get_by_role('button', name='〰️ Main levée').click()
