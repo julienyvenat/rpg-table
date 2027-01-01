@@ -342,7 +342,7 @@ function OneClickResult({result,roll,attack,lang,module}:{result:any;roll:Roll;a
   const verdict=degree||(attack?(test.success?t.hit:t.miss):test.success===null||test.success===undefined?t.gm:test.success?t.success:t.failure);
   return <div className="roll-result" role="status">
     <p className="eyebrow">{roll.title}</p>
-    <p className="die"><span data-field="die">{test.kept}</span>{typeof test.modifier==='number'&&test.modifier!==0&&<> {signed(test.modifier)}</>} = <strong data-field="total">{test.total}</strong></p>
+    <p className="roll-sum"><span data-field="die">{test.kept}</span>{typeof test.modifier==='number'&&test.modifier!==0&&<> {signed(test.modifier)}</>} = <strong data-field="total">{test.total}</strong></p>
     {Array.isArray(test.dice)&&test.dice.length>1&&<p className="small muted">{test.dice.join(' · ')}</p>}
     <p className="verdict"><strong>{verdict}</strong>{test.critical&&!degree?` — ${t.critical}`:''}</p>
     <RollNotices notices={result.notices}/>
