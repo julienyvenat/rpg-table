@@ -117,7 +117,7 @@ def test_the_menu_holds_every_entry_grouped_and_each_one_opens_its_content(serve
     visit('Résumé de la séance', lambda p: p.get_by_text('Aucun résumé pour l’instant.').wait_for())
     visit('Chat vocal', lambda p: p.get_by_role('button', name='Rejoindre le chat vocal').wait_for())
     visit('Corriger le MJ', lambda p: p.get_by_label('Quelle erreur dans le dernier récit').wait_for())
-    visit('Réglages', lambda p: p.get_by_label('Audio privé', exact=False).wait_for(), lambda p: p.get_by_label('Animations de jeu').wait_for(),
+    visit('Réglages', lambda p: p.get_by_role('checkbox', name='Audio privé', exact=False).wait_for(), lambda p: p.get_by_label('Animations de jeu').wait_for(),
           lambda p: p.get_by_label('Envoyer directement ce que je dis', exact=False).wait_for())
     visit('Signaler un problème', lambda p: p.get_by_label('Que s’est-il passé ?').wait_for())
     visit('Changer de partie', lambda p: p.get_by_text('Aucune autre partie en cours.').wait_for())
@@ -132,18 +132,65 @@ def test_the_menu_holds_every_entry_grouped_and_each_one_opens_its_content(serve
     page.close()
 
 
-def test_a_human_gm_game_has_no_correct_entry_and_the_audio_choice_is_in_the_settings(server, browser):
+def test_a_human_gm_game_has_no_correct_entry(server, browser):
     page, table = arrive(browser, server)
-    menu = open_menu(page)
-    assert menu.get_by_role('button', name='Corriger le MJ').count() == 0
-    menu.get_by_role('button', name='Réglages').click()
-    audio = page.get_by_label('Audio privé', exact=False)
+    assert open_menu(page).get_by_role('button', name='Corriger le MJ').count() == 0
+    page.close()
+
+
+def test_the_private_audio_question_is_a_card_in_the_story_until_answered_and_stays_in_the_settings(server, browser):
+    page, table = arrive(browser, server)
+    card = page.get_by_role('region', name='Audio privé')
+    card.wait_for()
+    assert card.get_by_role('button', name='Non, texte seulement').is_visible()
     with page.expect_request(lambda r: r.url.endswith('/private-audio') and r.method == 'PUT') as put:
-        audio.check()
-    assert json.loads(put.value.post_data) == {'enabled': True} and audio.is_checked()
-    # La question d'arrivée n'est plus posée sur l'écran.
-    page.get_by_role('button', name='Retour au récit').click()
-    assert page.get_by_text('Avez-vous un audio privé').count() == 0
+        card.get_by_role('button', name='Oui, j’ai un audio privé').click()
+    assert json.loads(put.value.post_data) == {'enabled': True}
+    assert page.get_by_role('region', name='Audio privé').count() == 0
+    page.reload()
+    page.locator('.composer').wait_for()
+    assert page.get_by_role('region', name='Audio privé').count() == 0  # une seule fois par appareil
+    open_menu(page).get_by_role('button', name='Réglages').click()
+    audio = page.get_by_role('checkbox', name='Audio privé', exact=False)
+    assert audio.is_checked()
+    with page.expect_request(lambda r: r.url.endswith('/private-audio') and r.method == 'PUT') as put:
+        audio.uncheck()
+    assert json.loads(put.value.post_data) == {'enabled': False}
+    assert not table.errors, table.errors
+    page.close()
+
+
+# Espion : au moment où html-to-image clone la page, on note si le récit est affiché (il doit l'être, pas le formulaire).
+SPY = """
+const clone = Element.prototype.cloneNode;
+window.__captures = [];
+Element.prototype.cloneNode = function (...args) {
+  if (this === document.body) {
+    const story = document.querySelector('.screen-recit');
+    window.__captures.push({story: !!story && getComputedStyle(story).display !== 'none', form: !!document.querySelector('.report-form'), menu: !!document.querySelector('.player-menu')});
+  }
+  return clone.apply(this, args);
+};
+"""
+
+
+def test_reporting_from_the_menu_captures_the_players_screen_not_the_form(server, browser):
+    page = browser.new_page(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True)
+    table = Table(page, 'player', ALICE, state('exploration'))
+    page.add_init_script(SPY)
+    listing(page, [])
+    page.goto(f'{server}/sessions/{SESSION}')
+    page.locator('.composer').wait_for()
+    open_menu(page).get_by_role('button', name='Signaler un problème').click()
+    page.get_by_label('Que s’est-il passé ?').wait_for()
+    page.get_by_alt_text('Capture qui sera jointe').wait_for()
+    assert page.evaluate('window.__captures') == [{'story': True, 'form': False, 'menu': False}]
+    # Rechargé sur l'écran Signaler : pas de seconde capture (ce serait celle du formulaire).
+    page.reload()
+    page.get_by_label('Que s’est-il passé ?').wait_for()
+    assert page.evaluate('window.__captures') == []
+    assert page.get_by_alt_text('Capture qui sera jointe').count() == 0
+    assert not table.errors, table.errors
     page.close()
 
 

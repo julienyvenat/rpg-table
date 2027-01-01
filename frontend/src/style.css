@@ -507,8 +507,9 @@ article.undone p{text-decoration:line-through;opacity:.65}
 .player .screen-recit .events{max-height:none;overflow:visible}
 .story-cards{display:flex;flex-direction:column;gap:.7rem}.story-cards>*{margin:0}
 .story-cards .panel,.story-cards .roll-request{margin:0}
-.discovery-card,.zone-card,.turn-card{border-color:var(--line)}.discovery-card p{margin:.2rem 0}.zone-card{display:flex;align-items:center;justify-content:space-between;gap:.6rem}.zone-card p{margin:0}
-.turn-card h2{margin:0 0 .6rem}.turn-badge.card-turn{justify-content:center;min-height:44px}
+.discovery-card,.zone-card{border-color:var(--line)}.discovery-card p{margin:.2rem 0}.zone-card{display:flex;align-items:center;justify-content:space-between;gap:.6rem}.zone-card p{margin:0}
+.turn-badge.card-turn{justify-content:center;min-height:44px}
+
 /* Le champ, fixé en bas : pastilles d'action, texte (◉ pour dicter), un seul bouton doré. */
 .composer{position:fixed;left:0;right:0;bottom:0;z-index:5;max-width:720px;margin:0 auto;padding:.5rem .8rem calc(.6rem + env(safe-area-inset-bottom));background:#1f1f25;border-top:1px solid var(--line)}
 .composer-chips{display:flex;flex-wrap:wrap;gap:.4rem;margin-bottom:.4rem}.composer-chips:empty{display:none}

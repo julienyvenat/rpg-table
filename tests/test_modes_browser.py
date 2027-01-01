@@ -173,6 +173,14 @@ def see_map(page):
     page.get_by_role('dialog', name='Menu').get_by_role('button', name='Carte', exact=True).click()
 
 
+def assert_live(page):
+    """YVE-552 : « En direct » n'existe plus côté joueur ; la connexion est bonne quand le bandeau « Connexion perdue » est absent
+    et que l'écran est là (barre du haut, champ de saisie monté)."""
+    assert page.locator('.connection-lost').count() == 0
+    assert page.locator('.bar').is_visible() and page.locator('.composer').count() == 1
+    return True
+
+
 def back_to_story(page):
     page.get_by_role('button', name='Retour au récit').click()
 

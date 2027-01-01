@@ -16,6 +16,7 @@ import {api} from '../api';
 import {AiIndicator,useAiControl} from '../components/HostConsole';
 import {HostStandIn} from '../components/HostStandIn';
 import {ReportProblem} from '../components/ReportProblem';
+import {captureScreen} from '../bugReport';
 import {GmSilence,GuidedMessage} from '../components/GuidedMessage';
 import {AiProviderLine,useAiProvider} from '../components/AiProvider';
 import {InitiativeBar} from '../components/InitiativeBar';
@@ -71,6 +72,13 @@ export function PlayerView({table}:{table:Table}){
   const [screen,setScreen]=useKept<Screen>(keptScope(table),'tab','recit',value=>SCREENS.includes(value as Screen)&&value!=='voice');
   const [menuOpen,setMenuOpen]=useState(false);
   const go=(next:Screen)=>{setMenuOpen(false);setScreen(next);window.scrollTo(0,0);};
+  // ☰ Signaler : la capture est celle de l'écran d'où l'on vient d'appuyer (menu fermé, récit visible), prise avant d'ouvrir le formulaire.
+  const [shot,setShot]=useState<string>();
+  const report=async()=>{
+    setMenuOpen(false);
+    await new Promise<void>(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done())));
+    setShot(await captureScreen());go('signaler');
+  };
   useEffect(()=>{if(!menuOpen)return;const close=(event:KeyboardEvent)=>{if(event.key==='Escape')setMenuOpen(false);};
     window.addEventListener('keydown',close);return()=>window.removeEventListener('keydown',close);},[menuOpen]);
   // Chat vocal, lot 3 : retranscription en panne, le joueur écrit au MJ en privé dans le récit.
@@ -138,7 +146,7 @@ export function PlayerView({table}:{table:Table}){
     {view==='zone'&&own&&<ZonePad table={table} caster={own.id} spells={spells} onClose={()=>setView(null)}/>}
     {moving&&own&&<ZonePad table={table} caster={own.id} spells={moving.spell?[moving.spell]:[]} moving={moving} onClose={()=>setMoving(null)}/>}
     {menuOpen&&<PlayerMenu table={table} character={mine} aiGm={context!.gm_type==='ai'&&Boolean(context!.character_ref)} notebookNew={Boolean(notebook.fresh)} go={go}
-      onMap={()=>{setMenuOpen(false);setView('map');}} onHelp={()=>{setMenuOpen(false);setScreen('recit');help.replay();}} onClose={()=>setMenuOpen(false)}/>}
+      onMap={()=>{setMenuOpen(false);setView('map');}} onReport={report} onHelp={()=>{setMenuOpen(false);setScreen('recit');help.replay();}} onClose={()=>setMenuOpen(false)}/>}
     <Tutorial help={help} character={mine?.name||undefined}/>
     <main className="player-main">
       <SessionRecordingBar table={table}/>
@@ -175,6 +183,11 @@ export function PlayerView({table}:{table:Table}){
           <AiIndicator control={control}/>
           {context!.gm_type==='ai'&&<GmSilence events={game.events} lang={table.lang} tone={context?.guided_tone} clear={game.standIn!==context!.subject||control.controller==='human'}/>}
           <RemoteSound table={table} busy={staging.busy}/>
+          {audio.enabled===null&&<section className="panel private audio-ask" aria-label="Audio privé">
+            <h2>🎧 Avez-vous un audio privé ?</h2>
+            <p>Oreillette, casque ou jeu à distance : les messages privés du MJ vous seront lus à l’oreille. Sinon, ils restent en texte, visibles par vous seul. À changer plus tard dans ☰ Réglages.</p>
+            <div className="controls"><button className="secondary" onClick={()=>audio.set(true)}>Oui, j’ai un audio privé</button><button className="secondary" onClick={()=>audio.set(false)}>Non, texte seulement</button></div>
+          </section>}
           {audio.enabled&&voice.speaking&&<p className="muted small" role="status">🎧 Lecture privée{voice.source==='browser'?' (voix du navigateur)':''}…</p>}
         </div>
       </div>
@@ -194,16 +207,16 @@ export function PlayerView({table}:{table:Table}){
       <section className="panel voice-screen" hidden={screen!=='voice'}><h2>Chat vocal</h2><VoiceChatPanel table={table} chat={chat} hideFallback={screen!=='voice'} refocus={screen}/></section>
       {screen==='corriger'&&<section className="panel"><h2>Corriger le MJ</h2><Correct table={table} startOpen/></section>}
       {screen==='reglages'&&<Settings table={table} audio={audio} fx={staging.fx}/>}
-      {screen==='signaler'&&<section className="panel"><h2>Signaler un problème</h2><ReportProblem table={table} screen="player" auto/></section>}
+      {screen==='signaler'&&<section className="panel"><h2>Signaler un problème</h2><ReportProblem table={table} screen="player" auto initialCapture={shot}/></section>}
       {screen==='changer'&&<section className="panel"><h2>Changer de partie</h2><GameSwitcher session={table.session} lang={table.lang} inline/></section>}
       {screen==='apropos'&&<About table={table} provider={provider} control={control}/>}
     </main>
   </div>;
 }
 
-type PlayerMenuProps={table:Table;character?:Character;aiGm:boolean;notebookNew:boolean;go:(screen:Screen)=>void;onMap:()=>void;onHelp:()=>void;onClose:()=>void};
+type PlayerMenuProps={table:Table;character?:Character;aiGm:boolean;notebookNew:boolean;go:(screen:Screen)=>void;onMap:()=>void;onReport:()=>void;onHelp:()=>void;onClose:()=>void};
 /** ☰ : tout ce qui a quitté l'écran, groupé comme la maquette (YVE-547). */
-function PlayerMenu({table,character,aiGm,notebookNew,go,onMap,onHelp,onClose}:PlayerMenuProps){
+function PlayerMenu({table,character,aiGm,notebookNew,go,onMap,onReport,onHelp,onClose}:PlayerMenuProps){
   const hp=character?.hp,sub=[hp?`PV ${hp.current??'?'} / ${hp.max??'?'}`:'',character?.ac!=null?`CA ${character.ac}`:''].filter(Boolean).join(' · ');
   const notebook=table.lang==='en'?'Notebook':'Carnet';
   const item=(icon:string,text:string,onClick:()=>void,extra?:ReactNode)=><li key={text}><button type="button" onClick={onClick}><span aria-hidden="true" className="menu-icon">{icon}</span><span className="menu-label">{text}</span>{extra}</button></li>;
@@ -221,7 +234,7 @@ function PlayerMenu({table,character,aiGm,notebookNew,go,onMap,onHelp,onClose}:P
         {item('≡','Résumé de la séance',()=>go('resume'))}{item('◉','Chat vocal',()=>go('voice'))}
         {aiGm&&item('!','Corriger le MJ',()=>go('corriger'))}</ul>
       <h2 className="eyebrow">Réglages et aide</h2>
-      <ul>{item('⚙','Réglages',()=>go('reglages'))}{item('?','Comment jouer',onHelp)}{item('⚠','Signaler un problème',()=>go('signaler'))}
+      <ul>{item('⚙','Réglages',()=>go('reglages'))}{item('?','Comment jouer',onHelp)}{item('⚠','Signaler un problème',onReport)}
         {item('⇄','Changer de partie',()=>go('changer'))}{item('ⓘ','À propos de cette partie',()=>go('apropos'))}</ul>
     </nav></div>;
 }

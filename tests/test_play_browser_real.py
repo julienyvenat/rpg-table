@@ -42,7 +42,7 @@ def test_real_sso_two_players_mobile_authority_replay_and_logout(tmp_path):
                 page = context.new_page(); pages[user] = page
                 page.clock.install()
                 page.on('pageerror', lambda error: failures.append(str(error)))
-                page.on('console', lambda message: failures.append(message.text+' ('+urlsplit(message.location.get('url','')).path+')') if message.type=='error' and not message.location.get('url','').endswith('/recap') else None)  # pas encore de résumé : 404 attendu
+                page.on('console', lambda message: failures.append(message.text+' ('+urlsplit(message.location.get('url','')).path+')') if message.type=='error' and not (message.location.get('url','').endswith('/recap') and '404' in message.text) else None)  # pas encore de résumé : 404 attendu
                 page.on('request', lambda request: requests.append((request.url,request.headers)))
                 page.goto(world.table_url+'/sessions/'+world.base.split('/')[-1])
                 # Accès rapide : le MJ et les joueurs qui ont leur fiche dans la campagne rejoignent leur place sans clic.

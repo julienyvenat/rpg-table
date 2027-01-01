@@ -10,7 +10,7 @@ import pytest
 playwright = pytest.importorskip('playwright.sync_api')
 from playwright.sync_api import expect
 
-from tests.test_modes_browser import HELP_SEEN_ANY
+from tests.test_modes_browser import HELP_SEEN_ANY, assert_live
 
 STATIC = Path(__file__).resolve().parents[1] / 'rpg_table/static'
 
@@ -116,7 +116,7 @@ def prepare(page, authority):
     page.route('**/*', authority.serve)
     page.goto(authority.url)
     expect(page.get_by_role('heading',name='Transient adventure',exact=True)).to_be_visible()
-    expect(page.locator('.composer')).to_be_visible()
+    assert_live(page)
 
 
 def assert_presence_kept(page):
@@ -175,7 +175,7 @@ def test_socket_1008_context_503_recovers_without_a_new_presence_authorization()
                 page.clock.fast_forward(31000)
             assert authority.context_calls>prior+1
             assert_presence_kept(page)
-            expect(page.locator('.composer')).to_be_visible()
+            assert_live(page)
             assert not authority.posts
         finally:
             browser.close()
@@ -247,7 +247,7 @@ def test_idle_1013_reconnects_the_socket_without_replaying_the_running_action():
             page.evaluate('window.testSockets.at(-1).drop(1013)')
             page.clock.fast_forward(1100)
             page.wait_for_function('() => window.testSockets.length > 1')
-            expect(page.locator('.composer')).to_be_visible()
+            assert_live(page)
             assert_presence_kept(page)
             expect(page.locator('.composer button.primary')).to_be_disabled()
             assert not authority.posts and not authority.reconciles

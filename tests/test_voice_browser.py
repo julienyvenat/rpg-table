@@ -119,12 +119,14 @@ def test_player_declares_private_audio_and_hears_only_whispers(server, browser):
     table = Table(page, 'player', ALICE, state(), voice_enabled=True)
     voice = Voice(page, {'event-4': [('Ne te retourne pas.', 200)], 'event-6': [('Encore toi.', 200)]})
     page.goto(f'{server}/sessions/{SESSION}')
-    # COM-5 : dit une fois. YVE-552 : le hub le demande déjà à « Rejoindre la partie » ; sur la table, c'est un réglage de ☰.
-    assert page.get_by_text('Avez-vous un audio privé ?').count() == 0
+    # COM-5: asked once when joining. YVE-552 : une carte du récit ; le réglage est ensuite dans ☰ Réglages.
+    page.get_by_text('Avez-vous un audio privé ?').wait_for()
+    table.shot('player-private-audio-ask-390')
+    page.get_by_role('button', name='Oui, j’ai un audio privé').click()
+    page.get_by_role('region', name='Audio privé').wait_for(state='detached')
     open_entry(page, 'Réglages')
-    private = page.get_by_label('Audio privé', exact=False)
-    assert not private.is_checked()
-    private.check()
+    private = page.get_by_role('checkbox', name='Audio privé', exact=False)
+    assert private.is_checked()
     wait(page, 'true')
     assert voice.declared and voice.declared[-1] is True
     table.shot('player-private-audio-setting-390')

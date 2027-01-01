@@ -6,7 +6,7 @@ Même harnais scripté que test_voice_browser.py ; le routage côté serveur est
 import base64
 import json
 
-from tests.test_modes_browser import ALICE, GM, SESSION, Table, back_to_story, browser, open_entry, server, state  # noqa: F401 (fixtures)
+from tests.test_modes_browser import ALICE, GM, SESSION, Table, browser, server, state  # noqa: F401 (fixtures)
 from tests.test_voice_browser import STUBS, Voice, wait, wav
 
 # 0,6 s de VP9 (32 px), comme la vidéo du portrait animé que rpg-media fait la nuit (ID-14).
@@ -99,9 +99,8 @@ def test_a_private_npc_line_plays_the_npc_voice_in_the_recipients_ear_only(serve
     npc = Npc(page, {'event-4': 200})
     voice = Voice(page, {'event-5': [('Ne te retourne pas.', 200)]})
     page.goto(f'{server}/sessions/{SESSION}')
-    open_entry(page, 'Réglages')  # YVE-552 : l'audio privé est un réglage de ☰ (le hub pose la question à « Rejoindre la partie »)
-    page.get_by_label('Audio privé', exact=False).check()
-    back_to_story(page)
+    page.get_by_role('button', name='Oui, j’ai un audio privé').click()  # YVE-552 : la question est une carte du récit
+    page.get_by_role('region', name='Audio privé').wait_for(state='detached')
     wait(page, 'true')
     # S-6 : chuchotement d'un PNJ, avec sa voix, chez son seul destinataire (vue par défaut, jamais la TV)
     table.push('chat.message', {'actor_sub': 'service/gm-agents', 'text': 'Mara : « Bienvenue au port. »', 'to': ALICE,

@@ -12,7 +12,7 @@ from uuid import uuid4
 
 import pytest
 
-from tests.test_modes_browser import ALICE, GM, SESSION, Table, server, state  # noqa: F401 (fixture)
+from tests.test_modes_browser import ALICE, GM, SESSION, Table, assert_live, server, state  # noqa: F401 (fixture)
 
 sync_api = pytest.importorskip('playwright.sync_api')
 BOB = 'user/bob'
@@ -203,7 +203,7 @@ def test_refused_microphone_still_hears_the_table_and_the_game_goes_on(browser, 
     alice.page.wait_for_timeout(1000)
     assert all(r['packets'] == 0 for r in alice.page.evaluate(STATS))  # rien ne vient d'un micro refusé
     # La partie continue : l'écran de Bob reste en direct, sans erreur de partie.
-    assert bob.page.locator('.bar').is_visible() and bob.errors == []
+    assert assert_live(bob.page) and bob.errors == []
     for screen in (alice, bob):
         screen.page.context.close()
 
@@ -216,7 +216,7 @@ def test_full_voice_chat_gives_the_microphone_back_and_the_game_goes_on(browser,
     bob = open_screen(browser, server, relay, BOB)
     bob.page.locator('.voice-chat small', has_text='Chat vocal complet (8 participants)').wait_for()
     assert bob.page.evaluate(RELEASED)
-    assert bob.page.locator('.bar').is_visible() and bob.errors == []
+    assert assert_live(bob.page) and bob.errors == []
     for screen in (alice, bob):
         screen.page.context.close()
 
@@ -269,7 +269,7 @@ def test_weak_connection_cuts_the_audio_and_the_player_goes_on_in_writing_then_r
     for screen in (bob, tv):
         screen.page.locator('.voice-chat small', has_text='connexion trop faible').wait_for(timeout=10000)
         screen.page.wait_for_function("window.voicePcs.filter(pc => pc.connectionState !== 'closed').length === 1")
-        assert screen.errors == [] and (screen is tv or screen.page.locator('.bar').is_visible())
+        assert screen.errors == [] and (screen is tv or assert_live(screen.page))
     heard(bob.page, 1)
     # Reconnexion manuelle : micro redemandé, nouvelle connexion, plus de message.
     alice.page.evaluate('window.voiceFake = null')
@@ -303,7 +303,7 @@ def test_a_cut_ice_connection_falls_back_to_writing_in_english(browser, server):
     assert [state for _, state in relay.reported] == ['lost']
     assert alice.page.evaluate("document.activeElement.hasAttribute('data-written-input')")
     bob.page.locator('.voice-chat small', has_text='connexion trop faible').wait_for(timeout=10000)
-    assert bob.page.locator('.bar').is_visible() and alice.errors == [] and bob.errors == []
+    assert assert_live(bob.page) and alice.errors == [] and bob.errors == []
     for screen in (alice, bob):
         screen.page.context.close()
 
