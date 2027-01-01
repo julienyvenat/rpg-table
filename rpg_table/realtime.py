@@ -659,6 +659,25 @@ class Rooms:
                       error_type=type(exc).__name__)
             return None
 
+    async def combat_readiness(self, actor, session_id, rid):
+        """YVE-543 : before the GM launches the initiative, which tokens can fight (their sheet or stat block gives an
+        initiative and a speed). GM only: hidden tokens are listed. `reason`: the code `combat.start` would refuse with;
+        `rules_unavailable` when the source does not answer now."""
+        from rpg_table.auth import scope
+        context = await self.hub.authorize(actor, session_id, rid, permission='write', gm=True)
+        scope(actor, 'write')
+        current = self.store.snapshot(session_id, context['campaign_ref'], role='gm')
+        owners = await self.hub.owners(context, session_id, rid)
+        items = []
+        for token in current['tokens']:
+            reason = None
+            try:
+                await self.sources.combat_mechanics(token, context, rid, owners=owners)
+            except TableError as error:
+                reason = 'insufficient_data' if error.code == 'insufficient_data' else 'rules_unavailable'
+            items.append({'token_id': token['id'], 'ready': reason is None, 'reason': reason})
+        return {'items': items}
+
     async def path(self, actor, session_id, token_id, x, y, rid):
         """MV-26: the path proposed for a move, before it is made: the GM for any token, a player for their character,
         planned through the cells their characters know, with the same verdict as the move. `path`: cells from the
@@ -719,8 +738,17 @@ class Rooms:
                     selected = {t['id']: t for t in current['tokens'] if t['id'] in command.token_ids}
                     if len(selected) != len(command.token_ids):
                         raise TableError(404)
+                    # YVE-543 : the refusal names every token without mechanics, so the GM can leave them all out at once.
+                    missing = []
                     for ident, token in selected.items():
-                        metrics[ident] = await self.sources.combat_mechanics(token, context, rid, owners=owners)
+                        try:
+                            metrics[ident] = await self.sources.combat_mechanics(token, context, rid, owners=owners)
+                        except TableError as error:
+                            if error.code != 'insufficient_data':
+                                raise
+                            missing.append({'token_id': ident, 'reason': error.code})
+                    if missing:
+                        raise TableError(422, code='insufficient_data', details=missing)
                 elif not current.get('combat'):
                     raise TableError(409)
                 economy = None

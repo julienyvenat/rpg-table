@@ -493,3 +493,6 @@ article.undone p{text-decoration:line-through;opacity:.65}
 .session-recording{display:flex;flex-wrap:wrap;gap:.4rem;align-items:center}.session-recording-question{display:flex;flex-wrap:wrap;gap:.4rem;align-items:center}.session-recording-question p{flex-basis:100%;margin:0}
 .session-transcript{margin:.4rem 0;padding-left:1.2rem}.session-transcript time{color:#a3a2ad;font-size:.8rem}
 .other-attack>summary,.tell-gm>summary{cursor:pointer;min-height:44px;line-height:44px}
+/* YVE-543 : refus affiché sous le bouton utilisé ; pion sans statistiques signalé avant le combat. */
+.refusal{border:1px solid var(--danger);border-radius:8px;padding:.5rem .8rem;color:#e5675a;margin:.6rem 0 0}
+.participants .not-ready{color:#e5675a}

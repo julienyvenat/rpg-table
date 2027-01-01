@@ -158,6 +158,22 @@ def test_missing_mechanics_and_mid_transaction_failure_publish_nothing(live,monk
     assert snapshot(live)['version']==2 and snapshot(live)['last_seq']==1
 
 
+def test_refusal_names_every_token_without_mechanics_and_readiness_flags_them_first(live,monkeypatch):
+    """YVE-543 : un pion sans statistiques est signalé avant le lancement (MJ seul) ; s'il est choisi quand même, le refus
+    nomme chaque pion en cause, et les autres combattent sans lui."""
+    ids,metrics=configured(live,monkeypatch)
+    metrics.missing=True  # the hidden wolf has no stat block
+    ready=live.client.get(path(live,'combat/readiness'),headers=auth(live))
+    assert ready.status_code==200,ready.text
+    assert ready.json()=={'items':[{'token_id':ids[0],'ready':True,'reason':None},{'token_id':ids[1],'ready':False,'reason':'insufficient_data'}]}
+    assert live.client.get(path(live,'combat/readiness'),headers=auth(live,'alice')).status_code==403
+    response=live.client.post(path(live,'combat/start'),headers=auth(live),json=operation(2)|{'token_ids':ids})
+    assert response.status_code==422,response.text
+    assert response.json()['error']['details']==[{'token_id':ids[1],'reason':'insufficient_data'}]
+    start(live,[ids[0]])
+    assert [e['token_id'] for e in snapshot(live)['combat']['order']]==[ids[0]]
+
+
 def test_full_state_cannot_forge_or_end_combat(live,monkeypatch):
     ids,_=configured(live,monkeypatch);start(live,ids)
     state=snapshot(live)
