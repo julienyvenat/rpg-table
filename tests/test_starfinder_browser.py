@@ -5,6 +5,7 @@ Le module est celui que sert rpg-rules (tests/support/rules_module_sf2e.json) ; 
 routes, comme dans test_one_click_browser.py.
 """
 import json
+import re
 
 from tests.support.rules_module import SF2E, table_view
 from tests.test_conditions_browser import wait
@@ -35,7 +36,8 @@ def test_starfinder_turn_shows_three_actions_and_a_reaction(server, browser):
     for name in ('Action 1 disponible', 'Action 2 disponible', 'Action 3 disponible', 'Réaction disponible'):
         economy.get_by_role('button', name=name).wait_for()
     assert economy.get_by_role('button').count() == 4 and 'bonus' not in economy.inner_text().lower()
-    page.get_by_text('Marcher rapidement (1 action)').wait_for()
+    # YVE-553 : le nom du déplacement donné par le module est celui du compteur de la ligne d'économie (une seule ligne)
+    page.get_by_role('meter', name='Marcher rapidement (1 action)').wait_for()
     table.shot('starfinder-three-actions')
     assert not table.errors, table.errors
     page.close()
@@ -52,7 +54,7 @@ def test_starfinder_roll_offers_no_advantage_and_names_the_degree(server, browse
     page.goto(f'{server}/sessions/{SESSION}')
     open_entry(page, 'Ma fiche')
     panel = page.locator('section.one-click')
-    panel.get_by_role('button', name='Perception +5').click()
+    panel.get_by_role('button', name=re.compile('^Perception')).click()
     wait(page, resolved)
     die = panel.get_by_label('Votre d20')
     die.wait_for()

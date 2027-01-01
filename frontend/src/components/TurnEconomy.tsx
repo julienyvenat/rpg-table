@@ -30,8 +30,9 @@ export function TurnEconomy({snapshot,token,lang,module,editable=false,titled=fa
             <span className={['da-diamond',edge,used?'da-used':''].filter(Boolean).join(' ')} aria-hidden="true">{glyph}</span><span className="name">{pip.label}</span>
           </button>;});})}
     </div>}
-    {(!compact||active)&&<div className="move-left"><span className="da-label">{compact?'➜':module.movement?.label||'Déplacement'}</span>
-      <span className="meter" role="meter" aria-label="Déplacement restant" aria-valuemin={0} aria-valuemax={speed} aria-valuenow={left}><span style={{width:`${speed?Math.min(100,left/speed*100):0}%`}}/></span>
+    {(!compact||active)&&<div className="move-left" title={compact?module.movement?.label:undefined}><span className="da-label" aria-hidden={compact||undefined}>{compact?'➜':module.movement?.label||'Déplacement'}</span>
+      {/* Une ligne : le nom du déplacement donné par le module (« Marcher rapidement (1 action) ») est celui du compteur et de l'infobulle. */}
+      <span className="meter" role="meter" aria-label={compact&&module.movement?.label?module.movement.label:'Déplacement restant'} aria-valuemin={0} aria-valuemax={speed} aria-valuenow={left}><span style={{width:`${speed?Math.min(100,left/speed*100):0}%`}}/></span>
       <strong>{compact?shown(left):`${shown(left)} / ${shown(speed)}`}</strong></div>}
     {onEndTurn&&(!compact||active)&&<button className={compact?'end-turn quiet':'end-turn da-button da-hex da-primary'} disabled={!active} onClick={onEndTurn}>Fin du tour</button>}
   </section>;
