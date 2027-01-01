@@ -19,6 +19,7 @@ export function useTable(view:'default'|'tv'='default'){
   const over=useRef(ended);
   over.current=ended;
   const end=useCallback(()=>setFinished(true),[]);
+  useEffect(()=>{window.addEventListener('table-session-ended',end);return()=>window.removeEventListener('table-session-ended',end);},[end]);
   useEffect(()=>{window.addEventListener('table-session-expired',expire);return()=>window.removeEventListener('table-session-expired',expire);},[expire]);
   // A policy close (1008) re-reads identity and context: only a refused grant drops the presence (NAS).
   const recoverPresence=useCallback(async()=>{

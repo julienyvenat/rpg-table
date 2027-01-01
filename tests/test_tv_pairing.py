@@ -319,8 +319,8 @@ def test_rally_screen_shows_the_join_qr_and_the_connected_players(live, monkeypa
 
 
 def test_game_end_detaches_the_tv_at_once(live):
-    """Fin de partie (ES-6, risque « écran laissé appairé ») : la télé est détachée, sa WebSocket fermée (4401), et /tv
-    lui redonne un code à six caractères."""
+    """Fin de partie (ES-6, risque « écran laissé appairé ») : la télé est détachée, sa WebSocket fermée en 4410 (partie
+    terminée : la télé affiche la fin au lieu de revenir sur /tv, YVE-544), et /tv lui redonne un code à six caractères."""
     tv = Tv(live)
     attach(live, tv.code)
     version = live.client.get(path(live, 'state'), headers=auth(live)).json()['version']
@@ -331,10 +331,24 @@ def test_game_end_detaches_the_tv_at_once(live):
         with pytest.raises(WebSocketDisconnect) as closed:
             for _ in range(20):
                 socket.receive_json()
-        assert closed.value.code == 4401
+        assert closed.value.code == 4410
     assert live.client.get(pairings(live), headers=auth(live)).json() == {'items': []}
     assert tv.get('state').status_code == 401
     assert re.fullmatch('[A-Z0-9]{6}', tv.open())
+
+
+def test_a_game_closed_on_the_hub_closes_the_player_socket_as_ended(live):
+    """Séance close au hub avant la fin de la table (YVE-544) : le contrôle suivant ferme la WebSocket du joueur en 4410
+    (partie terminée), pas en 1008 : son écran affiche la fin, pas « Ta connexion est coupée »."""
+    with live.client.websocket_connect(path(live), headers=auth(live, 'alice'), subprotocols=['rpg-table.v1']) as socket:
+        socket.send_json(command('resume', {'after_seq': 0}))
+        until(socket, 'state.snapshot')
+        hub_session(live, state='closed')
+        socket.send_json(command('ping', {}))
+        with pytest.raises(WebSocketDisconnect) as closed:
+            for _ in range(20):
+                socket.receive_json()
+        assert closed.value.code == 4410
 
 
 def test_a_game_closed_on_the_hub_detaches_the_tv(live):
