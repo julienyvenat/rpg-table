@@ -18,11 +18,19 @@ export function useTable(view:'default'|'tv'='default'){
     try{const [user,current]=await Promise.all([api('/auth/me'),api(base+'/browser-context')]);setMe(user);setContext(current);setError(current.presence_ready?'connection_required':'presence_authorization_required');return current.presence_ready as boolean;}
     catch(err){setError((err as Error).message);if(presenceRefused(err))setContext(old=>old?{...old,presence_ready:false}:old);return !presenceRefused(err);}
   },[base]);
-  const game=useGameWebSocket(session,Boolean(context?.presence_ready&&context.table_ready&&!expired&&(!(context.tv||context.observer)||context.session_state==='running')),view==='tv'?expire:recoverPresence,lang,view,me?.subject);
+  // YVE-539 : le MJ et la télé restent à la table onglet caché (socket et présence) ; un joueur, le temps du délai de grâce.
+  const stay=Boolean(context&&!context.observer&&(context.tv||context.role==='gm'));
+  const game=useGameWebSocket(session,Boolean(context?.presence_ready&&context.table_ready&&!expired&&(!(context.tv||context.observer)||context.session_state==='running')),view==='tv'?expire:recoverPresence,lang,view,me?.subject,stay);
+  const connected=useRef(false);
+  connected.current=game.connected;
   const refresh=useCallback(async()=>{const value=await api(base+'/browser-context');setContext(value);return value as Context;},[base]);
   useEffect(()=>{let active=true;Promise.all([api('/auth/me'),refresh()]).then(([value])=>{if(active)setMe(value);}).catch(err=>{if(active)setError(err.message);}).finally(()=>{if(active)setLoading(false);});return()=>{active=false;};},[refresh]);
   useEffect(()=>{if(!me)return;const timer=setTimeout(expire,Math.min(2**31-1,Math.max(0,me.expires_at*1000-Date.now()-1200)));/* setTimeout fires at once beyond 2^31-1 ms. */return()=>clearTimeout(timer);},[me,expire]);
-  useEffect(()=>{if(!context||expired)return;const timer=setInterval(()=>{if(document.visibilityState!=='visible')return;if(context.presence_ready&&me&&!context.observer)api(base+'/heartbeat',{method:'POST',body:'{}'},me.csrf_token).then(refresh).catch(err=>{setError(err.message);if(presenceRefused(err))setContext(old=>old?{...old,presence_ready:false}:old);});else refresh().catch(err=>setError(err.message));},30000);return()=>clearInterval(timer);},[context,base,me,expired,refresh]);
+  useEffect(()=>{if(!context||expired)return;const timer=setInterval(()=>{if(document.visibilityState!=='visible'&&!connected.current)return;if(context.presence_ready&&me&&!context.observer)api(base+'/heartbeat',{method:'POST',body:'{}'},me.csrf_token).then(refresh).catch(err=>{
+      // YVE-539 : 403, jeton CSRF périmé (reconnexion dans un autre onglet du même navigateur) : on relit l'identité et le
+      // contexte, comme après une fermeture 1008, au lieu de montrer un `forbidden`.
+      if((err as {status?:number}).status===403){void recoverPresence();return;}
+      setError(err.message);if(presenceRefused(err))setContext(old=>old?{...old,presence_ready:false}:old);});else refresh().catch(err=>setError(err.message));},30000);return()=>clearInterval(timer);},[context,base,me,expired,refresh,recoverPresence]);
   useEffect(()=>{if(!context||context.table_ready&&(!(context.tv||context.observer)||context.session_state==='running'))return;const timer=setInterval(()=>{refresh().catch(err=>setError(err.message));},5000);return()=>clearInterval(timer);},[context,refresh]);
   const ready=Boolean(context?.table_ready&&context.presence_ready);
   const suffix=view==='tv'?'?view=tv':'';
@@ -30,6 +38,12 @@ export function useTable(view:'default'|'tv'='default'){
   const loadMedia=useCallback(()=>api(base+'/media'+suffix).then(value=>{setPublications(value.items);setPending(Array.isArray(value.pending)?value.pending:[]);}).catch(err=>setError(err.message)),[base,suffix]);
   // Hit points live in characters: refresh on table changes and periodically, never on every chat line.
   useEffect(()=>{if(!ready)return;loadParty();loadMedia();const timer=setInterval(()=>{if(document.visibilityState==='visible')loadParty();},20000);return()=>clearInterval(timer);},[ready,loadParty,loadMedia]);
+  // YVE-539 : au retour sur l'onglet, ou après une reconnexion, l'écran relit seul ce qui a pu changer entre-temps
+  // (contexte, groupe, médias ; `table-resync` pour les listes des panneaux, comme les personnages du MJ).
+  const resync=useCallback(()=>{refresh().catch(()=>{});if(ready){loadParty();loadMedia();}window.dispatchEvent(new Event('table-resync'));},[refresh,ready,loadParty,loadMedia]);
+  useEffect(()=>{const back=()=>{if(document.visibilityState==='visible')resync();};document.addEventListener('visibilitychange',back);return()=>document.removeEventListener('visibilitychange',back);},[resync]);
+  const dropped=useRef<boolean|null>(null);  // null : jamais connecté ; true : coupé depuis la dernière connexion
+  useEffect(()=>{if(game.connected){if(dropped.current)resync();dropped.current=false;}else if(dropped.current===false)dropped.current=true;},[game.connected,resync]);
   const last=game.events.at(-1);
   // Carte du monde, lot 4 : un lieu entendu ou visité ; chaque carte ouverte relit sa propre projection (signal vide).
   const worldSeen=useRef(new WeakSet<object>());

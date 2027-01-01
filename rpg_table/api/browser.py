@@ -143,7 +143,7 @@ def attach_browser(app, browser):
             # Sans JavaScript : la page se recharge seule jusqu'au rattachement (puis redirection vers la partie).
             response = page('<main class="welcome tv-pair"><h1>Connecter la télé</h1><p class="tv-code" aria-label="Code de la télé">' + code
                 + '</p><figure class="tv-qr">' + qr_svg(browser.settings.hub_origin + '/tv/' + code, 'QR de rattachement de la télé') + '</figure><p>Sur le téléphone de l’hôte : scannez ce code ou saisissez <strong>'
-                + code + '</strong> dans le salon d’attente.</p><p class="muted small" role="status">Cet écran s’ouvrira tout seul sur la partie.</p></main>',
+                + code + '</strong> dans le salon d’attente, ou dans le panneau « Télé » de la table du MJ.</p><p class="muted small" role="status">Cet écran s’ouvrira tout seul sur la partie.</p></main>',
                 '<meta http-equiv="refresh" content="3"><style>:root,body{background:#06090b}.tv-pair{text-align:center;max-width:900px;margin:3vh auto}'
                 '.tv-pair .tv-code{font:700 clamp(4rem,min(16vw,22vh),10rem)/1 ui-monospace,monospace;letter-spacing:.2em;color:#f2e3c6;margin:.5rem 0}'
                 '.tv-qr{margin:1rem auto;width:min(34vh,320px)}.tv-qr svg{width:100%;height:auto;display:block;border-radius:8px}'
@@ -237,8 +237,23 @@ def attach_browser(app, browser):
     async def presence_start(request: Request):
         data = await fields(request, {'csrf_token', 'return_to'})
         main = request.cookies.get(browser.cookie)
-        await browser.principal(main)
-        browser.check_csrf(request, main, data.get('csrf_token', ''))
+        try:
+            await browser.principal(main)
+            browser.check_csrf(request, main, data.get('csrf_token', ''))
+        except TableError as error:
+            # YVE-539 : formulaire d'un onglet resté ouvert pendant une nouvelle connexion (jeton périmé) ; le navigateur
+            # montrait le JSON brut (`forbidden`). Une page en français ramène à la partie.
+            if 'text/html' not in request.headers.get('accept', ''):
+                raise
+            try:
+                back = escape(canonical(data.get('return_to', '/')), quote=True)
+            except TableError:
+                back = '/'
+            response = page('<main class="welcome"><h1>Votre session a changé</h1><p>Vous vous êtes reconnecté dans un autre '
+                            'onglet, ou votre session a expiré. Rechargez la page pour reprendre votre place à la table.</p>'
+                            '<a class="button" href="' + back + '">Recharger la partie</a></main>')
+            response.status_code = error.status
+            return response
         pending, url = browser.begin(data.get('return_to', '/'), main_cookie=main, presence=True)
         response = RedirectResponse(url, 303, headers=HEADERS)
         cookie(response, browser.login_cookie, pending, 300)

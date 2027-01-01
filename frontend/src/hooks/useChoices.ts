@@ -14,7 +14,10 @@ export function useChoices(table:Table){
       setChoices(old=>[...new Map([...(offset?old:[]),...(page?.items||[])].map((item:Choice)=>[item.ref,item])).values()]);setMore(page?.next_offset??null);setError(false);}
     catch{if(current===epoch.current)setError(true);}},[base,lang]);
   const ready=Boolean(context?.table_ready&&context.presence_ready&&!context.tv);
-  useEffect(()=>{if(ready)void load();else{epoch.current++;setChoices([]);setMore(null);}return()=>{epoch.current++;};},[ready,context?.role,load]);
+  // YVE-539 : un personnage arrivé dans la partie (ou pendant que l'onglet était caché) entre dans la liste sans rafraîchir.
+  const seated=(context?.participants||[]).map(p=>p.character_ref).filter(Boolean).sort().join(' ');
+  useEffect(()=>{if(ready)void load();else{epoch.current++;setChoices([]);setMore(null);}return()=>{epoch.current++;};},[ready,context?.role,seated,load]);
+  useEffect(()=>{if(!ready)return;const again=()=>void load();window.addEventListener('table-resync',again);return()=>window.removeEventListener('table-resync',again);},[ready,load]);
   const names=Object.fromEntries(choices.map(choice=>[choice.ref,choice.label]));
   return {choices,error,more,load,names};
 }

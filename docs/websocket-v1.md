@@ -139,7 +139,11 @@ courant : service_unavailable puis1013, pas de diffusion privée. Fermeture
 session hub=>1008, expiration JWT=>1008, fermeture normale client=>1000.
 
 Ping client toutes20s ; contrôle membership/contexte et expiration au plus30s,
-même sans message. Reconnexion sur panne transitoire avec backoff1/2/4/8/16/30s
+même sans message. Onglet caché (YVE-539) : le MJ et la télé gardent leur WebSocket,
+leurs pings et leur présence (sinon l'hôte était annoncé parti et la télé ne suivait
+plus le MJ) ; un joueur la garde `HIDDEN_GRACE_MS` (2 min), puis la ferme pour
+économiser la batterie, sans départ annoncé avant. Au retour sur l'onglet ou après une
+reconnexion, l'écran relit contexte, groupe, médias et listes (`table-resync`). Reconnexion sur panne transitoire avec backoff1/2/4/8/16/30s
 et jitter ; 1008 impose passage SSO. Rafraîchir JWT uniquement côté serveur.
 Message <=64Kio,10 commandes/s burst20 par sujet, file sortie100 ; commandes
 refusées avant effet si capacité indisponible. Ne jamais journaliser trames,

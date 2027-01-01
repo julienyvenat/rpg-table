@@ -209,7 +209,13 @@ publique sans sujet : un MJ connecté sur la TV n'y voit ni secret ni message pr
 ## Rattacher la télé (P-5)
 
 La télé n'a pas de compte : elle affiche un code, l'hôte la rattache depuis son salon
-(rpg-hub). L'ancien flux du lot 3 (la télé saisissait un code du salon, `POST /tv/pair`,
+(rpg-hub) ou depuis sa table (panneau « Télé » de la vue MJ, `TvLink.tsx`, YVE-539 : mêmes routes
+`tv-pairings` ci-dessous, code inconnu ou expiré et trop d'essais expliqués en français ; chaque télé
+rattachée y est détachable). Une télé ouverte dans le navigateur du MJ (même session navigateur) est
+sa vue publique `view=tv`, avec son identité : si le MJ se reconnecte dans un autre onglet, le jeton CSRF
+de l'onglet de la télé est périmé ; le 403 de sa présence relit alors l'identité et le contexte au lieu
+de s'afficher, et `POST /auth/presence/start` refusé répond une page en français (navigateur) plutôt
+que le JSON brut. L'ancien flux du lot 3 (la télé saisissait un code du salon, `POST /tv/pair`,
 `tv_code` de `/prepare`) est retiré ; `/prepare` ne donne plus que `tv_url` (`{table}/tv`).
 
 - `GET /tv` (sans compte) : si le cookie `__Host-rpg-tv` (dev `rpg-table-dev-tv`) désigne
