@@ -557,7 +557,9 @@ class Store(ActionStore, HiddenRollStore, VisionStore, ObserverChatStore):
             row = db.get(JournalDelivery, event_id)
             return row.status if row else 'not_applicable'
 
-    def roll(self, session_id, campaign, actor_sub, command):
+    def roll(self, session_id, campaign, actor_sub, command, *, replay=False):
+        """`replay`: a roll the table makes for a step of its own (rules dice) keeps the one already recorded under this
+        operation, even if its name or bonus has changed since (YVE-542): the step is the same, never a second roll."""
         expression = parse(command.expression)
         request = command.hashed(expression.normalized)
         command_hash = hashlib.sha256(json.dumps(request, sort_keys=True).encode()).hexdigest()
@@ -574,7 +576,7 @@ class Store(ActionStore, HiddenRollStore, VisionStore, ObserverChatStore):
                     raise TableError(409)
             old = db.exec(select(RollRecord).where(RollRecord.session_id == session_id, RollRecord.actor_sub == actor_sub, RollRecord.operation_id == operation)).first()
             if old:
-                if old.command_hash != command_hash:
+                if old.command_hash != command_hash and not replay:
                     raise TableError(409)
                 return roll_view(old), False
             self.require_running(db, session_id)

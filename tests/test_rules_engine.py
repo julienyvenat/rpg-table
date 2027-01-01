@@ -173,15 +173,46 @@ def test_a_roll_of_a_hidden_creature_stays_the_gms_name_included(table):
     assert [e['visibility'] for e in journal(live)] == ['gm']
 
 
-def test_a_roll_name_never_gives_away_an_unidentified_creature():
-    """YVE-542 : une créature que le groupe n'a pas identifiée reste « Créature inconnue » dans un jet public ; l'arme
-    nommée par l'action suit le test, le libellé qui répète la caractéristique disparaît."""
+def test_a_public_roll_of_a_creature_never_names_it(live):
+    """YVE-542, revue : un PNJ public peut être hors de vue (mur, pénombre) : sa sauvegarde publique ne le nomme ni au
+    joueur, ni au journal. Rejouée avec un autre nom, l'étape garde le jet déjà fait."""
+    rules = Rules()
+    live.app.state.rooms.sources = Sources(rules)
+    command = body()
+    command['state']['tokens'][0]['source_ref'] = owned(live)
+    command['state']['tokens'][1].update(visibility='public', name={'en': 'Chef gobelin'})
+    assert live.client.put(path(live, 'state'), headers=auth(live), json=command).status_code == 200
+    goblin = command['state']['tokens'][1]['id']
+    resolve(live, {'kind': 'saving_throw', 'ability': 'wis', 'dc': 10, 'rollers': [goblin]}, lang='fr')
+    [roll] = live.client.get(path(live, 'rolls'), headers=auth(live, 'alice')).json()['items']
+    assert roll['payload']['visibility'] == 'public' and roll['payload']['reason'] == 'Sauvegarde de Sagesse'
+    assert 'gobelin' not in json.dumps(journal(live))
+    from uuid import UUID
+    from sqlmodel import Session
+    from rpg_table.dice import RollCommand
+    from rpg_table.store import RoomRecord
+    store, session, payload = live.app.state.store, path(live, 'state').split('/')[-2], roll['payload']
+    with Session(store.engine) as db:
+        campaign = db.get(RoomRecord, session).campaign_ref
+    again = RollCommand(operation_id=UUID(payload['operation_id']), expression='1d20+5', reason='Autre nom', lang='fr')
+    with pytest.raises(TableError):
+        store.roll(session, campaign, payload['actor_sub'], again)
+    replayed, created = store.roll(session, campaign, payload['actor_sub'], again, replay=True)
+    assert not created and replayed['payload']['roll_id'] == payload['roll_id']
+
+
+def test_a_public_roll_names_only_player_characters():
+    """YVE-542 : un jet public ne nomme que les personnages ; une créature peut être hors de vue du groupe, derrière un
+    mur ou non identifiée, et son nom n'apparaît que dans un jet du MJ. L'arme nommée par l'action suit le test, le
+    libellé qui répète la caractéristique disparaît."""
     from rpg_table.rules import roll_reason
-    tokens = [{'id': 'token/1', 'name': {'en': 'Gwen'}, 'source_ref': 'codex:npc/gwen', 'identified': False}]
+    tokens = [{'id': 'token/1', 'name': {'en': 'Gwen'}, 'source_ref': 'codex:npc/gwen'},
+              {'id': 'token/2', 'name': {'en': 'Brunhild'}, 'source_ref': 'characters:character/b'}]
     attack = {'kind': 'attack_roll', 'label': 'Cimeterre'}
     roll = {'id': 'attack_roll:token/2', 'creature': 'token/1', 'test': 'attack_roll'}
-    assert roll_reason(attack, roll, tokens, 'fr', 'public') == 'Attaque · Cimeterre · Créature inconnue'
+    assert roll_reason(attack, roll, tokens, 'fr', 'public') == 'Attaque · Cimeterre'
     assert roll_reason(attack, roll, tokens, 'fr', 'gm') == 'Attaque · Cimeterre · Gwen'
+    assert roll_reason(attack, roll | {'creature': 'token/2'}, tokens, 'fr', 'public') == 'Attaque · Cimeterre · Brunhild'
     check = {'kind': 'ability_check', 'ability': 'intelligence', 'label': 'Intelligence'}
     assert roll_reason(check, {'creature': 'token/9', 'test': 'ability_check'}, tokens, 'fr', 'public') == 'Test d’Intelligence'
     skill = {'kind': 'ability_check', 'ability': 'str', 'skill': 'athletics'}

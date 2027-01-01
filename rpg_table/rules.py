@@ -507,8 +507,8 @@ TEST_NAMES = {'saving_throw': ('Sauvegarde', 'Saving throw'), 'ability_check': (
 
 def roll_reason(action, roll, tokens, lang, visibility):
     """« Sauvegarde de Force · Brunhild » (YVE-542): what was rolled and by whom, never the roll's id. The action's label (a
-    weapon, a trap) follows unless it only repeats the ability or skill. A public roll names a creature as players see it."""
-    from rpg_table.state import UNKNOWN
+    weapon, a trap) follows unless it only repeats the ability or skill. A public roll names only a player character: a
+    creature may be out of the party's sight, behind a wall or unidentified, and players never learn its name from a roll."""
     fr = lang == 'fr'
     test = roll.get('test') or action.get('kind')
     skill = SKILL_NAMES.get(str(roll.get('skill') or action.get('skill') or '').removeprefix('skill/'))
@@ -523,10 +523,7 @@ def roll_reason(action, roll, tokens, lang, visibility):
     if label.lower() in (subject.lower(), title.lower()):
         label = ''
     token = next((t for t in tokens if t['id'] == roll.get('creature')), None)
-    who = ''
-    if token:
-        unknown = visibility != 'gm' and not token.get('identified', True) and not token['source_ref'].startswith('characters:')
-        who = UNKNOWN['fr' if fr else 'en'] if unknown else name_of(token, lang)
+    who = name_of(token, lang) if token and (visibility == 'gm' or token['source_ref'].startswith('characters:')) else ''
     return ' · '.join(part for part in (title, label, who) if part)[:200] or action['kind']
 
 
@@ -1165,7 +1162,8 @@ class Resolver:
                 receipt = RollCommand(operation_id=uuid5(command.operation_id, f'{step_prefix}{step}:{roll["id"]}'),
                     expression=expression, visibility=visibility,
                     reason=roll_reason(request['action'], roll, state['tokens'], command.lang, visibility), lang=command.lang)
-                event, created = self.store.roll(session_id, context['campaign_ref'], actor['sub'], receipt)
+                # A replay (a fall finished after the rules came back) takes the roll already made for this step.
+                event, created = self.store.roll(session_id, context['campaign_ref'], actor['sub'], receipt, replay=True)
                 if created:
                     events.append(event)
                 entered.append({'id': roll['id'], 'dice': event['payload']['dice']})
@@ -1193,7 +1191,7 @@ class Resolver:
                 expression='1d20' + (f'{modifier:+d}' if modifier else '') + mode, visibility=visibility,
                 reason=roll_reason(command.action, roll, tokens, command.lang, visibility), lang=command.lang, entered=dice)
             try:
-                event, created = self.store.roll(session_id, context['campaign_ref'], actor['sub'], receipt)
+                event, created = self.store.roll(session_id, context['campaign_ref'], actor['sub'], receipt, replay=True)
             except (TableError, ValueError):
                 continue
             if created:

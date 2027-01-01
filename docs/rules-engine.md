@@ -19,7 +19,8 @@ La table ne connaît aucune règle de jeu. Pour chaque action, elle :
 2. appelle `POST {rules}/api/v1/editions/{édition}/resolve` ;
 3. pour une réponse `roll_required`, **lance elle-même** les dés demandés (tirage serveur enregistré comme tout
    jet de la table, journalisé au hub, avec le bonus que rpg-rules a donné — `modifier` d'un test d20, `bonus` des
-   dégâts — et un motif lisible, « Sauvegarde de Force · Brunhild », jamais l'identifiant du jet : YVE-542) puis
+   dégâts — et un motif lisible, « Sauvegarde de Force · Brunhild », jamais l'identifiant du jet ; un jet public ne
+   nomme que les personnages, une créature n'est nommée que dans un jet du MJ : YVE-542) puis
    renvoie la même action avec les dés, jusqu'à quatre allers-retours
    (RM-5). Avec `dice: "manual"`, elle renvoie la liste des jets au joueur, qui saisit ses vrais dés (`rolls`) ;
 4. applique les briques qui la concernent, puis transmet à rpg-characters la part de la fiche.
