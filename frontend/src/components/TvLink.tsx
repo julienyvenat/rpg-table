@@ -14,8 +14,8 @@ const ERRORS:Record<string,string>={
 
 export function TvLink({table}:{table:Table}){
   const {base,me}=table;
-  const [items,setItems]=useState<Pairing[]>([]),[code,setCode]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false);
-  const load=useCallback(()=>api(base+'/tv-pairings').then(value=>setItems(Array.isArray(value?.items)?value.items:[])).catch(()=>{}),[base]);
+  const [items,setItems]=useState<Pairing[]|null>(null),[listError,setListError]=useState(false),[code,setCode]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false);
+  const load=useCallback(()=>api(base+'/tv-pairings').then(value=>{setItems(Array.isArray(value?.items)?value.items:[]);setListError(false);}).catch(()=>setListError(true)),[base]);
   useEffect(()=>{void load();window.addEventListener('table-resync',load);return()=>window.removeEventListener('table-resync',load);},[load]);
   const run=async(action:()=>Promise<unknown>)=>{setBusy(true);setError('');
     try{await action();await load();return true;}
@@ -29,7 +29,8 @@ export function TvLink({table}:{table:Table}){
       <label>Code affiché sur la télé<input value={code} maxLength={16} autoComplete="off" autoCapitalize="characters" onChange={e=>setCode(e.target.value)}/></label>
       <button className="secondary" disabled={busy||!code.trim()}>Rattacher la télé</button></form>
     {error&&<p role="alert">{error}</p>}
-    {items.length?<ul className="list">{items.map((item,i)=><li key={item.id}><span>Télé {i+1} <small>{item.last_seen_at?'déjà connectée':'pas encore connectée'}</small></span>
+    {listError&&<p className="muted small" role="status">La liste des télés est indisponible pour le moment.</p>}
+    {items===null?null:items.length?<ul className="list">{items.map((item,i)=><li key={item.id}><span>Télé {i+1} <small>{item.last_seen_at?'déjà connectée':'pas encore connectée'}</small></span>
       <button className="quiet small" disabled={busy} onClick={()=>detach(item.id)}>Détacher</button></li>)}</ul>
       :<p className="muted small">Aucune télé rattachée.</p>}
   </section>;

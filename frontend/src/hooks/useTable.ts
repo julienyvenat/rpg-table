@@ -21,15 +21,16 @@ export function useTable(view:'default'|'tv'='default'){
   // YVE-539 : le MJ et la télé restent à la table onglet caché (socket et présence) ; un joueur, le temps du délai de grâce.
   const stay=Boolean(context&&!context.observer&&(context.tv||context.role==='gm'));
   const game=useGameWebSocket(session,Boolean(context?.presence_ready&&context.table_ready&&!expired&&(!(context.tv||context.observer)||context.session_state==='running')),view==='tv'?expire:recoverPresence,lang,view,me?.subject,stay);
-  const connected=useRef(false);
+  const connected=useRef(false),stale=useRef(false);
   connected.current=game.connected;
   const refresh=useCallback(async()=>{const value=await api(base+'/browser-context');setContext(value);return value as Context;},[base]);
   useEffect(()=>{let active=true;Promise.all([api('/auth/me'),refresh()]).then(([value])=>{if(active)setMe(value);}).catch(err=>{if(active)setError(err.message);}).finally(()=>{if(active)setLoading(false);});return()=>{active=false;};},[refresh]);
   useEffect(()=>{if(!me)return;const timer=setTimeout(expire,Math.min(2**31-1,Math.max(0,me.expires_at*1000-Date.now()-1200)));/* setTimeout fires at once beyond 2^31-1 ms. */return()=>clearTimeout(timer);},[me,expire]);
-  useEffect(()=>{if(!context||expired)return;const timer=setInterval(()=>{if(document.visibilityState!=='visible'&&!connected.current)return;if(context.presence_ready&&me&&!context.observer)api(base+'/heartbeat',{method:'POST',body:'{}'},me.csrf_token).then(refresh).catch(err=>{
+  useEffect(()=>{if(!context||expired)return;const timer=setInterval(()=>{if(document.visibilityState!=='visible'&&!connected.current)return;if(context.presence_ready&&me&&!context.observer)api(base+'/heartbeat',{method:'POST',body:'{}'},me.csrf_token).then(()=>{stale.current=false;return refresh();}).catch(err=>{
       // YVE-539 : 403, jeton CSRF périmé (reconnexion dans un autre onglet du même navigateur) : on relit l'identité et le
-      // contexte, comme après une fermeture 1008, au lieu de montrer un `forbidden`.
-      if((err as {status?:number}).status===403){void recoverPresence();return;}
+      // contexte, comme après une fermeture 1008, au lieu de montrer un `forbidden`. Une fois : un 403 avec le jeton relu
+      // (origine refusée, par exemple) reprend le chemin d'une présence refusée.
+      if((err as {status?:number}).status===403&&!stale.current){stale.current=true;void recoverPresence();return;}
       setError(err.message);if(presenceRefused(err))setContext(old=>old?{...old,presence_ready:false}:old);});else refresh().catch(err=>setError(err.message));},30000);return()=>clearInterval(timer);},[context,base,me,expired,refresh,recoverPresence]);
   useEffect(()=>{if(!context||context.table_ready&&(!(context.tv||context.observer)||context.session_state==='running'))return;const timer=setInterval(()=>{refresh().catch(err=>setError(err.message));},5000);return()=>clearInterval(timer);},[context,refresh]);
   const ready=Boolean(context?.table_ready&&context.presence_ready);

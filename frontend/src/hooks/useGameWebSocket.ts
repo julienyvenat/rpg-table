@@ -188,7 +188,7 @@ export function useGameWebSocket(session:string,enabled:boolean,onExpire:()=>boo
     const visibility=()=>{
       if(grace){clearTimeout(grace);grace=undefined;}
       if(document.visibilityState==='visible'){parked=false;if(!socket.current||socket.current.readyState>WebSocket.OPEN){if(retry)clearTimeout(retry);backoff=1000;connect();}}
-      else if(!staying.current)grace=setTimeout(()=>{grace=undefined;if(document.visibilityState==='visible')return;parked=true;if(retry)clearTimeout(retry);socket.current?.close();},HIDDEN_GRACE_MS);
+      else if(!staying.current)grace=setTimeout(()=>{grace=undefined;if(document.visibilityState==='visible'||staying.current)return;parked=true;if(retry)clearTimeout(retry);socket.current?.close();},HIDDEN_GRACE_MS);
     };
     // Messages guidés, lot 2 (ME-13) : dès que le réseau revient, on reconnecte sans attendre la fin du délai.
     const online=()=>{if(stopped||parked)return;if(!socket.current||socket.current.readyState>WebSocket.OPEN){if(retry)clearTimeout(retry);backoff=1000;connect();}};
