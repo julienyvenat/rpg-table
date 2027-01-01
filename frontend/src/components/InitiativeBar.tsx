@@ -30,12 +30,17 @@ export function InitiativeBar({snapshot,subject,lang,session,gm=false,compact=fa
   if(compact){
     const detail=combat.order.find(e=>e.token_id===open),shownToken=detail?tokens.get(detail.token_id):undefined;
     return <section className="initiative-bar hex-row" aria-label="Ordre d’initiative">
+      <div className="initiative-head">
+        <span className="round">Round {combat.round}</span>
+        <strong className={mine?'your-turn':''}>{mine?'À vous de jouer !':active?`${name(active)} joue`:'Un combattant caché agit'}</strong>
+      </div>
       <ol ref={list} className="initiative-list">{combat.order.map((entry,index)=>{const token=tokens.get(entry.token_id),isActive=entry.token_id===combat.active_token_id;
         const kind=token?.source_ref?.startsWith('characters:')?'ally':'foe',own=token?.owner_sub===subject&&kind==='ally';
         return <li key={entry.token_id} className={['combatant',kind,isActive?'active':'',own?'own':'',unidentified(token)?'unknown':''].filter(Boolean).join(' ')} aria-current={isActive?'true':undefined}>
           <button type="button" className="hex-button" aria-pressed={open===entry.token_id} aria-label={`${index+1}. ${name(token)}${own?' (vous)':''}${isActive?', joue maintenant':''}`}
             onClick={()=>setOpen(open===entry.token_id?null:entry.token_id)}>
-            <span className="avatar da-hex-frame"><Portrait token={token} session={session} lang={lang} gm={gm}/></span></button></li>;})}</ol>
+            <span className="avatar da-hex-frame"><Portrait token={token} session={session} lang={lang} gm={gm}/></span>
+            <span className="who sr-only">{name(token)}{own&&<em> · vous</em>}</span></button></li>;})}</ol>
       {detail&&<p className="hex-detail" role="status"><strong>{name(shownToken)}</strong>{tokens.get(detail.token_id)?.owner_sub===subject&&' · vous'} · initiative {detail.initiative}
         {detail.token_id===combat.active_token_id?' · joue maintenant':''}</p>}
     </section>;

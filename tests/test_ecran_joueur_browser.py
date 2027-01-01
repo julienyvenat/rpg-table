@@ -58,8 +58,8 @@ def test_three_elements_on_top_no_tabs_and_one_gold_button(server, browser, mode
     assert page.locator('.composer').get_by_role('button', name='Maintenir pour parler').is_visible()
     assert page.locator('.composer button.primary').is_visible()
     assert gold_buttons(page, '.composer') == ['Agir' if mode != 'narration' else 'Envoyer'], gold_buttons(page, '.composer')
-    if mode != 'combat':  # en combat, la feuille de combat actuelle garde ses boutons jusqu'au lot 2
-        assert len(gold_buttons(page)) == 1, gold_buttons(page)
+    # Hors combat, un seul bouton doré à l'écran ; en combat, à son tour, « Attaquer » dans la carte de tour (lot 2) et le bouton du champ.
+    assert gold_buttons(page) == (['Attaquer Gobelin', 'Agir'] if mode == 'combat' else ['Agir' if mode != 'narration' else 'Envoyer']), gold_buttons(page)
     # « En direct » et le voyant de santé ne s'affichent plus quand tout va bien.
     assert page.get_by_text('En direct').count() == 0 and page.locator('.health, .connection').count() == 0
     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
@@ -107,8 +107,10 @@ def test_the_menu_holds_every_entry_grouped_and_each_one_opens_its_content(serve
         page.get_by_role('button', name='Retour au récit').click()
         page.get_by_role('textbox', name='Que fais-tu ?').wait_for()
 
+    # YVE-553 : les jets d'abord, puis une section repliée (états, ressources, initiative, « Poser un état »).
     visit('Ma fiche et mes jets', lambda p: p.get_by_role('heading', name='Lyra').wait_for(),
-          lambda p: p.get_by_role('heading', name='États').wait_for(), lambda p: p.get_by_role('heading', name='🎲 Compétences').wait_for(),
+          lambda p: p.get_by_role('heading', name='🎲 Lancer un jet').wait_for(),
+          lambda p: p.get_by_text('États · Ressources · Initiative').click(), lambda p: p.get_by_role('heading', name='États').wait_for(),
           lambda p: p.get_by_role('heading', name='Poser un état').wait_for(), title='Ma fiche')
     visit('Inventaire', lambda p: p.get_by_text('Rope', exact=False).wait_for())
     visit('Sorts et zones', lambda p: p.get_by_text('Fire bolt', exact=False).wait_for(), lambda p: p.get_by_role('button', name='Placer une zone').wait_for())
@@ -314,11 +316,10 @@ def test_a_lingering_zone_is_a_card_in_the_story_and_the_zones_are_in_the_menu(s
     page.close()
 
 
-def test_combat_keeps_its_sheet_above_the_story_until_the_turn_card_of_lot_2(server, browser):
-    """Le combat n'a plus son onglet : la feuille actuelle passe telle quelle dans le récit (lot 2 : la carte de tour)."""
+def test_combat_has_no_tab_its_turn_card_sits_above_the_story(server, browser):
+    """Le combat n'a plus son onglet : la carte de tour (lot 2, test_ecran_joueur_lot2_browser.py) passe dans le récit."""
     page, table = arrive(browser, server, 'combat')
-    page.get_by_role('heading', name='C’est votre tour').wait_for()
-    page.get_by_role('radio', name='Gobelin').check()
+    page.get_by_role('region', name='C’est ton tour').wait_for()
     page.get_by_role('button', name='Fin du tour').click()
     assert table.command('combat.end_turn')['payload']['expected_version'] == 5
     assert page.get_by_role('textbox', name='Que fais-tu ?').is_visible()  # le champ du bas reste là

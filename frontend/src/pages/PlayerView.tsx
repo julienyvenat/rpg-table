@@ -280,7 +280,7 @@ function useDiscoveries(snapshot:Snapshot){
 
 function Sheet({character}:{character?:Character}){
   if(!character)return <section className="panel"><p className="muted">Votre fiche se charge…</p></section>;
-  return <section className="panel sheet-head"><HpBar character={character}/>
+  return <section className="panel sheet-head"><h2>{character.name||'Personnage'}</h2><HpBar character={character} compact nameless/>
     <p className="sheet-line small"><b>CA {character.ac??'—'}</b> · Niveau {character.level??'—'} · {character.speed_ft?shown(metres(character.speed_ft)):'—'}</p></section>;
 }
 

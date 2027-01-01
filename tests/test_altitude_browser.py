@@ -22,7 +22,7 @@ def test_player_sees_the_flyer_and_climbs_with_the_arrows(server, browser):
     page = browser.new_page(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True)
     table = Table(page, 'player', ALICE, flying(state('combat', combat=COMBAT)))
     page.goto(f'{server}/sessions/{SESSION}')
-    page.get_by_text('C’est votre tour').wait_for()
+    page.get_by_role('region', name='C’est ton tour').wait_for()
     see_map(page)
     page.locator(MAP).wait_for()
     # HA-1, HA-2: badge and shadow on the flyer only; the badge stays readable at 390 px (12 px, light on dark).

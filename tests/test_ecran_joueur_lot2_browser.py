@@ -271,7 +271,7 @@ def test_the_initiative_is_a_row_of_hexagons_on_top_and_a_touch_gives_the_detail
     row = page.get_by_role('region', name='Ordre d’initiative')
     hexes = row.get_by_role('button')
     assert hexes.count() == len(COMBAT['order'])
-    assert row.bounding_box()['y'] < card(page).bounding_box()['y'] and row.bounding_box()['height'] < 100  # au-dessus de la carte, sur une rangée
+    assert row.bounding_box()['y'] < card(page).bounding_box()['y'] and row.bounding_box()['height'] < 140  # au-dessus de la carte, sur une rangée
     hexes.nth(1).click()
     row.get_by_role('status').get_by_text('Gobelin').wait_for()
     assert 'initiative 12' in row.get_by_role('status').inner_text()

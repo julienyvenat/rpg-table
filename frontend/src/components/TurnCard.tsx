@@ -2,7 +2,7 @@
  *  À son tour : « C'est ton tour » (PV, CA), 1 · qui ? 2 · avec quoi ?, un seul bouton doré « Attaquer <cible> », l'économie du tour
  *  sur une ligne. Hors de son tour : qui joue, dans combien de tours vient le sien, ses PV, ses états, sa réaction.
  *  La table ne calcule rien : le jet part par les mêmes routes qu'avant (`/resolve`, `/range-requests`, `/zones/template`). */
-import {useEffect,useState} from 'react';
+import {useEffect,useRef,useState} from 'react';
 import {api} from '../api';
 import {label,op,pretty} from '../modes';
 import type {Table} from '../hooks/useTable';
@@ -69,6 +69,11 @@ function MyTurn({table,character,catalog,own,onZone}:{table:Table;character?:Cha
   const blocked=band?.band==='out_of_range'&&request?.status!=='accepted';
   const manual=r.dice.mode==='manual',slots=character?.detail?.spell_slots||[];
   const attack=()=>{if(!roll||!chosen)return;setSaid({weapon:roll.label,target:label(chosen.name)});void r.start(roll);};
+  // MD-13 : l'exception accordée pendant que le joueur attend lance le jet tout de suite, comme s'il avait touché « Attaquer ».
+  // Seul ce changement en direct : une exception déjà accordée (après un rechargement) attend le bouton.
+  const seen=useRef<{id?:string;status?:string}>({});
+  useEffect(()=>{const before=seen.current;seen.current={id:request?.id,status:request?.status};
+    if(request?.status==='accepted'&&before.id===request.id&&before.status==='pending')attack();},[request?.status,request?.id]);// eslint-disable-line react-hooks/exhaustive-deps
   const probe=async(spell:string)=>{
     // A spell of area opens its template at once (ZE-2); any other spell is the attack the gold button throws.
     try{const spec=await api(table.base+'/zones/template',{method:'POST',body:JSON.stringify({user:own.id,spell,lang:table.lang})},table.me!.csrf_token);

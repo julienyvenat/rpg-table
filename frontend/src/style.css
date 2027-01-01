@@ -549,10 +549,10 @@ article.undone p{text-decoration:line-through;opacity:.65}
 .welcome.ended nav.controls{display:flex;flex-wrap:wrap;gap:.6rem;margin-top:1.2rem}
 
 /* Écrans simplifiés, lot 2 (YVE-547, maquette écrans 4 et 5) : la carte de tour, la rangée d'hexagones, les jets de la fiche. */
-.hex-row{margin:0 0 .6rem;padding:.4rem .5rem}.hex-row .initiative-list{padding:.3rem .2rem;gap:.35rem;justify-content:flex-start}
+.hex-row{margin:0 0 .6rem;padding:.4rem .5rem}.hex-row .initiative-head{margin:0 .3rem .1rem;gap:.5rem}.hex-row .initiative-head strong{font-size:.85rem}.hex-row .initiative-list{padding:.3rem .2rem;gap:.35rem;justify-content:flex-start}
 .hex-row .combatant{display:block;min-width:0;max-width:none;padding:0;background:none;border:0;box-shadow:none;opacity:.72}
 .hex-row .combatant.active{opacity:1;background:none;box-shadow:none}.hex-row .combatant.foe .avatar{background:var(--danger)}
-.hex-row .hex-button{display:block;min-height:44px;min-width:44px;padding:0;border:0;background:none;border-radius:0}
+.hex-row .hex-button{color:var(--text);display:block;min-height:44px;min-width:44px;padding:0;border:0;background:none;border-radius:0}
 .hex-row .avatar.da-hex-frame{--da-size:40px;width:var(--da-size);height:calc(var(--da-size) * 1.1547);font-size:.75rem}
 .hex-row .combatant.active .avatar.da-hex-frame{--da-size:46px;filter:drop-shadow(0 0 6px #d4af6488)}
 .hex-row .hex-button[aria-pressed=true]{outline:2px solid var(--gold);outline-offset:2px;border-radius:8px}
@@ -565,13 +565,13 @@ article.undone p{text-decoration:line-through;opacity:.65}
 .turn-card .chip small{color:var(--muted)}.turn-card .chip.out-of-range{opacity:.55;border-style:dashed}.turn-card .chip.out-of-range.chosen{opacity:.85}
 .turn-card .concentration-pill{margin:.4rem 0 0;min-height:36px}.turn-card .other-spells{margin-top:.5rem}.turn-card .slots{color:var(--muted);margin:.3rem 0}
 .turn-card .attack-button{width:100%;min-height:52px;margin:.9rem 0 .4rem;font-size:.95rem;letter-spacing:.06em;text-transform:uppercase}
-.turn-economy.compact{flex-wrap:nowrap;justify-content:space-between;align-items:center;gap:.3rem;margin:.6rem 0 0;padding:.3rem 0;border:0;background:none}
+.turn-economy.compact{position:relative;flex-wrap:nowrap;justify-content:space-between;align-items:center;gap:.3rem;margin:.6rem 0 0;padding:.3rem 0;border:0;background:none}
 .turn-economy.compact .economy{flex:1 1 auto;min-width:0;flex-wrap:nowrap;gap:.1rem;justify-content:space-between}
-.turn-economy.compact .economy .resource{flex-direction:row;min-width:0;min-height:36px;gap:.25rem;padding:.1rem .15rem;text-align:left}
+.turn-economy.compact .economy .resource{flex-direction:row;min-width:44px;min-height:44px;gap:.25rem;padding:.1rem .15rem;text-align:left}
 .turn-economy.compact .economy .resource .name{font-size:.68rem;letter-spacing:0;text-transform:none;font-weight:500;line-height:1.1}
 .turn-economy.compact .economy .resource .da-diamond{--da-size:20px;font-size:.55rem;flex:0 0 auto}
-.turn-economy.compact .move-left{flex:0 0 auto;gap:.2rem;font-size:.75rem;white-space:nowrap}.turn-economy.compact .meter{display:none}
-.turn-economy.compact .end-turn{flex:0 0 auto;margin-left:0;min-height:36px;padding:.2rem .5rem;font-size:.68rem;white-space:nowrap;background:transparent;border:1px solid #4a4955;color:var(--text);font-weight:500}
+.turn-economy.compact .move-left{flex:0 0 auto;gap:.2rem;font-size:.75rem;white-space:nowrap}.turn-economy.compact .meter{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.turn-economy.compact .end-turn{flex:0 0 auto;margin-left:0;min-height:44px;padding:.2rem .5rem;font-size:.68rem;white-space:nowrap;background:transparent;border:1px solid #4a4955;color:var(--text);font-weight:500}
 .attack-result .roll-result{border:0;padding:.2rem 0;margin:0;text-align:center}.attack-result .roll-result .eyebrow{display:none}.attack-result .roll-result .roll-sum{font-size:2.8rem}
 .roll-result .verdict{letter-spacing:.14em;text-transform:uppercase;color:var(--ok);margin:.2rem 0}.attack-result .roll-total,.attack-result .damage-roll{text-align:center}
 .mode-picker{display:flex;gap:.3rem;margin:.6rem 0}.mode-picker .toggle{flex:1 1 0;min-width:0;padding-inline:.3rem}
