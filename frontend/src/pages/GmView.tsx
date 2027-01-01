@@ -28,6 +28,7 @@ import {PresentationView} from '../components/PresentationView';
 import {PresentationConsole} from '../components/PresentationConsole';
 import {ScreenConsole} from '../components/RoomScreen';
 import {TvLink} from '../components/TvLink';
+import {EndSession} from '../components/SessionEnd';
 import {Prepared} from '../components/PreparedScenes';
 import {Upcoming} from '../components/Upcoming';
 import {RandomTablesPanel} from '../components/RandomTables';
@@ -147,6 +148,7 @@ export function GmView({table}:{table:Table}){
       {aiTable&&<AiIndicator control={control}/>}
       {aiTable&&<HostConsole table={table} players={players} members={members}/>}
       <SessionRecordingBar table={table}/>
+      <EndSession table={table}/>{/* YVE-544 : hors de la barre du haut, déjà pleine à 1280 px (elle passerait sur deux lignes et couvrirait la carte). */}
       <CampaignMemory table={table}/>
       <SessionTranscripts table={table}/>
       {!host&&<QuickBar table={table} players={players} send={send} audio={audio}/>}

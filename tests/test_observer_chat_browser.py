@@ -62,6 +62,8 @@ class Ended(Authority):
     def __init__(self, readable=True):
         super().__init__()
         self.context['observer_chat_readable'] = readable
+        if readable:  # comme la vraie table : lisible seulement une fois la table finie (écran de fin, YVE-544)
+            self.context.update(table_ended=True, session_state='closed')
         self.reads = []
 
     def serve(self, route):

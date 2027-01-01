@@ -236,6 +236,19 @@ class Browser:
                              (digest(cookie), 'session/' + session_id)).fetchone()
         return row is not None and row['expires'] > time()
 
+    async def close_session(self, cookie, session_id, version, rid):
+        """« Terminer la séance » (YVE-544) : le MJ clôt SA séance au hub avec sa présence dans ce navigateur, seul autre usage
+        que rpg-hub accepte de ce jeton. Le hub refuse tout autre acteur ou état (403, 404, 409)."""
+        with self.db() as db:
+            row = db.execute('SELECT token, expires FROM browser_presence WHERE main_key=? AND session_ref=?',
+                             (digest(cookie), 'session/' + session_id)).fetchone()
+        if row is None or row['expires'] <= time():
+            raise TableError(401, code='presence_authorization_required')
+        if type(version) is not int:
+            raise TableError(503)
+        await self.request('PATCH', '/api/v1/sessions/' + session_id, rid, token=row['token'],
+                           body={'expected_version': version, 'state': 'closed'})
+
     async def heartbeat(self, cookie, session_id, rid):
         actor = await self.principal(cookie)
         key = (actor['_browser_key'], session_id)

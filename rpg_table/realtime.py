@@ -13,7 +13,7 @@ from pydantic import Field, StrictInt, ValidationError
 
 from rpg_table.schemas import Strict
 from rpg_table.auth import bearer
-from rpg_table.errors import TableError, envelope, request_id
+from rpg_table.errors import SessionClosed, TableError, envelope, request_id
 from rpg_table.hub import OBSERVER_COMMANDS, public_screen, witnessed
 from rpg_table.last_known import LastKnown
 from rpg_table.logging_utils import CONTEXT, begin, log_event
@@ -144,6 +144,11 @@ def corners(cells):
     return kept + [cells[-1]]
 
 
+def closing(error):
+    """Code de fermeture d'une WebSocket refusée : 4410 séance close (le front affiche la fin, YVE-544), 1013 réessayer."""
+    return 4410 if isinstance(error, SessionClosed) else 1013 if error.status in (429,503) else 1008
+
+
 class Rooms:
     def __init__(self, identity, hub, store, sources=None):
         self.identity, self.hub, self.store = identity, hub, store
@@ -267,7 +272,7 @@ class Rooms:
                 await peer.socket.close(code=1013)
         except TableError as error:
             with suppress(RuntimeError):
-                await peer.socket.close(code=1013 if error.status in (429,503) else 1008)
+                await peer.socket.close(code=closing(error))
 
     async def broadcast(self, room, event):
         if str(event.get('type', '')).startswith('observer_chat.'):
@@ -323,7 +328,7 @@ class Rooms:
             except TableError as error:
                 room.peers.discard(peer)
                 with suppress(RuntimeError):
-                    await peer.socket.close(code=1013 if error.status in (429,503) else 1008)
+                    await peer.socket.close(code=closing(error))
                 if peer.task:
                     peer.task.cancel()
         return sorted(subjects)
@@ -888,7 +893,8 @@ class Rooms:
                 await self.broadcast(room, event)
         if action == 'session.end' and created and self.browser is not None:
             # Fin de partie : les télés sont détachées tout de suite (CDC Écran salle, risque « écran laissé appairé »).
-            await self.drop_tvs(self.browser.release_session_tvs(session_id))
+            # 4410 : la télé affiche « La partie est terminée » même si la fermeture passe avant l'événement (YVE-544).
+            await self.drop_tvs(self.browser.release_session_tvs(session_id), code=4410)
         recording = getattr(self, 'session_recording', None)
         if action == 'session.end' and created and recording is not None:
             # Transcription de la séance (saisie vocale, lot 5) : l'enregistrement se ferme, rpg-media le transcrit la nuit.
@@ -897,15 +903,16 @@ class Rooms:
             'version': event['payload']['version'], 'seq': event['seq'],
             'status': {'session.pause': 'paused', 'session.resume': 'running', 'session.end': 'ended'}[action]}
 
-    async def drop_tvs(self, keys):
-        """Révocation immédiate des télés de ces clés : leurs WebSockets sont fermées (4401) ; leur front revient sur /tv."""
+    async def drop_tvs(self, keys, code=4401):
+        """Révocation immédiate des télés de ces clés : leurs WebSockets sont fermées (4401) ; leur front revient sur /tv.
+        4410 à la fin de partie : leur front affiche la fin."""
         keys = set(keys)
         for room in tuple(self.rooms.values()):
             for peer in tuple(room.peers):
                 if peer.actor.get('_tv_key') in keys:
                     room.peers.discard(peer)
                     with suppress(RuntimeError):
-                        await peer.socket.close(code=4401)
+                        await peer.socket.close(code=code)
                     if peer.task:
                         peer.task.cancel()
 
@@ -1517,7 +1524,7 @@ class Rooms:
                 await socket.close(code=1008)
         except TableError as error:
             with suppress(RuntimeError):
-                await socket.close(code=1013 if error.status in (429,503) else 1008)
+                await socket.close(code=closing(error))
         except Exception:
             with suppress(RuntimeError):
                 await socket.close(code=1011)

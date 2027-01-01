@@ -8,7 +8,7 @@ import httpx
 from rpg_kit.hub import AsyncHubClient, HubUnavailable
 
 from rpg_table.auth import bounded_json, hub_secret, scope
-from rpg_table.errors import TableError
+from rpg_table.errors import SessionClosed, TableError
 from rpg_table.keep_alive import KeepAlive
 
 
@@ -161,6 +161,8 @@ class Hub:
                 raise TableError(404)
             if gm and claimed != 'gm' or actor['token_use'] == 'service' and claimed != 'gm':
                 raise TableError(403)
+            if running and context['session']['state'] == 'closed':
+                raise SessionClosed()
             if running and context['session']['state'] != 'running':
                 raise TableError(409)
             # The hub context exposes only current, active session participants.

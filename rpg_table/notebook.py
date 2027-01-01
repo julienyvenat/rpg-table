@@ -60,13 +60,19 @@ class Notebook:
     def __init__(self, rooms):
         self.rooms = rooms
 
-    async def seat(self, actor, session_id, rid, *, permission):
-        """Le joueur connecté et son personnage dans cette partie : ni le MJ, ni la télé, ni un compte sans personnage."""
-        context = await self.rooms.hub.authorize(actor, session_id, rid, permission=permission)
+    async def seat(self, actor, session_id, rid, *, permission, ended=False):
+        """Le joueur connecté et son personnage dans cette partie : ni le MJ, ni la télé, ni un compte sans personnage.
+        `ended` (lecture seule, YVE-544) : la séance peut être close ; le personnage est alors celui du membre au hub, les
+        présents de la séance n'étant plus listés."""
+        context = await self.rooms.hub.authorize(actor, session_id, rid, permission=permission, running=not ended)
         if actor.get('token_use') != 'user' or context['role'] != 'player':
             raise TableError(403)
-        owners = await self.rooms.hub.owners(context, session_id, rid)
-        mine = sorted(ref for ref, subject in owners.items() if subject == actor['sub'])
+        if ended:
+            ref = (await self.rooms.hub.members(context['campaign_ref'], rid)).get(actor['sub'], {}).get('character_ref')
+            mine = [ref] if isinstance(ref, str) and ref.startswith('characters:character/') else []
+        else:
+            owners = await self.rooms.hub.owners(context, session_id, rid)
+            mine = sorted(ref for ref, subject in owners.items() if subject == actor['sub'])
         if not mine:
             raise TableError(403)
         return context, Sources._uuid(mine[0], 'characters:character/')
@@ -81,7 +87,7 @@ class Notebook:
     async def pdf(self, actor, session_id, rid, *, lang, ink):
         """Le carnet entier du joueur en PDF, relayé tel quel : même résolution du joueur et du personnage que les autres
         routes, rien n'est écrit sur disque."""
-        _, character = await self.seat(actor, session_id, rid, permission='read')
+        _, character = await self.seat(actor, session_id, rid, permission='read', ended=True)  # aussi après la fin
         return await self.rooms.sources.notebook_pdf(f'/api/v1/characters/{character}/notebook/pdf', actor['sub'], rid,
                                                       params={'lang': lang, 'ink': ink})
 

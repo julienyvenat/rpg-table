@@ -498,3 +498,6 @@ article.undone p{text-decoration:line-through;opacity:.65}
 .participants .not-ready{color:#e5675a}
 .participants-fighting>summary{cursor:pointer;line-height:44px}
 .participants .check{flex:1;min-width:0}.participants .check input{flex-shrink:0}.participants .check span,.refusal{overflow-wrap:anywhere}
+/* YVE-544 : fin de séance (confirmation du MJ, écran « La partie est terminée »). */
+.end-confirm{position:fixed;z-index:60;left:50%;top:18vh;transform:translateX(-50%);width:min(92vw,460px);box-shadow:0 12px 40px #000a}
+.welcome.ended nav.controls{display:flex;flex-wrap:wrap;gap:.6rem;margin-top:1.2rem}
