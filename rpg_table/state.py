@@ -549,10 +549,9 @@ def project_state(state: dict, role: str, view: dict | None = None):
     if view is not None and terrain is not None:
         view = {k: v for k, v in view.items() if k != 'terrain'}
     # CDC Décors et cartes de combat en 3D, lot 2: the picture and layers of the audience, already filtered by role.
-    scene3d = (view or {}).get('scene3d')
-    if scene3d is not None:
-        view = {k: v for k, v in view.items() if k != 'scene3d'}
-    if scene3d is not None:
+    scene3d = None
+    if view is not None and view.get('scene3d') is not None:
+        scene3d, view = view['scene3d'], {k: v for k, v in view.items() if k != 'scene3d'}
         result['scene3d'] = scene3d
     if role == 'gm' and view:
         result['vision'] = view

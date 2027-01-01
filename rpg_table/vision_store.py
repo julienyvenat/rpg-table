@@ -64,7 +64,7 @@ class MapElevation(SQLModel, table=True):
     revision: int = 1
 
 
-class MapScene3D(SQLModel, table=True):
+class MapScene3D(SQLModel, table=True):  # type: ignore[call-arg]
     """3D scene of one map of a campaign (CDC Décors et cartes de combat en 3D, lot 2): ambiances, layers and the state the
     GM gave the mobile elements, as `scene3d.py` describes them. The files stay in rpg-codex."""
     campaign_ref: str = Db(primary_key=True)

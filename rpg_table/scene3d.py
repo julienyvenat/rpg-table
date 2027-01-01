@@ -101,7 +101,7 @@ def ambiance_name(scene: dict, light: str) -> str:
     first picture (its default, DC-4), the night for a missing underground."""
     names = [item['name'] for item in scene['ambiances']]
     wanted = NAMES.get(light)
-    if wanted in names:
+    if wanted is not None and wanted in names:
         return wanted
     return 'nuit' if light == 'underground' and 'nuit' in names else names[0]
 
@@ -141,7 +141,7 @@ def view(scene: dict, walls: list, role: str, light: str, width: int, height: in
     """What an audience receives (`state.scene3d`): the picture to show and the layers to lay over it. `visible` and
     `explored` (boolean grids) give a player the doors and elements it may know of; without them, a player gets
     the picture alone."""
-    shown = {'ambiance': ambiance_name(scene, light), 'layers': []}
+    shown: dict = {'ambiance': ambiance_name(scene, light), 'layers': []}
     name = shown['ambiance']
     wall_of = {wall['id']: wall for wall in walls or []}
     for layer in current(scene, walls):
