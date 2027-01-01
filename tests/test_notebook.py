@@ -330,6 +330,24 @@ def test_the_pdf_is_relayed_byte_for_byte_to_its_owner_only(book):
     assert live.characters.requests[-1][3] == live.alice.id
 
 
+def test_the_player_still_gets_their_pdf_once_the_session_is_closed(book):
+    """YVE-544 : l'écran « La partie est terminée » propose le carnet ; la séance close ne liste plus ses présents, le
+    personnage est celui du membre au hub. Les autres restent refusés."""
+    live = book
+    from rpg_hub.core.sessions import GameSession
+    with Session(live.accounts.engine) as db:
+        game = db.get(GameSession, 'session/' + live.session_id)
+        game.state = 'closed'
+        db.add(game)
+        db.commit()
+    response = live.client.get(url(live, '/pdf'), headers=auth(live, 'alice'))
+    assert response.status_code == 200 and response.content == PDF
+    assert live.characters.requests[-1][1] == f"/api/v1/characters/{live.refs['alice'].split('/')[-1]}/notebook/pdf"
+    for who in ('gm', 'outsider'):
+        assert live.client.get(url(live, '/pdf'), headers=auth(live, who)).status_code in (403, 404)
+    assert live.client.post(url(live), headers=auth(live, 'alice'), json=note()).status_code == 409  # plus d'écriture
+
+
 def test_the_gm_and_strangers_get_no_pdf_and_a_refusal_is_relayed(book):
     live = book
     count = len(live.characters.requests)

@@ -15,6 +15,13 @@ class TableError(Exception):
         self.details = details or []
 
 
+class SessionClosed(TableError):
+    """La séance est close au hub (409 « conflict » inchangé) : une WebSocket ouverte est fermée en 4410, partie terminée."""
+
+    def __init__(self):
+        super().__init__(409)
+
+
 def request_id(value=None):
     """A valid incoming UUID, else the current action's id (SA-7: one id along the whole path), else a new one."""
     try:
