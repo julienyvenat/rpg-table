@@ -157,5 +157,13 @@ def test_the_first_weapon_greys_an_out_of_range_target_before_any_tap(server, br
     page.locator('.target.out-of-range').wait_for(state='detached')
     other.click()
     page.locator('.target.out-of-range', has_text='Gobelin').wait_for()
+    # Après une touche d'arme : ouvrir puis refermer « Autre jet d'attaque » rend la portée de cette arme.
+    page.get_by_role('button', name='Épée longue +5').click()
+    page.get_by_role('button', name='Demander au MJ').wait_for()
+    other.click()
+    page.locator('.target.out-of-range').wait_for(state='detached')
+    other.click()
+    page.locator('.target.out-of-range', has_text='Gobelin').wait_for()
+    page.get_by_role('button', name='Demander au MJ').wait_for()
     assert not table.errors, table.errors
     page.close()

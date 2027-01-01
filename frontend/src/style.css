@@ -490,4 +490,4 @@ article.undone p{text-decoration:line-through;opacity:.65}
 .session-transcripts summary{cursor:pointer;min-height:44px;display:flex;align-items:center}.session-transcripts button,.session-recording button{min-height:44px}
 .session-recording{display:flex;flex-wrap:wrap;gap:.4rem;align-items:center}.session-recording-question{display:flex;flex-wrap:wrap;gap:.4rem;align-items:center}.session-recording-question p{flex-basis:100%;margin:0}
 .session-transcript{margin:.4rem 0;padding-left:1.2rem}.session-transcript time{color:#a3a2ad;font-size:.8rem}
-.other-attack>summary,.tell-gm>summary{cursor:pointer;min-height:44px;display:flex;align-items:center}
+.other-attack>summary,.tell-gm>summary{cursor:pointer;min-height:44px;line-height:44px}
