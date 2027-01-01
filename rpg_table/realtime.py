@@ -37,7 +37,7 @@ REFUSED_IN_PLACE = {'combat.start', 'combat.next', 'combat.end', 'token.delete'}
 
 class Command(Strict):
     v: StrictInt = Field(ge=1, le=1)
-    type: Literal['resume', 'ping', 'chat.send', 'state.replace', 'roll.request', 'map.update', 'token.create', 'token.update', 'token.delete', 'token.move', 'combat.start', 'combat.next', 'combat.end', 'combat.end_turn', 'combat.spend', 'mode.set', 'fog.update', 'element.create', 'element.update', 'element.delete', 'notes.update', 'action.submit', 'action.cancel', 'narration.publish', 'consult.request', 'hidden_roll.create', 'hidden_roll.roll', 'hidden_roll.resolve', 'hidden_roll.reveal', 'hidden_roll.cancel', 'zone.preview', 'timing', 'x_card.play', 'walls.update', 'vision.explore', 'ambiance.set', 'terrain.update', 'light.toggle', 'door.update', 'door.use', 'loot.open', 'loot.claim', 'loot.coins', 'loot.ready', 'loot.resolve', 'loot.assign', 'market.open', 'market.set', 'market.close', 'market.haggle', 'market.trade', 'effects.set', 'effects.replay', 'ambiance.audio', 'ambiance.sfx', 'pointer.show', 'drawing.stroke', 'drawing.create', 'drawing.pin', 'drawing.delete', 'drawing.show', 'drawing.clear', 'screen.set', 'voice.join', 'voice.leave', 'voice.signal', 'voice.quality', 'voice.mute', 'observer_chat.send']
+    type: Literal['resume', 'ping', 'chat.send', 'state.replace', 'roll.request', 'map.update', 'token.create', 'token.update', 'token.delete', 'token.move', 'combat.start', 'combat.next', 'combat.end', 'combat.end_turn', 'combat.spend', 'mode.set', 'fog.update', 'element.create', 'element.update', 'element.delete', 'notes.update', 'action.submit', 'action.cancel', 'narration.publish', 'consult.request', 'hidden_roll.create', 'hidden_roll.roll', 'hidden_roll.resolve', 'hidden_roll.reveal', 'hidden_roll.cancel', 'zone.preview', 'timing', 'x_card.play', 'walls.update', 'vision.explore', 'ambiance.set', 'terrain.update', 'light.toggle', 'door.update', 'scene3d.prop', 'door.use', 'loot.open', 'loot.claim', 'loot.coins', 'loot.ready', 'loot.resolve', 'loot.assign', 'market.open', 'market.set', 'market.close', 'market.haggle', 'market.trade', 'effects.set', 'effects.replay', 'ambiance.audio', 'ambiance.sfx', 'pointer.show', 'drawing.stroke', 'drawing.create', 'drawing.pin', 'drawing.delete', 'drawing.show', 'drawing.clear', 'screen.set', 'voice.join', 'voice.leave', 'voice.signal', 'voice.quality', 'voice.mute', 'observer_chat.send']
     request_id: UUID
     payload: dict
 
@@ -974,11 +974,12 @@ class Rooms:
             if old:
                 event, created = old, False
             else:
-                walls = lights = terrain = elevation = None
+                walls = lights = terrain = elevation = scene3d = None
                 senses = {}
                 if action == 'terrain.update':
                     terrain = [zone.model_dump(mode='json') for zone in command.difficult_terrain]
                 if action == 'walls.update':
+                    from rpg_table.scene3d import scene_of_layout
                     from rpg_table.vision_store import codex_elevation, codex_lights, codex_terrain, codex_walls, wall_json
                     if command.source:
                         layout = await self.sources.map_layout(command.source, context, rid)
@@ -987,6 +988,8 @@ class Rooms:
                         terrain = codex_terrain(layout.get('difficult_terrain', []))
                         # Heights, lot 3 (HA-6): so do the altitude zones.
                         elevation = codex_elevation(layout.get('elevation_zones', []))
+                        # Decors in 3D, lot 2: so is the 3D scene (a 2D map takes the previous one away).
+                        scene3d = scene_of_layout(command.source, layout)
                     else:
                         walls = [wall_json(wall) for wall in command.walls]
                         lights = None if command.lights is None else [light.model_dump(mode='json') for light in command.lights]
@@ -1008,10 +1011,14 @@ class Rooms:
                             self.store.write_terrain(db, campaign, state, terrain)
                         if elevation is not None:
                             self.store.write_elevation(db, campaign, state, elevation)
+                        if command.source:
+                            self.store.write_scene(db, campaign, state, scene3d)
                     elif action == 'terrain.update':
                         self.store.write_terrain(db, campaign, state, terrain)
                     elif action == 'ambiance.set':
                         self.store.write_lights(db, campaign, state, ambiance=command.ambiance)
+                    elif action == 'scene3d.prop':
+                        self.store.write_prop(db, campaign, state, command.element, command.state)
                     elif action == 'door.update':
                         self.store.write_door(db, campaign, state, command.wall_id, **command.model_dump(
                             include={'door', 'discovered'}, exclude_none=True))
@@ -1434,11 +1441,11 @@ class Rooms:
                         else:
                             result = await self.ambiance.sfx(actor, session_id, Sfx.model_validate(command.payload), rid, view=peer.view)
                         await self.queue(peer, {'v': 1, 'type': 'ack', 'request_id': rid, 'payload': result})
-                    elif command.type in ('walls.update', 'vision.explore', 'ambiance.set', 'door.update', 'terrain.update'):
+                    elif command.type in ('walls.update', 'vision.explore', 'ambiance.set', 'door.update', 'terrain.update', 'scene3d.prop'):
                         from rpg_table.doors import DoorUpdate
-                        from rpg_table.vision_store import AmbianceSet, WallsUpdate, ExplorationEdit, TerrainUpdate
+                        from rpg_table.vision_store import AmbianceSet, WallsUpdate, ExplorationEdit, PropSet, TerrainUpdate
                         model = {'walls.update': WallsUpdate, 'vision.explore': ExplorationEdit, 'ambiance.set': AmbianceSet,
-                                 'door.update': DoorUpdate, 'terrain.update': TerrainUpdate}[command.type]
+                                 'door.update': DoorUpdate, 'terrain.update': TerrainUpdate, 'scene3d.prop': PropSet}[command.type]
                         result = await self.vision_command(actor, session_id, model.model_validate(command.payload), rid,
                             action=command.type)
                         await self.queue(peer, {'v': 1, 'type': 'ack', 'request_id': rid, 'payload': result})

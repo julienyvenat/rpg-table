@@ -260,7 +260,41 @@ class Sources:
             raise TableError(503)  # the codex did not give the full map: the table is not delegated on it
         # CDC Hauteur et altitude (lot 2 of the codex): altitude zones and the map's default wall height.
         return {'walls': body['walls'], 'lights': body.get('lights', []), 'difficult_terrain': body.get('difficult_terrain', []),
-                'elevation_zones': body.get('elevation_zones', []), 'wall_height': body.get('wall_height')}
+                'elevation_zones': body.get('elevation_zones', []), 'wall_height': body.get('wall_height'),
+                # CDC Décors et cartes de combat en 3D, lot 2: the 3D scene of the map (ambiances, layers), None for a 2D map.
+                'scene3d': body.get('scene3d') if isinstance(body.get('scene3d'), dict) else None}
+
+    async def map_file(self, ref, file, context, rid, *, maximum=16 * 1048576):
+        """A picture of a 3D codex map of the campaign's universe (an ambiance or a layer), read with the table's delegated
+        service token. Which audience may have it is the caller's decision, never the codex's."""
+        from rpg_table.scene3d import PATH
+        if not re.fullmatch('codex:map/' + SLUG, ref) or not re.fullmatch(PATH, file) or '..' in file:
+            raise TableError(422)
+        universe = context['universe_ref']
+        if not re.fullmatch('codex:universe/' + SLUG, universe):
+            raise TableError(503)
+        url = (self.origins['codex'] + '/api/v1/universes/' + universe.split('/')[-1] + '/maps/' + ref.split('/')[-1]
+               + '/files/' + file)
+        try:
+            headers = {'Authorization': 'Bearer ' + await self._token('codex', rid), 'X-Request-ID': rid}
+            async with httpx.AsyncClient(timeout=5, trust_env=False, follow_redirects=False,
+                    transport=self.transports.get('codex', self.transport)) as client:
+                async with client.stream('GET', url, headers=headers, params={'campaign_ref': context['campaign_ref']}) as response:
+                    if response.status_code != 200:
+                        raise TableError(422 if response.status_code == 404 else 503)
+                    mime = response.headers.get('content-type', '').split(';')[0].strip().lower()
+                    if mime not in ('image/png', 'image/webp'):
+                        raise TableError(503)
+                    raw = bytearray()
+                    async for chunk in response.aiter_bytes():
+                        raw.extend(chunk)
+                        if len(raw) > maximum:
+                            raise TableError(503)
+            if not raw:
+                raise TableError(503)
+            return bytes(raw), mime
+        except (httpx.HTTPError, ValueError, TypeError, KeyError):
+            raise TableError(503) from None
 
     async def combat_mechanics(self, token, context, rid, *, owners=None):
         from rpg_table.combat import mechanics
