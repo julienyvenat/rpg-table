@@ -23,7 +23,7 @@ type Check={check:string;ability:string|null;bonus:number|null};
 type Part={dice:string;bonus:number;damage_type:string};
 type Attack={id:string;kind:'weapon'|'spell';ref?:string;name?:string;class?:string;attack_bonus:number|null;damage?:Part[]};
 type Options={available:boolean;checks:Check[];attacks:Attack[]};
-type Roll={key:string;label:string;bonus:number;action:Record<string,unknown>;range?:{item:string};damage?:Part[]};
+type Roll={key:string;label:string;title:string;bonus:number;action:Record<string,unknown>;range?:{item:string};damage?:Part[]};
 type Proposal={id:string;mode:Mode;notice?:RollNotice};
 
 const TEXT={
@@ -51,6 +51,9 @@ export const NAMES:Record<string,[string,string]>={strength:['Force','Strength']
   persuasion:['Persuasion','Persuasion'],religion:['Religion','Religion'],sleight_of_hand:['Escamotage','Sleight of Hand'],stealth:['Discrétion','Stealth'],
   survival:['Survie','Survival']};
 const signed=(n:number)=>(n<0?'−':'+')+Math.abs(n);
+/** YVE-542 : « Sauvegarde de Force » et « Test de Force », jamais un « Force » seul qui ne dit pas lequel des deux. */
+export const rollTitle=(kind:string,name:string,lang:'fr'|'en')=>kind==='skill'?name:lang==='en'?`${name} ${kind==='save'?'saving throw':'check'}`
+  :`${kind==='save'?'Sauvegarde':'Test'} ${/^[AEIOUÉH]/.test(name)?'d’':'de '}${name}`;
 /** « skill/perception » → « Perception » (display only). */
 export const checkName=(check:string,lang:'fr'|'en')=>{const key=check.split('/')[1]||check;return NAMES[key]?.[lang==='fr'?0:1]||key.replace(/_/g,' ');};
 /** A secret request with a real die and a human GM: the GM rolls the die (JU-7), the player has nothing to do. */
@@ -93,12 +96,13 @@ function rollsOf(options:Options|null,catalog:Catalog,token:Token,lang:'fr'|'en'
     if(c.bonus===null){unavailable.push(name(key));continue;}
     const action=kind==='save'?{kind:'saving_throw',ability:engine(c.ability)}:{kind:'ability_check',ability:engine(c.ability),...(kind==='skill'?{skill:key}:{})};
     // The sheet's bonus is declared: the engine keeps it (Jack of All Trades, order grants, exhaustion included).
-    checks.push({key:c.check,label:name(key),bonus:c.bonus,action:{...action,label:name(key),...roller({modifier:c.bonus})}});
+    const title=rollTitle(kind,name(key),lang);
+    checks.push({key:c.check,label:name(key),title,bonus:c.bonus,action:{...action,label:title,...roller({modifier:c.bonus})}});
   }
   for(const a of options?.attacks||[]){
     if(a.attack_bonus===null){unavailable.push(a.kind==='spell'?TEXT[lang].spell:a.name||a.id);continue;}
     const text=a.kind==='spell'?TEXT[lang].spell:a.name||a.ref||a.id;
-    attacks.push({key:a.id,label:text,bonus:a.attack_bonus,damage:a.damage?.length?a.damage:undefined,range:a.kind==='weapon'&&a.ref?.startsWith('equipment/')?{item:a.ref}:undefined,
+    attacks.push({key:a.id,label:text,title:text,bonus:a.attack_bonus,damage:a.damage?.length?a.damage:undefined,range:a.kind==='weapon'&&a.ref?.startsWith('equipment/')?{item:a.ref}:undefined,
       action:{kind:'attack_roll',label:text,target,...roller({modifier:a.attack_bonus})}});
   }
   return {checks,attacks,unavailable};
@@ -143,7 +147,7 @@ export function OneClickRolls({table,catalog,token,targets,attacks=false,request
   const fallback=async(roll:Roll,mode:Mode,entered?:number[])=>{
     if(request)return respond(request,mode,entered);
     const expression=`1d${sides}${signed(roll.bonus).replace('−','-')}${mode==='normal'?'':mode==='advantage'?' adv':' dis'}`;
-    const answer=await table.mutate('/rolls',{expression,reason:roll.label,lang:table.lang,...(entered?{entered}:{})});
+    const answer=await table.mutate('/rolls',{expression,reason:roll.title,lang:table.lang,...(entered?{entered}:{})});
     if(answer)setRaw(answer);
   };
   const finish=async(roll:Roll,mode:Mode,id?:string,faces?:number[])=>{
@@ -196,11 +200,11 @@ export function OneClickRolls({table,catalog,token,targets,attacks=false,request
       :(['save','skill','ability'] as const).map(kind=>{const items=list.filter(r=>r.key.startsWith(kind+'/'));
         return items.length>0&&<details key={kind} open={kind==='skill'||items.some(r=>!!requestOf(r))}><summary>{kind==='save'?t.saves:kind==='skill'?t.skills:t.abilities}</summary>
           <div className="roll-buttons">{items.map(r=><button key={r.key} type="button" className={'roll-button'+(current?.key===r.key?' chosen':'')+(requestOf(r)?' requested':'')}
-            aria-describedby={requestOf(r)?'asked-'+r.key:undefined} disabled={busy} onClick={()=>start(r)}>{r.label} <strong>{signed(r.bonus)}</strong>
+            aria-describedby={requestOf(r)?'asked-'+r.key:undefined} disabled={busy} onClick={()=>start(r)}>{r.title} <strong>{signed(r.bonus)}</strong>
             {requestOf(r)&&<span id={'asked-'+r.key} className="sr-only">{t.asked}</span>}</button>)}</div></details>;})}
     {current&&proposal&&<form className="fields proposal" onSubmit={e=>{e.preventDefault();
         if(dice.mode==='server')finish(current,chosen);else if(ready)(proposal.id?finish(current,chosen,proposal.id,typed):fallback(current,chosen,typed));}}>
-      <p className="eyebrow">{current.label} {signed(current.bonus)}</p>
+      <p className="eyebrow">{current.title} {signed(current.bonus)}</p>
       {proposal.notice&&<p className="small notice" role="status">{proposal.notice.message}</p>}
       {modes.length>1&&<div className="roll-modes" role="group">{modes.map(m=><button key={m} type="button"
         className={chosen===m?'toggle on':'toggle'} aria-pressed={chosen===m} onClick={()=>pick(m)}>{t[m]}{proposal.mode===m&&proposal.id?` (${t.proposed})`:''}</button>)}</div>}
@@ -300,7 +304,7 @@ function OneClickResult({result,roll,attack,lang,module}:{result:any;roll:Roll;a
   const degree=test.degree?module.degrees.find(d=>d.id===test.degree)?.label||test.degree:null;
   const verdict=degree||(attack?(test.success?t.hit:t.miss):test.success===null||test.success===undefined?t.gm:test.success?t.success:t.failure);
   return <div className="roll-result" role="status">
-    <p className="eyebrow">{roll.label}</p>
+    <p className="eyebrow">{roll.title}</p>
     <p className="die">{test.kept}{Array.isArray(test.dice)&&test.dice.length>1&&<small> ({test.dice.join(', ')})</small>}</p>
     <p>{typeof test.modifier==='number'&&<>{signed(test.modifier)} = </>}<strong data-field="total">{test.total}</strong></p>
     <p className="verdict"><strong>{verdict}</strong>{test.critical&&!degree?` — ${t.critical}`:''}</p>

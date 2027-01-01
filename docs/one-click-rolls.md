@@ -1,7 +1,9 @@
 # Jets en un clic (CDC Jets en un clic, lots 1 et 2)
 
-Le joueur lance depuis l'onglet Fiche (tests, sauvegardes, compétences) et l'onglet Combat (attaques d'arme et de sort)
-de son téléphone, en un geste, au dé de la table ou au vrai dé. La table ne calcule aucune règle.
+Le joueur lance depuis l'onglet Fiche (tests, sauvegardes, compétences ; présent en narration, exploration et combat,
+YVE-542) et l'onglet Combat (attaques d'arme et de sort) de son téléphone, en un geste, au dé de la table ou au vrai dé.
+La table ne calcule aucune règle. Hors narration, l'inventaire est dans l'onglet Fiche. Un jet de sauvegarde se nomme
+« Sauvegarde de Force », un test de caractéristique « Test de Force » (bouton, jet en cours, motif envoyé).
 
 ## Jets de la fiche (JU-1)
 
@@ -103,6 +105,9 @@ MCP `hidden_roll` (MJ humain, MJ IA, Claude MJ par `gm_request_roll`).
 - Télé (JU-16) : chaque jet public s'affiche quelques secondes avec le chiffre du dé, le bonus et le total (icône du vrai
   dé ou du dé virtuel) ; un jet corrigé remplace l'affichage. Les jets secrets du MJ n'y arrivent pas.
 - Journal (JU-17) : tous les jets, au dé de la table comme au vrai dé, y vont ; `data.source` (`manual` ou `server`) donne
-  l'icône dans la page du journal du hub.
+  l'icône dans la page du journal du hub. Le texte de l'entrée donne le motif et le détail :
+  « Sauvegarde de Force · Brunhild : 14 + 5 = 19 » (YVE-542).
+- MJ (YVE-542) : « Derniers jets » en haut de son écran (les quatre derniers jets des autres, secrets marqués 🔒) et le
+  jet qui arrive, quelques secondes en bas à gauche, avec le même détail que la télé.
 - Correction (JU-15) : bouton « Corriger » sur le jet du fil du récit, pour son auteur et pour le MJ ; détail dans
   `docs/dice.md`.

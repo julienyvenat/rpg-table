@@ -401,6 +401,8 @@ article.undone p{text-decoration:line-through;opacity:.65}
 .tv-roll{display:flex;align-items:baseline;gap:.9rem;flex-wrap:wrap;padding:.7rem 1.1rem;border-radius:var(--da-radius);background:rgba(0,0,0,.82);color:#fff;font-size:1.6rem;border:1px solid var(--da-line)}
 .tv-roll .roll-source{font-size:1.8rem}.tv-roll-who{opacity:.85;font-size:1.2rem}.tv-roll-total{font-size:2.6rem;margin-left:auto}
 .tv-roll.crit{border-color:#e6b422}.tv-roll.fumble{border-color:#c0392b}
+.gm-roll.secret>span:first-child,.gm-roll-toast.secret{color:var(--private)}.gm-rolls strong{font-size:1.1rem}
+.gm-roll-toast{position:fixed;left:1rem;bottom:1rem;z-index:30;display:flex;gap:.8rem;align-items:baseline;max-width:min(560px,92vw);margin:0;padding:.7rem 1rem;border-radius:var(--da-radius);background:rgba(0,0,0,.86);color:#fff;border:1px solid var(--da-gold)}
 /* Écran de ralliement de la télé (ES-3) : lisible à 3 m, fond sombre. */
 .tv-rally{max-width:1200px;text-align:center}.tv-rally h1{font-size:clamp(2.4rem,5vw,4rem)}.tv-rally>p{font-size:clamp(1.2rem,2.4vw,1.8rem)}
 .tv-rally-body{display:flex;flex-wrap:wrap;gap:4vw;justify-content:center;align-items:flex-start;margin-top:3vh}

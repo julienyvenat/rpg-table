@@ -53,7 +53,7 @@ def test_player_switches_game_in_one_gesture_and_finds_the_table_as_left(server,
     # ART-8 : onglet, brouillon et position de cette table.
     page.get_by_role('button', name='Récit').click()
     page.get_by_role('textbox', name='Votre message').fill('Je garde ce brouillon')
-    page.get_by_role('button', name='Inventaire').click()
+    page.get_by_role('button', name='Découvertes').click()
     page.evaluate('document.body.style.minHeight = "3000px"; window.scrollTo(0, 400)')
     # ART-7 : le sélecteur, dans le coin, ouvre l'autre partie d'un geste.
     page.get_by_role('button', name='Mes parties').click()
@@ -68,13 +68,13 @@ def test_player_switches_game_in_one_gesture_and_finds_the_table_as_left(server,
     took = page.evaluate('performance.timeOrigin + performance.now()') - left
     assert took < 2000, took
     # L'autre table démarre de son propre état (rien n'est mélangé entre parties).
-    assert page.get_by_role('button', name='Inventaire').get_attribute('aria-current') is None
+    assert page.get_by_role('button', name='Découvertes').get_attribute('aria-current') is None
     # Retour : la première table est exactement comme on l'a laissée.
     page.get_by_role('button', name='Mes parties').click()
     page.get_by_role('navigation', name='Changer de partie').get_by_role('link', name='Tonight').click()
     page.wait_for_url(f'**/sessions/{SESSION}')
     page.locator('h1.table-name', has_text='Tonight').wait_for()
-    expect_current = page.get_by_role('button', name='Inventaire')
+    expect_current = page.get_by_role('button', name='Découvertes')
     expect_current.wait_for()
     assert expect_current.get_attribute('aria-current') == 'page'
     page.evaluate('document.body.style.minHeight = "3000px"')

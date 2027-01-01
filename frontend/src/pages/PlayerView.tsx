@@ -55,8 +55,10 @@ import type {Character,Mode,Snapshot} from '../types';
 type Tab='recit'|'fiche'|'inventaire'|'lore'|'actions'|'decouvertes'|'combat'|'carnet';
 const TABS:Record<Mode,[Tab,string][]>={
   narration:[['recit','Récit'],['fiche','Fiche'],['inventaire','Inventaire'],['lore','Lore'],['carnet','Carnet']],
-  exploration:[['actions','Actions'],['decouvertes','Découvertes'],['inventaire','Inventaire'],['recit','Récit'],['carnet','Carnet']],
-  combat:[['combat','Combat'],['recit','Récit'],['carnet','Carnet']],
+  // YVE-542 : les jets de la fiche (sauvegardes, tests) se lancent dans tous les modes ; hors narration, l'inventaire est
+  // dans la fiche (cinq onglets tiennent à 390 px, six non).
+  exploration:[['actions','Actions'],['fiche','Fiche'],['decouvertes','Découvertes'],['recit','Récit'],['carnet','Carnet']],
+  combat:[['combat','Combat'],['fiche','Fiche'],['recit','Récit'],['carnet','Carnet']],
 };
 const QUICK:[string,string][]=[['Observer','J’observe attentivement les environs.'],['Fouiller','Je fouille les lieux.'],['Se déplacer','Je me déplace vers '],['Parler','Je parle à ']];
 
@@ -156,7 +158,7 @@ export function PlayerView({table}:{table:Table}){
       {tab==='fiche'&&own&&<HelpTip help={help} id="jet" current={tip}/>}
       {tab==='fiche'&&own&&<OneClickRolls table={table} catalog={catalog} token={own} requests={rolls.items.filter(r=>r.kind==='requested'&&r.target_sub===me!.subject)}/>}
       {tab==='carnet'&&<NotebookPanel table={table} notice={notebook} others={(party?.characters||[]).filter(c=>c.ref!==mine?.ref&&c.ref.startsWith('characters:character/')).map(c=>({ref:c.ref.replace(/^characters:/,''),name:c.name||choices.names[c.ref]||'—'}))}/>}
-      {tab==='inventaire'&&<Inventory character={mine}/>}
+      {(tab==='inventaire'||tab==='fiche'&&mode!=='narration')&&<Inventory character={mine}/>}
       {(tab==='lore'||tab==='decouvertes')&&<Discoveries snapshot={snapshot}/>}
       {tab==='actions'&&<HelpTip help={help} id="actions" current={tip}/>}
       {tab==='actions'&&<QuickActions scope={keptScope(table)} act={act} busy={table.busy||(context!.gm_type==='ai'&&Boolean(context!.character_ref)&&context!.agents_ready&&ai.disabled)}/>}

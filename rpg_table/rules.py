@@ -36,7 +36,7 @@ CATALOG_TTL = 300  # seconds: a changed rules definition reaches the table witho
 MODULE_RETRY = 10  # seconds: an unreadable module is not asked again on every click (the room lock is held)
 MODULE_FACETS = ('resolution', 'action_economy', 'abilities_skills', 'currency', 'grid')
 IDENT = re.compile(r'[a-z][a-z0-9_]{0,39}')
-ROLL_EXPRESSIONS = {'single': '1d20', 'highest': '1d20 adv', 'lowest': '1d20 dis'}
+ROLL_EXPRESSIONS = {'single': '1d20{}', 'highest': '1d20{} adv', 'lowest': '1d20{} dis'}
 
 
 def now():
@@ -491,6 +491,42 @@ def name_of(token, lang):
     return token['name'].get(lang) or token['name'].get('en') or token['name'].get('fr')
 
 
+# Display names of a roll (YVE-542), French then English; the rules say which roll it is.
+ABILITY_NAMES = {'str': ('Force', 'Strength'), 'dex': ('Dextérité', 'Dexterity'), 'con': ('Constitution', 'Constitution'),
+                 'int': ('Intelligence', 'Intelligence'), 'wis': ('Sagesse', 'Wisdom'), 'cha': ('Charisme', 'Charisma')}
+SKILL_NAMES = {'acrobatics': ('Acrobaties', 'Acrobatics'), 'animal_handling': ('Dressage', 'Animal Handling'), 'arcana': ('Arcanes', 'Arcana'),
+               'athletics': ('Athlétisme', 'Athletics'), 'deception': ('Tromperie', 'Deception'), 'history': ('Histoire', 'History'),
+               'insight': ('Intuition', 'Insight'), 'intimidation': ('Intimidation', 'Intimidation'),
+               'investigation': ('Investigation', 'Investigation'), 'medicine': ('Médecine', 'Medicine'), 'nature': ('Nature', 'Nature'),
+               'perception': ('Perception', 'Perception'), 'performance': ('Représentation', 'Performance'),
+               'persuasion': ('Persuasion', 'Persuasion'), 'religion': ('Religion', 'Religion'),
+               'sleight_of_hand': ('Escamotage', 'Sleight of Hand'), 'stealth': ('Discrétion', 'Stealth'), 'survival': ('Survie', 'Survival')}
+TEST_NAMES = {'saving_throw': ('Sauvegarde', 'Saving throw'), 'ability_check': ('Test', 'Check'), 'attack_roll': ('Attaque', 'Attack'),
+              'damage': ('Dégâts', 'Damage'), 'healing': ('Soins', 'Healing'), 'recharge': ('Recharge', 'Recharge')}
+
+
+def roll_reason(action, roll, tokens, lang, visibility):
+    """« Sauvegarde de Force · Brunhild » (YVE-542): what was rolled and by whom, never the roll's id. The action's label (a
+    weapon, a trap) follows unless it only repeats the ability or skill. A public roll names only a player character: a
+    creature may be out of the party's sight, behind a wall or unidentified, and players never learn its name from a roll."""
+    fr = lang == 'fr'
+    test = roll.get('test') or action.get('kind')
+    skill = SKILL_NAMES.get(str(roll.get('skill') or action.get('skill') or '').removeprefix('skill/'))
+    ability = ABILITY_NAMES.get(str(roll.get('ability') or action.get('ability') or '')[:3])
+    subject = (skill or ability or ('', ''))[0 if fr else 1]
+    if test in ('saving_throw', 'ability_check') and subject:
+        title = (('Sauvegarde ' if test == 'saving_throw' else 'Test ') + ('d’' if subject[0] in 'AEIOUÉH' else 'de ') + subject
+                 if fr else f"{subject} {'saving throw' if test == 'saving_throw' else 'check'}")
+    else:
+        title = TEST_NAMES.get(test, ('', ''))[0 if fr else 1]
+    label = action.get('label').strip() if isinstance(action.get('label'), str) else ''
+    if label.lower() in (subject.lower(), title.lower()):
+        label = ''
+    token = next((t for t in tokens if t['id'] == roll.get('creature')), None)
+    who = name_of(token, lang) if token and (visibility == 'gm' or token['source_ref'].startswith('characters:')) else ''
+    return ' · '.join(part for part in (title, label, who) if part)[:200] or action['kind']
+
+
 def creature_of(token, state, lang, sheet=None, monster=None, overrides=None, ground=0):
     """One contract creature per token; sheet data comes from rpg-characters, play data from the table. `ground`: the
     altitude of the ground under it (an altitude zone, HA-6)."""
@@ -907,15 +943,19 @@ def fallers(data, state):
 
 
 def required_dice(rolls):
-    """Expression for the table's own dice, from the contract's dice description."""
+    """Expression for the table's own dice, from the contract's dice description, with the bonus rpg-rules adds to them
+    (YVE-542): the roll every screen and the journal show has the total of the resolution, not the bare die."""
+    signed = lambda value: f'{value:+d}' if value else ''
     expressions = []
     for roll in rolls:
         dice = roll.get('dice') or {}
         count, faces, keep = dice.get('count'), dice.get('faces'), dice.get('keep')
         if keep in ROLL_EXPRESSIONS and faces == 20:
-            expressions.append(ROLL_EXPRESSIONS[keep])
+            modifier = roll.get('modifier')
+            expressions.append(ROLL_EXPRESSIONS[keep].format(signed(modifier) if type(modifier) is int else ''))
         elif keep == 'sum' and type(count) is int and type(faces) is int and 1 <= count <= 100 and 2 <= faces <= 1000:
-            expressions.append(f'{count}d{faces}')
+            bonus = sum(value for value in (roll.get('bonus'), roll.get('critical_bonus')) if type(value) is int)
+            expressions.append(f'{count}d{faces}{signed(bonus)}')
         else:
             return None
     return expressions
@@ -1121,9 +1161,9 @@ class Resolver:
                 visibility = visibility_of(roll) if visibility_of else command.visibility
                 receipt = RollCommand(operation_id=uuid5(command.operation_id, f'{step_prefix}{step}:{roll["id"]}'),
                     expression=expression, visibility=visibility,
-                    reason=((request['action'].get('label') or request['action']['kind']) + ' · ' + roll['id'])[:200],
-                    lang=command.lang)
-                event, created = self.store.roll(session_id, context['campaign_ref'], actor['sub'], receipt)
+                    reason=roll_reason(request['action'], roll, state['tokens'], command.lang, visibility), lang=command.lang)
+                # A replay (a fall finished after the rules came back) takes the roll already made for this step.
+                event, created = self.store.roll(session_id, context['campaign_ref'], actor['sub'], receipt, internal=True)
                 if created:
                     events.append(event)
                 entered.append({'id': roll['id'], 'dice': event['payload']['dice']})
@@ -1132,7 +1172,7 @@ class Resolver:
             data = await self.gateway.resolve(edition, request, command.lang, rid)
         return data, request, events, server_rolls
 
-    def typed_rolls(self, session_id, context, actor, command, data, visibility_of):
+    def typed_rolls(self, session_id, context, actor, command, data, visibility_of, tokens):
         """Real dice (JU-16, JU-17): a d20 test that rpg-rules settled with the dice the player typed leaves a roll of the
         table, as the table's own dice do: it reaches the TV and the journal (source `manual`) and can be corrected (JU-15).
         An unreadable roll never blocks the resolution: rpg-rules stays the authority."""
@@ -1145,12 +1185,13 @@ class Resolver:
             if not (isinstance(dice, list) and dice and all(type(d) is int for d in dice) and type(modifier) is int and isinstance(roll_id, str)):
                 continue
             mode = {'advantage': ' adv', 'disadvantage': ' dis'}.get(effect.get('mode'), '') if len(dice) == 2 else ''
+            roll = {'id': roll_id, 'creature': effect.get('creature'), 'test': roll_id.split(':')[0]}
+            visibility = visibility_of(roll)
             receipt = RollCommand(operation_id=uuid5(command.operation_id, 'typed:' + roll_id),
-                expression='1d20' + (f'{modifier:+d}' if modifier else '') + mode,
-                visibility=visibility_of({'id': roll_id, 'creature': effect.get('creature')}),
-                reason=((command.action.get('label') or command.action['kind']) + ' · ' + roll_id)[:200], lang=command.lang, entered=dice)
+                expression='1d20' + (f'{modifier:+d}' if modifier else '') + mode, visibility=visibility,
+                reason=roll_reason(command.action, roll, tokens, command.lang, visibility), lang=command.lang, entered=dice)
             try:
-                event, created = self.store.roll(session_id, context['campaign_ref'], actor['sub'], receipt)
+                event, created = self.store.roll(session_id, context['campaign_ref'], actor['sub'], receipt, internal=True)
             except (TableError, ValueError):
                 continue
             if created:
@@ -1359,7 +1400,7 @@ class Resolver:
             data, request, roll_events, server_rolls = await self.run(state, context, request, command, actor, session_id, rid,
                 visibility_of=visibility_of, trace=trace)
             if command.dice == 'manual':
-                roll_events += self.typed_rolls(session_id, context, actor, command, data, visibility_of)
+                roll_events += self.typed_rolls(session_id, context, actor, command, data, visibility_of, state['tokens'])
             if system and (data.get('referral') or {}).get('reason') == 'rules_unavailable':
                 # Not recorded: the next replay of its cause tries the fall again (its dice keep their operation ids).
                 # Any other referral goes to the GM's queue, as for any resolution.
