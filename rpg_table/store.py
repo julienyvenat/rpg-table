@@ -132,6 +132,15 @@ def roll_view(row):
         'created_at': row.created_at, 'payload': row.payload}
 
 
+def roll_text(payload, reason, lang):
+    """Journal line of a roll (YVE-542): « Sauvegarde de Force · Brunhild : 14 + 5 = 19 », the same detail as the screens
+    (the kept die, every die thrown when there are more, the bonus, the total)."""
+    kept, dice, modifier = payload['kept'], payload['dice'], payload['modifier']
+    detail = ' + '.join(str(die) for die in kept) + (f" ({', '.join(str(die) for die in dice)})" if len(dice) > len(kept) else '')
+    detail += (f' + {modifier}' if modifier > 0 else f' − {-modifier}' if modifier else '') + f" = {payload['total']}"
+    return (reason or payload['expression']) + (' : ' if lang == 'fr' else ': ') + detail
+
+
 def correction_view(row, correction):
     """The corrected roll as a live event of its own (its own id, so a screen that knows the roll still takes it)."""
     return {'v': 1, 'type': 'roll.corrected', 'event_id': correction['event_id'], 'seq': row.seq,
@@ -470,7 +479,7 @@ class Store(ActionStore, HiddenRollStore, VisionStore, ObserverChatStore):
         row = RollRecord(id=ident, session_id=room.id, seq=room.seq, actor_sub=actor_sub,
             operation_id=operation, command_hash=digest, visibility=visibility, payload=payload,
             created_at=datetime.now(timezone.utc).isoformat().replace('+00:00', 'Z'))
-        entry = {'event_id': ident, 'type': 'roll', 'text': 'Initiative', 'visibility': visibility,
+        entry = {'event_id': ident, 'type': 'roll', 'text': roll_text(payload, 'Initiative', 'en'), 'visibility': visibility,
             'data': payload | {'source_ref': 'table:table/' + room.id}}
         db.add_all([row, JournalDelivery(event_id=ident, session_id=room.id, entry=entry)])
         return roll_view(row)
@@ -577,7 +586,7 @@ class Store(ActionStore, HiddenRollStore, VisionStore, ObserverChatStore):
             row = RollRecord(id=ident, session_id=session_id, seq=room.seq, actor_sub=actor_sub,
                 operation_id=operation, command_hash=command_hash, visibility=command.visibility, payload=payload,
                 created_at=datetime.now(timezone.utc).isoformat().replace('+00:00', 'Z'))
-            entry = {'event_id': ident, 'type': 'roll', 'text': command.reason,
+            entry = {'event_id': ident, 'type': 'roll', 'text': roll_text(payload, command.reason, command.lang),
                 'visibility': command.visibility, 'data': payload | {'source_ref': 'table:table/' + session_id}}
             db.add_all([room, row, JournalDelivery(event_id=ident, session_id=session_id, entry=entry)])
             db.commit()

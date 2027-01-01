@@ -42,10 +42,11 @@ class Rules:
             rid = 'saving_throw:' + action['rollers'][0]
             if rid not in rolls:
                 data = {'outcome': 'roll_required', 'rolls': [{'id': rid, 'creature': action['rollers'][0], 'test': 'saving_throw',
-                        'dice': {'count': 1, 'faces': 20, 'keep': 'single'}}]}
+                        'ability': action['ability'], 'dice': {'count': 1, 'faces': 20, 'keep': 'single'}, 'modifier': 5}]}
             else:
-                data = {'outcome': 'effects', 'effects': [{'brick': 'outcome.d20_test', 'creature': action['rollers'][0],
-                        'dice': rolls[rid]['dice'], 'success': rolls[rid]['dice'][0] >= 10}]}
+                data = {'outcome': 'effects', 'effects': [{'brick': 'outcome.d20_test', 'creature': action['rollers'][0], 'roll_id': rid,
+                        'dice': rolls[rid]['dice'], 'kept': rolls[rid]['dice'][0], 'modifier': 5, 'total': rolls[rid]['dice'][0] + 5,
+                        'success': rolls[rid]['dice'][0] >= 10}]}
         elif kind == 'apply_condition':
             instance = {'id': action['condition'], 'instance': action['condition'], 'applied_at': payload['context']['clock_seconds'],
                         'expires_at': payload['context']['clock_seconds'] + 6, 'end_triggers': [{'brick': 'end.rounds', 'count': 1}]}
@@ -135,6 +136,56 @@ def test_server_dice_are_table_rolls_and_a_retry_never_rolls_again(table):
     assert len(rules.requests) == count and live.client.get(path(live, 'rolls'), headers=auth(live)).json()['total'] == 1
     changed = command | {'action': {**command['action'], 'dc': 15}}
     assert live.client.post(path(live, 'resolve'), headers=auth(live), json=changed).status_code == 409
+
+
+def journal(live):
+    from sqlmodel import Session, select
+    from rpg_table.store import JournalDelivery
+    with Session(live.app.state.store.engine) as db:
+        return [row.entry for row in db.exec(select(JournalDelivery)).all() if row.entry['type'] == 'roll']
+
+
+@pytest.mark.parametrize('dice', ['server', 'manual'])
+def test_a_rules_roll_shows_the_same_total_everywhere_with_a_readable_name(table, dice):
+    """YVE-542 (test de Julien) : la sauvegarde de Force de Brunhild, 14 + 5 = 19 au téléphone, 14 au fil du MJ. Le jet
+    enregistré porte le bonus appliqué par rpg-rules et se nomme « Sauvegarde de Force · <personnage> », jamais par
+    l'identifiant du jet ; le journal donne le détail et le total."""
+    live, rules, (hero, _) = table
+    action = {'kind': 'saving_throw', 'ability': 'str', 'dc': 10, 'rollers': [hero], 'label': 'Force'}
+    extra = {'dice': 'manual', 'rolls': [{'id': 'saving_throw:' + hero, 'dice': [14]}]} if dice == 'manual' else {}
+    done = resolve(live, action, lang='fr', **extra)
+    test = done['rules']['effects'][0]
+    [roll] = [r['payload'] for r in live.client.get(path(live, 'rolls'), headers=auth(live)).json()['items']]
+    assert (roll['kept'], roll['modifier'], roll['total']) == ([test['kept']], 5, test['total'])
+    assert roll['reason'] == 'Sauvegarde de Force · Aubergiste'
+    [entry] = journal(live)
+    assert entry['text'] == f"Sauvegarde de Force · Aubergiste : {test['kept']} + 5 = {test['total']}"
+    assert 'saving_throw' not in json.dumps([roll['reason'], entry['text']])
+
+
+def test_a_roll_of_a_hidden_creature_stays_the_gms_name_included(table):
+    """YVE-542 : le nom d'une créature cachée n'apparaît que dans un jet secret, que ni les joueurs ni la télé ne reçoivent."""
+    live, rules, (_, dragon) = table
+    resolve(live, {'kind': 'saving_throw', 'ability': 'wis', 'dc': 10, 'rollers': [dragon]}, lang='en')
+    [roll] = [r['payload'] for r in live.client.get(path(live, 'rolls'), headers=auth(live)).json()['items']]
+    assert roll['visibility'] == 'gm' and roll['reason'] == 'Wisdom saving throw · GM_SECRET_DRAGON'
+    assert live.client.get(path(live, 'rolls'), headers=auth(live, 'alice')).json()['total'] == 0
+    assert [e['visibility'] for e in journal(live)] == ['gm']
+
+
+def test_a_roll_name_never_gives_away_an_unidentified_creature():
+    """YVE-542 : une créature que le groupe n'a pas identifiée reste « Créature inconnue » dans un jet public ; l'arme
+    nommée par l'action suit le test, le libellé qui répète la caractéristique disparaît."""
+    from rpg_table.rules import roll_reason
+    tokens = [{'id': 'token/1', 'name': {'en': 'Gwen'}, 'source_ref': 'codex:npc/gwen', 'identified': False}]
+    attack = {'kind': 'attack_roll', 'label': 'Cimeterre'}
+    roll = {'id': 'attack_roll:token/2', 'creature': 'token/1', 'test': 'attack_roll'}
+    assert roll_reason(attack, roll, tokens, 'fr', 'public') == 'Attaque · Cimeterre · Créature inconnue'
+    assert roll_reason(attack, roll, tokens, 'fr', 'gm') == 'Attaque · Cimeterre · Gwen'
+    check = {'kind': 'ability_check', 'ability': 'intelligence', 'label': 'Intelligence'}
+    assert roll_reason(check, {'creature': 'token/9', 'test': 'ability_check'}, tokens, 'fr', 'public') == "Test d'Intelligence"
+    skill = {'kind': 'ability_check', 'ability': 'str', 'skill': 'athletics'}
+    assert roll_reason(skill, {'test': 'ability_check'}, tokens, 'en', 'public') == 'Athletics check'
 
 
 @pytest.mark.parametrize('source', [None, {'item': 'equipment/longbow'}])
@@ -234,7 +285,9 @@ def test_real_dice_round_trip(table):
     done = resolve(live, {'kind': 'saving_throw', 'ability': 'dex', 'dc': 10, 'rollers': [hero]}, dice='manual',
                    rolls=[{'id': 'saving_throw:' + hero, 'dice': [17]}])
     assert done['rules']['effects'][0]['success'] is True
-    assert live.client.get(path(live, 'rolls'), headers=auth(live)).json()['total'] == 0
+    # The typed die becomes a roll of the table (JU-16), never a die the table rolled itself.
+    [roll] = live.client.get(path(live, 'rolls'), headers=auth(live)).json()['items']
+    assert (roll['payload']['source'], roll['payload']['dice']) == ('manual', [17])
 
 
 def test_players_resolve_only_their_character_with_what_they_see(table):
