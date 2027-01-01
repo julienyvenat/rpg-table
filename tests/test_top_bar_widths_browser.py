@@ -7,7 +7,7 @@ import json
 import pytest
 
 from tests.support.rules_module import SF2E, table_view
-from tests.test_modes_browser import ALICE, COMBAT, SESSION, Table, browser, server, state  # noqa: F401 (fixtures)
+from tests.test_modes_browser import ALICE, COMBAT, GM, SESSION, Table, browser, server, state  # noqa: F401 (fixtures)
 
 pytest.importorskip('playwright.sync_api')
 
@@ -45,5 +45,21 @@ def test_player_top_bar_never_widens_the_page_from_320_to_1100(server, browser, 
         if max(found.values()) > width:
             overflowing.append((width, found))
     assert not overflowing, overflowing
+    assert not table.errors, table.errors
+    page.close()
+
+
+def test_tv_action_pips_keep_their_height_on_a_small_table_screen(server, browser):
+    """Relecture de YVE-546 : sur la TV, les pips empilés en colonne prenaient la hauteur de deux lignes entre 900 et 1200 px
+    quand ils pouvaient passer à la ligne."""
+    page = browser.new_page(viewport={'width': 1400, 'height': 768})
+    table = Table(page, 'gm', GM, state('combat', combat=COMBAT))
+    page.goto(f'{server}/sessions/{SESSION}/tv')
+    pip = page.locator('.tv-side .economy .resource').first
+    pip.wait_for()
+    wide = pip.bounding_box()['height']
+    page.set_viewport_size({'width': 1024, 'height': 768})
+    page.evaluate('new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))')
+    assert pip.bounding_box()['height'] < wide * 1.3, (pip.bounding_box(), wide)
     assert not table.errors, table.errors
     page.close()
