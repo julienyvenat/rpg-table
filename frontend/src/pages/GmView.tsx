@@ -21,6 +21,7 @@ import {GmHiddenRolls} from '../components/HiddenRolls';
 import {LootPanel} from '../components/Loot';
 import {MarketPanel} from '../components/Market';
 import {InitiativeBar} from '../components/InitiativeBar';
+import {CombatLauncher,RefusalNote,RemoveToken} from '../components/CombatLauncher';
 import {TurnEconomy} from '../components/TurnEconomy';
 import {useRulesModule} from '../hooks/useRulesModule';
 import {PresentationView} from '../components/PresentationView';
@@ -56,7 +57,7 @@ import {MODES,ORDER,label,op} from '../modes';
 import {useNextView} from '../hooks/useNextView';
 import type {Table} from '../hooks/useTable';
 import {useViewTiming,viewRequested} from '../timings';
-import type {Element,Rect,Snapshot} from '../types';
+import type {Element,Mode,Rect,Snapshot} from '../types';
 import {partyCells} from '../effects/cells';
 
 export function GmView({table}:{table:Table}){
@@ -64,6 +65,10 @@ export function GmView({table}:{table:Table}){
   useKeptScroll(keptScope(table));  // ART-8 : position gardée pour cette partie
   const snapshot=game.snapshot!;
   const mode=snapshot.mode||'narration';
+  // YVE-543 : après « Terminer le combat », la table propose de revenir au mode d'avant le combat.
+  const previousKey=`rpg-table.mode.before-combat.${session}`;
+  const previous=useRef<Mode>((()=>{try{const kept=sessionStorage.getItem(previousKey);return kept==='narration'||kept==='exploration'?kept:'exploration';}catch{return 'exploration';}})());
+  if(mode!=='combat'&&previous.current!==mode){previous.current=mode;try{sessionStorage.setItem(previousKey,mode);}catch{}}
   useViewTiming(mode,game.transient);
   useNextView(snapshot,session,'gm');
   // H-1/H-2: with an AI GM, the human holding the GM role is the host: same omniscient view, read-only,
@@ -135,6 +140,7 @@ export function GmView({table}:{table:Table}){
     <main className="gm-main">
       <Notice table={table}/>
       <ConnectionLost table={table}/>
+      {mode==='combat'&&!host&&<CombatLauncher table={table} previous={previous.current}/>}
       <TurnPause events={game.events} snapshot={game.snapshot} lang={table.lang} host/>
       <RulesAbsent table={table} gm/>
       <GmRolls events={game.events} lang={table.lang} subject={me!.subject} since={snapshot.last_seq} nameOf={subject=>players.find(p=>p.subject===subject)?.label||(subject.startsWith('service/')?'MJ IA':table.lang==='en'?'A player':'Un joueur')}/>
@@ -171,8 +177,7 @@ export function GmView({table}:{table:Table}){
       {mode==='combat'&&<div className="columns">
         <div className="column">{map}<GmZones table={table} readonly={host}/><ActiveZones table={table} zones={active.zones} gm readonly={host} onMove={setMoving}/><VisionControls table={table} readonly={host}/></div>
         <div className="column"><section className="panel"><div className="section-title"><h2>Initiative</h2><span>{snapshot.combat?`Round ${snapshot.combat.round}`:'Hors combat'}</span></div>
-          <Initiative snapshot={snapshot} party={table.party} gm/>
-          {!host&&<div className="controls">{snapshot.phase!=='combat'?<button disabled={!snapshot.tokens.length} onClick={()=>send('combat.start',{token_ids:snapshot.tokens.map(t=>t.id)})}>Lancer l’initiative</button>:<><button onClick={()=>send('combat.next',{})}>Tour suivant</button><button className="quiet" onClick={()=>send('combat.end',{})}>Terminer le combat</button></>}</div>}</section>
+          <Initiative snapshot={snapshot} party={table.party} gm/></section>
           <section className="panel"><h2>Points de vie</h2><PartyBar table={table} compact/></section>
           {pose}{!host&&<Dice table={table}/>}{feed}</div>
       </div>}
@@ -310,7 +315,9 @@ function Tokens({table,choices}:{table:Table;choices:ReturnType<typeof useChoice
           title="Corriger l’altitude du pion, sans règle de déplacement (0 = au sol)"
           onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();e.currentTarget.blur();}}}
           onBlur={e=>{const value=Number(e.currentTarget.value);if(e.currentTarget.value!==''&&Number.isFinite(value)&&value!==(t.altitude_m||0))update({altitude_m:value});}}/></label>
-        {snapshot.vision&&<button className="secondary small" aria-pressed={Boolean(t.through_walls)} title="Laisser ce pion traverser les murs (passe-muraille, forme gazeuse)" onClick={()=>update({through_walls:!t.through_walls})}>Passe-muraille</button>}</li>;})}</ul>
+        {snapshot.vision&&<button className="secondary small" aria-pressed={Boolean(t.through_walls)} title="Laisser ce pion traverser les murs (passe-muraille, forme gazeuse)" onClick={()=>update({through_walls:!t.through_walls})}>Passe-muraille</button>}
+        <RemoveToken table={table} token={t}/></li>;})}</ul>
+    <RefusalNote table={table} types={['token.delete']}/>
     <form onSubmit={async e=>{e.preventDefault();await table.mutate('/tokens',{expected_version:snapshot.version,source_ref:source||choices.choices[0]?.ref||context.participants.find(p=>p.character_ref)?.character_ref,name:{fr:name||choices.choices.find(c=>c.ref===source)?.label||choices.choices[0]?.label||''},x,y,visibility:secret?'gm':'public',...(known?{identified:true}:{})});}}>
       <label>Personnage ou créature<select value={choices.choices.some(c=>c.ref===source)?source:''} onChange={e=>pick(e.target.value)}><option value="">Choisir…</option>{choices.choices.map(c=><option key={c.ref} value={c.ref}>{c.label}{c.kind==='npc'?' · PNJ':''}</option>)}</select></label>
       {choices.error&&<p role="alert">Les personnages et créatures sont indisponibles.</p>}

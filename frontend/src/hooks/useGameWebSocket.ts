@@ -111,6 +111,10 @@ export class VoiceFeed{
     return()=>this.target.removeEventListener('voice',handler);
   }
 }
+/** YVE-543 : refus des commandes dont le bouton affiche lui-même la raison (en français, avec le nom en cause), au lieu
+ *  du message général en haut de l'écran. */
+export const LOCAL_REFUSALS=new Set(['combat.start','combat.next','combat.end','token.delete']);
+export type Refusal={type:string;code:string;details:any[];payload:Record<string,any>};
 /** Onglet caché (YVE-539) : un joueur garde sa place ce délai, puis la connexion se ferme pour économiser sa batterie. */
 export const HIDDEN_GRACE_MS=120000;
 /** onExpire (1008 close, or 4401 when the host detaches a TV) resolves whether the socket may reconnect: a transient outage keeps the presence.
@@ -121,7 +125,7 @@ export function useGameWebSocket(session:string,enabled:boolean,onExpire:()=>boo
   const [standIn,setStandIn]=useState<string|null>(null);
   const [health,setHealth]=useState<HealthStatus|null>(null);
   const identity=useRef('');
-  const [connected,setConnected]=useState(false),[snapshot,setSnapshot]=useState<Snapshot|null>(null),[events,setEvents]=useState<Event[]>([]),[error,setError]=useState('');
+  const [connected,setConnected]=useState(false),[snapshot,setSnapshot]=useState<Snapshot|null>(null),[events,setEvents]=useState<Event[]>([]),[error,setError]=useState(''),[refusal,setRefusal]=useState<Refusal|null>(null);
   const zones=useRef(new ZoneFeed());
   const measures=useRef(new MeasureFeed());
   const drawings=useRef(new DrawingFeed());
@@ -132,7 +136,7 @@ export function useGameWebSocket(session:string,enabled:boolean,onExpire:()=>boo
   staying.current=stay;
   useEffect(()=>{
     const key=session+':'+(subject||'');
-    if(identity.current!==key){identity.current=key;sequence.current=0;pending.current.clear();seen.current.clear();setEvents([]);setSnapshot(null);setOnline([]);setStandIn(null);setHealth(null);setError('');zones.current.reset();measures.current.reset();drawings.current.reset();}
+    if(identity.current!==key){identity.current=key;sequence.current=0;pending.current.clear();seen.current.clear();setEvents([]);setSnapshot(null);setOnline([]);setStandIn(null);setHealth(null);setError('');setRefusal(null);zones.current.reset();measures.current.reset();drawings.current.reset();}
     if(!enabled)return;
     let stopped=false,retry:ReturnType<typeof setTimeout>|undefined,heartbeat:ReturnType<typeof setInterval>|undefined;
     // Écran parti après son délai de grâce, onglet caché : il revient quand on le rouvre.
@@ -156,8 +160,10 @@ export function useGameWebSocket(session:string,enabled:boolean,onExpire:()=>boo
           if(event.type.startsWith('voice.')){voice.current.emit(event.type,event.payload);return;}
           // Transcription de la séance (saisie vocale, lot 5) : même canal, éphémère ; chaque écran relit son état.
           if(event.type==='recording.updated'){voice.current.emit(event.type,event.payload);return;}
-          if(event.type==='ack'){pending.current.delete(event.request_id||'');return;}
-          if(event.type==='error'){pending.current.delete(event.request_id||'');setError(event.payload?.error?.code||'request_failed');return;}
+          if(event.type==='ack'){const sent=pending.current.get(event.request_id||'');pending.current.delete(event.request_id||'');if(sent&&LOCAL_REFUSALS.has(sent.type))setRefusal(null);return;}
+          if(event.type==='error'){const sent=pending.current.get(event.request_id||'');pending.current.delete(event.request_id||'');const code=event.payload?.error?.code||'request_failed';
+            if(sent&&LOCAL_REFUSALS.has(sent.type)){const details=event.payload?.error?.details;setRefusal({type:sent.type,code,details:Array.isArray(details)?details:[],payload:sent.payload});return;}
+            setError(code);return;}
           if(event.type==='presence.updated'){setOnline(Array.isArray(event.payload.subjects)?event.payload.subjects.filter((v:unknown)=>typeof v==='string'):[]);setStandIn(typeof event.payload.stand_in==='string'?event.payload.stand_in:null);return;}
           if(event.type==='pong'){if(event.request_id&&event.request_id===ping.id){latency=Math.min(60000,Math.round(performance.now()-ping.at));ping.id='';}return;}
           if(event.type==='zone.preview'){zones.current.push(event.payload);return;}
@@ -195,10 +201,10 @@ export function useGameWebSocket(session:string,enabled:boolean,onExpire:()=>boo
     document.addEventListener('visibilitychange',visibility);window.addEventListener('online',online);connect();if(document.visibilityState!=='visible')visibility();
     return()=>{document.removeEventListener('visibilitychange',visibility);window.removeEventListener('online',online);stopped=true;if(retry)clearTimeout(retry);if(grace)clearTimeout(grace);if(heartbeat)clearInterval(heartbeat);socket.current?.close();socket.current=null;setConnected(false);};
   },[session,enabled,lang,view,subject]);
-  const send=useCallback((type:string,payload:Record<string,unknown>)=>{const ws=socket.current;if(!ws||ws.readyState!==WebSocket.OPEN){setError('connection_required');return false;}if(pending.current.size>=100){setError('connection_required');return false;}const command={v:1,type,request_id:crypto.randomUUID(),payload};pending.current.set(command.request_id,command);ws.send(JSON.stringify(command));return true;},[]);
+  const send=useCallback((type:string,payload:Record<string,unknown>)=>{const ws=socket.current;if(!ws||ws.readyState!==WebSocket.OPEN){setError('connection_required');return false;}if(pending.current.size>=100){setError('connection_required');return false;}const command={v:1,type,request_id:crypto.randomUUID(),payload};pending.current.set(command.request_id,command);if(LOCAL_REFUSALS.has(type))setRefusal(null);ws.send(JSON.stringify(command));return true;},[]);
   // Fire-and-forget frames (live zone templates): never queued for replay, never acknowledged by the table.
   const transient=useCallback((type:string,payload:Record<string,unknown>)=>{const ws=socket.current;if(!ws||ws.readyState!==WebSocket.OPEN||ws.bufferedAmount>65536)return false;ws.send(JSON.stringify({v:1,type,request_id:crypto.randomUUID(),payload}));return true;},[]);
   // Chat vocal : commandes hors de la file de reprise (une reprise rejoint de nouveau), réponses gardées pour le chat vocal.
   const voiceSend=useCallback((type:string,payload:Record<string,unknown>)=>{const ws=socket.current;if(!ws||ws.readyState!==WebSocket.OPEN)return false;const id=crypto.randomUUID();voice.current.track(id);ws.send(JSON.stringify({v:1,type,request_id:id,payload}));return true;},[]);
-  return {connected,snapshot,events,online,standIn,error,setError,send,setSnapshot,transient,zones:zones.current,measures:measures.current,drawings:drawings.current,health,voice:voice.current,voiceSend};
+  return {connected,snapshot,events,online,standIn,error,setError,refusal,setRefusal,send,setSnapshot,transient,zones:zones.current,measures:measures.current,drawings:drawings.current,health,voice:voice.current,voiceSend};
 }

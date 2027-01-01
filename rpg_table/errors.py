@@ -9,9 +9,10 @@ CODES = {400: 'bad_request', 401: 'unauthorized', 403: 'forbidden', 404: 'not_fo
 
 
 class TableError(Exception):
-    def __init__(self, status: int, *, code=None):
+    def __init__(self, status: int, *, code=None, details=None):
         self.status = status
         self.code = code or CODES.get(status, 'internal_error')
+        self.details = details or []
 
 
 def request_id(value=None):
@@ -24,4 +25,4 @@ def request_id(value=None):
 
 
 def envelope(error: TableError, rid: str):
-    return {'error': {'code': error.code, 'message': MESSAGES.get(error.status, 'Request failed'), 'details': []}, 'request_id': rid}
+    return {'error': {'code': error.code, 'message': MESSAGES.get(error.status, 'Request failed'), 'details': error.details}, 'request_id': rid}

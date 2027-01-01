@@ -32,6 +32,9 @@ COALESCED = {'zone.preview': 'placement_id', 'drawing.stroke': 'drawing_id'}
 X_CARD_RECHECK = 60
 
 
+# YVE-543 : commands whose button shows its refusal (see the WebSocket handler).
+REFUSED_IN_PLACE = {'combat.start', 'combat.next', 'combat.end', 'token.delete'}
+
 class Command(Strict):
     v: StrictInt = Field(ge=1, le=1)
     type: Literal['resume', 'ping', 'chat.send', 'state.replace', 'roll.request', 'map.update', 'token.create', 'token.update', 'token.delete', 'token.move', 'combat.start', 'combat.next', 'combat.end', 'combat.end_turn', 'combat.spend', 'mode.set', 'fog.update', 'element.create', 'element.update', 'element.delete', 'notes.update', 'action.submit', 'action.cancel', 'narration.publish', 'consult.request', 'hidden_roll.create', 'hidden_roll.roll', 'hidden_roll.resolve', 'hidden_roll.reveal', 'hidden_roll.cancel', 'zone.preview', 'timing', 'x_card.play', 'walls.update', 'vision.explore', 'ambiance.set', 'terrain.update', 'light.toggle', 'door.update', 'door.use', 'loot.open', 'loot.claim', 'loot.coins', 'loot.ready', 'loot.resolve', 'loot.assign', 'market.open', 'market.set', 'market.close', 'market.haggle', 'market.trade', 'effects.set', 'effects.replay', 'ambiance.audio', 'ambiance.sfx', 'pointer.show', 'drawing.stroke', 'drawing.create', 'drawing.pin', 'drawing.delete', 'drawing.show', 'drawing.clear', 'screen.set', 'voice.join', 'voice.leave', 'voice.signal', 'voice.quality', 'voice.mute', 'observer_chat.send']
@@ -659,6 +662,25 @@ class Rooms:
                       error_type=type(exc).__name__)
             return None
 
+    async def combat_readiness(self, actor, session_id, rid):
+        """YVE-543 : before the GM launches the initiative, which tokens can fight (their sheet or stat block gives an
+        initiative and a speed). GM only: hidden tokens are listed. `reason`: the code `combat.start` would refuse with;
+        `rules_unavailable` when the source does not answer now."""
+        from rpg_table.auth import scope
+        context = await self.hub.authorize(actor, session_id, rid, permission='write', gm=True)
+        scope(actor, 'write')
+        current = self.store.snapshot(session_id, context['campaign_ref'], role='gm')
+        owners = await self.hub.owners(context, session_id, rid)
+        items = []
+        for token in current['tokens']:
+            reason = None
+            try:
+                await self.sources.combat_mechanics(token, context, rid, owners=owners)
+            except TableError as error:
+                reason = 'insufficient_data' if error.code == 'insufficient_data' else 'rules_unavailable'
+            items.append({'token_id': token['id'], 'ready': reason is None, 'reason': reason})
+        return {'items': items}
+
     async def path(self, actor, session_id, token_id, x, y, rid):
         """MV-26: the path proposed for a move, before it is made: the GM for any token, a player for their character,
         planned through the cells their characters know, with the same verdict as the move. `path`: cells from the
@@ -719,8 +741,17 @@ class Rooms:
                     selected = {t['id']: t for t in current['tokens'] if t['id'] in command.token_ids}
                     if len(selected) != len(command.token_ids):
                         raise TableError(404)
+                    # YVE-543 : the refusal names every token without mechanics, so the GM can leave them all out at once.
+                    missing = []
                     for ident, token in selected.items():
-                        metrics[ident] = await self.sources.combat_mechanics(token, context, rid, owners=owners)
+                        try:
+                            metrics[ident] = await self.sources.combat_mechanics(token, context, rid, owners=owners)
+                        except TableError as error:
+                            if error.code != 'insufficient_data':
+                                raise
+                            missing.append({'token_id': ident, 'reason': error.code})
+                    if missing:
+                        raise TableError(422, code='insufficient_data', details=missing)
                 elif not current.get('combat'):
                     raise TableError(409)
                 economy = None
@@ -1456,7 +1487,13 @@ class Rooms:
                     await self.queue(peer, {'v': 1, 'type': 'error', 'request_id': rid, 'payload': envelope(TableError(422), rid)})
                 except TableError as error:
                     outcome = error.code
-                    if error.status in (401,404,429,503):
+                    # YVE-543 : the GM's combat and « Retirer » buttons show their refusal in place. A token already gone
+                    # or a source not answering is refused without closing the socket, which would resend the command at
+                    # each reconnection; a session gone still closes it.
+                    in_place = command.type in REFUSED_IN_PLACE and error.status in (404, 503)
+                    if in_place and error.status == 404:
+                        await self.hub.authorize(actor, session_id, rid, permission='read')
+                    if error.status in (401,404,429,503) and not in_place:
                         raise
                     await self.queue(peer, {'v': 1, 'type': 'error', 'request_id': rid, 'payload': envelope(error, rid)})
                 except BaseException as exc:

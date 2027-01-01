@@ -477,6 +477,14 @@ def create_app(settings: Settings | None = None, *, hub_transport=None, identity
     async def combat_start(ident: UUID, body: Start, request: Request):
         return await combat_command(ident, body, request, 'combat.start')
 
+    @app.get('/api/v1/sessions/{ident}/combat/readiness')
+    async def combat_readiness(ident: UUID, request: Request):
+        """YVE-543 : pions prêts à combattre, signalés au MJ avant « Lancer l'initiative »."""
+        query(request, set())
+        principal = await actor(request)
+        rooms.rate(principal['sub'])
+        return await rooms.combat_readiness(principal, str(ident), request.state.request_id)
+
     @app.post('/api/v1/sessions/{ident}/combat/next')
     async def combat_next(ident: UUID, body: Versioned, request: Request):
         return await combat_command(ident, body, request, 'combat.next')

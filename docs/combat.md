@@ -22,6 +22,14 @@ Les dés bruts, reçus, événements séquencés et outbox du journal hub sont c
 dans la même transaction que l'état de combat. Erreur/rollback n'émet rien.
 Le retry de start rend le même reçu sans nouveau dé, next n'avance pas deux fois.
 
+Participants (YVE-543) : le refus `422 insufficient_data` de start liste dans `error.details` **chaque** pion en cause
+(`{token_id, reason}`), pour que le MJ les écarte d'un coup. GET `/combat/readiness` (MJ seul, pions cachés compris)
+répond `{items: [{token_id, ready, reason}]}` : `reason` vaut `insufficient_data` (ni fiche ni bloc de statistiques
+utilisable) ou `rules_unavailable` (source injoignable pour le moment). En mode combat, l'écran du MJ ouvre en haut
+« Qui combat ? » : un pion sans statistiques y est signalé et décoché, chaque pion a « Retirer » (après confirmation,
+`token.delete`), chaque refus s'affiche en français sous le bouton utilisé ; après « Terminer le combat », un bouton
+ramène au mode d'avant le combat.
+
 Snapshot combat : round>=1, active_token_id, order avec initiative/bonus/roll_id,
 source_ref et provenance, moved_ft (budget déjà dépensé du seul jeton actif).
 Next avance ; le rebouclage incrémente round et remet le budget à zéro. Retirer

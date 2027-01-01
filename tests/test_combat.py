@@ -158,6 +158,50 @@ def test_missing_mechanics_and_mid_transaction_failure_publish_nothing(live,monk
     assert snapshot(live)['version']==2 and snapshot(live)['last_seq']==1
 
 
+def test_refusal_names_every_token_without_mechanics_and_readiness_flags_them_first(live,monkeypatch):
+    """YVE-543 : un pion sans statistiques est signalé avant le lancement (MJ seul) ; s'il est choisi quand même, le refus
+    nomme chaque pion en cause, et les autres combattent sans lui."""
+    ids,metrics=configured(live,monkeypatch)
+    metrics.missing=True  # the hidden wolf has no stat block
+    ready=live.client.get(path(live,'combat/readiness'),headers=auth(live))
+    assert ready.status_code==200,ready.text
+    assert ready.json()=={'items':[{'token_id':ids[0],'ready':True,'reason':None},{'token_id':ids[1],'ready':False,'reason':'insufficient_data'}]}
+    assert live.client.get(path(live,'combat/readiness'),headers=auth(live,'alice')).status_code==403
+    response=live.client.post(path(live,'combat/start'),headers=auth(live),json=operation(2)|{'token_ids':ids})
+    assert response.status_code==422,response.text
+    assert response.json()['error']['details']==[{'token_id':ids[1],'reason':'insufficient_data'}]
+    everyone=metrics.combat_mechanics
+    async def none(*args,**kwargs):
+        raise TableError(422,code='insufficient_data')
+    metrics.combat_mechanics=none  # every token refused: all are named, not only the first
+    response=live.client.post(path(live,'combat/start'),headers=auth(live),json=operation(2)|{'token_ids':ids})
+    assert [d['token_id'] for d in response.json()['error']['details']]==ids
+    metrics.combat_mechanics=everyone
+    start(live,[ids[0]])
+    assert [e['token_id'] for e in snapshot(live)['combat']['order']]==[ids[0]]
+
+
+def test_refusals_of_the_gm_buttons_come_back_on_the_socket_without_closing_it(live,monkeypatch):
+    """YVE-543 (revue) : retirer un pion déjà parti, lancer avec un pion retiré entre-temps ou pendant que les fiches ne
+    répondent pas : le MJ reçoit le refus, la connexion reste ouverte (sinon la commande repart à chaque reconnexion)."""
+    ids,metrics=configured(live,monkeypatch)
+    from tests.test_rooms import resume, until
+    def command(socket, kind, payload):
+        socket.send_json({'v':1,'type':kind,'request_id':str(uuid4()),'payload':operation(snapshot(live)['version'])|payload})
+        return until(socket,'error')['payload']['error']
+    with live.client.websocket_connect(path(live),headers=auth(live),subprotocols=['rpg-table.v1']) as gm:
+        resume(gm)
+        gone=str(uuid4())
+        assert command(gm,'token.delete',{'token_id':gone})['code']=='not_found'
+        assert command(gm,'combat.start',{'token_ids':[ids[0],'token/'+gone]})['code']=='not_found'
+        async def unreachable(*args,**kwargs):
+            raise TableError(503,code='rules_unavailable')
+        metrics.combat_mechanics=unreachable
+        assert command(gm,'combat.start',{'token_ids':ids})['code']=='rules_unavailable'
+        gm.send_json({'v':1,'type':'ping','request_id':str(uuid4()),'payload':{}})
+        assert until(gm,'pong')
+
+
 def test_full_state_cannot_forge_or_end_combat(live,monkeypatch):
     ids,_=configured(live,monkeypatch);start(live,ids)
     state=snapshot(live)
