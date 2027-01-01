@@ -12,6 +12,7 @@ import httpx
 from playwright.sync_api import expect, sync_playwright
 
 from tests.support.human_stack import human_world
+from tests.test_modes_browser import HELP_SEEN_ANY
 from tests.test_pregen_attack_browser_real import GWEN, brunhild
 
 
@@ -45,6 +46,7 @@ def test_a_save_from_the_phone_shows_the_same_total_everywhere(tmp_path):
         with sync_playwright() as p:
             browser = p.chromium.launch(headless=True)
             phone_context = browser.new_context(viewport={'width': 390, 'height': 844})
+            phone_context.add_init_script(HELP_SEEN_ANY)
             gm_context = browser.new_context(viewport={'width': 1440, 'height': 900})
             login(phone_context, stack, 'bob')
             login(gm_context, stack, 'admin')
@@ -68,14 +70,14 @@ def test_a_save_from_the_phone_shows_the_same_total_everywhere(tmp_path):
             tv.goto(world.table_url + '/sessions/' + session + '/tv')
             expect(tv.locator('.tv-bar .mode-pill')).to_contain_text('Exploration', timeout=20000)
 
-            # Le téléphone : l'onglet « Fiche » existe en exploration ; la sauvegarde se distingue du test de Force.
-            tabs = phone.get_by_role('navigation', name='Sections')
-            tabs.get_by_role('button', name='Fiche').click()
-            sheet = phone.locator('section.one-click')
+            # Le téléphone : ☰ Ma fiche et mes jets (YVE-553) ; la sauvegarde se distingue du test de Force.
+            phone.get_by_role('button', name='Menu', exact=True).click()
+            phone.get_by_role('dialog', name='Menu').get_by_role('button', name='Ma fiche et mes jets').click()
+            sheet = phone.get_by_role('region', name='Lancer un jet')
             sheet.get_by_role('button', name='Dés de la table').click()
             sheet.get_by_text('Sauvegardes', exact=True).click()
             save = sheet.get_by_role('button', name=re.compile(r'^Sauvegarde de Force \+\d+$'))
-            bonus = int(save.inner_text().split('+')[-1])
+            bonus = int(re.search(r'\+(\d+)', save.text_content()).group(1))
             save.click()
             result = sheet.locator('.roll-result')
             expect(result.locator('[data-field="total"]')).to_be_visible(timeout=20000)
@@ -110,7 +112,7 @@ def test_a_save_from_the_phone_shows_the_same_total_everywhere(tmp_path):
             assert secret.status_code == 200, secret.text
             # Lancé par le MJ lui-même : dans son fil, pas dans « Derniers jets » (les jets des autres).
             expect(gm_page.locator('.roll-line', has_text='Sauvegarde de Dextérité · GM_HIDDEN_LOOKOUT')).to_have_count(1, timeout=10000)
-            tabs.get_by_role('button', name='Récit').click()
+            phone.get_by_role('button', name='Retour au récit').click()
             sleep(1.5)
             for page in (phone, tv):
                 assert 'GM_HIDDEN_LOOKOUT' not in page.content() and 'Sauvegarde de Dextérité' not in page.content()
