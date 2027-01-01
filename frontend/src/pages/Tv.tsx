@@ -45,11 +45,12 @@ export function Tv(){
   const paired=useRef(false);
   if(table.context?.tv)paired.current=true;
   // Partie close : la session répond 404 à la télé, qui revient aussi sur /tv.
-  const gone=table.expired||table.error==='not_found';
+  // YVE-544 : la fin reçue en direct garde l'écran « La partie est terminée » (la télé est détachée juste après).
+  const gone=!table.ended&&(table.expired||table.error==='not_found');
   useEffect(()=>{if(gone&&(paired.current||!table.me))leave();},[gone,table.me]);
   // Sans WebSocket (salon d'attente, coupure), la télé revérifie son rattachement toutes les 3 s.
   const {context,game,refresh}=table;
-  useEffect(()=>{if(!context?.tv||game.connected)return;const timer=setInterval(()=>{refresh().catch(err=>{if((err as {status?:number}).status===404)leave();});},3000);return()=>clearInterval(timer);},[context?.tv,game.connected,refresh]);
+  useEffect(()=>{if(!context?.tv||game.connected||table.ended)return;const timer=setInterval(()=>{refresh().catch(err=>{if((err as {status?:number}).status===404)leave();});},3000);return()=>clearInterval(timer);},[context?.tv,game.connected,table.ended,refresh]);
   return <Gate table={table}><TvScreen table={table}/></Gate>;
 }
 

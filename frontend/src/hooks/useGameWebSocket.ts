@@ -187,7 +187,7 @@ export function useGameWebSocket(session:string,enabled:boolean,onExpire:()=>boo
         }catch{setError('invalid_message');}
       };
       ws.onerror=()=>{};
-      ws.onclose=event=>{if(stopped||socket.current!==ws)return;setConnected(false);setHealth(null);if(heartbeat)clearInterval(heartbeat);if(parked)return;const schedule=()=>{if(stopped)return;retry=setTimeout(connect,backoff);backoff=Math.min(backoff*2,2500);/* ME-13 : chaque nouvel essai part en moins de 3 s */};if(event.code===1008||event.code===4401){void Promise.resolve(expire.current()).then(allowed=>{if(allowed)schedule();}).catch(schedule);return;}schedule();};
+      ws.onclose=event=>{if(stopped||socket.current!==ws)return;setConnected(false);setHealth(null);if(heartbeat)clearInterval(heartbeat);if(parked)return;const schedule=()=>{if(stopped)return;retry=setTimeout(connect,backoff);backoff=Math.min(backoff*2,2500);/* ME-13 : chaque nouvel essai part en moins de 3 s */};if(event.code===4410){window.dispatchEvent(new Event('table-session-ended'));return;}/* YVE-544 : télé détachée en fin de partie */if(event.code===1008||event.code===4401){void Promise.resolve(expire.current()).then(allowed=>{if(allowed)schedule();}).catch(schedule);return;}schedule();};
     };
     // YVE-539 : changer d'onglet ne quitte plus la table (l'hôte n'est pas annoncé parti, la télé suit le MJ) ; seul un
     // écran qui ne reste pas (téléphone d'un joueur) part après son délai de grâce, et revient en se rouvrant.

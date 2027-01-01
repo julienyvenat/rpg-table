@@ -326,3 +326,67 @@ def test_my_games_lists_running_games_with_a_turn_badge_and_nothing_else(browser
     assert set(items[0])=={'session_id','name','gm_type','role','host','url','your_turn'}
     for leak in ('Secret-Bob','user/bob','t2','owner_sub','character','"x"'):
         assert leak not in response.text
+
+
+@pytest.mark.parametrize('hub_state,presence,table_status,patched,ended',[
+    ('running',-1,'running',False,False),  # présence expirée : le hub n'est pas appelé, la table continue
+    ('running',900,'running',True,True),   # hub clos, fin de table en échec côté hub : la table finit ici
+    ('running',900,'ended',True,False),    # cas normal : le hub a déjà fini la table
+    ('closed',900,'running',False,True)])  # séance déjà close, table encore ouverte : rejouable
+def test_gm_close_asks_the_hub_first_and_ends_the_table_only_then(browser_app,hub_state,presence,table_status,patched,ended):
+    """« Terminer la séance » (YVE-544) : la séance est close au hub avant toute fin de table ; un refus ne termine rien
+    (sinon chaque écran afficherait la fin d'une séance encore ouverte au hub)."""
+    app,origin,tokens=browser_app
+    b=app.state.browser
+    cookie,session,campaign='gm-main-cookie',str(uuid4()),'campaign/'+str(uuid4())
+    with b.db() as db:
+        db.execute('INSERT INTO browser_session VALUES (?,?,?,?)',(digest(cookie),'secret-server-token','user/alice',time()+900))
+        db.execute('INSERT INTO browser_presence VALUES (?,?,?,?,?,?,0)',
+            (digest(cookie),'session/'+session,'server-presence-token','user/alice',None,time()+presence))
+    calls=[]
+    async def authorize(actor,ident,rid,**kwargs):
+        assert kwargs['gm'] is True
+        return {'role':'gm','campaign_ref':campaign,'session':{'id':'session/'+session,'state':hub_state,'version':3}}
+    async def request(method,path,rid,*,token=None,body=None,**kwargs):
+        calls.append(('hub',method,path,token,body))
+        return {}
+    async def lifecycle(actor,ident,command,rid,*,action):
+        calls.append(('table',action,command.expected_version))
+    app.state.hub.authorize,b.request,app.state.rooms.lifecycle=authorize,request,lifecycle
+    app.state.store.lifecycle=lambda ident,campaign_ref,role:{'status':table_status,'version':7}
+    with TestClient(app,base_url=origin) as client:
+        client.cookies.set(b.cookie,cookie)
+        csrf=client.get('/auth/me').json()['csrf_token']
+        response=client.post('/api/v1/sessions/'+session+'/close',json={},headers={'Origin':origin,'X-CSRF-Token':csrf})
+    assert response.status_code==(200 if presence>0 else 401), response.text
+    hub=[('hub','PATCH','/api/v1/sessions/'+session,'server-presence-token',{'expected_version':3,'state':'closed'})]
+    assert calls==(hub if patched else [])+([('table','session.end',7)] if ended else [])
+
+
+def test_a_closed_game_still_gives_the_player_their_notebook(browser_app):
+    """YVE-544 : séance close, les présents ne sont plus listés ; l'écran de fin garde « Mon carnet (PDF) » grâce au
+    personnage du membre au hub (comme la route du carnet), jamais celui d'un autre."""
+    app,origin,tokens=browser_app
+    cookie,session,campaign='closed-main-cookie',str(uuid4()),str(uuid4())
+    with app.state.browser.db() as db:
+        db.execute('INSERT INTO browser_session VALUES (?,?,?,?)',(digest(cookie),'secret-server-token','user/alice',time()+900))
+    context={'role':'player','campaign_ref':'campaign/'+campaign,'gm_type':'human',
+             'session':{'id':'session/'+session,'state':'closed','name':'Le phare'},'participants':[]}
+    async def authorize(actor,ident,rid,**kwargs):
+        return context
+    async def owners(value,ident,rid):
+        return {}
+    async def rules_notice(value,rid):
+        return None
+    async def request(method,path,rid,*,params=None,**kwargs):
+        if not path.endswith('/members'):
+            return {}
+        return {'items':[{'user_id':'user/bob','role':'player','character_ref':'characters:character/bob'},
+                         {'user_id':'user/alice','role':'player','character_ref':'characters:character/hero'}],
+                'total':2,'limit':200,'offset':0}
+    app.state.hub.authorize,app.state.hub.owners,app.state.sources.rules_notice=authorize,owners,rules_notice
+    app.state.hub.request=request
+    with TestClient(app,base_url=origin) as client:
+        client.cookies.set(app.state.browser.cookie,cookie)
+        body=client.get('/api/v1/sessions/'+session+'/browser-context').json()
+    assert body['character_ref']=='characters:character/hero' and 'characters:character/bob' not in str(body)

@@ -24,6 +24,7 @@ les `state.updated`.
 | `POST /ambiance`, WS `ambiance.set` | `operation_id`, `expected_version`, `ambiance` : `clock`, `day`, `dusk`, `night`, `underground` ou `null` | MJ courant |
 | `POST /lights/toggle`, WS `light.toggle` | `operation_id`, `expected_version`, `on`, `light_id` (lumière de la carte) ou `token_id` (lumière portée) | MJ ; joueur pour la lumière portée par son PJ |
 | `POST /doors`, WS `door.update` | `operation_id`, `expected_version`, `wall_id`, `door?` (`open`, `closed`, `locked`), `discovered?` | MJ courant |
+| `POST /scene3d/props`, WS `scene3d.prop` | `operation_id`, `expected_version`, `element` (`prop:<id>`), `state` ; carte 3D : voir [cartes 3D](maps-3d.md) | MJ courant |
 | `POST /doors/use`, WS `door.use` | `operation_id`, `expected_version`, `wall_id`, `token_id`, `method?` (`pick`, `force`) | MJ ; joueur pour son PJ adjacent |
 | `GET /vision/party` | ce que perçoit chaque PJ (MV-29) | MJ courant (MJ IA) |
 | `POST /vision/explored`, WS `vision.explore` | `operation_id`, `expected_version`, `action` `reveal` ou `reset`, `area` `{x, y, w, h}` (absent : toute la carte), `characters` (absent : tout le groupe) | MJ courant |

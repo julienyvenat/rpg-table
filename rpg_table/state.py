@@ -548,6 +548,11 @@ def project_state(state: dict, role: str, view: dict | None = None):
     terrain = (view or {}).get('terrain')
     if view is not None and terrain is not None:
         view = {k: v for k, v in view.items() if k != 'terrain'}
+    # CDC Décors et cartes de combat en 3D, lot 2: the picture and layers of the audience, already filtered by role.
+    scene3d = None
+    if view is not None and view.get('scene3d') is not None:
+        scene3d, view = view['scene3d'], {k: v for k, v in view.items() if k != 'scene3d'}
+        result['scene3d'] = scene3d
     if role == 'gm' and view:
         result['vision'] = view
     if role == 'gm' and terrain is not None:
@@ -562,6 +567,12 @@ def project_state(state: dict, role: str, view: dict | None = None):
         result['elements'] = [{k: v for k, v in element.items() if k != 'visited'}
             for element in result['elements'] if element['visibility'] == 'public'
             and (element.get('x') is None or not cell_fogged(fog, element['x'], element['y']))]
+        if scene3d is not None:
+            # A layer standing in an area the GM keeps hidden (fog) is not sent, like a creature or an element there.
+            width, height = result['map']['width'], result['map']['height']
+            result['scene3d'] = dict(scene3d, layers=[
+                layer for layer in scene3d['layers'] if not cell_fogged(
+                    fog, int((layer['bbox'][0] + layer['bbox'][2]) / 2 * width), int((layer['bbox'][1] + layer['bbox'][3]) / 2 * height))])
         if view:
             try:
                 project_vision(result, view)

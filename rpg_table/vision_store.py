@@ -64,6 +64,15 @@ class MapElevation(SQLModel, table=True):
     revision: int = 1
 
 
+class MapScene3D(SQLModel, table=True):  # type: ignore[call-arg]
+    """3D scene of one map of a campaign (CDC Décors et cartes de combat en 3D, lot 2): ambiances, layers and the state the
+    GM gave the mobile elements, as `scene3d.py` describes them. The files stay in rpg-codex."""
+    campaign_ref: str = Db(primary_key=True)
+    map_key: str = Db(primary_key=True)
+    scene: dict = Db(sa_column=Column(JSON, nullable=False))
+    revision: int = 1
+
+
 class Exploration(SQLModel, table=True):
     """Cells a character has already seen on a map (MV-7), as a bitset of the map's grid."""
     campaign_ref: str = Db(primary_key=True)
@@ -130,6 +139,13 @@ class LightToggle(Versioned):
         if (self.light_id is None) == (self.token_id is None):
             raise ValueError('Name a light of the map or a token')
         return self
+
+
+class PropSet(Versioned):
+    """DC-5: the GM gives a mobile element of the 3D map (chest, rock, breakable wall) one of its states; the table swaps its
+    layer, it sends no new picture. A door follows its wall (`door.update`)."""
+    element: str = Field(pattern=r'^prop:[a-z0-9][a-z0-9_-]{0,39}$')
+    state: str = Field(pattern=r'^[a-z0-9][a-z0-9_-]{0,39}$')
 
 
 class AmbianceSet(Versioned):
@@ -346,6 +362,8 @@ class VisionStore:
         self.elevation_cache = {}  # (campaign, map key) -> (revision, zones) or None
         self.elevation_index = {}  # (campaign, map key, width, height) -> (revision, ground)
         self.lighting_cache = OrderedDict()
+        self.scene_cache = {}    # (campaign, map key) -> (revision, scene) or None
+        self.scene_files = OrderedDict()  # sha256 -> (bytes, mime): the last files asked of the codex
 
     def forget_vision(self):
         """After a rolled back write: caches may hold walls or memory that were never stored."""
@@ -362,6 +380,7 @@ class VisionStore:
             self.elevation_cache.clear()
             self.elevation_index.clear()
             self.lighting_cache.clear()
+            self.scene_cache.clear()
 
     # Walls -----------------------------------------------------------------------------------------------------
     def map_walls(self, campaign, key, db=None):
@@ -490,6 +509,75 @@ class VisionStore:
     def door_of(self, campaign, state, wall_id):
         found = self.map_walls(campaign, map_key(state))
         return next((wall for wall in (found[1] if found else []) if wall['id'] == wall_id), None)
+
+    # 3D scene (CDC Décors et cartes de combat en 3D, lot 2) -------------------------------------------------------
+    def map_scene(self, campaign, key):
+        """(revision, scene) of a map, or None for a 2D map."""
+        with self.vision_lock:
+            if (campaign, key) in self.scene_cache:
+                return self.scene_cache[(campaign, key)]
+        with Session(self.engine) as session:
+            row = session.get(MapScene3D, (campaign, key))
+        value = (row.revision, row.scene) if row else None
+        with self.vision_lock:
+            self.scene_cache[(campaign, key)] = value
+        return value
+
+    def write_scene(self, db, campaign, state, scene):
+        """Copy of the 3D scene of a codex map (`walls.update`); None for a 2D map takes the previous scene away. The state
+        the GM gave to the mobile elements of the same codex map is kept."""
+        key = map_key(state)
+        row = db.get(MapScene3D, (campaign, key))
+        if scene is None:
+            if row is not None:
+                db.delete(row)
+        else:
+            if row is not None and row.scene.get('source') == scene['source']:
+                scene['props'] = {k: v for k, v in row.scene.get('props', {}).items()
+                                  if any(layer['element'] == k and layer['state'] == v for layer in scene['layers'])}
+            if row is None:
+                row = MapScene3D(campaign_ref=campaign, map_key=key, scene=scene, revision=0)
+            row.scene, row.revision = scene, row.revision + 1
+            db.add(row)
+        with self.vision_lock:
+            self.scene_cache.pop((campaign, key), None)
+
+    def write_prop(self, db, campaign, state, element, value):
+        """The GM gives a mobile element its state (DC-5); a door answers to its wall, an element of the GM to nobody."""
+        from rpg_table.errors import TableError
+        row = db.get(MapScene3D, (campaign, map_key(state)))
+        if row is None:
+            raise TableError(404)
+        layers = [layer for layer in row.scene['layers'] if layer['element'] == element]
+        if not layers or layers[0]['kind'] != 'prop' or not any(layer['state'] == value for layer in layers):
+            raise TableError(422)
+        row.scene = dict(row.scene, props=dict(row.scene.get('props', {}), **{element: value}))
+        row.revision += 1
+        db.add(row)
+        with self.vision_lock:
+            self.scene_cache.pop((campaign, map_key(state)), None)
+
+    def scene_view(self, campaign, state, role, visible=None, explored=None):
+        """`state.scene3d` of an audience, or None for a 2D map. The ambiance is the one the table's light uses (the GM's
+        choice, else the game clock), the lights themselves stay calculated by the table (DC-6)."""
+        from rpg_table import scene3d
+        key, grid = map_key(state), state['map']
+        found = self.map_scene(campaign, key)
+        if found is None:
+            return None
+        lit = self.map_lights(campaign, key)
+        setting = lit[2] if lit else None
+        light = ambiance_of(None if setting in (None, 'clock') else setting, (state.get('clock') or {}).get('seconds', 0))
+        walls = self.map_walls(campaign, key)
+        return scene3d.view(found[1], walls[1] if walls else [], role, light, grid['width'], grid['height'], visible, explored)
+
+    def safe_scene(self, campaign, state, role, visible=None, explored=None):
+        """`scene_view` that never breaks the vision: a scene that cannot be read shows nothing 3D (the 2D map stays)."""
+        try:
+            return self.scene_view(campaign, state, role, visible, explored)
+        except Exception as exc:
+            log_event('scene3d_failed', '3D scene could not be read', 'ERROR', campaign_ref=campaign, error_type=type(exc).__name__)
+            return None
 
     # Difficult terrain (CDC Mesure des distances, lot 4) -----------------------------------------------------------
     def map_terrain(self, campaign, key):
@@ -836,10 +924,12 @@ class VisionStore:
             terrain = None
         if terrain is not None:
             terrain = {'cells': terrain[1]} | ({'zones': terrain[0]} if role == 'gm' else {})
+        scene = self.safe_scene(campaign, state, role)
         try:
             index = self.walls_index(campaign, state)
             if index is None:
-                return None if terrain is None else {'terrain': terrain}
+                # No walls: no door either. A player gets the picture alone.
+                return ({'terrain': terrain} if terrain is not None else {}) | ({'scene3d': scene} if scene else {}) or None
             levels, ambiance = self.lighting_of(campaign, state, index)
             grid = state['map']
             if role == 'gm':
@@ -854,7 +944,7 @@ class VisionStore:
                         # Clouds the GM cannot draw: none, the map stays bare; the vision itself still works.
                         log_event('vision_drawing_failed', 'GM clouds could not be drawn', 'ERROR', campaign_ref=campaign,
                                   error_type=type(exc).__name__)
-                return view | ({'terrain': terrain} if terrain else {})
+                return view | ({'terrain': terrain} if terrain else {}) | ({'scene3d': scene} if scene else {})
             viewers = [t for t in party(state) if subject is None or t.get('owner_sub') == subject]
             visible = np.zeros((grid['height'], grid['width']), dtype=bool)
             light = np.zeros((grid['height'], grid['width']), dtype=np.int8)
@@ -871,6 +961,9 @@ class VisionStore:
                     'walls': self.map_walls(campaign, key)[1],
                     'light': light if levels is not None else None, 'ambiance': ambiance,
                     'failed': lambda: self.vision_failed.add((campaign, key))} | ({'terrain': terrain} if terrain else {})
+            scene = self.safe_scene(campaign, state, role, visible, explored)
+            if scene:
+                view['scene3d'] = scene
             if remember:
                 with self.vision_lock:
                     self.last_view[(campaign, key, role, subject)] = view

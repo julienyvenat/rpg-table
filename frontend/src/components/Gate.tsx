@@ -4,6 +4,7 @@ import type {Table} from '../hooks/useTable';
 import {messageFor} from '../guided/messages';
 import {screenReady} from '../hooks/useSettled';
 import {TvRally} from './TvRally';
+import {SessionEnded} from './SessionEnd';
 import {api} from '../api';
 
 /** YVE-539 : le jeton du formulaire est relu juste avant l'envoi ; un onglet resté ouvert pendant une nouvelle connexion
@@ -21,15 +22,17 @@ export function Gate({table,children}:{table:Table;children:ReactNode}){
   // leur place sans clic. Une seule tentative par onglet ; si elle échoue, le bouton reste.
   const join=useRef<HTMLFormElement>(null),tried='rpg-table-join:'+(context?.session_id||'');
   useEffect(()=>{
-    if(loading||!me||!context||expired)return;
+    if(loading||!me||!context||expired||table.ended)return;
     if(context.presence_ready){sessionStorage.removeItem(tried);return;}
     if(!context.seated||!join.current||sessionStorage.getItem(tried))return;
     sessionStorage.setItem(tried,'1');
     void joinWithFreshToken(join.current);
-  },[loading,me,context,expired,tried]);
+  },[loading,me,context,expired,tried,table.ended]);
   const shown=Boolean(game.snapshot&&context?.table_ready&&context.presence_ready&&me&&!expired);
   useEffect(()=>{if(shown)screenReady();},[shown]);
   if(loading)return <main className="welcome"><h1>Votre table se prépare…</h1><p role="status">Connexion à la session</p></main>;
+  // YVE-544 : partie terminée, avant tout contrôle de connexion ou de présence (la présence tombe avec la séance).
+  if(table.ended)return <SessionEnded table={table}/>;
   if(!me||!context||expired)return <main className="welcome"><h1>Retrouver votre aventure</h1><p>{messageFor(status||'unauthorized',lang)}</p><a className="button" href={'/auth/login?return_to='+encodeURIComponent(location.pathname)}>Se reconnecter avec RPG Hub</a></main>;
   // Observateur (CDC Rôle observateur, OB-1) : il regarde exactement ce que montre la télé, jamais l'écran d'un joueur.
   if(context.observer&&!location.pathname.endsWith('/tv')){location.replace(location.pathname.replace(/\/screen$/,'')+'/tv'+location.search);return <main className="welcome"><h1>{context.name}</h1><p role="status">{lang==='en'?'Opening the watcher view…':'Ouverture de la vue observateur…'}</p></main>;}
