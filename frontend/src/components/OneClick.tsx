@@ -107,8 +107,8 @@ function rollsOf(options:Options|null,catalog:Catalog,token:Token,lang:'fr'|'en'
 /** « Perception +5 » : one tap. Advantage proposed with its reason, kept or changed in one tap; real dice typed. */
 /** Attacks: `target` given by the combat screen (YVE-537: one target list) hides the own choice; `onWeapon` learns the
  *  weapon tapped (its range), `exceptionFor` gives the range exception the GM granted for it (MD-13). */
-export function OneClickRolls({table,catalog,token,targets,attacks=false,requests=[],target:given,onWeapon,exceptionFor}:{table:Table;catalog:Catalog;token?:Token;targets?:Token[];attacks?:boolean;requests?:HiddenRoll[];
-  target?:string;onWeapon?:(weapon:Weapon)=>void;exceptionFor?:(source:RangeSource)=>string|undefined}){
+export function OneClickRolls({table,catalog,token,targets,attacks=false,requests=[],target:given,onWeapon,exceptionFor,rangeKey=0}:{table:Table;catalog:Catalog;token?:Token;targets?:Token[];attacks?:boolean;requests?:HiddenRoll[];
+  target?:string;onWeapon?:(weapon:Weapon)=>void;exceptionFor?:(source:RangeSource)=>string|undefined;rangeKey?:number}){
   const t=TEXT[table.lang],dice=useDiceMode(table),options=useRollOptions(table,token?.id);
   const [own,setTarget]=useState(''),target=given??own,[current,setCurrent]=useState<Roll|null>(null),[proposal,setProposal]=useState<Proposal|null>(null);
   const [chosen,setChosen]=useState<Mode>('normal'),[typed,setTyped]=useState<number[]>([0]),[result,setResult]=useState<any>(null),[raw,setRaw]=useState<any>(null);
@@ -120,7 +120,7 @@ export function OneClickRolls({table,catalog,token,targets,attacks=false,request
   const sides=module.dice?.faces||20,dieText=(text:string)=>text.replace('d20','d'+sides);
   // The first weapon gives the range shown before any tap (MD-7): an out-of-range target is greyed at once.
   const first=attacks&&!current?options?.attacks.find(a=>a.kind==='weapon'&&a.attack_bonus!==null&&a.ref?.startsWith('equipment/')):undefined;
-  useEffect(()=>{if(first)onWeapon?.({label:first.name||first.ref!,source:{item:first.ref!}});},[first?.id]);// eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(()=>{if(first)onWeapon?.({label:first.name||first.ref!,source:{item:first.ref!}});},[first?.id,rangeKey]);// eslint-disable-line react-hooks/exhaustive-deps
   if(!token)return null;
   const {checks,attacks:weapons,unavailable}=rollsOf(options,catalog,token,table.lang,target);
   // Lot 3: the GM's open requests for a roll of this sheet light their button up (JU-2).

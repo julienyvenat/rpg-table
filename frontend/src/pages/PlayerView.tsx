@@ -215,7 +215,7 @@ function CombatSheet({table,character,act,catalog}:{table:Table;character?:Chara
   // applied to the target. CDC Mesure des distances, lot 2: the range is the last weapon tapped or picked (MD-7); out of
   // range is greyed, not hidden (MD-12), and « Demander au MJ » asks for an exception the weapon then uses (MD-13).
   const others=weaponsOf(character);
-  const [target,setTarget]=useState(''),[weapon,setWeapon]=useState<Weapon>({label:''});
+  const [target,setTarget]=useState(''),[weapon,setWeapon]=useState<Weapon>({label:''}),[rangeKey,setRangeKey]=useState(0);
   const ranges=useRanges(table,own?.id,weapon.source),requests=useRangeRequests(table);
   const chosen=snapshot.tokens.find(t=>t.id===target);
   const band=chosen?ranges.bands[chosen.id]:undefined,request=chosen&&weapon.source?latestRequest(requests,own?.id,chosen.id,weapon.source):undefined;
@@ -239,10 +239,10 @@ function CombatSheet({table,character,act,catalog}:{table:Table;character?:Chara
           {b&&<small className="range-note">{rangeNote(b,ranges.approximate)}</small>}<ConditionList token={t} snapshot={snapshot} catalog={catalog}/></label>;}):<p className="muted">Aucun ennemi visible.</p>}</fieldset>
       <RangeLine weapon={weapon} ranges={ranges}/>
       {blocked&&own&&chosen&&<AskGm table={table} user={own.id} target={chosen.id} weapon={weapon} request={request}/>}
-      {own&&<OneClickRolls table={table} catalog={catalog} token={own} targets={targets} attacks target={target} onWeapon={setWeapon} exceptionFor={exceptionFor}/>}
+      {own&&<OneClickRolls table={table} catalog={catalog} token={own} targets={targets} attacks target={target} onWeapon={setWeapon} exceptionFor={exceptionFor} rangeKey={rangeKey}/>}
     </section>
     <TellGm act={act} busy={table.busy}/>
-    {own&&<details className="panel other-attack" onToggle={e=>{if((e.target as HTMLDetailsElement).open)setWeapon({label:''});}}><summary>Autre jet d’attaque (bonus à saisir)</summary>
+    {own&&<details className="panel other-attack" onToggle={e=>{if((e.target as HTMLDetailsElement).open)setWeapon({label:''});else setRangeKey(k=>k+1);}}><summary>Autre jet d’attaque (bonus à saisir)</summary>
       <label>Arme ou sort, pour la portée<select value={weapon.label} onChange={e=>setWeapon(others.find(o=>o.label===e.target.value)||{label:''})}>
         <option value="">Sans portée</option>{others.map(o=><option key={o.label}>{o.label}</option>)}</select></label>
       <RulesRoll table={table} catalog={catalog} rollers={[own]} targets={targets} kinds={['attack_roll']} title="Jet d’attaque"

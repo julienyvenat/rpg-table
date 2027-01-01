@@ -151,5 +151,11 @@ def test_the_first_weapon_greys_an_out_of_range_target_before_any_tap(server, br
     assert asked[0] == {'item': 'equipment/longsword'}
     page.get_by_role('region', name='Attaquer').get_by_role('radio', name='Gobelin').check()
     page.get_by_role('button', name='Demander au MJ').wait_for()
+    # « Autre jet d'attaque » part sans portée ; refermé, la portée de la première arme revient.
+    other = page.get_by_text('Autre jet d’attaque (bonus à saisir)')
+    other.click()
+    page.locator('.target.out-of-range').wait_for(state='detached')
+    other.click()
+    page.locator('.target.out-of-range', has_text='Gobelin').wait_for()
     assert not table.errors, table.errors
     page.close()
