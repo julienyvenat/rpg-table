@@ -170,7 +170,7 @@ function PrivateTalk({table,chat,text}:{table:Table;chat:VoiceChat;text:typeof T
   const context=table.context!,reachable=chat.privatePeers();
   const nameOf=(subject:string|null)=>table.party?.characters.find(c=>c.owner_sub===subject)?.name||text.player;
   const holding=chat.holding,ai=context.gm_type==='ai';
-  const [spoken,dismiss]=useSpokenClip(table,chat,ai&&context.role!=='gm');
+  const [spoken]=useSpokenClip(table,chat,ai&&context.role!=='gm');
   const status=chat.recording?text.recording:holding?text.privateOn:spoken==='sending'?text.sending:spoken==='sent'?text.sent:'';
   if(context.role==='gm')return reachable.length?<span className="voice-private">
     {reachable.map(peer=><Hold key={peer.peer_id} label={text.toPlayer(nameOf(peer.subject))} pressed={chat.privateTo.includes(peer.peer_id)} start={()=>chat.talkPrivately([peer.peer_id])} stop={()=>chat.endPrivate()}>
@@ -180,8 +180,7 @@ function PrivateTalk({table,chat,text}:{table:Table;chat:VoiceChat;text:typeof T
   return <span className="voice-private">
     <Hold label={text.toGmHold} pressed={holding} disabled={!ai&&!reachable.length} start={()=>ai?chat.recordForAi():chat.talkPrivately(reachable.map(p=>p.peer_id))} stop={()=>chat.endPrivate()}>
       🔒 {text.toGm}</Hold>
-    {!ai&&!reachable.length?<small>{text.noGm}</small>:status&&<small role="status">{status}</small>}
-    {spoken==='failed'&&<GuidedMessage id="voice_transcription_unavailable" lang={table.lang as Lang} onClose={dismiss}/>}</span>;
+    {!ai&&!reachable.length?<small>{text.noGm}</small>:status&&<small role="status">{status}</small>}</span>;
 }
 
 /** Lot 3 (CV-10, CV-12) : l'extrait dit au MJ IA part une seule fois à la table, qui le fait retranscrire et l'enregistre

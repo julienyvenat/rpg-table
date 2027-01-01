@@ -88,6 +88,7 @@ def test_player_sees_the_clock_unless_hidden(server, browser):
     page = browser.new_page(viewport={'width': 390, 'height': 844})
     table = Table(page, 'player', ALICE, state() | {'clock': {'seconds': 90000, 'visible': True}})
     page.goto(f'{server}/sessions/{SESSION}')
+    page.get_by_role('button', name='Menu', exact=True).click()  # YVE-552 : l'heure du jeu est le sous-titre de ☰ Ma fiche et mes jets
     page.locator('.game-clock', has_text='Jour 2 · 01:00:00').wait_for()
     table.push('state.updated', {'state': state() | {'clock': {'seconds': None, 'visible': False}}, 'version': 6}, 4)
     page.locator('.game-clock').wait_for(state='detached')

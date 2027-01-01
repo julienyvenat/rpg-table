@@ -16,7 +16,7 @@ import {api} from '../api';
 import {AiIndicator,useAiControl} from '../components/HostConsole';
 import {HostStandIn} from '../components/HostStandIn';
 import {ReportProblem} from '../components/ReportProblem';
-import {GmSilence} from '../components/GuidedMessage';
+import {GmSilence,GuidedMessage} from '../components/GuidedMessage';
 import {AiProviderLine,useAiProvider} from '../components/AiProvider';
 import {InitiativeBar} from '../components/InitiativeBar';
 import {TurnEconomy,metres,shown} from '../components/TurnEconomy';
@@ -75,7 +75,8 @@ export function PlayerView({table}:{table:Table}){
     window.addEventListener('keydown',close);return()=>window.removeEventListener('keydown',close);},[menuOpen]);
   // Chat vocal, lot 3 : retranscription en panne, le joueur écrit au MJ en privé dans le récit.
   const [writeToGm,setWriteToGm]=useState(0);
-  useEffect(()=>{const open=()=>{setScreen('recit');setWriteToGm(n=>n+1);};
+  const [clipFailed,setClipFailed]=useState(false);  // le message guidé vit dans le récit, où le joueur est ramené pour écrire
+  useEffect(()=>{const open=()=>{setScreen('recit');setWriteToGm(n=>n+1);setClipFailed(true);};
     window.addEventListener('rpg-table:write-to-gm',open);return()=>window.removeEventListener('rpg-table:write-to-gm',open);},[setScreen]);
   useKeptScroll(keptScope(table));
   const mine=party?.characters.find(c=>c.owner_sub===me!.subject||c.ref===context!.character_ref);
@@ -159,6 +160,7 @@ export function PlayerView({table}:{table:Table}){
         <div className="story-cards">
           <TurnInOtherGame session={table.session} lang={table.lang}/>
           {weak&&!back&&<VoiceFallback table={table} chat={chat}/>}
+          {clipFailed&&<GuidedMessage id="voice_transcription_unavailable" lang={table.lang} onClose={()=>setClipFailed(false)}/>}
           <TableRolls table={table} rolls={rolls} nameOf={nameOf}/>
           <LootPanel table={table} loot={loot} nameOf={ref=>party?.characters.find(c=>c.ref===ref)?.name||choices.names[ref]||'un joueur'}/>
           <MarketPanel table={table} market={market} nameOf={ref=>party?.characters.find(c=>c.ref===ref)?.name||choices.names[ref]||'un joueur'}/>

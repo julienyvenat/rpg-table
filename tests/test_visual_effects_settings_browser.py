@@ -8,7 +8,7 @@
 import json
 
 from rpg_table.visual_effects import plan
-from tests.test_modes_browser import COMBAT, GM, SESSION, Table, browser, server, state  # noqa: F401 (fixtures)
+from tests.test_modes_browser import COMBAT, GM, SESSION, Table, browser, open_entry, server, state  # noqa: F401 (fixtures)
 from tests.test_visual_effects import CODEX, arrow, fireball
 from tests.test_visual_effects_browser import IDS, SETUP, cues, launch, serve
 
@@ -106,7 +106,7 @@ def test_a_player_reduces_the_animations_on_their_own_screen(server, browser):
     table = Table(page, 'player', ALICE, state())
     page.goto(f'{server}/sessions/{SESSION}')
     page.locator('.mode-pill', has_text='Narration').wait_for()
-    page.locator('.fx-settings summary').click()
+    open_entry(page, 'Réglages')  # YVE-552 : les effets visuels sont dans ☰ Réglages
     assert page.locator('.session-effects').count() == 0  # the session settings are the GM's
     page.get_by_label('Réduire les animations (flashs, tremblements)').check()
     page.locator('.screen.player.reduced-motion').wait_for()
