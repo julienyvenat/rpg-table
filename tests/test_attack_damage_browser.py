@@ -56,7 +56,9 @@ def start(browser, server, kept, critical=False):
     routes(page, resolved, answers(kept, critical))
     page.goto(f'{server}/sessions/{SESSION}')
     panel = page.locator('section.one-click')
-    panel.get_by_label('Cible').select_option(GOBLIN['id'])
+    # YVE-537 : une seule façon d'attaquer — la cible dans la liste du combat, puis l'arme ; plus de bouton « Attaquer ».
+    assert page.get_by_role('button', name='Attaquer', exact=True).count() == 0
+    page.get_by_role('region', name='Attaquer').get_by_role('radio', name='Gobelin').check()
     panel.get_by_role('button', name='Épée longue +5').click()
     wait(page, resolved)
     panel.get_by_text('Avantage appliqué : À terre').wait_for()
@@ -74,6 +76,7 @@ def test_longsword_with_real_dice_hits_then_damage_typed_and_applied(server, bro
     assert resolved[1]['rolls'] == [{'id': ATTACK, 'dice': [14, 7]}]
     panel.get_by_role('button', name='Dégâts 1d8').click()
     wait(page, resolved, 3)
+    assert resolved[0]['range'] == {'item': 'equipment/longsword'} and 'range_exception' not in resolved[0]
     asked = resolved[2]
     assert asked['attack'] == HIT and asked['apply'] is False and asked['dice'] == 'manual'
     assert asked['action'] == {'kind': 'damage', 'user': HERO_TOKEN['id'], 'label': 'Épée longue', 'damage': OPTIONS['attacks'][0]['damage']}
@@ -124,5 +127,43 @@ def test_engine_down_at_damage_each_real_die_goes_to_the_gm(server, browser):
     wait(page, rolled)
     assert rolled[0]['expression'] == '1d8+3' and rolled[0]['entered'] == [5]
     panel.get_by_text('Dégâts bruts, le MJ les applique : 8.').wait_for()
+    assert not table.errors, table.errors
+    page.close()
+
+
+def test_the_first_weapon_greys_an_out_of_range_target_before_any_tap(server, browser):
+    """YVE-537 : la portée de la première arme de la fiche s'affiche dès l'arrivée ; hors de portée, « Demander au MJ »."""
+    page = browser.new_page(viewport={'width': 390, 'height': 844})
+    table = Table(page, 'player', ALICE, state('combat', combat=COMBAT))
+    routes(page, [], answers(14))
+    asked = []
+
+    def ranges(route):
+        asked.append(route.request.post_data_json['source'])
+        band = {'target': GOBLIN['id'], 'band': 'out_of_range', 'disadvantage': False, 'distance_meters': 6, 'distance_cells': 4,
+                'normal_meters': 1.5, 'long_meters': None}
+        route.fulfill(status=200, content_type='application/json', body=json.dumps({'approximate': False, 'targets': [band]}))
+    page.route('**/ranges', ranges)
+    page.route('**/range-requests**', lambda route: route.fulfill(status=200, content_type='application/json',
+                                                                  body=json.dumps({'items': []})))
+    page.goto(f'{server}/sessions/{SESSION}')
+    page.locator('.target.out-of-range', has_text='Gobelin').wait_for()
+    assert asked[0] == {'item': 'equipment/longsword'}
+    page.get_by_role('region', name='Attaquer').get_by_role('radio', name='Gobelin').check()
+    page.get_by_role('button', name='Demander au MJ').wait_for()
+    # « Autre jet d'attaque » part sans portée ; refermé, la portée de la première arme revient.
+    other = page.get_by_text('Autre jet d’attaque (bonus à saisir)')
+    other.click()
+    page.locator('.target.out-of-range').wait_for(state='detached')
+    other.click()
+    page.locator('.target.out-of-range', has_text='Gobelin').wait_for()
+    # Après une touche d'arme : ouvrir puis refermer « Autre jet d'attaque » rend la portée de cette arme.
+    page.get_by_role('button', name='Épée longue +5').click()
+    page.get_by_role('button', name='Demander au MJ').wait_for()
+    other.click()
+    page.locator('.target.out-of-range').wait_for(state='detached')
+    other.click()
+    page.locator('.target.out-of-range', has_text='Gobelin').wait_for()
+    page.get_by_role('button', name='Demander au MJ').wait_for()
     assert not table.errors, table.errors
     page.close()

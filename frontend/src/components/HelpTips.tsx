@@ -6,7 +6,7 @@ export type TipId='prive'|'attaque'|'recit'|'jet'|'actions'|'carte';
 // Order of priority when several bubbles are useful at once.
 const TIPS:Record<TipId,{fr:string;en:string}>={
   prive:{fr:'Le MJ vous écrit en privé : touchez le bandeau violet pour lire.',en:'The GM wrote to you privately: tap the purple banner to read.'},
-  attaque:{fr:'À vous de jouer : choisissez une cible, touchez « Attaquer », puis « Fin du tour ».',en:'Your move: pick a target, tap « Attaquer », then « Fin du tour ».'},
+  attaque:{fr:'À vous de jouer : choisissez une cible, touchez votre arme, puis « Dégâts » si elle touche ; enfin « Fin du tour ».',en:'Your move: pick a target, tap your weapon, then « Dégâts » if it hits; then « Fin du tour ».'},
   recit:{fr:'Écrivez ici ce que fait votre personnage : le MJ vous répond dans le récit.',en:'Write here what your character does: the GM answers in the story.'},
   jet:{fr:'Le MJ demande un jet ? Choisissez la caractéristique, puis touchez « Lancer ».',en:'The GM asks for a roll? Pick the ability, then tap « Lancer ».'},
   actions:{fr:'Touchez une action rapide, ou décrivez la vôtre puis « Agir ».',en:'Tap a quick action, or describe your own then « Agir ».'},

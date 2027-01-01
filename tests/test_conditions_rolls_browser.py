@@ -33,6 +33,7 @@ def test_a_player_attacks_with_real_dice_and_is_asked_for_the_second_die(server,
         route.fulfill(status=200, content_type='application/json', body=json.dumps(ASK if len(resolved) == 1 else DONE))
     page.route('**/resolve', resolve)
     page.goto(f'{server}/sessions/{SESSION}')
+    page.get_by_text('Autre jet d’attaque (bonus à saisir)').click()  # YVE-537 : replié sous les armes de la fiche
     form = page.get_by_role('region', name='Jet d’attaque')
     form.get_by_label('Cible').select_option(label='Gobelin')
     form.get_by_label('Bonus d’attaque').fill('5')

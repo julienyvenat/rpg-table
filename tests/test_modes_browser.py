@@ -200,8 +200,13 @@ def test_player_phone_follows_gm_modes_without_big_map(server, browser):
     assert '6 m / 9 m' in page.locator('.turn-economy').inner_text()
     assert page.get_by_role('group', name='Économie d’action').get_by_role('button').count() == 3
     page.get_by_role('radio', name='Gobelin').check()
-    page.get_by_role('button', name='Attaquer').click()
-    assert table.command('chat.send')['payload']['text'] == 'Attaque au corps à corps contre Gobelin.'
+    # YVE-537 : l'action libre n'est plus un faux bouton « Attaquer » : elle se nomme et confirme l'envoi.
+    assert page.get_by_role('button', name='Attaquer', exact=True).count() == 0
+    page.get_by_text('Décrire mon action au MJ', exact=True).click()
+    page.get_by_label('Mon action').fill('Je renverse la table sur le gobelin.')
+    page.get_by_role('button', name='Envoyer au MJ').click()
+    assert table.command('chat.send')['payload']['text'] == 'Je renverse la table sur le gobelin.'
+    page.get_by_role('status').get_by_text('Envoyé au MJ : « Je renverse la table sur le gobelin. »').wait_for()
     page.get_by_role('button', name='Fin du tour').click()
     assert table.command('combat.end_turn')['payload']['expected_version'] == 7
     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')

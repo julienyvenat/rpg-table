@@ -16,6 +16,7 @@ import {impossible,RollNotices,useDiceMode} from './RulesRolls';
 import {useRulesModule} from '../hooks/useRulesModule';
 import type {RulesModule} from '../hooks/useRulesModule';
 import type {RollNotice} from './RulesRolls';
+import type {RangeSource,Weapon} from './Ranges';
 
 type Mode='normal'|'advantage'|'disadvantage';
 type Check={check:string;ability:string|null;bonus:number|null};
@@ -32,14 +33,14 @@ const TEXT={
     hit:'Touché',miss:'Raté',success:'Réussite',failure:'Échec',gm:'Le MJ tranche',critical:'critique !',down:'Moteur de règles injoignable : total brut, le MJ tranche.',
     sheet:'Fiche injoignable : jets indisponibles pour le moment.',damage:'Dégâts',throw:'Lance {dice}',total:'Total de vos dés',
     asked:'Le MJ demande',lit:'touche le bouton allumé',secret:'Jet secret',sent:'Jet secret envoyé au MJ : lui seul voit le résultat.',gmRolls:'Jet secret au vrai dé : le MJ lance ton dé.',
-    dealt:'Dégâts infligés :',critDice:'Critique : lance {dice}.',rawDamage:'Dégâts bruts, le MJ les applique :',unavailable:'Bonus indisponible (effet non modélisé) :',raw:'Jet brut',bonus:'Bonus',rawNote:'Le MJ tranche avec ce total.',spell:'Attaque de sort',referral:'Renvoyé au MJ : les règles ne peuvent pas trancher.'},
+    dealt:'Dégâts infligés :',critDice:'Critique : lance {dice}.',rawDamage:'Dégâts bruts, le MJ les applique :',unavailable:'Bonus indisponible (effet non modélisé) :',raw:'Jet brut',bonus:'Bonus',rawNote:'Le MJ tranche avec ce total.',spell:'Attaque de sort',weapon:'2. Arme : le jet part au toucher',noWeapon:'Aucune arme sur la fiche : « Autre jet d’attaque » ou « Décrire mon action au MJ ».',referral:'Renvoyé au MJ : les règles ne peuvent pas trancher.'},
   en:{saves:'Saving throws',skills:'Skills',abilities:'Abilities',attacks:'Attacks',dice:'Dice',server:'Table dice',manual:'Real die',
     campaign:'Campaign setting',back:'Back to the campaign setting',normal:'Normal',advantage:'Advantage',disadvantage:'Disadvantage',
     proposed:'proposed',roll:'Roll',send:'Confirm',die:'Your d20',first:'First d20',second:'Second d20',target:'Target',choose:'Choose…',
     hit:'Hit',miss:'Miss',success:'Success',failure:'Failure',gm:'The GM decides',critical:'critical!',down:'Rules engine unreachable: raw total, the GM decides.',
     sheet:'Sheet unreachable: rolls unavailable for now.',damage:'Damage',throw:'Roll {dice}',total:'Total of your dice',
     asked:'The GM asks for',lit:'tap the lit button',secret:'Secret roll',sent:'Secret roll sent to the GM: only the GM sees the result.',gmRolls:'Secret roll with a real die: the GM rolls your die.',
-    dealt:'Damage dealt:',critDice:'Critical: roll {dice}.',rawDamage:'Raw damage, the GM applies it:',unavailable:'Bonus unavailable (effect not modelled):',raw:'Raw roll',bonus:'Bonus',rawNote:'The GM decides with this total.',spell:'Spell attack',referral:'Referred to the GM: the rules cannot decide.'},
+    dealt:'Damage dealt:',critDice:'Critical: roll {dice}.',rawDamage:'Raw damage, the GM applies it:',unavailable:'Bonus unavailable (effect not modelled):',raw:'Raw roll',bonus:'Bonus',rawNote:'The GM decides with this total.',spell:'Spell attack',weapon:'2. Weapon: tapping it rolls',noWeapon:'No weapon on the sheet: « Autre jet d’attaque » or « Décrire mon action au MJ ».',referral:'Referred to the GM: the rules cannot decide.'},
 };
 // Display names only: which roll exists and its bonus come from the sheet.
 export const NAMES:Record<string,[string,string]>={strength:['Force','Strength'],dexterity:['Dextérité','Dexterity'],constitution:['Constitution','Constitution'],
@@ -104,9 +105,12 @@ function rollsOf(options:Options|null,catalog:Catalog,token:Token,lang:'fr'|'en'
 }
 
 /** « Perception +5 » : one tap. Advantage proposed with its reason, kept or changed in one tap; real dice typed. */
-export function OneClickRolls({table,catalog,token,targets,attacks=false,requests=[]}:{table:Table;catalog:Catalog;token?:Token;targets?:Token[];attacks?:boolean;requests?:HiddenRoll[]}){
+/** Attacks: `target` given by the combat screen (YVE-537: one target list) hides the own choice; `onWeapon` learns the
+ *  weapon tapped (its range), `exceptionFor` gives the range exception the GM granted for it (MD-13). */
+export function OneClickRolls({table,catalog,token,targets,attacks=false,requests=[],target:given,onWeapon,exceptionFor,rangeKey=0}:{table:Table;catalog:Catalog;token?:Token;targets?:Token[];attacks?:boolean;requests?:HiddenRoll[];
+  target?:string;onWeapon?:(weapon:Weapon)=>void;exceptionFor?:(source:RangeSource)=>string|undefined;rangeKey?:number}){
   const t=TEXT[table.lang],dice=useDiceMode(table),options=useRollOptions(table,token?.id);
-  const [target,setTarget]=useState(''),[current,setCurrent]=useState<Roll|null>(null),[proposal,setProposal]=useState<Proposal|null>(null);
+  const [own,setTarget]=useState(''),target=given??own,[current,setCurrent]=useState<Roll|null>(null),[proposal,setProposal]=useState<Proposal|null>(null);
   const [chosen,setChosen]=useState<Mode>('normal'),[typed,setTyped]=useState<number[]>([0]),[result,setResult]=useState<any>(null),[raw,setRaw]=useState<any>(null);
   const [request,setRequest]=useState<HiddenRoll|null>(null),[done,setDone]=useState('');
   // The campaign's rules module says which modes exist (no advantage in Starfinder 2e) and the die's faces (SR-12);
@@ -114,6 +118,11 @@ export function OneClickRolls({table,catalog,token,targets,attacks=false,request
   const module=useRulesModule(table);
   const modes:Mode[]=module.modes.length?module.modes.map(m=>m.id as Mode):['normal','advantage','disadvantage'];
   const sides=module.dice?.faces||20,dieText=(text:string)=>text.replace('d20','d'+sides);
+  // The first weapon gives the range shown before any tap (MD-7): an out-of-range target is greyed at once.
+  const first=attacks&&!current?options?.attacks.find(a=>a.kind==='weapon'&&a.attack_bonus!==null&&a.ref?.startsWith('equipment/')):undefined;
+  // `rangeKey` changes when « Autre jet d'attaque » closes: the weapon tapped last, or the first one, gives the range again.
+  useEffect(()=>{if(current&&attacks)onWeapon?.({label:current.label,source:current.range});
+    else if(first)onWeapon?.({label:first.name||first.ref!,source:{item:first.ref!}});},[first?.id,rangeKey]);// eslint-disable-line react-hooks/exhaustive-deps
   if(!token)return null;
   const {checks,attacks:weapons,unavailable}=rollsOf(options,catalog,token,table.lang,target);
   // Lot 3: the GM's open requests for a roll of this sheet light their button up (JU-2).
@@ -126,8 +135,9 @@ export function OneClickRolls({table,catalog,token,targets,attacks=false,request
     if(reply.result)setResult({outcome:'effects',rules:{effects:[{brick:'outcome.d20_test',dice:reply.result.dice,kept:reply.result.natural??reply.result.kept?.[0],
       modifier:reply.result.modifier,total:reply.result.total,success:null}]}});
   };
-  const resolve=(roll:Roll,extra:Record<string,unknown>)=>table.mutate('/resolve',{expected_version:table.game.snapshot!.version,action:roll.action,lang:table.lang,
-    ...(roll.range?{range:roll.range}:{}),...extra});
+  const resolve=(roll:Roll,extra:Record<string,unknown>)=>{const granted=roll.range&&exceptionFor?.(roll.range);
+    return table.mutate('/resolve',{expected_version:table.game.snapshot!.version,action:roll.action,lang:table.lang,
+      ...(roll.range?{range:roll.range}:{}),...(granted?{range_exception:granted}:{}),...extra});};
   const withMode=(roll:Roll,mode:Mode)=>({...roll,action:{...roll.action,rollers:[{...(roll.action.rollers as any[])[0],roll_mode:mode}]}});
   // Rules engine unreachable or unable to decide: the table rolls the raw total (server dice, or the faces typed).
   const fallback=async(roll:Roll,mode:Mode,entered?:number[])=>{
@@ -147,6 +157,7 @@ export function OneClickRolls({table,catalog,token,targets,attacks=false,request
   const start=async(roll:Roll)=>{
     const ask=requestOf(roll)||null;
     setCurrent(roll);setProposal(null);setResult(null);setRaw(null);setRequest(ask);setDone('');
+    if(attacks)onWeapon?.({label:roll.label,source:roll.range});
     const preview=await resolve(roll,{dice:'manual',apply:false});  // a look at the proposal: nothing applied nor queued
     if(!preview)return;
     // Secret request (JU-3): one tap, the table rolls with the engine's proposed mode and only the GM sees the die.
@@ -170,15 +181,16 @@ export function OneClickRolls({table,catalog,token,targets,attacks=false,request
   const busy=table.busy||!dice.loaded||!table.game.snapshot||table.game.snapshot.version<1;
   const list=attacks?weapons:checks;
   return <section className="panel one-click" aria-label={attacks?t.attacks:t.skills}>
-    <h2>{attacks?t.attacks:'🎲 '+t.skills}</h2>
+    <h2>{attacks?(given===undefined?t.attacks:t.weapon):'🎲 '+t.skills}</h2>
     <DiceModeChoice table={table} dice={dice}/>
     {options&&!options.available&&<p className="muted small" role="status">{t.sheet}</p>}
     {unavailable.length>0&&<p className="muted small">{t.unavailable} {unavailable.join(', ')}</p>}
     {!attacks&&requests.filter(r=>r.status==='requested'&&r.check).map(r=><p key={r.hidden_roll_id} className="roll-asked" role="status">
       🎲 <strong>{t.asked} : {r.label||checkName(r.check!,table.lang)}</strong>{r.secret?` · ${t.secret}`:''} — {gmRollsIt(r,dice.mode)?t.gmRolls:t.lit}</p>)}
     {!attacks&&options&&(!options.available||unavailable.length>0)&&<RawRoll table={table} busy={busy} manual={dice.mode==='manual'}/>}
-    {attacks&&<label>{t.target}<select value={target} onChange={e=>setTarget(e.target.value)}><option value="">{t.choose}</option>
+    {attacks&&given===undefined&&<label>{t.target}<select value={target} onChange={e=>setTarget(e.target.value)}><option value="">{t.choose}</option>
       {(targets||[]).filter(x=>x.id!==token.id).map(x=><option key={x.id} value={x.id}>{label(x.name)}</option>)}</select></label>}
+    {attacks&&options&&!list.length&&<p className="muted small">{t.noWeapon}</p>}
     {attacks?<div className="roll-buttons">{list.map(r=><button key={r.key} type="button" className={current?.key===r.key?'roll-button chosen':'roll-button'}
         disabled={busy||!target} onClick={()=>start(r)}>{r.label} <strong>{signed(r.bonus)}</strong></button>)}</div>
       :(['save','skill','ability'] as const).map(kind=>{const items=list.filter(r=>r.key.startsWith(kind+'/'));
