@@ -127,6 +127,7 @@ def test_my_turn_is_one_card_and_attack_is_one_gold_button_that_rolls_and_applie
     for gone in ('Derniers jets', 'Jet d’attaque', 'Jets en un clic', 'Décrire mon action au MJ', 'Autre jet d’attaque'):
         assert page.get_by_text(gone).count() == 0, gone
     assert page.get_by_role('heading', name='Initiative', exact=True).count() == 0
+    assert page.get_by_role('textbox', name='Que fais-tu ?').get_attribute('placeholder').startswith('Autre chose ?')  # le champ du bas sert à « autre chose »
     # L'économie du tour tient sur une ligne, « Fin du tour » discret à côté.
     line = mine.locator('.turn-economy.compact')
     assert line.bounding_box()['height'] < 70

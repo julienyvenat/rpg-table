@@ -125,7 +125,9 @@ export function PlayerView({table}:{table:Table}){
   };
   const busy=table.busy||(context!.gm_type==='ai'&&Boolean(context!.character_ref)&&context!.agents_ready&&ai.disabled);
   const exploring=mode==='exploration';
-  const composer={label:mode==='narration'?'Envoyer':'Agir',ai:byAi,fill,pill:<VoiceMicPill table={table} chat={chat}/>,
+  const myTurn=mode==='combat'&&Boolean(own&&snapshot.combat?.active_token_id===own.id);
+  // À son tour, l'attaque est dans la carte : le champ sert à « autre chose » (YVE-553).
+  const composer={label:mode==='narration'?'Envoyer':'Agir',ai:byAi,hint:myTurn?'Autre chose ? (se cacher, aider…)':undefined,fill,pill:<VoiceMicPill table={table} chat={chat}/>,
     chips:exploring?QUICK.map(([name,phrase,start])=><button key={name} type="button" className="chip" disabled={busy}
       onClick={()=>start?setFill({text:start,n:(fill?.n||0)+1}):void act(phrase)}>{name}</button>):undefined};
   const mineZones=active.zones.filter(z=>z.actor_sub===me!.subject);

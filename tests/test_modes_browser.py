@@ -228,18 +228,17 @@ def test_player_phone_follows_gm_modes_without_big_map(server, browser):
     table.shot('player-exploration-390')
 
     table.push('state.updated', {'state': state('combat', combat=COMBAT), 'version': 7, 'change': {'type': 'mode.set', 'mode': 'combat'}}, 5)
-    page.get_by_role('heading', name='C’est votre tour').wait_for()
-    # CB-DA-5: movement left in metres (30 ft = 9 m, 10 ft used), three action diamonds, hexagonal « Fin du tour » (CB-DA-6).
-    assert '6 m / 9 m' in page.locator('.turn-economy').inner_text()
+    mine = page.get_by_role('region', name='C’est ton tour')
+    mine.wait_for()
+    # CB-DA-5 : mètres restants (30 ft = 9 m, 10 ft utilisés), trois losanges d'action, « Fin du tour » (CB-DA-6), sur une ligne (YVE-553).
+    assert '6 m' in mine.locator('.turn-economy').inner_text()
     assert page.get_by_role('group', name='Économie d’action').get_by_role('button').count() == 3
-    page.get_by_role('radio', name='Gobelin').check()
-    # YVE-537 : l'action libre n'est plus un faux bouton « Attaquer » : elle se nomme et confirme l'envoi.
+    assert mine.get_by_role('radio', name='Gobelin').get_attribute('aria-checked') == 'true'
+    # YVE-537 : pas de faux bouton « Attaquer » sans cible ; YVE-553 : l'action libre passe par le champ du bas, « Autre chose ? ».
     assert page.get_by_role('button', name='Attaquer', exact=True).count() == 0
-    page.get_by_text('Décrire mon action au MJ', exact=True).click()
-    page.get_by_label('Mon action').fill('Je renverse la table sur le gobelin.')
-    page.get_by_role('button', name='Envoyer au MJ').click()
+    page.get_by_role('textbox', name='Que fais-tu ?').fill('Je renverse la table sur le gobelin.')
+    page.get_by_role('button', name='Agir', exact=True).click()
     assert table.command('chat.send')['payload']['text'] == 'Je renverse la table sur le gobelin.'
-    page.get_by_role('status').get_by_text('Envoyé au MJ : « Je renverse la table sur le gobelin. »').wait_for()
     page.get_by_role('button', name='Fin du tour').click()
     assert table.command('combat.end_turn')['payload']['expected_version'] == 7
     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
