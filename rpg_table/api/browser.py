@@ -342,6 +342,41 @@ def attach_browser(app, browser):
                           'your_turn': app.state.store.turn_owner(ident, game['campaign_id']) == actor['sub']})
         return {'items': items}
 
+    @app.post('/api/v1/sessions/{ident}/close')
+    async def session_close(ident: UUID, request: Request):
+        """« Terminer la séance » du MJ (YVE-544) : la table est terminée (chaque écran affiche la fin, les télés sont
+        détachées), puis la séance est close au hub. Rejouable : une table déjà finie passe directement à la clôture."""
+        if request.query_params:
+            raise TableError(422)
+        main = request.cookies.get(browser.cookie)
+        if not main:
+            raise TableError(401)
+        actor = await browser.actor(request)
+        app.state.rooms.rate(actor['sub'])
+        rid, session = request_id(), str(ident)
+        from uuid import uuid4
+        from rpg_table.battlemap import Versioned
+        for attempt in range(2):
+            context = await app.state.hub.authorize(actor, session, rid, permission='write', gm=True, running=False)
+            if context['session']['state'] == 'closed':
+                break
+            try:
+                current = app.state.store.lifecycle(session, context['campaign_ref'], role='gm')
+            except TableError as error:
+                if error.status != 404:
+                    raise
+                current = None  # table jamais préparée : rien à terminer ici
+            try:
+                if current is not None and current['status'] != 'ended':
+                    await app.state.rooms.lifecycle(actor, session, Versioned(operation_id=uuid4(),
+                        expected_version=current['version']), rid, action='session.end')
+                await browser.close_session(main, session, context['session'].get('version'), rid)
+                break
+            except TableError as error:
+                if error.status != 409 or attempt:  # la table ou la séance a bougé entre la lecture et l'envoi
+                    raise
+        return {'status': 'closed'}
+
     @app.get('/api/v1/sessions/{ident}/browser-context')
     async def context(ident: UUID, request: Request):
         if not request.cookies.get(browser.cookie) and not browser.tv_session(request):
@@ -381,6 +416,8 @@ def attach_browser(app, browser):
                     seated = await app.state.hub.seated(value['campaign_ref'], actor['sub'], request_id())
         return {'seated': seated,'table_ready': table_ready, 'agents_ready': agents_ready, 'rules': rules, 'agents_pending': link is not None and link.status != 'ready', 'session_id': str(ident), 'role': value['role'], 'subject': actor['sub'],
                 'session_state': value['session']['state'], 'gm_type': value['gm_type'],
+                # YVE-544 : table terminée (le hub a pu ne pas encore clore la séance) ; les écrans affichent la fin.
+                'table_ended': app.state.store.session_ended(str(ident)),
                 'voice_enabled': value['session'].get('voice_enabled') is True,
                 'name': value['session'].get('name') or 'Table de jeu', 'character_ref': own,
                 'presence_ready': presence, 'tv': tv, 'observer': observer,

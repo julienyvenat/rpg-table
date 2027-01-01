@@ -28,6 +28,7 @@ import {PresentationView} from '../components/PresentationView';
 import {PresentationConsole} from '../components/PresentationConsole';
 import {ScreenConsole} from '../components/RoomScreen';
 import {TvLink} from '../components/TvLink';
+import {EndSession} from '../components/SessionEnd';
 import {Prepared} from '../components/PreparedScenes';
 import {Upcoming} from '../components/Upcoming';
 import {RandomTablesPanel} from '../components/RandomTables';
@@ -136,6 +137,7 @@ export function GmView({table}:{table:Table}){
       <VoiceChatButton table={table}/>
       <span className={'connection '+(game.connected?'live':'')}>{game.connected?'En direct':'En attente'}</span>
       <HealthLight health={game.health} lang={table.lang}/>
+      <EndSession table={table}/>
     </header>
     <main className="gm-main">
       <Notice table={table}/>
