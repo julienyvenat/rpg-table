@@ -242,7 +242,8 @@ function CombatSheet({table,character,act,catalog}:{table:Table;character?:Chara
       {own&&<OneClickRolls table={table} catalog={catalog} token={own} targets={targets} attacks target={target} onWeapon={setWeapon} exceptionFor={exceptionFor} rangeKey={rangeKey}/>}
     </section>
     <TellGm act={act} busy={table.busy}/>
-    {own&&<details className="panel other-attack" onToggle={e=>{if((e.target as HTMLDetailsElement).open)setWeapon({label:''});else setRangeKey(k=>k+1);}}><summary>Autre jet d’attaque (bonus à saisir)</summary>
+    {/* Remise à zéro au clic, pas au « toggle » : celui-ci arrive après coup et effaçait l'arme déjà choisie. */}
+    {own&&<details className="panel other-attack"><summary onClick={e=>{if((e.currentTarget.parentElement as HTMLDetailsElement).open)setRangeKey(k=>k+1);else setWeapon({label:''});}}>Autre jet d’attaque (bonus à saisir)</summary>
       <label>Arme ou sort, pour la portée<select value={weapon.label} onChange={e=>setWeapon(others.find(o=>o.label===e.target.value)||{label:''})}>
         <option value="">Sans portée</option>{others.map(o=><option key={o.label}>{o.label}</option>)}</select></label>
       <RulesRoll table={table} catalog={catalog} rollers={[own]} targets={targets} kinds={['attack_roll']} title="Jet d’attaque"
