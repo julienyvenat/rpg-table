@@ -10,6 +10,7 @@ from uuid import uuid4
 from playwright.sync_api import expect
 
 from tests.test_observer_browser import watch
+from tests.test_modes_browser import HELP_SEEN_ANY
 from tests.test_party_chat_browser import SOCKET, emit  # noqa: F401
 from tests.test_presence_transient_browser import Authority, playwright
 from tests.test_tv_browser import browser, shot, table  # noqa: F401 (fixtures)
@@ -84,6 +85,7 @@ def test_player_reads_the_observers_chat_from_the_session_recap_after_the_end():
         errors = []
         page.on('pageerror', lambda error: errors.append(str(error)))
         page.clock.install()
+        page.add_init_script(HELP_SEEN_ANY)
         page.add_init_script(SOCKET)
         page.route('**/*', authority.serve)
         page.goto(authority.url)
@@ -107,6 +109,7 @@ def test_no_button_while_the_session_runs_or_when_nobody_wrote():
         chromium = pw.chromium.launch(headless=True)
         page = chromium.new_page(viewport={'width': 1280, 'height': 900})
         page.clock.install()
+        page.add_init_script(HELP_SEEN_ANY)
         page.add_init_script(SOCKET)
         page.route('**/*', authority.serve)
         page.goto(authority.url)

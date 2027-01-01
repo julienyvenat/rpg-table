@@ -11,7 +11,7 @@ from uuid import uuid4
 import pytest
 from PIL import Image
 
-from tests.test_modes_browser import ALICE, GM, HERO, SESSION, Table, browser, server, state  # noqa: F401 (fixtures)
+from tests.test_modes_browser import see_map, ALICE, GM, HERO, SESSION, Table, browser, server, state  # noqa: F401 (fixtures)
 
 BOB, BRAM = 'user/bob', 'characters:character/bram'
 
@@ -89,7 +89,7 @@ def test_the_player_sees_clouds_grey_and_clear_cells(server, browser, views):
     page = browser.new_page(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True)
     table = Table(page, 'player', ALICE, alice)
     page.goto(f'{server}/sessions/{SESSION}')
-    page.get_by_role('button', name='Voir la carte').click()
+    see_map(page)
     board = board_of(page)
     picks = [first(cells, state, width) for state in '210']
     layer = "document.querySelector('rpg-battlemap').shadowRoot.querySelector('canvas.vision-layer').style.display="
@@ -121,7 +121,7 @@ def test_the_player_sees_clouds_grey_and_clear_cells(server, browser, views):
         setTimeout(() => { window.requestAnimationFrame = original; done(count); }, 1000); })""")
     assert frames < 5, frames
     # Opened again, it is drawn again.
-    page.get_by_role('button', name='Voir la carte').click()
+    see_map(page)
     board_of(page)
     assert not table.errors, table.errors
     page.close()
@@ -169,7 +169,7 @@ def test_the_drifting_clouds_keep_their_frame_rate(server, browser, views, scree
     table = Table(page, 'gm' if not phone else 'player', GM if not phone else ALICE, views['tv' if not phone else 'alice'])
     page.goto(f'{server}/sessions/{SESSION}' + ('/tv' if not phone else ''))
     if phone:
-        page.get_by_role('button', name='Voir la carte').click()
+        see_map(page)
     board_of(page)
     page.wait_for_timeout(3500)
     layer = page.evaluate("Object.assign({}, document.querySelector('rpg-battlemap').shadowRoot.querySelector('canvas.vision-layer').dataset)")

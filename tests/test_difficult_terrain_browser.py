@@ -1,7 +1,7 @@
 """Browser, 390 px (CDC Mesure des distances, lot 4, MD-15): the difficult cells are hatched on the map for the player and
 the GM; the GM draws a zone of difficult terrain with a finger and removes it from the list. The screens are scripted
 (test_modes_browser) with the snapshots the store projects (`difficult_terrain`, tested by role in test_difficult_terrain)."""
-from tests.test_modes_browser import ALICE, GM, SESSION, Table, browser, server, state  # noqa: F401 (fixtures)
+from tests.test_modes_browser import see_map, ALICE, GM, SESSION, Table, browser, server, state  # noqa: F401 (fixtures)
 
 WIDTH, HEIGHT = 12, 8
 MUD = {(5, 2), (6, 2), (5, 3), (6, 3)}
@@ -23,7 +23,7 @@ def test_the_player_sees_the_mud_and_has_no_drawing_tool(server, browser):
     page = browser.new_page(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True)
     table = Table(page, 'player', ALICE, snapshot)
     page.goto(f'{server}/sessions/{SESSION}')
-    page.get_by_role('button', name='Voir la carte').click()
+    see_map(page)
     assert hatched(page) == MUD
     assert not page.get_by_role('button', name='Terrain difficile').is_visible()
     assert table.errors == []

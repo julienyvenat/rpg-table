@@ -6,7 +6,7 @@ Set TABLE_SCREENSHOTS=<dir> to keep the captures (docs/proofs/da-lot2/).
 """
 import pytest
 
-from tests.test_modes_browser import COMBAT, GM, SESSION, Table, browser, server, state, token  # noqa: F401 (fixtures)
+from tests.test_modes_browser import see_map, COMBAT, GM, SESSION, Table, browser, server, state, token  # noqa: F401 (fixtures)
 
 pytest.importorskip('playwright.sync_api')
 
@@ -133,7 +133,7 @@ def test_player_phone_map_shows_breadcrumb_without_overflow(server, browser):
     page = browser.new_page(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True)
     table = Table(page, 'player', ALICE, region(version=5))
     page.goto(f'{server}/sessions/{SESSION}')
-    page.get_by_role('button', name='Voir la carte').click()
+    see_map(page)
     crumbs = page.locator('.map-screen nav.breadcrumb')
     crumbs.wait_for()
     assert [item.inner_text() for item in crumbs.locator('li').all()] == PATH
@@ -150,10 +150,12 @@ def test_player_phone_visible_clock_keeps_top_bar_inside_screen(server, browser)
     page = browser.new_page(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True)
     table = Table(page, 'player', ALICE, region(version=5) | {'clock': {'seconds': 93784, 'visible': True}})
     page.goto(f'{server}/sessions/{SESSION}')
+    page.get_by_role('button', name='Menu', exact=True).click()  # YVE-552 : l'heure du jeu est le sous-titre de ☰ Ma fiche et mes jets
     page.locator('.game-clock').wait_for()
     assert page.evaluate('document.documentElement.scrollWidth <= 390'), page.evaluate('document.documentElement.scrollWidth')
     assert touch_targets_ok(page, '.bar button, .fx-settings summary')
-    page.get_by_role('button', name='Voir la carte').click()
+    page.keyboard.press('Escape')
+    see_map(page)
     page.get_by_role('button', name='Fermer la carte').wait_for()
     assert page.evaluate('document.documentElement.scrollWidth <= 390'), page.evaluate('document.documentElement.scrollWidth')
     assert page.evaluate("""() => document.querySelector('.map-screen .bar button').getBoundingClientRect().right <= 390""")

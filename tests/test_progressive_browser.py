@@ -8,7 +8,7 @@ import re
 
 import pytest
 
-from tests.test_modes_browser import ALICE, GM, SESSION, Table, browser, server, state  # noqa: F401 (fixtures)
+from tests.test_modes_browser import back_to_story, open_entry, ALICE, GM, SESSION, Table, browser, server, state  # noqa: F401 (fixtures)
 
 pytest.importorskip('playwright.sync_api')
 
@@ -41,7 +41,7 @@ def with_scene_image(page):
 WATCH = """() => { window.__at = {}; window.__frames = 0;
   const tick = () => { window.__frames++; requestAnimationFrame(tick); }; requestAnimationFrame(tick);
   const seen = (name, selector) => { if (!window.__at[name] && document.querySelector(selector)) window.__at[name] = [performance.now(), window.__frames]; };
-  new MutationObserver(() => { seen('scene', '.mode-pill'); seen('sheet', '.tabs button'); seen('image', '.stage-backdrop img'); })
+  new MutationObserver(() => { seen('scene', '.mode-pill'); seen('sheet', '.menu-button'); seen('image', '.stage-backdrop img'); })
     .observe(document, {childList: true, subtree: true}); }"""
 
 
@@ -62,10 +62,10 @@ def test_player_sees_scene_and_sheet_before_the_heavy_images(server, browser):
     at = page.evaluate('window.__at')
     assert at['scene'][0] < 3000, 'table pas utilisable en moins de 3 s'
     assert at['image'][1] - at['scene'][1] >= 2, at  # l'image lourde n'est demandée qu'après le premier affichage de la scène
-    page.locator('.tabs button', has_text='Fiche').click()  # la fiche se lit pendant que les images sont encore retenues
-    page.get_by_text('Lyra').first.wait_for()
+    open_entry(page, 'Ma fiche')  # la fiche se lit pendant que les images sont encore retenues
+    page.get_by_role('heading', name='Lyra').wait_for()
     assert at['sheet'][1] <= at['image'][1], at
-    page.locator('.tabs button', has_text='Récit').click()
+    back_to_story(page)
     release()
     page.locator('.stage-backdrop img').wait_for()
     assert not table.errors, table.errors

@@ -6,7 +6,7 @@ import json
 import pytest
 
 from tests.test_console_browser import Console, console_state, host
-from tests.test_modes_browser import ALICE, HERO, SESSION, Table, browser, server, state  # noqa: F401 (fixtures)
+from tests.test_modes_browser import ALICE, HERO, SESSION, Table, back_to_story, browser, open_entry, server, state  # noqa: F401 (fixtures)
 
 pytest.importorskip('playwright.sync_api')
 
@@ -18,17 +18,17 @@ def test_player_plays_the_x_card_and_corrects_then_sees_the_undone_turn(server, 
     page.route('**/api/v1/sessions/*/corrections', lambda route: (corrections.append(route.request.post_data_json), route.fulfill(
         status=202, content_type='application/json', body=json.dumps({'action_id': 'action/x', 'status': 'queued'}))))
     page.goto(f'{server}/sessions/{SESSION}')
-    guard = page.get_by_label('Garde-fous')
-    guard.get_by_role('button', name='Carte X : écarter ce passage, sans avoir à dire pourquoi').click()
+    page.get_by_role('button', name='Carte X : écarter ce passage, sans avoir à dire pourquoi').click()  # la carte X, en haut de l'écran
     assert table.command('x_card.play')['payload'] == {}  # rien qui désigne le joueur
-    guard.get_by_text('Carte X jouée, anonymement').wait_for()
+    page.get_by_text('Carte X jouée, anonymement').wait_for()
     table.push('x_card.played', {}, 3)
     page.get_by_text('Une carte X a été jouée : la scène change de direction.').wait_for()
 
-    guard.get_by_role('button', name='✎ Corriger').click()
-    guard.get_by_label('Quelle erreur dans le dernier récit ? (une phrase)').fill('Garrick est mort au chapitre 2.')
-    guard.get_by_role('button', name='Envoyer la correction').click()
-    guard.get_by_text('Correction envoyée').wait_for()
+    open_entry(page, 'Corriger le MJ')  # YVE-552 : « Corriger » est l'entrée ☰ Corriger le MJ
+    page.get_by_label('Quelle erreur dans le dernier récit ? (une phrase)').fill('Garrick est mort au chapitre 2.')
+    page.get_by_role('button', name='Envoyer la correction').click()
+    page.get_by_text('Correction envoyée').wait_for()
+    back_to_story(page)
     assert corrections and corrections[0]['text'] == 'Garrick est mort au chapitre 2.'
     assert corrections[0]['character_ref'] == HERO and corrections[0]['lang'] == 'fr'
 

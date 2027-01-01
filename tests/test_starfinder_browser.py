@@ -8,7 +8,7 @@ import json
 
 from tests.support.rules_module import SF2E, table_view
 from tests.test_conditions_browser import wait
-from tests.test_modes_browser import ALICE, COMBAT, HERO_TOKEN, SESSION, Table, browser, server, state  # noqa: F401
+from tests.test_modes_browser import open_entry, ALICE, COMBAT, HERO_TOKEN, SESSION, Table, browser, server, state  # noqa: F401
 from tests.test_one_click_browser import OPTIONS, routes
 
 ROLL = 'ability_check:' + HERO_TOKEN['id']
@@ -50,7 +50,7 @@ def test_starfinder_roll_offers_no_advantage_and_names_the_degree(server, browse
     page.route('**/resolve', lambda route: (resolved.append(route.request.post_data_json), route.fulfill(
         status=200, content_type='application/json', body=json.dumps(ASK if len(resolved) == 1 else DONE))))
     page.goto(f'{server}/sessions/{SESSION}')
-    page.get_by_role('navigation', name='Sections').get_by_role('button', name='Fiche').click()
+    open_entry(page, 'Ma fiche')
     panel = page.locator('section.one-click')
     panel.get_by_role('button', name='Perception +5').click()
     wait(page, resolved)

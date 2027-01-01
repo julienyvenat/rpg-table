@@ -82,7 +82,7 @@ assumée, jamais le contenu).
   autre (`forbidden`). Événement `observer_chat.message`, envoyé aux seuls pairs observateurs (filtre à la diffusion et
   à la livraison) et rejoué à la reprise ; `project_event` le refuse pour tout autre public.
 - `browser-context.observer_chat_readable` : vrai aux membres quand la séance est terminée **et** que des observateurs ont
-  écrit ; il montre le bouton « Lire le chat des observateurs » du récapitulatif (joueur : onglet récit ; MJ : sous
+  écrit ; il montre le bouton « Lire le chat des observateurs » du récapitulatif (joueur : le récit ; MJ : sous
   « Précédemment dans la campagne »). Rien n'est lu avant l'ouverture du bouton.
 
 Tests : `tests/test_observer_chat.py` (vrai hub), `tests/test_observer_chat_browser.py` (navigateur, FR et EN).

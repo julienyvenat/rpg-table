@@ -7,7 +7,7 @@ import json
 import pytest
 
 from tests.test_console_browser import Console, JOURNAL, console_state, host
-from tests.test_modes_browser import ALICE, GM, SESSION, Table, browser, server, state, touch_targets_ok  # noqa: F401 (fixtures)
+from tests.test_modes_browser import ALICE, GM, SESSION, Table, back_to_story, browser, open_entry, server, state, touch_targets_ok  # noqa: F401 (fixtures)
 
 pytest.importorskip('playwright.sync_api')
 
@@ -63,7 +63,9 @@ def test_player_is_informed_sees_the_gm_thinking_and_a_retracted_line_disappears
                                                                           body=json.dumps({'items': [], 'total': 0, 'limit': 200, 'offset': 0})))
     page.goto(f'{server}/sessions/{SESSION}')
     # Décision du 25/11 : les joueurs sont informés qu'un Claude mène, sans demande d'accord.
+    open_entry(page, 'À propos de cette partie')  # YVE-552 : l'information est dans ☰ À propos de cette partie
     page.get_by_text('Le MJ de cette partie est le Claude d’un MJ de la table').wait_for()
+    back_to_story(page)
     assert page.locator('.ai-thinking').count() == 0
     table.push('ai.status', {'thinking': True, 'unresponsive': False}, 6)
     page.get_by_text('Le MJ réfléchit…').wait_for()

@@ -11,6 +11,7 @@ from uuid import uuid4
 from rpg_table.errors import TableError
 from tests.test_drawing_live_browser import until
 from tests.test_hidden_tab_browser import BRUNHILD, open_as, seat
+from tests.test_modes_browser import HELP_SEEN_ANY, see_map
 from tests.test_tv_browser import browser, shot, table  # noqa: F401 (fixtures)
 
 CORENTIN, GWEN = 'codex:npc/corentin', 'codex:npc/gwen'
@@ -54,7 +55,7 @@ def test_the_gm_leaves_out_a_token_without_stats_fights_then_removes_it_everywhe
     cookies, _ = seat(table)
     ids = place(table)
     gm_context, gm = open_as(table, browser, cookies['gm'])
-    phone_context, phone = open_as(table, browser, cookies['player'], viewport=(390, 844))
+    phone_context, phone = open_as(table, browser, cookies['player'], viewport=(390, 844), init=HELP_SEEN_ANY)  # YVE-552 : tutoriel déjà vu
     gm.get_by_role('button', name='Combat', exact=True).click()
     launcher = gm.locator('.combat-launcher')
     launcher.wait_for(timeout=15000)
@@ -106,7 +107,7 @@ def test_the_gm_leaves_out_a_token_without_stats_fights_then_removes_it_everywhe
     assert not gm.locator('.combat-launcher').count()
 
     # Retirer un pion : annuler la confirmation ne retire rien ; confirmer le retire de tous les écrans.
-    phone.get_by_role('button', name='🗺 Voir la carte').click()
+    see_map(phone)  # YVE-552 : ☰ Carte
     phone.locator('rpg-battlemap').wait_for(timeout=15000)
     assert until(phone, lambda: 'Corentin' in phone.evaluate(TOKENS))
     remove = gm.get_by_role('button', name='Retirer Corentin')

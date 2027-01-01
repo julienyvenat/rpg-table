@@ -69,8 +69,10 @@ def seat(table):
     return cookies, beats
 
 
-def open_as(table, browser, cookie, path='', viewport=(1280, 900)):
+def open_as(table, browser, cookie, path='', viewport=(1280, 900), init=None):
     context = browser.new_context(viewport={'width': viewport[0], 'height': viewport[1]})
+    if init:
+        context.add_init_script(init)
     context.add_cookies([cookie])
     page = context.new_page()
     page.errors = []

@@ -6,7 +6,7 @@ carte), `frontend/src/components/Drawing.tsx` (outil « Dessiner »).
 
 ## Parcours
 
-1. **« ✏️ Dessiner »** : sur « Voir la carte » (téléphone d'un joueur, 390 px) et sous la carte du MJ. L'outil marche sur
+1. **« ✏️ Dessiner »** : sur « ◈ Carte » (téléphone d'un joueur, 390 px) et sous la carte du MJ. L'outil marche sur
    une carte en lecture seule : un dessin ne change rien à la partie. La télé montre, elle ne dessine pas.
 2. **Pointer** (DP-1) : outil « 👆 Pointer », on touche la carte ; un signal animé (deux anneaux et un point, 2,4 s)
    apparaît à cet endroit chez tout le monde, télé comprise, dans la couleur de son auteur. Sans outil choisi, un

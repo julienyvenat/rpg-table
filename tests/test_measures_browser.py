@@ -8,7 +8,7 @@ fallback) is covered by test_measures.py and test_measures_real.py.
 """
 import json
 
-from tests.test_modes_browser import ALICE, GM, SESSION, Table, browser, server, state  # noqa: F401 (fixtures)
+from tests.test_modes_browser import see_map, ALICE, GM, SESSION, Table, browser, server, state  # noqa: F401 (fixtures)
 from tests.test_zones_browser import cell_point
 
 MAP = '.map-screen rpg-battlemap'
@@ -63,7 +63,7 @@ def test_player_measures_from_the_token_to_the_door_and_shares_it(server, browse
     table = Table(page, 'player', ALICE, seen())
     calls = measures_api(page)
     page.goto(f'{server}/sessions/{SESSION}')
-    page.get_by_role('button', name='🗺 Voir la carte').click()
+    see_map(page)
     page.locator(MAP).wait_for()
     page.get_by_role('button', name='📏 Mesurer').click()
     page.get_by_text('chaque nouvel appui ajoute un point de passage').wait_for()
@@ -111,7 +111,7 @@ def test_engine_down_the_distance_is_marked_approximate(server, browser):
     table = Table(page, 'player', ALICE, seen())
     measures_api(page, down=True)
     page.goto(f'{server}/sessions/{SESSION}')
-    page.get_by_role('button', name='🗺 Voir la carte').click()
+    see_map(page)
     page.get_by_role('button', name='📏 Mesurer').click()
     press(page, MAP, (2, 3), (8, 3))
     page.locator('.measure-value', has_text='≈ 9 m (6 cases)').wait_for()
@@ -149,7 +149,7 @@ def test_back_on_the_same_cell_the_answer_shows_again(server, browser):
     table = Table(page, 'player', ALICE, seen())
     calls = measures_api(page)
     page.goto(f'{server}/sessions/{SESSION}')
-    page.get_by_role('button', name='🗺 Voir la carte').click()
+    see_map(page)
     page.get_by_role('button', name='📏 Mesurer').click()
     press(page, MAP, (2, 3), (8, 3), release=False)
     page.wait_for_timeout(600)  # rest: the table answers for (2, 3) → (8, 3)
@@ -174,7 +174,7 @@ def test_closed_while_the_engine_answers_the_ruler_does_not_stay_on_the_tv(serve
     table = Table(page, 'player', ALICE, seen())
     calls = measures_api(page)
     page.goto(f'{server}/sessions/{SESSION}')
-    page.get_by_role('button', name='🗺 Voir la carte').click()
+    see_map(page)
     page.get_by_role('button', name='📏 Mesurer').click()
     press(page, MAP, (2, 3), (8, 3))
     page.get_by_role('button', name='Partager sur la télé').click()
@@ -205,7 +205,7 @@ def test_the_gm_takes_a_shared_ruler_off_the_tv_and_the_author_sees_it_private(s
     table = Table(page, 'player', ALICE, seen())
     calls = measures_api(page)
     page.goto(f'{server}/sessions/{SESSION}')
-    page.get_by_role('button', name='🗺 Voir la carte').click()
+    see_map(page)
     page.get_by_role('button', name='📏 Mesurer').click()
     press(page, MAP, (2, 3), (8, 3))
     page.get_by_role('button', name='Partager sur la télé').click()
@@ -234,7 +234,7 @@ def test_the_ruler_stops_where_the_characters_have_never_been(server, browser):
     table = Table(page, 'player', ALICE, snapshot)
     calls = measures_api(page)
     page.goto(f'{server}/sessions/{SESSION}')
-    page.get_by_role('button', name='🗺 Voir la carte').click()
+    see_map(page)
     page.get_by_role('button', name='📏 Mesurer').click()
     press(page, MAP, (2, 3), (5, 3), (7, 3), (10, 3), release=False)
     page.get_by_text('On ne mesure que ce que vos personnages connaissent.').wait_for()
@@ -270,7 +270,7 @@ def test_a_refusal_of_the_table_says_why(server, browser):
         {'error': {'code': 'measure_out_of_sight', 'message': 'Unprocessable'}}))
         if route.request.method == 'POST' else route.fulfill(status=200, content_type='application/json', body='{"items": []}'))
     page.goto(f'{server}/sessions/{SESSION}')
-    page.get_by_role('button', name='🗺 Voir la carte').click()
+    see_map(page)
     page.get_by_role('button', name='📏 Mesurer').click()
     press(page, MAP, (2, 3), (8, 3))
     page.get_by_role('alert').filter(has_text='On ne mesure que ce que vos personnages connaissent.').wait_for()

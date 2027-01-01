@@ -8,7 +8,7 @@ from uuid import uuid4
 
 import pytest
 
-from tests.test_modes_browser import ALICE, GM, HERO, SESSION, Table, browser, server, state  # noqa: F401 (fixtures)
+from tests.test_modes_browser import see_map, ALICE, GM, HERO, SESSION, Table, browser, server, state  # noqa: F401 (fixtures)
 
 BOB, BRAM = 'user/bob', 'characters:character/bram'
 
@@ -57,7 +57,7 @@ def test_player_sees_only_what_lyra_sees(server, browser, views):
     table = Table(page, 'player', ALICE, views['alice'])
     page.goto(f'{server}/sessions/{SESSION}')
     page.locator('.mode-pill', has_text='Exploration').wait_for()
-    page.get_by_role('button', name='Voir la carte').click()
+    see_map(page)
     # On a map with walls the map is the player's own view, its image included (no shared TV image).
     page.get_by_text('Ce que voit votre personnage').wait_for()
     assert page.evaluate("document.querySelector('rpg-battlemap').view") == 'default'

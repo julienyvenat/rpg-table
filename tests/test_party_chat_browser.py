@@ -4,6 +4,7 @@ from uuid import uuid4
 
 import pytest
 
+from tests.test_modes_browser import HELP_SEEN_ANY
 from tests.test_presence_transient_browser import Authority, playwright
 from playwright.sync_api import expect
 
@@ -68,11 +69,12 @@ SOCKET='''window.testSockets=[];window.WebSocket=class {
 
 def prepare(page, authority):
     page.clock.install()
+    page.add_init_script(HELP_SEEN_ANY)
     page.add_init_script(SOCKET)
     page.route('**/*', authority.serve)
     page.goto(authority.url)
     expect(page.get_by_role('heading',name='Transient adventure',exact=True)).to_be_visible()
-    expect(page.locator('.connection.live')).to_be_visible()
+    expect(page.locator('.composer')).to_be_visible()
 
 
 def emit(page, event):
@@ -101,12 +103,12 @@ def test_channels_drafts_pagination_presence_xss_and_explicit_ai(width):
             page.get_by_role('button',name='Messages précédents',exact=True).click()
             expect(feed.get_by_text('Ancien message',exact=True)).to_be_visible()
             assert any(q.get('before_seq')==['10'] for q in authority.chat_reads)
-            textbox=page.get_by_role('textbox',name='Votre message',exact=True)
+            textbox=page.get_by_role('textbox',name='Que fais-tu ?',exact=True)
             textbox.fill('Brouillon aventure')
             page.get_by_role('button',name='# Hors-jeu',exact=True).click()
             expect(textbox).to_have_value('')
             textbox.fill('Brouillon hors-jeu')
-            expect(page.get_by_role('button',name='Agir avec le MJ IA',exact=True)).to_have_count(0)
+            expect(page.locator('.composer button.primary')).to_have_text('Envoyer')  # hors-jeu : le chat, jamais le MJ IA
             page.get_by_role('button',name='# Aventure',exact=True).click()
             expect(textbox).to_have_value('Brouillon aventure')
             page.get_by_role('button',name='# Hors-jeu',exact=True).click()
@@ -120,7 +122,7 @@ def test_channels_drafts_pagination_presence_xss_and_explicit_ai(width):
             expect(page.get_by_role('button',name='# Aventure1',exact=True)).to_be_visible()
             page.get_by_role('button',name='# Aventure1',exact=True).click()
             expect(textbox).to_have_value('Brouillon aventure')
-            page.get_by_role('button',name='Agir avec le MJ IA',exact=True).click()
+            page.locator('.composer button.primary').click()
             expect(textbox).to_have_value('')
             assert len(authority.posts)==1 and len(authority.chat_posts)==1
             queued=authority.event('Brouillon aventure',seq=100)
@@ -142,16 +144,18 @@ def test_lost_chat_receipt_retries_same_operation_and_channel_without_ai():
         page=browser.new_page(viewport={'width':390,'height':844})
         try:
             prepare(page,authority)
-            textbox=page.get_by_role('textbox',name='Votre message',exact=True)
+            textbox=page.get_by_role('textbox',name='Que fais-tu ?',exact=True)
+            # YVE-552 : en aventure, le bouton agit par le MJ IA ; un message au MJ seul (privé) reste un chat ordinaire.
+            page.get_by_role('button',name='Au MJ seulement').click()
             textbox.fill('Message accepté mais réponse perdue')
-            page.get_by_role('button',name='Envoyer le message',exact=True).click()
-            expect(page.get_by_role('button',name='Réessayer ce message',exact=True)).to_be_enabled()
+            page.locator('.composer button.primary').click()
+            expect(page.get_by_role('button',name='Réessayer',exact=True)).to_be_enabled()
             expect(textbox).to_be_disabled()
             page.get_by_role('button',name='# Hors-jeu',exact=True).click()
             textbox.fill('Autre brouillon conservé')
-            expect(page.get_by_role('button',name='Envoyer le message',exact=True)).to_be_disabled()
+            expect(page.locator('.composer button.primary')).to_be_disabled()
             page.get_by_role('button',name='# Aventure',exact=True).click()
-            page.get_by_role('button',name='Réessayer ce message',exact=True).click()
+            page.get_by_role('button',name='Réessayer',exact=True).click()
             expect(textbox).to_have_value('')
             assert len(authority.chat_posts)==2 and authority.chat_posts[0]==authority.chat_posts[1]
             assert len([m for m in authority.messages if m['payload']['text']=='Message accepté mais réponse perdue'])==1
@@ -175,20 +179,25 @@ def test_history_failure_and_action_restore_loading_do_not_start_ai():
             page.route('**/*',authority.serve)
             page.route('**/actions?*',lambda route:held.append(route))
             # Lots 1-5: game screens mount once the table snapshot is synchronised.
+            page.add_init_script(HELP_SEEN_ANY)
             page.add_init_script(SOCKET)
             page.goto(authority.url)
             expect(page.get_by_role('heading',name='Transient adventure',exact=True)).to_be_visible()
             expect(page.get_by_text('L’historique est indisponible. Changez de salon pour réessayer.',exact=True)).to_be_visible()
-            textbox=page.get_by_role('textbox',name='Votre message',exact=True)
+            textbox=page.get_by_role('textbox',name='Que fais-tu ?',exact=True)
             textbox.fill('Bonjour sans solliciter le MJ')
-            expect(page.get_by_role('button',name='Agir avec le MJ IA',exact=True)).to_be_disabled()
-            page.get_by_role('button',name='Envoyer le message',exact=True).click()
+            expect(page.locator('.composer button.primary')).to_be_disabled()  # l'action attend la reprise de la file (YVE-552 : un seul bouton)
+            # Hors-jeu : un message ordinaire part tout de suite, sans solliciter le MJ IA.
+            page.get_by_role('button',name='# Hors-jeu',exact=True).click()
+            textbox.fill('Bonjour sans solliciter le MJ')
+            page.locator('.composer button.primary').click()
             expect(textbox).to_have_value('')
-            assert len(authority.chat_posts)==1 and not authority.posts
+            assert len(authority.chat_posts)==1 and authority.chat_posts[0]['channel']=='ooc' and not authority.posts
+            page.get_by_role('button',name='# Aventure',exact=True).click()
             assert len(held)==1
             held.pop().fulfill(json={'items':[],'total':0,'limit':200,'offset':0})
             textbox.fill('Une intention possible')
-            expect(page.get_by_role('button',name='Agir avec le MJ IA',exact=True)).to_be_enabled()
+            expect(page.locator('.composer button.primary')).to_be_enabled()
             page.get_by_role('button',name='# Hors-jeu',exact=True).click()
             expect(page.get_by_text('L’historique est indisponible. Changez de salon pour réessayer.',exact=True)).to_have_count(0)
             assert not authority.posts
@@ -211,15 +220,16 @@ def test_definitive_chat_rejection_keeps_editable_draft(status):
                     return route.fulfill(status=status,json={'error':{'code':'forbidden' if status==403 else 'invalid_message'}})
                 return authority.serve(route)
             page.route('**/chat',reject)
-            textbox=page.get_by_role('textbox',name='Votre message',exact=True)
+            textbox=page.get_by_role('textbox',name='Que fais-tu ?',exact=True)
+            page.get_by_role('button',name='Au MJ seulement').click()  # un chat ordinaire : en aventure, le bouton agit par le MJ IA
             textbox.fill('Texte rejeté à corriger')
-            page.get_by_role('button',name='Envoyer le message',exact=True).click()
+            page.locator('.composer button.primary').click()
             expect(textbox).to_be_enabled()
             expect(textbox).to_have_value('Texte rejeté à corriger')
-            expect(page.get_by_role('button',name='Réessayer ce message',exact=True)).to_have_count(0)
+            expect(page.get_by_role('button',name='Réessayer',exact=True)).to_have_count(0)
             textbox.fill('Texte corrigé')
             page.unroute('**/chat',reject)
-            page.get_by_role('button',name='Envoyer le message',exact=True).click()
+            page.locator('.composer button.primary').click()
             expect(textbox).to_have_value('')
             assert len(authority.chat_posts)==1 and authority.chat_posts[0]['text']=='Texte corrigé'
             assert not authority.posts
@@ -238,7 +248,7 @@ def test_changed_identity_purges_live_feed_and_ignores_late_old_socket():
             expect(page.get_by_text('Message live du contexte précédent',exact=True)).to_be_visible()
             emit(page,{'v':1,'type':'presence.updated','payload':{'subjects':['user/alice','user/bob']}})
             expect(page.locator('.chat-members .online-dot')).to_have_count(2)
-            textbox=page.get_by_role('textbox',name='Votre message',exact=True)
+            textbox=page.get_by_role('textbox',name='Que fais-tu ?',exact=True)
             textbox.fill('Brouillon privé Alice à purger')
             # A real subject change returned by browser-context recovery remounts
             # PartyChat and resets the hook's replay cursor, seen IDs and roster.
@@ -248,7 +258,7 @@ def test_changed_identity_purges_live_feed_and_ignores_late_old_socket():
             page.wait_for_function('() => window.testSockets.length >= 2 && window.testSockets.at(-1).readyState === 1')
             expect(page.get_by_text('Message live du contexte précédent',exact=True)).to_have_count(0)
             expect(textbox).to_have_value('')
-            expect(page.get_by_role('button',name='Agir avec le MJ IA',exact=True)).to_be_disabled()
+            expect(page.locator('.composer button.primary')).to_be_disabled()
             expect(page.locator('.chat-members .online-dot')).to_have_count(0)
             late=authority.event('Réponse périmée à ignorer',seq=999)
             page.evaluate('(event) => window.retiredSocket.onmessage({data:JSON.stringify(event)})',late)
@@ -279,6 +289,7 @@ def test_action_restore_waits_until_table_is_ready():
                     reads.append(route.request.url)
                 return authority.serve(route)
             page.route('**/actions?*',actions)
+            page.add_init_script(HELP_SEEN_ANY)
             page.add_init_script(SOCKET)
             page.goto(authority.url)
             expect(page.get_by_role('heading',name='Le décor attend votre groupe',exact=True)).to_be_visible()
@@ -290,11 +301,13 @@ def test_action_restore_waits_until_table_is_ready():
             authority.context['table_ready']=True
             with page.expect_response(lambda r:'/actions?limit=200&offset=0' in r.url):
                 page.clock.fast_forward(5100)
-            textbox=page.get_by_role('textbox',name='Votre message',exact=True)
+            textbox=page.get_by_role('textbox',name='Que fais-tu ?',exact=True)
             textbox.fill('La table est maintenant prête')
-            expect(page.get_by_role('button',name='Agir avec le MJ IA',exact=True)).to_be_enabled()
+            expect(page.locator('.composer button.primary')).to_be_enabled()
             assert len(reads)==1 and not authority.posts
-            page.get_by_role('button',name='Envoyer le message',exact=True).click()
+            page.get_by_role('button',name='# Hors-jeu',exact=True).click()
+            textbox.fill('La table est maintenant prête')
+            page.locator('.composer button.primary').click()
             expect(textbox).to_have_value('')
             assert len(authority.chat_posts)==1 and not authority.posts
         finally:

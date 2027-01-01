@@ -5,12 +5,13 @@ ou, au vrai dé, le MJ tape son propre dé (JU-2, JU-3, JU-7).
 Harnais scripté de test_modes_browser : la liste des jets cachés, la fiche, le mode de dés et le moteur répondent par des routes.
 """
 import json
+import re
 
 import pytest
 
 from tests.test_conditions_browser import wait
 from tests.test_hidden_rolls_browser import at, gm_roll, listing
-from tests.test_modes_browser import ALICE, GM, HERO, SESSION, Table, browser, server, state  # noqa: F401 (fixtures)
+from tests.test_modes_browser import open_entry, ALICE, GM, HERO, SESSION, Table, browser, server, state  # noqa: F401 (fixtures)
 from tests.test_one_click_browser import ASK, routes
 
 pytest.importorskip('playwright.sync_api')
@@ -35,7 +36,7 @@ def answers(page, replies, result):
 
 
 def fiche(page):
-    page.get_by_role('navigation', name='Sections').get_by_role('button', name='Fiche').click()
+    open_entry(page, 'Ma fiche')
     return page.locator('section.one-click')
 
 
@@ -49,14 +50,14 @@ def test_requested_perception_lights_the_sheet_button_and_takes_the_real_dice(se
     answers(page, replies, {'result': {'expression': '1d20+5 adv', 'dice': [14, 7], 'kept': [14], 'modifier': 5, 'total': 19,
         'mode': 'adv', 'natural': 14, 'crit': None}})
     page.goto(f'{server}/sessions/{SESSION}')
+    # The card in the story says where else to answer (YVE-552: its own button rolls it at once); in real-die mode it also takes the die.
+    page.get_by_role('region', name='Jets du MJ').get_by_text('ou touche le bouton allumé de ta fiche', exact=False).wait_for()
     panel = fiche(page)
     panel.get_by_role('status').filter(has_text='Le MJ demande : Perception').wait_for()
     # The request comes with the hidden rolls, the sheet's buttons with /roll-options: wait for the button, not the notice.
     lit = panel.locator('button.roll-button.requested')
     lit.wait_for()
     assert lit.count() == 1 and 'Perception' in lit.inner_text()
-    # The reminder says where to answer; in real-die mode it also takes the die.
-    page.get_by_role('region', name='Jets du MJ').get_by_text('ou touche le bouton allumé de ta fiche', exact=False).wait_for()
     table.shot('one-click-request-lit')
     lit.click()
     wait(page, resolved)
@@ -104,7 +105,7 @@ def test_secret_request_the_player_taps_or_the_gm_rolls_the_real_die(server, bro
     real.goto(f'{server}/sessions/{SESSION}')
     rolls = real.get_by_role('region', name='Jets du MJ')
     rolls.get_by_text('Le MJ lance ton dé (jet secret au vrai dé).').wait_for()
-    assert rolls.get_by_role('button', name='Lancer les dés').count() == 0
+    assert rolls.get_by_role('button', name=re.compile('^Lancer')).count() == 0
     sheet = fiche(real)
     sheet.get_by_text('Jet secret au vrai dé : le MJ lance ton dé.', exact=False).wait_for()
     sheet.locator('button.roll-button', has_text='Perception').wait_for()  # the sheet's buttons are there, none lit

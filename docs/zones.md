@@ -6,7 +6,7 @@ taille, portée ni seuil : tout vient du système de règles.
 
 ## Parcours
 
-1. **« Voir la carte »** (ZE-1) : bouton de l'écran joueur (téléphone, tablette). Il ouvre la même vue publique que la
+1. **« ◈ Carte »** (ZE-1) : bouton de l'écran joueur (téléphone, tablette). Il ouvre la même vue publique que la
    télé (`view=tv`, lecture seule, brouillard et jetons cachés filtrés par le serveur), avec les gabarits en direct.
 2. **Pavé tactile** (ZE-2, ZE-3) : « Placer une zone » ouvre une mini-carte. Le joueur choisit un de ses sorts
    (la forme, la taille et la portée sont lues dans la recette par rpg-rules), une forme libre, ou des flèches.
@@ -17,7 +17,7 @@ taille, portée ni seuil : tout vient du système de règles.
    aimanté à la grille (intersections) ; sur une carte sans quadrillage (`map.grid: false`), il se place librement.
 4. **À l'arrêt du doigt** (doigt levé, ou immobile 350 ms) : un seul appel `POST /zones/check`, donc un seul appel à
    rpg-rules. Gabarit **vert** à portée, **rouge** hors de portée avec « Hors de portée » ; les créatures touchées
-   passent en surbrillance chez le lanceur, sur la télé et sur chaque « Voir la carte » (ZE-8, ZE-9).
+   passent en surbrillance chez le lanceur, sur la télé et sur chaque « ◈ Carte » (ZE-8, ZE-9).
 5. **Valider** n'est actif que si le gabarit est vert (ou non vérifié faute de règles). `POST /zones` refait le
    calcul côté serveur et refuse un gabarit hors de portée (422).
 6. **Le MJ corrige** (ZE-10) : le panneau « Zones à confirmer » liste chaque gabarit validé, avec toutes les
@@ -99,7 +99,7 @@ l'application, le gabarit devient **actif** au lieu d'« appliqué » ; la table
 | `moves` | Déplaçable par son lanceur (ZE-15) ; le MJ peut déplacer toute zone |
 | `visibility`, `armed`, `effect` | Zone cachée et effet d'une zone du MJ (lot 5) |
 
-- **Affichage** (ZE-12) : chaque écran (télé, « Voir la carte », pavé, MJ) relit `GET /zones?status=active` et les
+- **Affichage** (ZE-12) : chaque écran (télé, « ◈ Carte », pavé, MJ) relit `GET /zones?status=active` et les
   dessine en violet, avec leurs cases. Les événements `zone.active`, `zone.moved`, `zone.revealed`, `zone.ended`
   mettent à jour les cartes. Panneau « Zones sur la carte » : déclencheurs, fin, et pour le lanceur ou le MJ
   Déplacer / Mettre fin (et Révéler / Découverte pour une zone cachée).
@@ -154,7 +154,7 @@ l'application, le gabarit devient **actif** au lieu d'« appliqué » ; la table
   concentration et par durée, déplacement, piège caché filtré (REST, WebSocket) puis découvert, révélation, outils MCP.
 - `tests/test_zones_durable_real.py` : vrais services ; Nuage puant du paquet 1.4.0 (entrée sans effet, sauvegarde au
   début du tour, disparition à la rupture de concentration) et piège à gaz caché déclenché.
-- `tests/test_zones_browser.py` : zone durable sur la télé et « Voir la carte » à 390 px, fin, panneau du joueur ;
+- `tests/test_zones_browser.py` : zone durable sur la télé et « ◈ Carte » à 390 px, fin, panneau du joueur ;
   piège caché vu du MJ seul, « Découverte », pavé du MJ. Captures : `docs/proofs/zones/`.
 
 ## Hors v1

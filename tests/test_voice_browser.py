@@ -11,7 +11,7 @@ import wave
 
 import pytest
 
-from tests.test_modes_browser import ALICE, GM, SESSION, Table, browser, server, state  # noqa: F401 (fixtures)
+from tests.test_modes_browser import back_to_story, open_entry, ALICE, GM, SESSION, Table, browser, server, state  # noqa: F401 (fixtures)
 
 STUBS = '''
 window.__spoken = []; window.__played = [];
@@ -119,16 +119,21 @@ def test_player_declares_private_audio_and_hears_only_whispers(server, browser):
     table = Table(page, 'player', ALICE, state(), voice_enabled=True)
     voice = Voice(page, {'event-4': [('Ne te retourne pas.', 200)], 'event-6': [('Encore toi.', 200)]})
     page.goto(f'{server}/sessions/{SESSION}')
-    # COM-5: asked once when joining.
+    # COM-5: asked once when joining. YVE-552 : une carte du récit ; le réglage est ensuite dans ☰ Réglages.
     page.get_by_text('Avez-vous un audio privé ?').wait_for()
     table.shot('player-private-audio-ask-390')
     page.get_by_role('button', name='Oui, j’ai un audio privé').click()
-    page.get_by_role('button', name='🎧 Audio privé').wait_for()
+    page.get_by_role('region', name='Audio privé').wait_for(state='detached')
+    open_entry(page, 'Réglages')
+    private = page.get_by_role('checkbox', name='Audio privé', exact=False)
+    assert private.is_checked()
     wait(page, 'true')
     assert voice.declared and voice.declared[-1] is True
-    page.get_by_role('button', name='Fiche').click()
+    table.shot('player-private-audio-setting-390')
+    back_to_story(page)
+    open_entry(page, 'Ma fiche')
     table.push('chat.message', {'actor_sub': GM, 'text': 'Ne te retourne pas.', 'to': ALICE, 'operation_id': 'x'}, 4)
-    # COM-3: violet banner outside the story tab; COM-4: read in the player's ear.
+    # COM-3: violet banner outside the story screen; COM-4: read in the player's ear.
     banner = page.locator('.whisper-banner')
     banner.wait_for()
     assert 'Visible par toi seul' in banner.inner_text()
@@ -145,12 +150,14 @@ def test_player_declares_private_audio_and_hears_only_whispers(server, browser):
     table.shot('player-whisper-feed-390')
     # COM-6: answer privately in one tap.
     whisper.get_by_role('button', name='Répondre en privé').click()
-    page.get_by_label('Message privé').fill('Compris.')
-    page.get_by_role('button', name='Envoyer en privé').click()
+    assert page.get_by_role('button', name='Au MJ seulement').get_attribute('aria-pressed') == 'true'
+    page.get_by_role('textbox', name='Que fais-tu ?').fill('Compris.')
+    page.locator('.composer button.primary').click()
     assert table.command('chat.send')['payload'] | {'operation_id': None} == {'operation_id': None, 'text': 'Compris.', 'channel': 'adventure', 'to': 'gm'}
     # Without a private audio, whispers stay text only.
-    page.get_by_role('button', name='🎧 Audio privé').click()
-    page.get_by_role('button', name='🔇 Texte seul').wait_for()
+    open_entry(page, 'Réglages')
+    private.uncheck()
+    back_to_story(page)
     table.push('chat.message', {'actor_sub': 'service/gm-agents', 'text': 'Encore toi.', 'to': ALICE, 'operation_id': 'z'}, 6)
     page.locator('.event.private', has_text='Encore toi.').wait_for()
     assert 'du MJ IA' in page.locator('.event.private', has_text='Encore toi.').inner_text()

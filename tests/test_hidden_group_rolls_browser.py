@@ -175,7 +175,7 @@ def test_player_rolls_their_part_of_the_group_and_sees_the_reveal(server, browse
     rolls = page.get_by_role('region', name='Jets du MJ')
     rolls.get_by_text('Le MJ te demande un jet · Discrétion').wait_for()
     rolls.get_by_text('En attente du jet de Bram… · Discrétion').wait_for()
-    rolls.get_by_role('button', name='Lancer les dés').click()
+    rolls.get_by_role('button', name='Lancer Discrétion').click()
     assert table.command('hidden_roll.roll')['payload']['hidden_roll_id'] == LYRA_ROLL
     table.push('hidden_roll.updated', player_member(LYRA_ROLL, ALICE, HERO, 18), 13)
     table.push('hidden_roll.updated', player_member(BRAM_ROLL, BOB, BRAM, 6), 14)

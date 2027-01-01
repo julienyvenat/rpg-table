@@ -9,7 +9,7 @@ from uuid import uuid4
 
 import pytest
 
-from tests.test_modes_browser import ALICE, GM, HERO, SESSION, Table, browser, server, state  # noqa: F401 (fixtures)
+from tests.test_modes_browser import see_map, ALICE, GM, HERO, SESSION, Table, browser, server, state  # noqa: F401 (fixtures)
 from tests.test_vision_browser import BRAM, BOB, piece
 
 WALLS = [{'id': 'east', 'kind': 'wall', 'c': [8 / 12, 0, 8 / 12, 3 / 8]},
@@ -70,7 +70,7 @@ def test_player_opens_a_door_in_one_click_picks_a_lock_and_switches_her_torch(se
                                                    route.fulfill(status=200, content_type='application/json', body='{}')))
     page.goto(f'{server}/sessions/{SESSION}')
     page.locator('.mode-pill', has_text='Exploration').wait_for()
-    page.get_by_role('button', name='Voir la carte').click()
+    see_map(page)
     assert doors(page) == [{'id': 'gate', 'role': 'button', 'label': 'Porte fermée : ouvrir'}]
     page.locator('rpg-battlemap').locator('g[data-door="gate"] line.hit').dispatch_event('click')
     page.get_by_role('dialog', name='Porte verrouillée').wait_for()

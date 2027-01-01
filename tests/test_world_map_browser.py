@@ -7,7 +7,7 @@ import time
 
 import pytest
 
-from tests.test_modes_browser import GM, ALICE, SESSION, Table, browser, server, state  # noqa: F401 (fixtures)
+from tests.test_modes_browser import see_map, GM, ALICE, SESSION, Table, browser, server, state  # noqa: F401 (fixtures)
 from tests.test_exploration_browser import painted_png
 
 pytest.importorskip('playwright.sync_api')
@@ -86,7 +86,7 @@ def test_player_phone_opens_a_region_in_under_a_second_and_comes_back(server, br
     table = Table(page, 'player', ALICE, world_state())
     atlas = Atlas(page, [MONDE, VAL])
     page.goto(f'{server}/sessions/{SESSION}')
-    page.get_by_role('button', name='Voir la carte').first.click()
+    see_map(page)
     page.locator('.world-map[data-map="map/monde"] img').wait_for()
     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
     assert all('size=1024' in url for url in atlas.requests if '/image' in url), atlas.requests
@@ -149,7 +149,7 @@ def test_english_screens(server, browser):
     table = Table(page, 'player', ALICE, world_state())
     Atlas(page, [EN_MONDE, EN_VAL])
     page.goto(f'{server}/sessions/{SESSION}?lang=en')
-    page.get_by_role('button', name='Voir la carte').first.click()
+    see_map(page)
     page.locator('.world-map[data-map="map/monde"] img').wait_for()
     assert page.locator('nav.breadcrumb').get_attribute('aria-label') == 'Breadcrumb'
     page.get_by_role('button', name='Open the map: Mist Valley').click()
@@ -205,7 +205,7 @@ def test_player_sees_the_golden_pin_and_trail_and_proposes_a_route(server, brows
     Atlas(page, [MONDE, VAL])
     trip = Trip(page, travel_view())
     page.goto(f'{server}/sessions/{SESSION}')
-    page.get_by_role('button', name='Voir la carte').first.click()
+    see_map(page)
     page.locator('.world-map[data-map="map/monde"] img').wait_for()
     pin = page.locator('.world-party-pin')
     pin.wait_for()
@@ -319,7 +319,7 @@ def test_gm_stops_the_journey_for_an_encounter_then_resumes_and_the_player_sees_
     Atlas(phone, [MONDE, VAL])
     Trip(phone, travel_view(route=halted))
     phone.goto(f'{server}/sessions/{SESSION}')
-    phone.get_by_role('button', name='Voir la carte').first.click()
+    see_map(phone)
     phone.get_by_role('status').filter(has_text='Voyage arrêté : rencontre au jour 2').wait_for()
     assert phone.get_by_text('Des silhouettes au gué…').is_visible()
     assert phone.get_by_role('button', name='Reprendre le voyage').count() == 0 and 'Brigands' not in phone.content()
@@ -363,7 +363,7 @@ def test_a_player_pins_a_rumour_private_by_default_then_shared(server, browser):
     book = Notebook(page, group=[{'id': 'notebook-entry/00000000-0000-4000-8000-0000000000aa', 'kind': 'place', 'title': 'Camp de Bram',
                                   'content': '', 'visibility': 'group', 'mine': False, 'pin': {'map': 'codex:map/monde', 'x': 0.5, 'y': 0.5}}])
     page.goto(f'{server}/sessions/{SESSION}')
-    page.get_by_role('button', name='Voir la carte').first.click()
+    see_map(page)
     page.locator('.world-map[data-map="map/monde"] img').wait_for()
     heard = page.locator('.world-place.state-heard')
     assert heard.inner_text().strip().endswith('Ruines de Karr') and 'approximate' in heard.get_attribute('class')
@@ -470,7 +470,7 @@ def test_english_pin_and_gm_texts(server, browser):
     Atlas(page, [EN_MONDE | {'places': EN_MONDE['places'] + [RUINES | {'name': 'Karr ruins'}]}, EN_VAL])
     Notebook(page)
     page.goto(f'{server}/sessions/{SESSION}?lang=en')
-    page.get_by_role('button', name='Voir la carte').first.click()
+    see_map(page)
     page.locator('.world-map[data-map="map/monde"] img').wait_for()
     page.get_by_role('button', name='📍 Pin').click()
     page.locator('.pin-tools', has_text='Tap the map to drop the pin').wait_for()

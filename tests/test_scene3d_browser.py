@@ -12,6 +12,7 @@ from PIL import Image, ImageDraw
 
 from tests.test_battlemap import operation
 from tests.test_hidden_tab_browser import BRUNHILD, open_as, seat
+from tests.test_modes_browser import HELP_SEEN_ANY, see_map
 from tests.test_scene3d import AMBIANCES, GATE, LAYERS, SECRET, Codex
 from tests.test_tv_browser import browser, shot, table  # noqa: F401 (fixtures)
 
@@ -91,12 +92,13 @@ def test_the_table_shows_the_3d_map_by_role_and_follows_the_clock_and_the_doors(
     gm.locator(GM_MAP).wait_for(timeout=15000)
     phone_context = browser.new_context(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True)
     phone_context.add_cookies([cookies['player']])
+    phone_context.add_init_script(HELP_SEEN_ANY)
     phone = phone_context.new_page()
     phone.errors = []
     phone.on('pageerror', lambda error: phone.errors.append(str(error)))
     phone.on('request', lambda request: requests.append(request.url) if '/scene3d/' in request.url else None)
     phone.goto(f'{table.origin}/sessions/{table.session}')
-    phone.get_by_role('button', name='🗺 Voir la carte').click()
+    see_map(phone)
     phone.locator(PHONE).wait_for(timeout=15000)
     # Midnight on the game clock: the night picture; the door and the chest as they start; never the trap.
     assert until(phone, lambda: 'ambiance=nuit' in phone.evaluate(SCENE, PHONE)['background'])
@@ -152,9 +154,9 @@ def test_the_table_shows_the_3d_map_by_role_and_follows_the_clock_and_the_doors(
     assert 'gm:trap' not in ''.join(requests) and 'trap' not in ''.join(requests) and 'scene.blend' not in ''.join(requests)
     # Reloading the page: the snapshot brings the same picture and layers back, still without anything of the GM.
     phone.reload()
-    phone.locator(PHONE).or_(phone.get_by_role('button', name='🗺 Voir la carte')).first.wait_for(timeout=15000)
+    phone.locator(PHONE).or_(phone.locator('.composer')).first.wait_for(timeout=15000)
     if not phone.locator(PHONE).count():
-        phone.get_by_role('button', name='🗺 Voir la carte').click()
+        see_map(phone)
     assert until(phone, lambda: SECRET in elements(phone, PHONE) and 'ambiance=jour' in phone.evaluate(SCENE, PHONE)['background'], 15)
     assert set(elements(phone, PHONE)) == {GATE, SECRET, 'prop:chest'} and 'trap' not in ''.join(requests)
     assert not phone.errors and not gm.errors, (phone.errors, gm.errors)

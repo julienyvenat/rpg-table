@@ -19,11 +19,11 @@ import {checkName,gmRollsIt,NAMES} from './OneClick';
 import {impossible,useDiceMode} from './RulesRolls';
 
 const TEXT={
-  fr:{rolling:'Le MJ lance les dés…',waitingFor:(who:string)=>`En attente du jet de ${who}…`,asked:'Le MJ te demande un jet',roll:'Lancer les dés',
+  fr:{rolling:'Le MJ lance les dés…',waitingFor:(who:string)=>`En attente du jet de ${who}…`,asked:'Le MJ te demande un jet',roll:'Lancer les dés',launch:(what:string)=>`Lancer ${what}`,
     decision:'En attente de la décision du MJ',yourRoll:'Ton jet',revealed:'Jet révélé',dc:'DD',success:'réussite',failure:'échec',against:'contre',
     group:'Jet de groupe',successes:(s:number,n:number)=>`${s}/${n} réussites`,die:'Ton dé',send:'Valider',sheet:'ou touche le bouton allumé de ta fiche',
     secret:'Jet secret',secretSent:'Jet secret envoyé au MJ',gmRolls:'Le MJ lance ton dé (jet secret au vrai dé).'},
-  en:{rolling:'The GM is rolling the dice…',waitingFor:(who:string)=>`Waiting for ${who}’s roll…`,asked:'The GM asks you for a roll',roll:'Roll the dice',
+  en:{rolling:'The GM is rolling the dice…',waitingFor:(who:string)=>`Waiting for ${who}’s roll…`,asked:'The GM asks you for a roll',roll:'Roll the dice',launch:(what:string)=>`Roll ${what}`,
     decision:'Waiting for the GM’s decision',yourRoll:'Your roll',revealed:'Roll revealed',dc:'DC',success:'success',failure:'failure',against:'against',
     group:'Group roll',successes:(s:number,n:number)=>`${s}/${n} successes`,die:'Your die',send:'Confirm',sheet:'or tap the lit button on your sheet',
     secret:'Secret roll',secretSent:'Secret roll sent to the GM',gmRolls:'The GM rolls your die (secret roll with a real die).'},
@@ -90,7 +90,7 @@ function RequestLine({table,item,sent,roll}:{table:Table;item:HiddenRoll;sent:bo
   const wrong=typed.findIndex((v,i)=>v!==0&&(v<1||v>sides[i]));
   const ready=typed.every((v,i)=>v>=1&&v<=sides[i]);
   if(!manual)return <div className="roll-request">{head}<small>{item.expression}{item.check?' · '+t.sheet:''}</small>
-    <button disabled={sent||!dice.loaded} onClick={()=>roll()}>{t.roll}</button></div>;
+    <button disabled={sent||!dice.loaded} onClick={()=>roll()}>{what(item,table.lang)?t.launch(what(item,table.lang)):t.roll}</button></div>;
   return <form className="roll-request manual" onSubmit={e=>{e.preventDefault();if(ready)roll(typed);}}>{head}<small>{item.expression}{item.check?' · '+t.sheet:''}</small>
     <div className="fields">{typed.map((value,i)=><label key={i}>{t.die}{typed.length>1?` ${i+1} (d${sides[i]})`:` (d${sides[i]})`}
       <input className="die-input" type="number" inputMode="numeric" pattern="[0-9]*" min={1} max={sides[i]} required value={value||''}
