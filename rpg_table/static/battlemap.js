@@ -940,7 +940,12 @@ export class BattleMap extends HTMLElement {
   // Mesure des distances (CDC Mesure des distances, lot 1) ------------------------------------------------
 
   /** CDC Dessin et pointeur: this device's tool, {tool: 'pointer'|'freehand'|'line'|'arrow'|'circle', visibility}, or null. */
-  set drawTool(spec) { this.drawLayer.cancel(); this.drawLayer.setTool(spec?.tool, spec?.visibility); }
+  set drawTool(spec) {
+    // YVE-545: the screens give the same tool again on each update; only a real change drops the gesture under the finger.
+    const tool = spec?.tool || null, visibility = spec?.visibility === 'private' ? 'private' : 'shared';
+    if (tool === this.drawLayer.tool && visibility === this.drawLayer.visibility) return;
+    this.drawLayer.cancel(); this.drawLayer.setTool(tool, visibility);
+  }
   get drawTool() { return this.drawLayer.tool; }
   /** `pointer.shown` (DP-1). */
   pointerShow(pointer) { this.drawLayer.pointer(pointer); }
