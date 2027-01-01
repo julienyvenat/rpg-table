@@ -139,17 +139,16 @@ def test_engine_unreachable_gives_a_raw_total_and_the_sheet_down_never_blocks(se
 
 
 def test_the_sheet_rolls_in_exploration_and_combat_name_save_and_check_apart(server, browser):
-    """YVE-542 : l'onglet « Fiche » et ses jets existent en exploration et en combat ; « Sauvegarde de Dextérité » ne se
+    """YVE-542 : ☰ « Ma fiche » et ses jets existent en exploration et en combat ; « Sauvegarde de Dextérité » ne se
     confond plus avec un test de Dextérité, sur le bouton, dans le jet en cours et dans le motif envoyé à la table."""
     modes, resolved = {'campaign': 'server', 'mine': None, 'effective': 'server'}, []
     page = browser.new_page(viewport={'width': 390, 'height': 844})
     table = Table(page, 'player', ALICE, state('exploration'))
     routes(page, modes, resolved)
     page.goto(f'{server}/sessions/{SESSION}')
-    tabs = page.get_by_role('navigation', name='Sections')
-    tabs.get_by_role('button', name='Actions').wait_for()
-    assert [t.inner_text() for t in tabs.get_by_role('button').all()] == ['Actions', 'Fiche', 'Découvertes', 'Récit', 'Carnet']
-    tabs.get_by_role('button', name='Fiche').click()
+    page.get_by_role('button', name='Observer').wait_for()
+    assert page.get_by_role('tab').count() == 0  # YVE-552 : plus d'onglets, la fiche est dans ☰
+    open_entry(page, 'Ma fiche')
     panel = page.locator('section.one-click')
     panel.get_by_text('Sauvegardes').click()
     panel.get_by_role('button', name='Sauvegarde de Dextérité +2').click()
@@ -158,10 +157,8 @@ def test_the_sheet_rolls_in_exploration_and_combat_name_save_and_check_apart(ser
     panel.locator('.proposal .eyebrow', has_text='Sauvegarde de Dextérité +2').wait_for()
     table.shot('fiche-exploration-390')
     table.push('state.updated', {'state': state('combat'), 'version': 7, 'change': {'type': 'mode.set', 'mode': 'combat'}}, 5)
-    tabs.get_by_role('button', name='Combat').wait_for()
-    assert [t.inner_text() for t in tabs.get_by_role('button').all()] == ['Combat', 'Fiche', 'Récit', 'Carnet']
-    tabs.get_by_role('button', name='Fiche').click()
+    page.get_by_role('button', name='Retour au récit').click()
+    open_entry(page, 'Ma fiche')
     page.locator('section.one-click').get_by_role('button', name='Perception +5').wait_for()
-    page.get_by_role('heading', name='Inventaire').wait_for()  # hors narration, l'inventaire est dans la fiche
     assert not table.errors, table.errors
     page.close()
