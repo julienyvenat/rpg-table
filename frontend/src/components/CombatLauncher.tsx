@@ -59,7 +59,8 @@ export function CombatLauncher({table,previous}:{table:Table;previous:Mode}){
   },[roster,fighting,table.base]);  // eslint-disable-line react-hooks/exhaustive-deps
   const [was,setWas]=useState(fighting);
   if(was!==fighting){setWas(fighting);if(!fighting)setEnded(true);else setEnded(false);}
-  const checked=(t:Token)=>chosen[t.id]??readiness?.[t.id]?.ready!==false;
+  // Seul un pion sans statistiques est décoché d'office ; une fiche injoignable est signalée mais reste cochée.
+  const checked=(t:Token)=>chosen[t.id]??readiness?.[t.id]?.reason!=='insufficient_data';
   const selected=tokens.filter(checked);
   const back=<button className={ended?'':'secondary'} onClick={()=>send('mode.set',{mode:previous})}>Revenir en {MODES[previous].label.toLowerCase()}</button>;
   if(fighting)return <section className="panel combat-launcher" aria-label="Combat">

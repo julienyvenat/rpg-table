@@ -32,6 +32,9 @@ COALESCED = {'zone.preview': 'placement_id', 'drawing.stroke': 'drawing_id'}
 X_CARD_RECHECK = 60
 
 
+# YVE-543 : commands whose button shows its refusal (see the WebSocket handler).
+REFUSED_IN_PLACE = {'combat.start', 'combat.next', 'combat.end', 'token.delete'}
+
 class Command(Strict):
     v: StrictInt = Field(ge=1, le=1)
     type: Literal['resume', 'ping', 'chat.send', 'state.replace', 'roll.request', 'map.update', 'token.create', 'token.update', 'token.delete', 'token.move', 'combat.start', 'combat.next', 'combat.end', 'combat.end_turn', 'combat.spend', 'mode.set', 'fog.update', 'element.create', 'element.update', 'element.delete', 'notes.update', 'action.submit', 'action.cancel', 'narration.publish', 'consult.request', 'hidden_roll.create', 'hidden_roll.roll', 'hidden_roll.resolve', 'hidden_roll.reveal', 'hidden_roll.cancel', 'zone.preview', 'timing', 'x_card.play', 'walls.update', 'vision.explore', 'ambiance.set', 'terrain.update', 'light.toggle', 'door.update', 'door.use', 'loot.open', 'loot.claim', 'loot.coins', 'loot.ready', 'loot.resolve', 'loot.assign', 'market.open', 'market.set', 'market.close', 'market.haggle', 'market.trade', 'effects.set', 'effects.replay', 'ambiance.audio', 'ambiance.sfx', 'pointer.show', 'drawing.stroke', 'drawing.create', 'drawing.pin', 'drawing.delete', 'drawing.show', 'drawing.clear', 'screen.set', 'voice.join', 'voice.leave', 'voice.signal', 'voice.quality', 'voice.mute', 'observer_chat.send']
@@ -1484,7 +1487,13 @@ class Rooms:
                     await self.queue(peer, {'v': 1, 'type': 'error', 'request_id': rid, 'payload': envelope(TableError(422), rid)})
                 except TableError as error:
                     outcome = error.code
-                    if error.status in (401,404,429,503):
+                    # YVE-543 : the GM's combat and « Retirer » buttons show their refusal in place. A token already gone
+                    # or a source not answering is refused without closing the socket, which would resend the command at
+                    # each reconnection; a session gone still closes it.
+                    in_place = command.type in REFUSED_IN_PLACE and error.status in (404, 503)
+                    if in_place and error.status == 404:
+                        await self.hub.authorize(actor, session_id, rid, permission='read')
+                    if error.status in (401,404,429,503) and not in_place:
                         raise
                     await self.queue(peer, {'v': 1, 'type': 'error', 'request_id': rid, 'payload': envelope(error, rid)})
                 except BaseException as exc:

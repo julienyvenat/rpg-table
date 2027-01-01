@@ -66,8 +66,9 @@ export function GmView({table}:{table:Table}){
   const snapshot=game.snapshot!;
   const mode=snapshot.mode||'narration';
   // YVE-543 : après « Terminer le combat », la table propose de revenir au mode d'avant le combat.
-  const previous=useRef<Mode>('exploration');
-  if(mode!=='combat')previous.current=mode;
+  const previousKey=`rpg-table.mode.before-combat.${session}`;
+  const previous=useRef<Mode>((()=>{try{const kept=sessionStorage.getItem(previousKey);return kept==='narration'||kept==='exploration'?kept:'exploration';}catch{return 'exploration';}})());
+  if(mode!=='combat'&&previous.current!==mode){previous.current=mode;try{sessionStorage.setItem(previousKey,mode);}catch{}}
   useViewTiming(mode,game.transient);
   useNextView(snapshot,session,'gm');
   // H-1/H-2: with an AI GM, the human holding the GM role is the host: same omniscient view, read-only,

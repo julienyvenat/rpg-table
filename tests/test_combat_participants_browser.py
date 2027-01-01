@@ -99,7 +99,7 @@ def test_the_gm_leaves_out_a_token_without_stats_fights_then_removes_it_everywhe
 
     # Après le combat : la table propose de revenir en exploration, en un clic.
     back = launcher.get_by_role('button', name='Revenir en exploration')
-    until(gm, lambda: 'Combat terminé' in launcher.inner_text())
+    assert until(gm, lambda: 'Combat terminé' in launcher.inner_text())
     shot(gm, 'yve543-3-fin')
     back.click()
     until(gm, lambda: table.host.get('/state').json()['mode'] == 'exploration')
