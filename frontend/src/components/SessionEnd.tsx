@@ -3,6 +3,7 @@
 import {useState} from 'react';
 import {api} from '../api';
 import type {Table} from '../hooks/useTable';
+import {ObserverChatArchive} from './ObserverChat';
 
 const TEXT={
   fr:{title:'La partie est terminée',thanks:'Merci d’avoir joué ! Le journal de la séance reste à lire sur le hub.',journal:'Lire le journal',
@@ -21,7 +22,9 @@ export function SessionEnded({table}:{table:Table}){
       <a className="button" href={`${hub}/sessions/${session}/journal`}>{t.journal}</a>
       {context?.role==='player'&&context.character_ref&&<a className="button secondary" href={`/api/v1/sessions/${session}/notebook/pdf?lang=${lang}`}>{t.notebook}</a>}
       <a className="button secondary" href={`${hub}/dashboard`}>{t.home}</a>
-    </nav></main>;
+    </nav>
+    {/* OB-9 : le chat des observateurs se relit une fois la partie terminée, donc depuis cet écran. */}
+    <ObserverChatArchive table={table}/></main>;
 }
 
 const REFUSALS:Record<string,string>={

@@ -344,8 +344,9 @@ def attach_browser(app, browser):
 
     @app.post('/api/v1/sessions/{ident}/close')
     async def session_close(ident: UUID, request: Request):
-        """« Terminer la séance » du MJ (YVE-544) : la table est terminée (chaque écran affiche la fin, les télés sont
-        détachées), puis la séance est close au hub. Rejouable : une table déjà finie passe directement à la clôture."""
+        """« Terminer la séance » du MJ (YVE-544) : la séance est d'abord close au hub, qui termine la table (chaque écran
+        affiche la fin, les télés sont détachées). Un refus du hub (présence expirée…) ne termine rien. Rejouable : une
+        séance déjà close dont la table tourne encore (fin de table en échec côté hub) est terminée ici."""
         if request.query_params:
             raise TableError(422)
         main = request.cookies.get(browser.cookie)
@@ -361,19 +362,26 @@ def attach_browser(app, browser):
             if context['session']['state'] == 'closed':
                 break
             try:
+                await browser.close_session(main, session, context['session'].get('version'), rid)
+                break
+            except TableError as error:
+                if error.status != 409 or attempt:  # la séance a bougé entre la lecture et l'envoi
+                    raise
+        for attempt in range(2):
+            try:
                 current = app.state.store.lifecycle(session, context['campaign_ref'], role='gm')
             except TableError as error:
                 if error.status != 404:
                     raise
-                current = None  # table jamais préparée : rien à terminer ici
+                break  # table jamais préparée : rien à terminer ici
+            if current['status'] == 'ended':
+                break
             try:
-                if current is not None and current['status'] != 'ended':
-                    await app.state.rooms.lifecycle(actor, session, Versioned(operation_id=uuid4(),
-                        expected_version=current['version']), rid, action='session.end')
-                await browser.close_session(main, session, context['session'].get('version'), rid)
+                await app.state.rooms.lifecycle(actor, session, Versioned(operation_id=uuid4(),
+                    expected_version=current['version']), rid, action='session.end')
                 break
             except TableError as error:
-                if error.status != 409 or attempt:  # la table ou la séance a bougé entre la lecture et l'envoi
+                if error.status != 409 or attempt:  # terminée entre-temps par le hub : relue une fois
                     raise
         return {'status': 'closed'}
 
