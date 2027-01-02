@@ -16,6 +16,9 @@ const narrationOf=(event:Event):Line|null=>{
   return null;
 };
 
+/** Le récit que `StoryStage` montre déjà : le fil du joueur ne le répète pas (YVE-569). */
+export const isStaged=(event:Event)=>narrationOf(event)!==null;
+
 export function StoryStage({events,scenes,base,visual,card,gm=false,pending=[]}:{events:Event[];scenes:any[];base:string;visual:boolean;card:{key:string;title:string}|null;gm?:boolean;pending?:{seq:number;kind:string}[]}){
   const lines=useMemo(()=>events.map(narrationOf).filter((line):line is Line=>Boolean(line)),[events]);
   const [index,setIndex]=useState<number|null>(null); // null follows the latest line

@@ -10,6 +10,7 @@ import type {ReactNode} from 'react';
 import {keptScope,useKept} from '../hooks/useKept';
 import {api} from '../api';
 import {GameEvent,visibleGameEvents} from './GameEvent';
+import {isStaged} from './StoryStage';
 import type {Event} from '../types';
 import type {Table} from '../hooks/useTable';
 import type {AiAction} from '../hooks/useAiAction';
@@ -23,7 +24,7 @@ type Body={operation_id:string;text:string;channel:Channel;to?:string;document_t
 const merge=(events:Event[])=>[...new Map(events.filter(e=>e.event_id).map(e=>[e.event_id,e])).values()].sort((a,b)=>(a.seq||0)-(b.seq||0));
 const channelOf=(event:Event):Channel=>event.type==='chat.message'&&event.payload?.channel==='ooc'?'ooc':'adventure';
 
-export function Feed({table,title='Le fil de l’aventure',recipients=[],readonly=false,names={},action,writeToGm=0,onWriteToGm,composer,formOnly=false}:{table:Table;title?:string;recipients?:{subject:string;label:string}[];readonly?:boolean;names?:Record<string,string>;action?:AiAction;writeToGm?:number;onWriteToGm?:()=>void;composer?:Composer;formOnly?:boolean}){
+export function Feed({table,title='Le fil de l’aventure',recipients=[],readonly=false,names={},action,writeToGm=0,onWriteToGm,composer,formOnly=false,skipStaged=false}:{table:Table;title?:string;recipients?:{subject:string;label:string}[];readonly?:boolean;names?:Record<string,string>;action?:AiAction;writeToGm?:number;onWriteToGm?:()=>void;composer?:Composer;formOnly?:boolean;skipStaged?:boolean}){
   const {game,me,context,base,lang}=table;
   const gm=context?.role==='gm';
   // ART-8 : canal et brouillons gardés pour cette partie (retour d'une autre partie).
@@ -50,7 +51,7 @@ export function Feed({table,title='Le fil de l’aventure',recipients=[],readonl
   },[game.events,channel]);
   // An accepted action found again after a lost receipt clears its unchanged draft.
   useEffect(()=>{const value=action?.accepted;if(value)setDrafts(old=>old.adventure===value.text?{...old,adventure:''}:old);},[action?.accepted?.n]);
-  const items=merge([...history[channel],...game.events.filter(event=>visibleGameEvents.has(event.type)&&(channel==='ooc'?channelOf(event)==='ooc':channelOf(event)!=='ooc'))]);
+  const items=merge([...history[channel],...game.events.filter(event=>visibleGameEvents.has(event.type)&&(channel==='ooc'?channelOf(event)==='ooc':channelOf(event)!=='ooc'))]).filter(event=>!(skipStaged&&isStaged(event)));
   const last=items.at(-1)?.event_id;
   useEffect(()=>{if(stick.current&&feed.current)feed.current.scrollTop=feed.current.scrollHeight;},[last,channel]);
   const older=async()=>{const before=cursors[channel];if(!before||loading)return;setLoading(true);setHistoryError(false);stick.current=false;try{const page=await api(base+'/chat?channel='+channel+'&before_seq='+before);setHistory(old=>({...old,[channel]:merge([...(page?.items||[]),...old[channel]])}));setCursors(old=>({...old,[channel]:page?.next_before_seq??null}));}catch{setHistoryError(true);}finally{setLoading(false);}};

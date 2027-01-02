@@ -325,3 +325,75 @@ def test_combat_has_no_tab_its_turn_card_sits_above_the_story(server, browser):
     assert page.get_by_role('textbox', name='Que fais-tu ?').is_visible()  # le champ du bas reste là
     assert not table.errors, table.errors
     page.close()
+
+
+# --- YVE-569 (finitions, lot 3) ---------------------------------------------------------------------------------------
+
+PNG = bytes.fromhex('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360f8cfc00000030101'
+                    '00c9fe92ef0000000049454e44ae426082')
+STORY = 'La porte s’ouvre sur une crypte froide.'
+
+
+def test_nothing_is_shown_in_place_of_the_shared_image_until_the_gm_shows_one(server, browser):
+    page = browser.new_page(viewport={'width': 390, 'height': 844})
+    shown = {'image': None}
+    table = Table(page, 'player', ALICE, state())
+    page.route('**/presentation/files/**', lambda route: route.fulfill(status=200, content_type='image/png', body=PNG))
+    page.route('**/presentation', lambda route: route.fulfill(status=200, content_type='application/json', body=json.dumps({
+        'version': 1, 'server_time': 1, 'voice_enabled': False, 'image': shown['image'], 'music': None, 'voice': None, 'npc': None})))
+    listing(page, [])
+    page.goto(f'{server}/sessions/{SESSION}')
+    page.locator('.composer').wait_for()
+    page.get_by_label('Activer les sons sur cet appareil').wait_for()  # l'écran partagé est monté et a lu l'état de la diffusion
+    page.wait_for_timeout(300)
+    assert page.get_by_text('Le MJ prépare la scène…').count() == 0
+    table.shot('player-no-waiting-stage')
+    assert page.locator('.stage-empty').count() == 0
+    shown['image'] = {'asset_ref': 'media:asset/crypte', 'label': 'La crypte', 'sources': None}
+    page.get_by_role('img', name='La crypte').wait_for(timeout=5000)
+    assert not table.errors, table.errors
+    page.close()
+
+
+@pytest.mark.parametrize('wide', [False, True], ids=['phone-390', 'pc-1280'])
+def test_a_published_narration_appears_once_also_after_a_reload(server, browser, wide):
+    page, table = arrive(browser, server, wide=wide)
+    history = {'items': []}
+    page.route('**/chat?*', lambda route: route.fulfill(status=200, content_type='application/json', body=json.dumps({'items': history['items'], 'next_before_seq': None})))
+
+    def story_count():
+        page.wait_for_timeout(400)
+        return page.locator('.story-stage .typed', has_text=STORY).count() + page.locator('.party-chat .narration', has_text=STORY).count()
+    table.push('narration.published', {'text': STORY, 'speaker': 'Le Maître de jeu'}, 4)
+    page.locator('.story-stage .typed', has_text=STORY).wait_for()
+    assert story_count() == 1
+    history['items'] = [{'event_id': 'event-4', 'seq': 4, 'type': 'narration.published', 'created_at': '2026-11-23T20:00:00Z',
+                         'payload': {'text': STORY, 'speaker': 'Le Maître de jeu'}}]
+    page.reload()
+    page.locator('.composer').wait_for()
+    table.push('narration.published', {'text': STORY, 'speaker': 'Le Maître de jeu'}, 4)
+    page.locator('.story-stage .typed', has_text=STORY).wait_for()
+    assert story_count() == 1
+    assert not table.errors, table.errors
+    page.close()
+
+
+def test_the_map_without_any_map_says_so_and_a_map_with_a_token_is_drawn(server, browser):
+    empty = state('exploration')
+    empty['tokens'], empty['elements'] = [], []
+    page = browser.new_page(viewport={'width': 390, 'height': 844})
+    table = Table(page, 'player', ALICE, empty)
+    listing(page, [])
+    page.goto(f'{server}/sessions/{SESSION}')
+    page.locator('.composer').wait_for()
+    page.get_by_role('button', name='◈ Carte').click()
+    screen = page.locator('.map-screen')
+    screen.get_by_text('Le MJ n’a pas encore montré de carte.').wait_for()
+    assert screen.locator('canvas, .battlemap, svg').count() == 0
+    table.shot('player-map-absent')
+    page.close()
+    page, table = arrive(browser, server, 'exploration')  # le jeton de Lyra est sur la carte : elle se dessine comme avant
+    page.get_by_role('button', name='◈ Carte').click()
+    page.locator('.map-screen').wait_for()
+    assert page.get_by_text('Le MJ n’a pas encore montré de carte.').count() == 0
+    page.close()
