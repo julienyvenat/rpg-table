@@ -12,7 +12,7 @@ from uuid import uuid4
 
 import pytest
 
-from tests.test_modes_browser import ALICE, GM, SESSION, Table, assert_live, server, state  # noqa: F401 (fixture)
+from tests.test_modes_browser import open_tool, ALICE, GM, SESSION, Table, assert_live, server, state  # noqa: F401 (fixture)
 
 sync_api = pytest.importorskip('playwright.sync_api')
 BOB = 'user/bob'
@@ -152,6 +152,8 @@ def open_screen(browser, server, relay, who, *, tv=False, gm=False, refuse=False
     if not (tv or gm):  # YVE-552 : sur le téléphone du joueur, le chat vocal est une entrée de ☰
         page.get_by_role('button', name='Menu', exact=True).click()
         page.get_by_role('button', name='Chat vocal').click()
+    if gm:  # YVE-554 : côté MJ aussi, le chat vocal est une entrée de ☰ Outils (l'écran reste ouvert)
+        open_tool(page, 'Chat vocal')
     page.get_by_role('button', name=names[0] if tv else names[1]).click()
     return screen
 
