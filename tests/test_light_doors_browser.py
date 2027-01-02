@@ -135,3 +135,18 @@ def test_gm_sets_the_ambiance_the_doors_and_the_lights(server, browser, views):
     table.shot('eclairage-mj')
     assert not table.errors, table.errors
     page.close()
+
+
+@pytest.mark.parametrize('query,label', [('', 'torch (6 m / 12 m)'), ('?lang=en', 'torch (20 / 40 ft)')])
+def test_yve568_light_radii_are_metres_on_a_french_screen_and_feet_on_an_english_one(server, browser, views, query, label):
+    """YVE-568, critère 2 : une lumière de 20 / 40 pieds s'affiche « 6 m / 12 m » sur un écran français."""
+    walls = views['walls'] | {'lights': [{'id': 'torch', 'x': .5, 'y': .5, 'bright': 20, 'dim': 40, 'color': None, 'on': True}]}
+    page = browser.new_page(viewport={'width': 1280, 'height': 900})
+    table = Table(page, 'gm', GM, views['gm'])
+    page.route('**/walls', lambda route: route.fulfill(status=200, content_type='application/json', body=json.dumps(walls)))
+    page.goto(f'{server}/sessions/{SESSION}{query}')
+    open_tool(page, 'Carte : brouillard, niveau, vision et zones')
+    text = page.locator('.vision-controls fieldset').first.inner_text()
+    assert label in ' '.join(text.split())
+    assert not table.errors, table.errors
+    page.close()

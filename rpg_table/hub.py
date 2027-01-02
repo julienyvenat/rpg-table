@@ -137,11 +137,13 @@ class Hub:
         if self.browser is not None:
             await self.browser.validate_actor(actor)
 
-    async def authorize(self, actor, session_id, rid, *, permission='state', gm=False, running=True):
+    async def authorize(self, actor, session_id, rid, *, permission='state', gm=False, running=True, lang=None):
         scope(actor, permission)
         if actor.get('token_use') == 'tv':
-            return await self.authorize_tv(actor, session_id, rid, permission=permission, gm=gm, running=running)
-        context = await self.request('GET', f'/api/v1/sessions/{session_id}/context', rid, params={'limit': 200, 'offset': 0})
+            return await self.authorize_tv(actor, session_id, rid, permission=permission, gm=gm, running=running, lang=lang)
+        # YVE-568 : le hub nomme la séance dans la langue demandée (anglais sans `lang`).
+        context = await self.request('GET', f'/api/v1/sessions/{session_id}/context', rid,
+                                     params={'limit': 200, 'offset': 0} | ({'lang': lang} if lang else {}))
         try:
             campaign = context['campaign_ref']
             UUID(campaign.removeprefix('campaign/'))
@@ -216,11 +218,12 @@ class Hub:
         actor['_observer'] = admitted
         return AuthorizedContext(context | {'role': 'player', 'observer': True}, actor)
 
-    async def authorize_tv(self, actor, session_id, rid, *, permission, gm, running):
+    async def authorize_tv(self, actor, session_id, rid, *, permission, gm, running, lang=None):
         """TV appairée par le code de l'hôte : lecture seule de la vue publique de SA session, sans appartenance."""
         if permission != 'read' or gm or actor.get('_tv_session') != session_id:
             raise TableError(403)
-        context = await self.request('GET', f'/api/v1/sessions/{session_id}/context', rid, params={'limit': 200, 'offset': 0})
+        context = await self.request('GET', f'/api/v1/sessions/{session_id}/context', rid,
+                                     params={'limit': 200, 'offset': 0} | ({'lang': lang} if lang else {}))
         try:
             campaign = context['campaign_ref']
             if not campaign.startswith('campaign/') or context['session']['id'] != 'session/' + session_id:

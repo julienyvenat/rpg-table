@@ -24,13 +24,21 @@ export function distanceLabel(distance, lang = 'fr', approximate = false) {
   return `${approximate ? '≈ ' : ''}${meters} m (${cells})`;
 }
 
+/** YVE-568: the unit shown for the map's distances. A French screen shows metres (0.3 m per foot: 5 ft = 1.5 m, one
+ *  square of the grid), an English one feet; a map already in metres stays in metres. `factor` turns a value in the
+ *  map's unit into the shown one. */
+export function distanceDisplay(map, lang = 'fr') {
+  const metres = map.unit === 'm' || lang !== 'en';
+  return {unit: metres ? 'm' : 'ft', factor: metres && map.unit !== 'm' ? 0.3 : 1};
+}
+
 /** MD-4, MD-6: distance moved and movement left while a token is dragged (« 6 m / reste 3 m »), in the map unit.
  *  `cells`: what the move costs in cells (one per step, or the path the table proposes around walls and mud). The
  *  budget is the active combatant's (`walk_speed_ft` less `moved_ft`); out of combat or for another token, the distance
  *  alone. `over`: beyond the movement left, refused by the table unless the GM places the token himself. */
 export function moveBudget(token, cells, state, lang = 'fr') {
-  const map = state.map, unit = map.unit === 'm' ? 'm' : 'ft', perFoot = unit === 'm' ? 0.3 : 1;
-  const round = value => Math.round(value * 10) / 10, show = value => round(value).toLocaleString(lang === 'en' ? 'en' : 'fr');
+  const map = state.map, perFoot = map.unit === 'm' ? 0.3 : 1, {unit, factor} = distanceDisplay(map, lang);
+  const round = value => Math.round(value * 10) / 10, show = value => round(value * factor).toLocaleString(lang === 'en' ? 'en' : 'fr');
   const spent = cells * map.distance_per_cell;
   const combat = state.combat, entry = combat?.active_token_id === token.id ? combat.order?.find(e => e.token_id === token.id) : null;
   const squares = lang === 'en' ? `${cells} ${cells === 1 ? 'square' : 'squares'}` : `${cells} ${cells === 1 ? 'case' : 'cases'}`;
@@ -836,9 +844,9 @@ export class BattleMap extends HTMLElement {
       if (cost != null && this.drag?.id === token.id) this.showBudget(token, x, y, cost);
       this.drawPath(path, token.size || 1);
       const gm = this.role === 'gm';
-      const unit = this.state.map.unit === 'm' ? 'm' : 'ft';
-      this.confirm(!refused ? (spent == null ? '' : this.lang === 'en' ? `Move: ${spent} ${unit}, difficult terrain included.`
-        : `Déplacement : ${spent} ${unit}, terrain difficile compris.`) : this.lang === 'en'
+      const {unit, factor} = distanceDisplay(this.state.map, this.lang), shown = spent == null ? null : Math.round(spent * factor * 10) / 10;
+      this.confirm(!refused ? (shown == null ? '' : this.lang === 'en' ? `Move: ${shown} ${unit}, difficult terrain included.`
+        : `Déplacement : ${shown.toLocaleString('fr')} ${unit}, terrain difficile compris.`) : this.lang === 'en'
         ? (gm ? 'No way through: a wall or a closed door blocks the path (Shift: free placement).' : 'No known way: a wall or a closed door blocks the path, or it goes where your character has not been yet (move step by step).')
         : (gm ? 'Aucun passage : un mur ou une porte fermée bloque le chemin (Maj : placement libre).' : 'Aucun passage connu : un mur ou une porte fermée bloque le chemin, ou il passe par où votre personnage n’est pas encore allé (avancez pas à pas).'));
     }, 120);
@@ -893,9 +901,9 @@ export class BattleMap extends HTMLElement {
     // MD-6: beyond the movement left, said and not sent; the GM may still place the token freely (Shift).
     const budget = moveBudget(token, drag.cells ?? Math.max(Math.abs(x - token.x), Math.abs(y - token.y)), this.state, this.lang);
     if (budget.over && !drag.free && this.role !== 'gm') {
-      const unit = this.state.map.unit === 'm' ? 'm' : 'ft';
-      this.confirm(this.lang === 'en' ? `Beyond your movement: ${budget.left.toLocaleString('en')} ${unit} left. Only the GM can move you further.`
-        : `Au-delà de votre déplacement : il vous reste ${budget.left.toLocaleString('fr')} ${unit}. Seul le MJ peut vous déplacer plus loin.`);
+      const {unit, factor} = distanceDisplay(this.state.map, this.lang), left = Math.round(budget.left * factor * 10) / 10;
+      this.confirm(this.lang === 'en' ? `Beyond your movement: ${left.toLocaleString('en')} ${unit} left. Only the GM can move you further.`
+        : `Au-delà de votre déplacement : il vous reste ${left.toLocaleString('fr')} ${unit}. Seul le MJ peut vous déplacer plus loin.`);
       return;
     }
     this.intent(token, x, y, drag.free);

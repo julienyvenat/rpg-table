@@ -122,3 +122,92 @@ def test_lot3_round_tokens_rings_initials_hit_points_and_silhouette():
             browser.close()
     finally:
         server.shutdown(); server.server_close()
+
+
+def test_yve568_distances_are_metres_on_a_french_screen_and_feet_on_an_english_one():
+    """YVE-568, critère 2 : « 9 m (6 cases) » au lieu de « 30 ft (6 cases) » (5 ft = 1,5 m) ; une carte en mètres reste en mètres."""
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            raw = (MODULE.parent / self.path[1:]).read_bytes() if self.path in ('/battlemap.js', '/drawing.js') else b'<!doctype html><meta charset="utf-8">'
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/javascript' if self.path.endswith('.js') else 'text/html')
+            self.end_headers(); self.wfile.write(raw)
+        def log_message(self, *args):
+            pass
+    server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        with sync_playwright() as p:
+            browser = p.chromium.launch(headless=True)
+            page = browser.new_page()
+            page.goto(f'http://127.0.0.1:{server.server_port}/')
+            result = page.evaluate("""async () => {
+                const {moveBudget, distanceDisplay} = await import('/battlemap.js');
+                const token = {id: 't1'}, feet = {map: {unit: 'ft', distance_per_cell: 5}}, metres = {map: {unit: 'm', distance_per_cell: 1.5}};
+                const combat = {active_token_id: 't1', moved_ft: 5, order: [{token_id: 't1', walk_speed_ft: 30}]};
+                return {fr: moveBudget(token, 6, feet, 'fr').text, en: moveBudget(token, 6, feet, 'en').text, one: moveBudget(token, 1, feet, 'fr').text,
+                        turn: moveBudget(token, 2, {...feet, combat}, 'fr'), turnEn: moveBudget(token, 2, {...feet, combat}, 'en'),
+                        metric: moveBudget(token, 6, metres, 'fr').text, metricEn: moveBudget(token, 6, metres, 'en').text,
+                        units: [distanceDisplay(feet.map, 'fr'), distanceDisplay(feet.map, 'en'), distanceDisplay(metres.map, 'en')]};
+            }""")
+            browser.close()
+    finally:
+        server.shutdown()
+    assert result['fr'] == '9 m (6 cases)' and result['one'] == '1,5 m (1 case)'
+    assert result['en'] == '30 ft (6 squares)'
+    assert result['turn']['text'] == '3 m (2 cases) / reste 4,5 m' and result['turn']['over'] is False
+    assert result['turnEn']['text'] == '10 ft (2 squares) / 15 ft left'
+    assert result['metric'] == '9 m (6 cases)' and result['metricEn'] == '9 m (6 squares)'
+    assert 'ft' not in result['fr'] + result['turn']['text'] + result['metric']
+    assert result['units'] == [{'unit': 'm', 'factor': 0.3}, {'unit': 'ft', 'factor': 1}, {'unit': 'm', 'factor': 1}]
+
+
+def test_yve568_drag_messages_say_metres_on_a_french_screen_and_feet_on_an_english_one():
+    """YVE-568, critère 2 : le vrai glisser d'un pion donne « Déplacement : … m » (chemin proposé par la table) et, au-delà du
+    déplacement restant, « il vous reste … m » ; en anglais, les mêmes messages en pieds."""
+    page_html = b'<!doctype html><meta charset="utf-8"><script type="module" src="/battlemap.js"></script><rpg-battlemap></rpg-battlemap>'
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            raw = (MODULE.parent / self.path[1:]).read_bytes() if self.path in ('/battlemap.js', '/drawing.js') else page_html
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/javascript' if self.path.endswith('.js') else 'text/html')
+            self.end_headers(); self.wfile.write(raw)
+        def log_message(self, *args):
+            pass
+    server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    session = '00000000-0000-4000-8000-0000000000aa'
+    token = 'token/00000000-0000-4000-8000-000000000001'
+    try:
+        with sync_playwright() as p:
+            browser = p.chromium.launch(headless=True)
+            results = {}
+            for lang in ('fr', 'en'):
+                page = browser.new_page(viewport={'width': 900, 'height': 600})
+                page.route('**/path?*', lambda route: route.fulfill(json={'path': [[1, 1], [6, 1]], 'cells': 5, 'movement_cells': 6}))
+                page.goto(f'http://127.0.0.1:{server.server_port}/')
+                page.wait_for_function("Boolean(customElements.get('rpg-battlemap'))")
+                page.evaluate('''([lang, session, token]) => {
+                    const map = window.map = document.querySelector('rpg-battlemap');
+                    map.role = 'player'; map.subject = 'user/alice'; map.lang = lang; map.sessionId = session;
+                    map.snapshot = {version: 3, phase: 'combat', difficult_terrain: [], map: {width: 14, height: 8, cell_size: 32, unit: 'ft', distance_per_cell: 5, asset_ref: null},
+                      combat: {active_token_id: token, moved_ft: 5, order: [{token_id: token, walk_speed_ft: 30}]},
+                      tokens: [{id: token, source_ref: 'characters:character/alice', owner_sub: 'user/alice', visibility: 'public', name: {en: 'Alice', fr: 'Alice'}, x: 1, y: 1, size: 1}]};
+                }''', [lang, session, token])
+                player = page.locator('.token')
+                box = player.bounding_box(); zoom = page.evaluate('map.zoom')
+                x, y = box['x'] + box['width'] / 2, box['y'] + box['height'] / 2
+                page.mouse.move(x, y); page.mouse.down(); page.mouse.move(x + 5 * 32 * zoom, y, steps=6)
+                status = lambda: page.evaluate("document.querySelector('rpg-battlemap').shadowRoot.querySelector('.status').textContent")
+                page.wait_for_function("document.querySelector('rpg-battlemap').shadowRoot.querySelector('.status').textContent !== ''", timeout=3000)
+                preview = status()
+                page.mouse.move(x + 7 * 32 * zoom, y, steps=4); page.mouse.up()
+                results[lang] = {'preview': preview, 'over': status()}
+                page.close()
+            browser.close()
+    finally:
+        server.shutdown(); server.server_close()
+    assert results['fr']['preview'].startswith('Déplacement : 9 m') and 'ft' not in results['fr']['preview']
+    assert results['fr']['over'] == 'Au-delà de votre déplacement : il vous reste 7,5 m. Seul le MJ peut vous déplacer plus loin.'
+    assert results['en']['preview'].startswith('Move: 30 ft')
+    assert results['en']['over'] == 'Beyond your movement: 25 ft left. Only the GM can move you further.'

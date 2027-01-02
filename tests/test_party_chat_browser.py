@@ -295,7 +295,7 @@ def test_action_restore_waits_until_table_is_ready():
             expect(page.get_by_role('heading',name='Le décor attend votre groupe',exact=True)).to_be_visible()
             # Execute the readiness poll with the table still absent: recovery
             # must not issue an actions request against an uncreated table.
-            with page.expect_response(lambda r:r.url.endswith('/browser-context')):
+            with page.expect_response(lambda r:r.url.split('?')[0].endswith('/browser-context')):
                 page.clock.fast_forward(5100)
             assert not reads and not authority.posts
             authority.context['table_ready']=True

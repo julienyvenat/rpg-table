@@ -47,7 +47,7 @@ import {GameSwitcher,TurnInOtherGame} from '../components/GameSwitcher';
 import {useDirectSend} from '../components/Dictation';
 import {keptScope,useKept,useKeptScroll} from '../hooks/useKept';
 import {Correct,XCard} from '../components/TableGuard';
-import {label,op,pretty} from '../modes';
+import {label,op,pretty,resourceLabel} from '../modes';
 import type {Table} from '../hooks/useTable';
 import {useViewTiming} from '../timings';
 import type {Character,Element,Snapshot,Token} from '../types';
@@ -298,7 +298,7 @@ function SheetDetails({character,table,catalog,own}:{character?:Character;table:
 
 function Resources({detail}:{detail:NonNullable<Character['detail']>}){
   return <>{detail.spell_slots.length>0&&<><h3>Emplacements de sorts</h3><ul className="chips">{detail.spell_slots.map(s=><li key={s.level}>Niv. {s.level} : {s.remaining??'?'} / {s.max}</li>)}</ul></>}
-    {Object.keys(detail.class_resources).length>0&&<><h3>Ressources</h3><ul className="chips">{Object.entries(detail.class_resources).map(([k,v])=><li key={k}>{pretty(k)} : {v}</li>)}</ul></>}
+    {Object.keys(detail.class_resources).length>0&&<><h3>Ressources</h3><ul className="chips">{Object.entries(detail.class_resources).map(([k,v])=><li key={k}>{resourceLabel(k)} : {v}</li>)}</ul></>}
     {Object.keys(detail.hit_dice).length>0&&<><h3>Dés de vie</h3><ul className="chips">{Object.entries(detail.hit_dice).map(([k,v])=><li key={k}>{k} : {v}</li>)}</ul></>}</>;
 }
 

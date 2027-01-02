@@ -23,16 +23,16 @@ export function useTable(view:'default'|'tv'='default'){
   useEffect(()=>{window.addEventListener('table-session-expired',expire);return()=>window.removeEventListener('table-session-expired',expire);},[expire]);
   // A policy close (1008) re-reads identity and context: only a refused grant drops the presence (NAS).
   const recoverPresence=useCallback(async()=>{
-    try{const [user,current]=await Promise.all([api('/auth/me'),api(base+'/browser-context')]);setMe(user);setContext(current);if(current.session_state==='closed'||current.table_ended)return false;setError(current.presence_ready?'connection_required':'presence_authorization_required');return current.presence_ready as boolean;}
+    try{const [user,current]=await Promise.all([api('/auth/me'),api(base+'/browser-context?lang='+lang)]);setMe(user);setContext(current);if(current.session_state==='closed'||current.table_ended)return false;setError(current.presence_ready?'connection_required':'presence_authorization_required');return current.presence_ready as boolean;}
     catch(err){setError((err as Error).message);if(presenceRefused(err))setContext(old=>old?{...old,presence_ready:false}:old);return !presenceRefused(err);}
-  },[base]);
+  },[base,lang]);
   // YVE-539 : le MJ et la télé restent à la table onglet caché (socket et présence) ; un joueur, le temps du délai de grâce.
   const stay=Boolean(context&&!context.observer&&(context.tv||context.role==='gm'));
   const game=useGameWebSocket(session,Boolean(!ended&&context?.presence_ready&&context.table_ready&&!expired&&(!(context.tv||context.observer)||context.session_state==='running')),view==='tv'?expire:recoverPresence,lang,view,me?.subject,stay);
   const connected=useRef(false),stale=useRef(false);
   connected.current=game.connected;
   useEffect(()=>{if(game.events.some(event=>event.payload?.change?.type==='session.end'))setFinished(true);},[game.events]);
-  const refresh=useCallback(async()=>{const value=await api(base+'/browser-context');setContext(value);return value as Context;},[base]);
+  const refresh=useCallback(async()=>{const value=await api(base+'/browser-context?lang='+lang);setContext(value);return value as Context;},[base,lang]);
   // Fin reçue en direct : le contexte est relu une fois (chat des observateurs lisible, OB-9), plus de relecture ensuite.
   // Pas la télé : détachée à la fin, sa relecture la renverrait sur /tv au lieu de l'écran de fin.
   useEffect(()=>{if(finished&&view!=='tv')refresh().catch(()=>{});},[finished,view,refresh]);

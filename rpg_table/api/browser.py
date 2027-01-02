@@ -386,11 +386,11 @@ def attach_browser(app, browser):
         return {'status': 'closed'}
 
     @app.get('/api/v1/sessions/{ident}/browser-context')
-    async def context(ident: UUID, request: Request):
+    async def context(ident: UUID, request: Request, lang: str = Query('fr', pattern='^(fr|en)$')):
         if not request.cookies.get(browser.cookie) and not browser.tv_session(request):
             raise TableError(401)
         actor = await browser.actor(request)
-        value = await app.state.hub.authorize(actor, str(ident), request_id(), permission='read', running=False)
+        value = await app.state.hub.authorize(actor, str(ident), request_id(), permission='read', running=False, lang=lang)
         owners = await app.state.hub.owners(value, str(ident), request_id())
         own = next((ref for ref, subject in owners.items() if subject == actor['sub']), None)
         observer = value.get('observer') is True
