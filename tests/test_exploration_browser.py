@@ -6,7 +6,7 @@ Set TABLE_SCREENSHOTS=<dir> to keep the captures (docs/proofs/da-lot2/).
 """
 import pytest
 
-from tests.test_modes_browser import see_map, COMBAT, GM, SESSION, Table, browser, server, state, token  # noqa: F401 (fixtures)
+from tests.test_modes_browser import back_to_table, open_tool, see_map, COMBAT, GM, SESSION, Table, browser, server, state, token  # noqa: F401 (fixtures)
 
 pytest.importorskip('playwright.sync_api')
 
@@ -109,6 +109,7 @@ def test_gm_sets_map_level_and_breadcrumb_and_sees_hidden_places(server, browser
     page.goto(f'{server}/sessions/{SESSION}')
     page.locator('.gm-bar .mode-button.current', has_text='Exploration').wait_for()
     assert page.locator('nav.breadcrumb').count() == 0
+    open_tool(page, 'Carte : brouillard, niveau, vision et zones')  # YVE-555 : le niveau de carte est dans ☰ Règles
     settings = page.locator('.map-level')
     settings.get_by_label('Type de carte').select_option('region')
     settings.get_by_label('Monde', exact=True).fill('Ombreterre')
@@ -119,6 +120,7 @@ def test_gm_sets_map_level_and_breadcrumb_and_sees_hidden_places(server, browser
     assert sent['expected_version'] == 5
     assert sent['map'] == state()['map'] | {'kind': 'region', 'path': ['Ombreterre', 'Val de Brume']}
     table.push('state.updated', {'state': region(gm=True), 'version': 6}, 4)
+    back_to_table(page)
     page.locator('nav.breadcrumb li', has_text='Auberge du Gué').wait_for()
     seen = board(page)
     assert seen['hex'] and seen['places'] == ['Le moulin', 'Ruines cachées']

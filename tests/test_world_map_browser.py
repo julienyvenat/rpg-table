@@ -7,7 +7,7 @@ import time
 
 import pytest
 
-from tests.test_modes_browser import see_map, GM, ALICE, SESSION, Table, browser, server, state  # noqa: F401 (fixtures)
+from tests.test_modes_browser import open_tool, see_map, GM, ALICE, SESSION, Table, browser, server, state  # noqa: F401 (fixtures)
 from tests.test_exploration_browser import painted_png
 
 pytest.importorskip('playwright.sync_api')
@@ -134,6 +134,7 @@ def test_the_gm_opens_a_region_for_the_whole_table(server, browser):
     # Même carte pour tous : le MJ suit l'état partagé, pas un choix local.
     table.push('state.updated', {'state': world_state(world_map='map/val', gm=True), 'version': 7}, 4)
     page.locator('.world-map[data-map="map/val"]').wait_for()
+    open_tool(page, 'Carte : brouillard, niveau, vision et zones')  # YVE-555 : le niveau de carte est dans ☰ Règles
     page.get_by_role('button', name='Revenir au plateau').click()
     for _ in range(50):
         updates = [c for c in table.sent if c['type'] == 'map.update']

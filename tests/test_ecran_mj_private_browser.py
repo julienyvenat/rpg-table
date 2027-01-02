@@ -9,7 +9,7 @@ from uuid import uuid4
 
 from rpg_table.browser import digest
 from tests.test_hidden_tab_browser import BRUNHILD, PLAYER, open_as, seat
-from tests.test_tv_browser import HOST, browser, table  # noqa: F401 (fixtures)
+from tests.test_tv_browser import HOST, browser, shot, table  # noqa: F401 (fixtures)
 
 BOB = 'user/' + str(uuid4())
 BRAM = 'characters:character/' + str(uuid4())
@@ -154,6 +154,7 @@ def test_a_hidden_element_reaches_no_player_before_reveal_and_reaches_both_after
             rows = page.evaluate(f"fetch('/api/v1/sessions/{table.session}/events?limit=200').then(r => r.text())")
             assert HIDDEN not in rows
         hidden.get_by_role('button', name=f'Révéler {HIDDEN}').click()
+        shot(gm, 'yve555-reveal-1280')
         for page in (brunhild, bram):
             page.get_by_text(HIDDEN).first.wait_for(timeout=15000)
         assert hidden.get_by_text(HIDDEN).count() == 0  # plus caché : il quitte la liste
