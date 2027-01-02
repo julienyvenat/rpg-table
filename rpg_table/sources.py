@@ -14,6 +14,24 @@ from rpg_table.keep_alive import KeepAlive
 
 PDF_MAXIMUM = 16 * 1048576  # un carnet entier ; au-delà, la table refuse plutôt que de tout garder en mémoire
 SLUG = r'[a-z0-9]+(?:[_-][a-z0-9]+)*'
+# Thème de la partie (CDC Direction artistique par univers, lot 6) : gardé 5 minutes, 1 minute après un échec du codex.
+THEME_SECONDS, THEME_RETRY_SECONDS = 300, 60
+THEME_COLORS = {'accent': r'#[0-9a-f]{6}', 'accent_strong': r'#[0-9a-f]{6}', 'accent_soft': r'#[0-9a-f]{8}',
+                'on_accent': r'#[0-9a-f]{6}'}
+
+
+def clean_theme(value):
+    """Thème rendu par le codex, réduit à ce que le client pose sur ses variables ; None s'il ne change rien à la charte."""
+    if not isinstance(value, dict):
+        return None
+    theme = {key: value.get(key) if isinstance(value.get(key), str) and re.fullmatch(pattern, value[key]) else None
+             for key, pattern in THEME_COLORS.items()}
+    if None in theme.values():
+        theme = dict.fromkeys(THEME_COLORS)  # un accent va avec ses variantes, jamais à moitié
+    font = value.get('title_font')
+    theme['title_font'] = font if isinstance(font, str) and re.fullmatch(r'[A-Za-z0-9]+(?: [A-Za-z0-9]+){0,5}', font) \
+        and len(font) <= 60 else None
+    return theme if any(theme.values()) else None
 
 
 class Sources:
@@ -29,6 +47,7 @@ class Sources:
             self.origins[service] = origin.rstrip('/')
         self.tokens = {}
         self.lock = asyncio.Lock()
+        self.themes = {}
 
     def forget_without(self, campaign):
         """Jetons machine émis avant la création de la campagne : redemandés au prochain appel."""
@@ -58,6 +77,27 @@ class Sources:
                 # Fail before its POST, never extend or ignore JWT expiration.
                 raise TableError(503)
             return token
+
+    async def theme(self, context, rid):
+        """Accent et police de titres de l'univers de la partie (lot 6, DAU-17), lus au codex par sa route qui ne rend que
+        le thème (service/table, sans grant). None : la charte, aussi quand le codex ne répond pas."""
+        ref, campaign = context.get('universe_ref') or '', context.get('campaign_ref')
+        if not re.fullmatch('codex:universe/' + SLUG, ref):
+            return None
+        key = (ref, campaign)
+        cached = self.themes.get(key)
+        if cached and cached[0] > monotonic():
+            return cached[1]
+        try:
+            body = await self.read('codex', '/api/v1/universes/' + ref.split('/')[-1] + '/art-direction/theme', rid,
+                                   params={'campaign_ref': campaign} if campaign else None, maximum=4096)
+            value, seconds = clean_theme(body.get('theme')), THEME_SECONDS
+        except TableError:
+            value, seconds = None, THEME_RETRY_SECONDS
+        self.themes[key] = monotonic() + seconds, value
+        while len(self.themes) > 256:
+            self.themes.pop(next(iter(self.themes)))
+        return value
 
     async def read(self, service, path, rid, *, params=None, maximum=262144, body=None):
         """No caller-controlled origins, redirects, ambient proxies or cross-audience JWTs. `body`: a read-only POST."""
