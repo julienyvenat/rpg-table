@@ -12,14 +12,14 @@ const LOOKS=[['⚔',''],['✦','da-bonus-edge']] as const,ANY_TIME=['↺','da-re
 export const metres=(ft:number)=>Math.round(ft*0.3*10)/10;
 export const shown=(m:number)=>m.toLocaleString('fr-FR',{maximumFractionDigits:1})+' m';
 
-export function TurnEconomy({snapshot,token,lang,module,editable=false,titled=false,send,onEndTurn}:{snapshot:Snapshot;token?:Token;lang:'en'|'fr';module:RulesModule;editable?:boolean;titled?:boolean;
+export function TurnEconomy({snapshot,token,lang,module,editable=false,titled=false,compact=false,send,onEndTurn}:{snapshot:Snapshot;token?:Token;lang:'en'|'fr';module:RulesModule;editable?:boolean;titled?:boolean;compact?:boolean;
     send?:(type:string,payload:Record<string,unknown>)=>unknown;onEndTurn?:()=>void}){
   const combat=snapshot.combat;
   const entry=combat?.order.find(e=>e.token_id===token?.id);
   if(!combat||!token||!entry)return null;
   const active=combat.active_token_id===token.id,spent=combat.spent?.[token.id]||[];
   const speed=metres(Number(entry.walk_speed_ft)||0),left=Math.max(0,metres((Number(entry.walk_speed_ft)||0)-(active?Number(combat.moved_ft)||0:0)));
-  return <section className={'turn-economy'+(active?' active':'')} aria-label={`Ressources de ${tokenName(token,lang)}`}>
+  return <section className={'turn-economy'+(active?' active':'')+(compact?' compact':'')} aria-label={`Ressources de ${tokenName(token,lang)}`}>
     {titled&&<strong className="whose">{tokenName(token,lang)}</strong>}
     {module.per_turn.length>0&&<div className="economy" role="group" aria-label="Économie d’action">
       {module.per_turn.flatMap((pip,index)=>{const [glyph,edge]=pip.timing==='any_time'?ANY_TIME:LOOKS[Math.min(index,LOOKS.length-1)];
@@ -30,9 +30,17 @@ export function TurnEconomy({snapshot,token,lang,module,editable=false,titled=fa
             <span className={['da-diamond',edge,used?'da-used':''].filter(Boolean).join(' ')} aria-hidden="true">{glyph}</span><span className="name">{pip.label}</span>
           </button>;});})}
     </div>}
-    <div className="move-left"><span className="da-label">{module.movement?.label||'Déplacement'}</span>
-      <span className="meter" role="meter" aria-label="Déplacement restant" aria-valuemin={0} aria-valuemax={speed} aria-valuenow={left}><span style={{width:`${speed?Math.min(100,left/speed*100):0}%`}}/></span>
-      <strong>{shown(left)} / {shown(speed)}</strong></div>
-    {onEndTurn&&<button className="end-turn da-button da-hex da-primary" disabled={!active} onClick={onEndTurn}>Fin du tour</button>}
+    {(!compact||active)&&<div className="move-left" title={compact?module.movement?.label:undefined}><span className="da-label" aria-hidden={compact||undefined}>{compact?'➜':module.movement?.label||'Déplacement'}</span>
+      {/* Une ligne : le nom du déplacement donné par le module (« Marcher rapidement (1 action) ») est celui du compteur et de l'infobulle. */}
+      <span className="meter" role="meter" aria-label={compact&&module.movement?.label?module.movement.label:'Déplacement restant'} aria-valuemin={0} aria-valuemax={speed} aria-valuenow={left}><span style={{width:`${speed?Math.min(100,left/speed*100):0}%`}}/></span>
+      <strong>{compact?shown(left):`${shown(left)} / ${shown(speed)}`}</strong></div>}
+    {onEndTurn&&(!compact||active)&&<button className={compact?'end-turn quiet':'end-turn da-button da-hex da-primary'} disabled={!active} onClick={onEndTurn}>Fin du tour</button>}
   </section>;
+}
+
+/** Une réaction (rythme « à tout moment » du module) encore disponible : texte pour l'écran hors de son tour. */
+export function reactionLeft(snapshot:Snapshot,token:Token|undefined,module:RulesModule){
+  const pip=module.per_turn.find(p=>p.timing==='any_time');
+  if(!pip||!token)return null;
+  return {label:pip.label,left:pip.count-(snapshot.combat?.spent?.[token.id]||[]).filter(r=>r===pip.id).length};
 }

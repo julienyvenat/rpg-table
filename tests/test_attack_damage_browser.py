@@ -55,11 +55,12 @@ def start(browser, server, kept, critical=False):
     table = Table(page, 'player', ALICE, state('combat', combat=COMBAT))
     routes(page, resolved, answers(kept, critical))
     page.goto(f'{server}/sessions/{SESSION}')
-    panel = page.locator('section.one-click')
-    # YVE-537 : une seule façon d'attaquer — la cible dans la liste du combat, puis l'arme ; plus de bouton « Attaquer ».
+    # YVE-553 : une carte « C'est ton tour » ; le seul ennemi visible est déjà visé ; aux vrais dés, le bouton doré dit « Taper mon résultat ».
+    mine = page.get_by_role('region', name='C’est ton tour')
+    mine.get_by_role('radio', name='Gobelin').wait_for()
     assert page.get_by_role('button', name='Attaquer', exact=True).count() == 0
-    page.get_by_role('region', name='Attaquer').get_by_role('radio', name='Gobelin').check()
-    panel.get_by_role('button', name='Épée longue +5').click()
+    mine.get_by_role('button', name='Taper mon résultat').click()
+    panel = page.get_by_role('region', name='Résultat de l’attaque')
     wait(page, resolved)
     panel.get_by_text('Avantage appliqué : À terre').wait_for()
     panel.get_by_label('Premier d20').fill(str(kept))
@@ -149,21 +150,13 @@ def test_the_first_weapon_greys_an_out_of_range_target_before_any_tap(server, br
     page.goto(f'{server}/sessions/{SESSION}')
     page.locator('.target.out-of-range', has_text='Gobelin').wait_for()
     assert asked[0] == {'item': 'equipment/longsword'}
-    page.get_by_role('region', name='Attaquer').get_by_role('radio', name='Gobelin').check()
-    page.get_by_role('button', name='Demander au MJ').wait_for()
-    # « Autre jet d'attaque » part sans portée ; refermé, la portée de la première arme revient.
-    other = page.get_by_text('Autre jet d’attaque (bonus à saisir)')
-    other.click()
-    page.locator('.target.out-of-range').wait_for(state='detached')
-    other.click()
+    mine = page.get_by_role('region', name='C’est ton tour')
+    mine.get_by_role('radio', name='Gobelin').click()
+    mine.get_by_role('button', name='Demander au MJ').wait_for()
+    assert mine.get_by_role('button', name='Taper mon résultat').is_disabled()  # hors de portée : le bouton doré attend la réponse du MJ
+    # Un autre toucher sur l'arme garde la portée de cette arme ; la cible reste grisée.
+    mine.get_by_role('radio', name='Épée longue').click()
     page.locator('.target.out-of-range', has_text='Gobelin').wait_for()
-    # Après une touche d'arme : ouvrir puis refermer « Autre jet d'attaque » rend la portée de cette arme.
-    page.get_by_role('button', name='Épée longue +5').click()
-    page.get_by_role('button', name='Demander au MJ').wait_for()
-    other.click()
-    page.locator('.target.out-of-range').wait_for(state='detached')
-    other.click()
-    page.locator('.target.out-of-range', has_text='Gobelin').wait_for()
-    page.get_by_role('button', name='Demander au MJ').wait_for()
+    mine.get_by_role('button', name='Demander au MJ').wait_for()
     assert not table.errors, table.errors
     page.close()

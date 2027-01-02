@@ -383,7 +383,7 @@ article.undone p{text-decoration:line-through;opacity:.65}
 @keyframes asked-glow{to{box-shadow:0 0 0 6px rgba(233,201,131,.15)}}
 @media (prefers-reduced-motion:reduce){.one-click .roll-button.requested{animation:none}}
 .one-click .roll-result{text-align:center;border:1px solid var(--da-line);border-radius:var(--da-radius);padding:.6rem;margin:.6rem 0}
-.one-click .roll-result .die{font-size:3rem;font-weight:800;margin:0}.one-click .roll-total{font-weight:600}
+.one-click .roll-result .roll-sum{font-size:2.4rem;font-weight:800;margin:.2rem 0;font-family:var(--da-font-title)}.one-click .roll-total{font-weight:600}
 .one-click button.link{background:none;border:0;padding:0;min-height:0;color:var(--da-gold);text-decoration:underline}
 /* Jets en un clic, lot 4 : détail du jet, icône de la source, correction, jets sur la télé. */
 .roll-source{display:inline-block;min-width:1.4em;text-align:center}
@@ -547,3 +547,41 @@ article.undone p{text-decoration:line-through;opacity:.65}
 /* YVE-544 : fin de séance (confirmation du MJ, écran « La partie est terminée »). */
 .end-confirm{position:fixed;z-index:60;left:50%;top:18vh;transform:translateX(-50%);width:min(92vw,460px);box-shadow:0 12px 40px #000a}
 .welcome.ended nav.controls{display:flex;flex-wrap:wrap;gap:.6rem;margin-top:1.2rem}
+
+/* Écrans simplifiés, lot 2 (YVE-547, maquette écrans 4 et 5) : la carte de tour, la rangée d'hexagones, les jets de la fiche. */
+.hex-row{margin:0 0 .6rem;padding:.4rem .5rem}.hex-row .initiative-head{margin:0 .3rem .1rem;gap:.5rem}.hex-row .initiative-head strong{font-size:.85rem}.hex-row .initiative-list{padding:.3rem .2rem;gap:.35rem;justify-content:flex-start}
+.hex-row .combatant{display:block;min-width:0;max-width:none;padding:0;background:none;border:0;box-shadow:none;opacity:.72}
+.hex-row .combatant.active{opacity:1;background:none;box-shadow:none}.hex-row .combatant.foe .avatar{background:var(--danger)}
+.hex-row .hex-button{color:var(--text);display:block;min-height:44px;min-width:44px;padding:0;border:0;background:none;border-radius:0}
+.hex-row .avatar.da-hex-frame{--da-size:40px;width:var(--da-size);height:calc(var(--da-size) * 1.1547);font-size:.75rem}
+.hex-row .combatant.active .avatar.da-hex-frame{--da-size:46px;filter:drop-shadow(0 0 6px #d4af6488)}
+.hex-row .hex-button[aria-pressed=true]{outline:2px solid var(--gold);outline-offset:2px;border-radius:8px}
+.hex-detail{margin:.2rem .3rem 0;font-size:.85rem;color:var(--muted)}.hex-detail strong{color:var(--text)}
+.turn-card.gold,.panel.gold{border-color:var(--gold);box-shadow:0 0 0 1px #d4af6455}
+.turn-card .turn-head{display:flex;justify-content:space-between;align-items:baseline;gap:.6rem}.turn-card .turn-head h2{margin:0 0 .4rem;color:var(--gold)}.turn-card.waiting .turn-head h2{color:var(--text)}
+.turn-card .step,.sheet-rolls .step{font:600 .78rem var(--da-font-ui);letter-spacing:.1em;text-transform:uppercase;color:var(--muted);margin:.9rem 0 .4rem}
+.turn-card .chips{gap:.4rem;margin:0}.turn-card .chip{display:inline-flex;align-items:center;gap:.3rem;min-height:44px;border:1px solid #4a4955;border-radius:999px;background:transparent;color:var(--text);font-weight:500}
+.turn-card .chip.on,.turn-card .chip[aria-checked=true]{border-color:var(--gold);color:var(--gold);background:var(--da-gold-soft)}
+.turn-card .chip small{color:var(--muted)}.turn-card .chip.out-of-range{opacity:.55;border-style:dashed}.turn-card .chip.out-of-range.chosen{opacity:.85}
+.turn-card .concentration-pill{margin:.4rem 0 0;min-height:36px}.turn-card .other-spells{margin-top:.5rem}.turn-card .slots{color:var(--muted);margin:.3rem 0}
+.turn-card .attack-button{width:100%;min-height:52px;margin:.9rem 0 .4rem;font-size:.95rem;letter-spacing:.06em;text-transform:uppercase}
+.turn-economy.compact{position:relative;flex-wrap:nowrap;justify-content:space-between;align-items:center;gap:.3rem;margin:.6rem 0 0;padding:.3rem 0;border:0;background:none}
+.turn-economy.compact .economy{flex:1 1 auto;min-width:0;flex-wrap:nowrap;gap:.1rem;justify-content:space-between}
+.turn-economy.compact .economy .resource{flex-direction:row;min-width:44px;min-height:44px;gap:.25rem;padding:.1rem .15rem;text-align:left}
+.turn-economy.compact .economy .resource .name{font-size:.68rem;letter-spacing:0;text-transform:none;font-weight:500;line-height:1.1}
+.turn-economy.compact .economy .resource .da-diamond{--da-size:20px;font-size:.55rem;flex:0 0 auto}
+.turn-economy.compact .move-left{flex:0 0 auto;gap:.2rem;font-size:.75rem;white-space:nowrap}.turn-economy.compact .meter{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.turn-economy.compact .end-turn{flex:0 0 auto;margin-left:0;min-height:44px;padding:.2rem .5rem;font-size:.68rem;white-space:nowrap;background:transparent;border:1px solid #4a4955;color:var(--text);font-weight:500}
+.attack-result .roll-result{border:0;padding:.2rem 0;margin:0;text-align:center}.attack-result .roll-result .eyebrow{display:none}.attack-result .roll-result .roll-sum{font-size:2.8rem}
+.roll-result .verdict{letter-spacing:.14em;text-transform:uppercase;color:var(--ok);margin:.2rem 0}.attack-result .roll-total,.attack-result .damage-roll{text-align:center}
+.mode-picker{display:flex;gap:.3rem;margin:.6rem 0}.mode-picker .toggle{flex:1 1 0;min-width:0;padding-inline:.3rem}
+.sheet-rolls .roll-tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:.4rem;list-style:none;margin:.6rem 0;padding:0}
+.roll-tile{flex-direction:column;gap:0;min-height:56px;background:var(--da-surface-2,#29292f);color:var(--text);border:1px solid var(--line);width:100%}
+.roll-tile small{font-size:.7rem;letter-spacing:.1em;color:var(--muted)}.roll-tile strong{font-size:1.15rem}.roll-tile.chosen,.roll-line.chosen{border-color:var(--gold)}
+.roll-tile.requested,.roll-line.requested{border:2px solid var(--gold);box-shadow:0 0 0 3px #e9c98359;color:var(--da-gold-strong,var(--gold))}
+.roll-lines{list-style:none;margin:.2rem 0;padding:0;display:grid;gap:.3rem}
+.roll-line{width:100%;min-height:48px;justify-content:space-between;gap:.6rem;background:transparent;color:var(--text);border:1px solid var(--line);font-weight:500;text-align:left}
+.roll-line .roll-bonus{display:inline-flex;align-items:center;gap:.5rem}.roll-line .roll-die{color:var(--gold)}
+.sheet-rolls details>summary{min-height:44px;display:flex;align-items:center;cursor:pointer;color:var(--muted)}
+.sheet-more>summary,.other-roll>summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font-weight:600}
+.sheet-head .sheet-line{margin:.4rem 0 0}

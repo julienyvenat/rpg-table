@@ -46,11 +46,11 @@ export function RulesAbsent({table,gm=false}:{table:Table;gm?:boolean}){
   </div>;
 }
 
-export function HpBar({character,compact=false}:{character:Character;compact?:boolean}){
+export function HpBar({character,compact=false,nameless=false}:{character:Character;compact?:boolean;nameless?:boolean}){
   const hp=character.hp,max=hp?.max||0,current=hp?.current??null;
   const ratio=max&&current!==null?Math.max(0,Math.min(1,current/max)):0;
   return <div className={'hp'+(compact?' compact':'')}>
-    <div className="hp-head"><strong>{character.name||'Personnage'}</strong><span>{current===null?'PV ?':`${current}${hp?.temp?` (+${hp.temp})`:''} / ${max||'?'} PV`}</span></div>
+    <div className="hp-head">{!nameless&&<strong>{character.name||'Personnage'}</strong>}<span>{current===null?'PV ?':`${current}${hp?.temp?` (+${hp.temp})`:''} / ${max||'?'} PV`}</span></div>
     <div className="hp-track" role="meter" aria-label={`Points de vie de ${character.name||'personnage'}`} aria-valuemin={0} aria-valuemax={max||1} aria-valuenow={current??0}><i style={{width:`${ratio*100}%`}} className={ratio<.3?'low':ratio<.6?'mid':''}/></div>
     {!compact&&Boolean(character.conditions?.length)&&<p className="conditions">{character.conditions!.map(c=>c.split('/').at(-1)).join(' · ')}</p>}
   </div>;

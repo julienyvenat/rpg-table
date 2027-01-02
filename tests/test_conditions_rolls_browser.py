@@ -6,7 +6,7 @@ Same scripted harness as test_conditions_browser.py: the messages come from the 
 import json
 
 from tests.test_conditions_browser import CATALOG, conditions_api, wait, with_conditions
-from tests.test_modes_browser import ALICE, COMBAT, GM, GOBLIN, HERO_TOKEN, SESSION, Table, browser, server, state  # noqa: F401
+from tests.test_modes_browser import ALICE, COMBAT, GM, GOBLIN, HERO_TOKEN, SESSION, Table, browser, open_entry, server, state  # noqa: F401
 
 ROLL = 'attack_roll:' + HERO_TOKEN['id']
 ASK = {'outcome': 'roll_required', 'version': 5, 'server_rolls': [],
@@ -33,8 +33,9 @@ def test_a_player_attacks_with_real_dice_and_is_asked_for_the_second_die(server,
         route.fulfill(status=200, content_type='application/json', body=json.dumps(ASK if len(resolved) == 1 else DONE))
     page.route('**/resolve', resolve)
     page.goto(f'{server}/sessions/{SESSION}')
-    page.get_by_text('Autre jet d’attaque (bonus à saisir)').click()  # YVE-537 : replié sous les armes de la fiche
-    form = page.get_by_role('region', name='Jet d’attaque')
+    open_entry(page, 'Ma fiche')  # YVE-553 : le jet libre (bonus à saisir) est replié dans ☰ Ma fiche, plus dans la carte de tour
+    page.get_by_text('Jet libre : bonus à saisir').click()
+    form = page.get_by_role('region', name='Jet avec les règles')
     form.get_by_label('Cible').select_option(label='Gobelin')
     form.get_by_label('Bonus d’attaque').fill('5')
     form.get_by_label('Vrais dés').check()

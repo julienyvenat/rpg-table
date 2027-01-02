@@ -69,7 +69,7 @@ def test_combat_flow_initiative_banners_and_your_turn(harness):
         expect(bar).to_contain_text('Loup joue')
         # CB-DA-5: movement left in metres (40 ft = 12 m, 10 ft used), beside the three action diamonds.
         turn = page.locator('.turn-economy')
-        expect(turn).to_contain_text('9 m / 12 m')
+        expect(turn).to_contain_text('9 m')  # YVE-553 : mètres restants sur la ligne de l'économie
         assert turn.get_by_role('meter').get_attribute('aria-valuenow') == '9'
         expect(bar.locator('.combatant.own')).to_contain_text('vous')
         expect(page.locator('.combat-banner')).to_have_count(0, timeout=4000)
@@ -116,7 +116,7 @@ def test_lot3_initiative_hexagon_silhouette_and_action_diamonds(harness):
         assert 'da-used' in economy.locator('.da-diamond').first.get_attribute('class')
         assert [page.evaluate("e => getComputedStyle(e).clipPath", d) for d in economy.locator('.da-diamond').element_handles()] == [
             'polygon(50% 0px, 100% 50%, 50% 100%, 0px 50%)'] * 3
-        expect(page.locator('.turn-economy')).to_contain_text('4,5 m / 9 m')
+        expect(page.locator('.turn-economy')).to_contain_text('4,5 m')
         assert page.evaluate("[...document.querySelectorAll('.economy button')].every(b => b.getBoundingClientRect().height >= 44 && b.getBoundingClientRect().width >= 44)")
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
         assert not errors, errors

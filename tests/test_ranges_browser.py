@@ -8,10 +8,31 @@ long range disadvantage, refusal, journal, AI GM) is covered by test_ranges.py.
 """
 import json
 
+from tests.test_one_click_browser import CATALOG
 from tests.test_modes_browser import see_map, ALICE, COMBAT, GM, GOBLIN, HERO_TOKEN, SESSION, Table, browser, server, state  # noqa: F401
 from tests.test_zones_browser import cell_point
 
 MAP = '.map-screen rpg-battlemap'
+# Lyra's sheet: a spell attack for Fire Bolt (YVE-553 : l'attaque de sort est choisie dans « Autre… », plus dans un jet libre).
+OPTIONS = {'available': True, 'token': HERO_TOKEN['id'], 'character_version': 3, 'checks': [],
+           'attacks': [{'id': 'spell_attack:class/wizard', 'kind': 'spell', 'class': 'class/wizard', 'attack_bonus': 5}]}
+
+
+def sheet(page):
+    page.route('**/conditions**', lambda route: route.fulfill(status=200, content_type='application/json', body=json.dumps(CATALOG)))
+    page.route('**/roll-options**', lambda route: route.fulfill(status=200, content_type='application/json', body=json.dumps(OPTIONS)))
+    page.route('**/dice-mode', lambda route: route.fulfill(status=200, content_type='application/json',
+                                                           body=json.dumps({'campaign': 'server', 'mine': None, 'effective': 'server'})))
+    page.route('**/zones/template', lambda route: route.fulfill(status=200, content_type='application/json',
+                                                                body=json.dumps({'spell': 'spell/fire-bolt', 'available': True, 'area': None})))
+
+
+def fire_bolt(page):
+    mine = page.get_by_role('region', name='C’est ton tour')
+    mine.wait_for()
+    mine.get_by_role('button', name='Autre…').click()
+    mine.get_by_role('group', name='Sorts').get_by_role('button', name='fire bolt').click()
+    return mine
 REQUEST = 'range-request/00000000-0000-4000-8000-0000000000a1'
 
 
@@ -35,7 +56,7 @@ def test_player_drags_their_token_and_sees_the_movement_left(server, browser):
     page = browser.new_page(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True)
     table = Table(page, 'player', ALICE, metric(state('combat', combat=COMBAT)))
     page.goto(f'{server}/sessions/{SESSION}')
-    page.get_by_text('C’est votre tour').wait_for()
+    page.get_by_role('region', name='C’est ton tour').wait_for()
     see_map(page)
     page.locator(MAP).wait_for()
     # MD-4: two cells of 1,5 m from (2, 3): 3 m moved, 3 m left of the 6 m Lyra still has.
@@ -83,22 +104,20 @@ def test_out_of_range_target_is_greyed_and_the_gm_grants_an_exception(server, br
         calls.append(('resolve', route.request.post_data_json))
         route.fulfill(status=200, content_type='application/json', body=json.dumps({'outcome': 'effects', 'rules': {'effects': [
             {'brick': 'outcome.d20_test', 'total': 17, 'success': True}]}, 'notices': [], 'server_rolls': []}))
+    sheet(page)
     page.route('**/ranges', ranges)
     page.route('**/range-requests**', requests)
     page.route('**/resolve', resolve)
     page.goto(f'{server}/sessions/{SESSION}')
-    page.get_by_text('C’est votre tour').wait_for()
 
     # MD-7: with Fire Bolt (as Lyra's sheet says), the goblin is greyed, out of range, still selectable (MD-12).
-    page.get_by_text('Autre jet d’attaque (bonus à saisir)').click()  # YVE-537 : replié sous les armes de la fiche
-    page.locator('select', has=page.locator('option', has_text='fire bolt')).select_option('fire bolt')
-    page.locator('.target.out-of-range', has_text='Gobelin').wait_for()
-    assert '6 m (4 cases) · hors de portée (1,5 m)' in page.locator('.target', has_text='Gobelin').inner_text()
-    assert calls[0] == ('ranges', {'user': HERO_TOKEN['id'], 'source': {'spell': 'spell/fire-bolt'}, 'lang': 'fr'})
-    roll = page.get_by_role('region', name='Jet d’attaque')
-    roll.get_by_label('Cible').select_option(GOBLIN['id'])
-    assert roll.get_by_role('button', name='Lancer').count() == 0
-    roll.get_by_role('button', name='Demander au MJ').click()
+    mine = fire_bolt(page)
+    mine.locator('.target.out-of-range', has_text='Gobelin').wait_for()
+    assert '6 m (4 cases) · hors de portée (1,5 m)' in mine.locator('.target', has_text='Gobelin').inner_text().replace('\n', ' ')
+    assert ('ranges', {'user': HERO_TOKEN['id'], 'source': {'spell': 'spell/fire-bolt'}, 'lang': 'fr'}) in calls
+    mine.get_by_role('radio', name='Gobelin').click()
+    assert mine.get_by_role('button', name='Attaquer Gobelin').is_disabled()
+    mine.get_by_role('button', name='Demander au MJ').click()
     for _ in range(40):
         if any(kind == 'ask' for kind, _ in calls):
             break
@@ -111,9 +130,9 @@ def test_out_of_range_target_is_greyed_and_the_gm_grants_an_exception(server, br
         'user': HERO_TOKEN['id'], 'target': GOBLIN['id'], 'source': {'spell': 'spell/fire-bolt'}, 'label': 'fire bolt'}
     table.shot('ranges-ask-390')
 
-    # MD-13: the GM accepts; the roll goes at once with the exception, as if « Lancer » had been pressed.
+    # MD-13: the GM accepts; the roll goes at once with the exception, as if « Attaquer » had been pressed.
     table.socket.send(json.dumps({'v': 1, 'type': 'range_request.updated', 'payload': pending() | {'status': 'accepted', 'decided_by': 'gm'}}))
-    page.get_by_text('Total 17 : touché.').wait_for()
+    page.get_by_role('region', name='Résultat de l’attaque').get_by_text('Touché').wait_for()
     sent = next(body for kind, body in calls if kind == 'resolve')
     assert sent['range'] == {'spell': 'spell/fire-bolt'} and sent['range_exception'] == REQUEST
     assert sent['action']['target'] == GOBLIN['id'] and sent['action']['kind'] == 'attack_roll'
@@ -135,16 +154,15 @@ def test_an_exception_found_after_a_reload_waits_for_the_player(server, browser)
         {'items': [pending() | {'status': 'accepted', 'decided_by': 'gm'}]})))
     page.route('**/resolve', lambda route: (sent.append(route.request.post_data_json), route.fulfill(
         status=200, content_type='application/json', body=json.dumps({'outcome': 'effects', 'rules': {'effects': []}, 'notices': []}))))
+    sheet(page)
     page.goto(f'{server}/sessions/{SESSION}')
-    page.get_by_text('C’est votre tour').wait_for()
-    page.get_by_text('Autre jet d’attaque (bonus à saisir)').click()  # YVE-537 : replié sous les armes de la fiche
-    page.locator('select', has=page.locator('option', has_text='fire bolt')).select_option('fire bolt')
-    roll = page.get_by_role('region', name='Jet d’attaque')
-    roll.get_by_label('Cible').select_option(GOBLIN['id'])
-    roll.get_by_role('button', name='Lancer').wait_for()
+    mine = fire_bolt(page)
+    mine.get_by_role('radio', name='Gobelin').click()
+    mine.get_by_role('button', name='Attaquer Gobelin').wait_for()
     page.wait_for_timeout(500)
     assert sent == []
-    roll.get_by_role('button', name='Lancer').click()
+    assert mine.get_by_role('button', name='Attaquer Gobelin').is_enabled()  # accordée : le bouton doré est libre, le joueur décide
+    mine.get_by_role('button', name='Attaquer Gobelin').click()
     for _ in range(40):
         if sent:
             break

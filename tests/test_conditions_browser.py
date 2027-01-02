@@ -105,6 +105,7 @@ def test_player_sees_their_conditions_on_the_sheet_and_poses_from_their_characte
     conditions_api(page, posted)
     page.goto(f'{server}/sessions/{SESSION}')
     open_entry(page, 'Ma fiche')
+    page.get_by_text('États · Ressources · Initiative').click()  # YVE-553 : repliés en bas de « Ma fiche »
     own = page.get_by_role('list', name='États de Lyra')
     own.locator('summary', has_text='À terre').click()
     own.get_by_text('Durée : Se relever met fin à l’état').wait_for()

@@ -77,8 +77,8 @@ def test_player_phone_390_every_mode(server, browser):
             audit(page, 'joueur exploration découvertes', found)
             back_to_story(page)
         else:
-            page.get_by_role('heading', name='C’est votre tour').wait_for()
-            page.get_by_role('radio', name='Gobelin').check()
+            page.get_by_role('region', name='C’est ton tour').wait_for()
+            page.get_by_role('radio', name='Gobelin').click()
             audit(page, 'joueur combat cible choisie', found, table)
     assert not found, '\n'.join(found)
     assert not table.errors, table.errors

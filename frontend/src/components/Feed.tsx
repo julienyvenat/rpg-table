@@ -18,7 +18,7 @@ import {HeardCheck,MicButton,dictationText,useDirectSend} from './Dictation';
 type Channel='adventure'|'ooc';
 /** YVE-552 : le champ du joueur, fixé en bas de l'écran — une zone de texte, ◉ pour dicter, un seul bouton doré. `ai` : ce bouton agit
  *  par le MJ IA ; `chips` : les pastilles d'action au-dessus du champ ; `fill` : un texte à poser dans le champ (nouveau à chaque `n`) ; `pill` : la pastille ◉ du micro pendant un appel. */
-export type Composer={label:string;ai:boolean;chips?:ReactNode;fill?:{text:string;n:number};pill?:ReactNode};
+export type Composer={label:string;ai:boolean;chips?:ReactNode;fill?:{text:string;n:number};pill?:ReactNode;hint?:string};
 type Body={operation_id:string;text:string;channel:Channel;to?:string;document_title?:string};
 const merge=(events:Event[])=>[...new Map(events.filter(e=>e.event_id).map(e=>[e.event_id,e])).values()].sort((a,b)=>(a.seq||0)-(b.seq||0));
 const channelOf=(event:Event):Channel=>event.type==='chat.message'&&event.payload?.channel==='ooc'?'ooc':'adventure';
@@ -95,7 +95,7 @@ export function Feed({table,title='Le fil de l’aventure',recipients=[],readonl
       <div className="composer-chips">{composer.chips}{channel==='adventure'&&!gm&&<button type="button" className="chip" aria-pressed={to==='gm'} onClick={()=>setTo(to==='gm'?'':'gm')}>🔒 Au MJ seulement</button>}</div>
       <div className="composer-row"><div className="composer-field">
         <textarea ref={input} data-written-input rows={1} value={text} onChange={event=>edit(event.target.value)} maxLength={2000} required aria-label="Que fais-tu ?"
-          placeholder={channel==='ooc'?'Discutez avec votre groupe…':recipient?'Écrire au MJ, à lui seul…':'Que fais-tu ?'} disabled={sending||Boolean(pending.current)&&!pendingElsewhere}
+          placeholder={channel==='ooc'?'Discutez avec votre groupe…':recipient?'Écrire au MJ, à lui seul…':composer.hint||'Que fais-tu ?'} disabled={sending||Boolean(pending.current)&&!pendingElsewhere}
           onKeyDown={event=>{if(event.key==='Enter'&&!event.shiftKey&&!event.nativeEvent.isComposing){event.preventDefault();event.currentTarget.form?.requestSubmit();}}}/>
         <MicButton table={table} compact className="quiet" onText={dictated} disabled={!game.connected||sending||pendingElsewhere||Boolean(pending.current)||Boolean(action?.pending)}/></div>
         <button className="primary" disabled={dockDisabled}>{pending.current&&!pendingElsewhere?'Réessayer':aiRoute&&action?.retry?'Reprendre l’envoi de cette action':composer.label}</button></div>

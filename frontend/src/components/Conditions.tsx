@@ -118,9 +118,13 @@ export function useConditionActions(table:Table){
 }
 
 /** Concentration of a caster (ET-7): the GM, or the caster's player, declares it broken; rpg-rules ends what depended on it. */
-export function Concentration({table,token}:{table:Table;token?:Token}){
+export function Concentration({table,token,pill=false}:{table:Table;token?:Token;pill?:boolean}){
   const spell=token?.rules?.concentrating_on;
   if(!token||!spell)return null;
+  // Carte de tour (YVE-553) : une pastille, seulement si la concentration est active.
+  if(pill)return <span className="chip concentration-pill" role="status">Concentration : {spell.split('/').at(-1)}{' '}
+    <button type="button" className="quiet small" aria-label="Rompre la concentration" disabled={table.busy} onClick={()=>table.mutate('/concentration/end',
+      {expected_version:table.game.snapshot!.version,token_id:token.id,lang:table.lang})}>✕</button></span>;
   return <p className="small concentration">Concentration : {spell.split('/').at(-1)}{' '}
     <button type="button" className="secondary" disabled={table.busy} onClick={()=>table.mutate('/concentration/end',
       {expected_version:table.game.snapshot!.version,token_id:token.id,lang:table.lang})}>Rompre la concentration</button></p>;
