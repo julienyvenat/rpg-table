@@ -51,7 +51,9 @@ export function Feed({table,title='Le fil de l’aventure',recipients=[],readonl
   },[game.events,channel]);
   // An accepted action found again after a lost receipt clears its unchanged draft.
   useEffect(()=>{const value=action?.accepted;if(value)setDrafts(old=>old.adventure===value.text?{...old,adventure:''}:old);},[action?.accepted?.n]);
-  const items=merge([...history[channel],...game.events.filter(event=>visibleGameEvents.has(event.type)&&(channel==='ooc'?channelOf(event)==='ooc':channelOf(event)!=='ooc'))]).filter(event=>!(skipStaged&&isStaged(event)));
+  // Seuls les récits que StoryStage montre (ceux de game.events) quittent le fil : les plus anciens, venus de l'historique REST, y restent.
+  const staged=new Set(skipStaged?game.events.filter(isStaged).map(event=>event.event_id):[]);
+  const items=merge([...history[channel],...game.events.filter(event=>visibleGameEvents.has(event.type)&&(channel==='ooc'?channelOf(event)==='ooc':channelOf(event)!=='ooc'))]).filter(event=>!staged.has(event.event_id));
   const last=items.at(-1)?.event_id;
   useEffect(()=>{if(stick.current&&feed.current)feed.current.scrollTop=feed.current.scrollHeight;},[last,channel]);
   const older=async()=>{const before=cursors[channel];if(!before||loading)return;setLoading(true);setHistoryError(false);stick.current=false;try{const page=await api(base+'/chat?channel='+channel+'&before_seq='+before);setHistory(old=>({...old,[channel]:merge([...(page?.items||[]),...old[channel]])}));setCursors(old=>({...old,[channel]:page?.next_before_seq??null}));}catch{setHistoryError(true);}finally{setLoading(false);}};

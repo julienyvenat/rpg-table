@@ -378,6 +378,24 @@ def test_a_published_narration_appears_once_also_after_a_reload(server, browser,
     page.close()
 
 
+def test_an_older_narration_from_the_history_page_stays_in_the_feed(server, browser):
+    """Le fil ne retire que les récits montrés par l'écran du récit (événements du direct), pas ceux de l'historique REST."""
+    page, table = arrive(browser, server, wide=True)
+    old = 'Jadis, la crypte était un temple.'
+    pages = {'first': {'items': [], 'next_before_seq': 3},
+             'older': {'items': [{'event_id': 'event-1', 'seq': 1, 'type': 'narration.published', 'created_at': '2026-11-23T19:00:00Z',
+                                  'payload': {'text': old, 'speaker': 'Le Maître de jeu'}}], 'next_before_seq': None}}
+    page.route('**/chat?*', lambda route: route.fulfill(status=200, content_type='application/json', body=json.dumps(
+        pages['older'] if 'before_seq' in route.request.url else pages['first'])))
+    page.reload()
+    page.locator('.composer').wait_for()
+    page.get_by_role('button', name='Messages précédents').click()
+    page.locator('.party-chat .narration', has_text=old).wait_for(timeout=5000)
+    assert page.locator('.party-chat .narration', has_text=old).count() == 1
+    assert not table.errors, table.errors
+    page.close()
+
+
 def test_the_map_without_any_map_says_so_and_a_map_with_a_token_is_drawn(server, browser):
     empty = state('exploration')
     empty['tokens'], empty['elements'] = [], []
