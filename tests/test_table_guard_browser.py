@@ -6,7 +6,7 @@ import json
 import pytest
 
 from tests.test_console_browser import Console, console_state, host
-from tests.test_modes_browser import ALICE, HERO, SESSION, Table, back_to_story, browser, open_entry, server, state  # noqa: F401 (fixtures)
+from tests.test_modes_browser import open_tool, ALICE, HERO, SESSION, Table, back_to_story, browser, open_entry, server, state  # noqa: F401 (fixtures)
 
 pytest.importorskip('playwright.sync_api')
 
@@ -47,6 +47,8 @@ def test_host_undoes_the_last_turn_and_applies_a_refused_correction(server, brow
     table = host(page)
     console = Console(page, console_state() | {'undo_turn': True})
     page.goto(f'{server}/sessions/{SESSION}')
+    page.get_by_text('Console de l’hôte · lecture seule').wait_for()
+    open_tool(page, 'Console de l’hôte et MJ IA')  # YVE-554 : ☰ Outils
     root = page.get_by_role('region', name='Console de l’hôte')
     guard = root.get_by_label('Garde-fous de table')
     guard.get_by_role('button', name='↶ Annuler le dernier tour').click()

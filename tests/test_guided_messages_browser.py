@@ -11,7 +11,7 @@ import time
 import pytest
 
 from tests.test_console_browser import Console, console_state, host
-from tests.test_modes_browser import ALICE, SESSION, Table, browser, server, state  # noqa: F401 (fixtures)
+from tests.test_modes_browser import open_tool, ALICE, SESSION, Table, browser, server, state  # noqa: F401 (fixtures)
 
 pytest.importorskip('playwright.sync_api')
 
@@ -88,8 +88,8 @@ def test_host_sees_message_and_action_buttons_never_technical_details(server, br
     page.route('**/api/v1/sessions/*/prepare', lambda route: (prepared.append(route.request.url), route.fulfill(
         status=200, content_type='application/json', body='{}')))
     page.goto(f'{server}/sessions/{SESSION}')
-    root = page.get_by_role('region', name='Console de l’hôte')
-    root.get_by_text('MJ IA actif').wait_for()
+    page.get_by_text('Console de l’hôte · lecture seule').wait_for()
+    root = page.get_by_role('region', name='Alertes du MJ IA')  # YVE-554 : sur l'écran, sans ouvrir ☰ Outils
 
     agent_error(table, 4)
     guided = root.locator('.guided[data-case="gm_silent"]')
@@ -113,6 +113,8 @@ def test_host_sees_message_and_action_buttons_never_technical_details(server, br
     # Une commande de la console refusée avec un code inconnu et une trace : message clair, rien de technique.
     page.route('**/api/v1/sessions/*/console/ai/suspend', lambda route: route.fulfill(status=500, content_type='application/json',
         body=json.dumps({'error': {'code': 'internal_error', 'message': SECRET}})))
+    open_tool(page, 'Console de l’hôte et MJ IA')
+    root = page.get_by_role('region', name='Console de l’hôte')
     root.get_by_role('button', name='⏸ Suspendre le MJ IA').click()
     root.get_by_role('alert').filter(has_text='Cette action n’a pas abouti. Réessaie dans un instant.').first.wait_for()
     nothing_technical(page)
