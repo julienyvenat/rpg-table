@@ -34,7 +34,7 @@ def test_player_plays_the_x_card_and_corrects_then_sees_the_undone_turn(server, 
 
     # L'hôte annule le dernier tour : ce qui l'a suivi reste lisible, barré, et l'annonce est faite à la table.
     table.push('agent.narration', {'data': {'text': 'Des araignées descendent du plafond.'}}, 4)
-    page.locator('article.narration', has_text='Des araignées descendent du plafond.').first.wait_for()
+    page.locator('.story-stage .typed', has_text='Des araignées descendent du plafond.').wait_for()  # YVE-569 : le récit n'est plus répété dans le fil
     table.push('turn.undone', {'since_seq': 3, 'unrestored': 0}, 6)
     page.get_by_text('L’hôte a annulé le dernier tour').first.wait_for()
     page.locator('article.undone', has_text='Des araignées descendent du plafond.').first.wait_for()

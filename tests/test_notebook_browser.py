@@ -66,6 +66,10 @@ class Book:
         return answer({})
 
 
+NOTE = {'id': 'notebook-entry/00000000-0000-4000-8000-0000000000a1', 'kind': 'note', 'title': 'Le puits', 'content': 'Une corde pend dedans.',
+        'visibility': 'private', 'source': 'player', 'version': 1, 'mine': True, 'updated_at': '2026-12-17T12:00:00Z'}
+
+
 def open_notebook(page):
     open_entry(page, 'Carnet')  # YVE-552 : le carnet s'ouvre depuis ☰
     return page.get_by_role('region', name='Carnet')
@@ -119,6 +123,7 @@ def test_player_exports_the_notebook_as_a_pdf(server, browser):
     page = browser.new_page(viewport={'width': 390, 'height': 844})
     table = Table(page, 'player', ALICE, state())
     book = Book(page)
+    book.entries.append(NOTE)
     page.goto(f'{server}/sessions/{SESSION}')
     panel = open_notebook(page)
     button = panel.get_by_role('button', name='Exporter en PDF')
@@ -211,5 +216,65 @@ def test_the_human_gm_hands_a_private_message_over_as_a_document(server, browser
     payload = table.command('chat.send')['payload']
     assert payload['document_title'] == 'Carte du puits' and payload['text'] == 'Le coffre est sous le puits.' and payload['to'].startswith('user/')
     form.get_by_label('Titre du document').wait_for(state='detached')
+    assert not table.errors, table.errors
+    page.close()
+
+
+def unsaved_note(panel, title='Le coffre', content='Il est sous le puits.'):
+    panel.get_by_role('button', name='Écrire une note').click()
+    panel.get_by_label('Titre', exact=True).fill(title)
+    panel.get_by_label('Texte').fill(content)
+
+
+def test_an_unsaved_note_warns_before_the_pdf_and_can_be_saved_then_exported(server, browser):
+    """YVE-569 : l'export ne contient que les notes enregistrées ; le joueur le sait et choisit."""
+    page = browser.new_page(viewport={'width': 390, 'height': 844})
+    table = Table(page, 'player', ALICE, state())
+    book = Book(page)
+    book.entries.append(NOTE)
+    page.goto(f'{server}/sessions/{SESSION}')
+    panel = open_notebook(page)
+    unsaved_note(panel)
+    panel.get_by_role('button', name='Exporter en PDF').click()
+    panel.get_by_text('Cette note n’est pas encore enregistrée : le PDF ne contient que les notes enregistrées.').wait_for()
+    assert book.pdfs == []
+    table.shot('player-notebook-unsaved-warning')
+    with page.expect_download():
+        panel.get_by_role('button', name='Enregistrer puis exporter').click()
+    methods = [(method, url.split('?')[0]) for method, url, _ in book.calls if method == 'POST' or url.startswith('/pdf')]
+    assert methods == [('POST', ''), ('GET', '/pdf')], methods  # la note est enregistrée avant que le PDF soit demandé
+    assert [e['content'] for e in book.entries] == ['Il est sous le puits.', 'Une corde pend dedans.']
+    assert panel.get_by_label('Texte').count() == 0 and panel.get_by_text('Cette note n’est pas encore enregistrée').count() == 0
+    assert not table.errors, table.errors
+    page.close()
+
+
+def test_an_unsaved_note_can_be_left_out_of_the_pdf(server, browser):
+    page = browser.new_page(viewport={'width': 390, 'height': 844})
+    table = Table(page, 'player', ALICE, state())
+    book = Book(page)
+    book.entries.append(NOTE)
+    page.goto(f'{server}/sessions/{SESSION}')
+    panel = open_notebook(page)
+    unsaved_note(panel)
+    panel.get_by_role('button', name='Exporter en PDF').click()
+    with page.expect_download():
+        panel.get_by_role('button', name='Exporter sans elle').click()
+    assert len(book.pdfs) == 1 and not [c for c in book.calls if c[0] == 'POST']
+    assert panel.get_by_label('Texte').input_value() == 'Il est sous le puits.'  # la note en cours d'écriture reste là
+    assert not table.errors, table.errors
+    page.close()
+
+
+def test_an_empty_notebook_says_so_instead_of_exporting_an_empty_pdf(server, browser):
+    page = browser.new_page(viewport={'width': 390, 'height': 844})
+    table = Table(page, 'player', ALICE, state())
+    book = Book(page)
+    page.goto(f'{server}/sessions/{SESSION}')
+    panel = open_notebook(page)
+    panel.get_by_role('button', name='Exporter en PDF').click()
+    panel.get_by_text('Le carnet est vide : il n’y a rien à exporter.').wait_for()
+    page.wait_for_timeout(300)
+    assert book.pdfs == []
     assert not table.errors, table.errors
     page.close()

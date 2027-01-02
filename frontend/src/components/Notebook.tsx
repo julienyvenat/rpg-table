@@ -2,6 +2,7 @@
  * d'une note enregistrée au fil de l'eau, le partage d'un geste et les documents remis par le MJ (CJ-1, CJ-4, CJ-6, CJ-7,
  * CJ-10, CJ-11). Les entrées ne viennent que de réponses REST adressées à ce joueur : jamais de l'état ni de la salle. */
 import {useCallback,useEffect,useRef,useState} from 'react';
+import type {MutableRefObject} from 'react';
 import {api} from '../api';
 import {op} from '../modes';
 import type {Table} from '../hooks/useTable';
@@ -16,14 +17,14 @@ const TEXT={
     kinds:{note:'Note',npc:'Personnage',place:'Lieu',quest:'Quête',item:'Objet',document:'Document'} as Record<Kind,string>,
     write:'Écrire une note',edit:'Modifier la note',noteTitle:'Titre',noteText:'Texte',save:'Enregistrer',cancel:'Abandonner',
     draftSaved:'Brouillon enregistré',draftSaving:'Enregistrement…',draftFailed:'Brouillon non enregistré',
-    shareGroup:'Partager au groupe',sharePlayer:'Partager avec…',shareChoose:'Un joueur',keep:'Reprendre en privé',remove:'Supprimer',exportPdf:'Exporter en PDF',inkNormal:'Encre normale',inkLight:'Encre légère',inkLabel:'Encre du PDF',exportFailed:'L’export a échoué. Réessayez.',removeAsk:'Supprimer cette entrée ?',
+    shareGroup:'Partager au groupe',sharePlayer:'Partager avec…',shareChoose:'Un joueur',keep:'Reprendre en privé',remove:'Supprimer',exportPdf:'Exporter en PDF',inkNormal:'Encre normale',inkLight:'Encre légère',inkLabel:'Encre du PDF',exportFailed:'L’export a échoué. Réessayez.',unsavedNote:'Cette note n’est pas encore enregistrée : le PDF ne contient que les notes enregistrées.',saveThenExport:'Enregistrer puis exporter',exportWithout:'Exporter sans elle',emptyBook:'Le carnet est vide : il n’y a rien à exporter.',needTitle:'Donnez un titre à la note pour l’enregistrer.',removeAsk:'Supprimer cette entrée ?',
     private:'Privé · vous seul',groupShared:'Partagé avec le groupe',playerShared:'Partagé avec un joueur',fromGm:'Remis par le MJ',fromPlayer:'Partagé par un joueur',automatic:'Ajouté pendant la partie',
     failed:'Le carnet ne répond pas. Réessayez.',conflict:'Cette entrée a changé ailleurs : rechargée.',notice:'📜 Nouveau document',open:'Lire',more:'Voir plus',edited:'Modifié'},
   en:{title:'Notebook',mine:'My notes',group:'Group',all:'All',search:'Search the notebook',empty:'No entries yet.',noMatch:'No entry matches.',
     kinds:{note:'Note',npc:'Character',place:'Place',quest:'Quest',item:'Item',document:'Document'} as Record<Kind,string>,
     write:'Write a note',edit:'Edit the note',noteTitle:'Title',noteText:'Text',save:'Save',cancel:'Discard',
     draftSaved:'Draft saved',draftSaving:'Saving…',draftFailed:'Draft not saved',
-    shareGroup:'Share with the group',sharePlayer:'Share with…',shareChoose:'A player',keep:'Make private again',remove:'Delete',exportPdf:'Export as PDF',inkNormal:'Normal ink',inkLight:'Light ink',inkLabel:'PDF ink',exportFailed:'The export failed. Try again.',removeAsk:'Delete this entry?',
+    shareGroup:'Share with the group',sharePlayer:'Share with…',shareChoose:'A player',keep:'Make private again',remove:'Delete',exportPdf:'Export as PDF',inkNormal:'Normal ink',inkLight:'Light ink',inkLabel:'PDF ink',exportFailed:'The export failed. Try again.',unsavedNote:'This note is not saved yet: the PDF only holds saved notes.',saveThenExport:'Save then export',exportWithout:'Export without it',emptyBook:'The notebook is empty: there is nothing to export.',needTitle:'Give the note a title to save it.',removeAsk:'Delete this entry?',
     private:'Private · only you',groupShared:'Shared with the group',playerShared:'Shared with a player',fromGm:'Handed over by the GM',fromPlayer:'Shared by a player',automatic:'Added during the game',
     failed:'The notebook is not answering. Try again.',conflict:'This entry changed elsewhere: reloaded.',notice:'📜 New document',open:'Read',more:'Show more',edited:'Edited'},
 };
@@ -65,11 +66,19 @@ export function NotebookPanel({table,notice,others}:{table:Table;notice:ReturnTy
   useEffect(()=>{
     api(base+'/drafts').then(value=>{const mine=(value?.items||[]).find((d:any)=>!d.entry_id);if(mine&&(mine.title||mine.content))setEditing(old=>old||{kind:mine.kind,title:mine.title,content:mine.content});}).catch(()=>{});
   },[base]);
-  const [ink,setInk]=useState<'normal'|'light'>('normal'),[exporting,setExporting]=useState(false);
+  const [ink,setInk]=useState<'normal'|'light'>('normal'),[exporting,setExporting]=useState(false),[unsavedAsk,setUnsavedAsk]=useState(false);
+  // La note en cours d'écriture : l'export ne la voit que si elle est enregistrée (YVE-569).
+  const editor=useRef<{unsaved:()=>boolean;save:()=>Promise<boolean>}|null>(null);
   // The file is built by rpg-characters from this player's own book; it only passes through the browser's memory.
   const exportPdf=async()=>{
-    setExporting(true);
+    if(editor.current?.unsaved()){setUnsavedAsk(true);return;}
+    await download();
+  };
+  const download=async()=>{
+    setUnsavedAsk(false);setExporting(true);
     try{
+      const mine=await api(base+'?'+new URLSearchParams({scope:'mine',limit:'1'}));
+      if(!mine?.total){setMessage(text.emptyBook);return;}
       const response=await fetch(`${base}/pdf?${new URLSearchParams({lang,ink})}`,{credentials:'same-origin'});
       if(!response.ok)throw new Error('export');
       const name=/filename="([^"]+)"/.exec(response.headers.get('Content-Disposition')||'')?.[1]||'notebook.pdf';
@@ -78,6 +87,7 @@ export function NotebookPanel({table,notice,others}:{table:Table;notice:ReturnTy
       setTimeout(()=>URL.revokeObjectURL(url),10000);setMessage('');
     }catch{setMessage(text.exportFailed);}finally{setExporting(false);}
   };
+  const saveThenExport=async()=>{if(await editor.current?.save())await download();};
   const act=async(run:()=>Promise<unknown>)=>{try{await run();setMessage('');await query();return true;}catch(error){const status=(error as {status?:number}).status;setMessage(status===409?text.conflict:text.failed);if(status===409)await query();return false;}};
   const change=(entry:Entry,body:Record<string,unknown>)=>act(()=>api(`${base}/${entry.id.replace('notebook-entry/','')}`,{method:'PATCH',body:JSON.stringify({expected_version:entry.version,...body})},csrf));
   const remove=(entry:Entry)=>{if(!window.confirm(text.removeAsk))return;act(()=>api(`${base}/${entry.id.replace('notebook-entry/','')}?expected_version=${entry.version}`,{method:'DELETE'},csrf));};
@@ -97,7 +107,8 @@ export function NotebookPanel({table,notice,others}:{table:Table;notice:ReturnTy
       <button className="secondary" disabled={exporting} onClick={exportPdf}>📄 {text.exportPdf}</button>
     </div>
     {message&&<p className="notice" role="alert">{message}</p>}
-    {editing&&<Editor key={editing.entry?.id||'new'} table={table} text={text} lang={lang} value={editing} onClose={()=>setEditing(null)} onSaved={()=>{setEditing(null);query();}}/>}
+    {unsavedAsk&&<div className="notice" role="alert"><p>{text.unsavedNote}</p><div className="controls"><button onClick={saveThenExport} disabled={exporting}>{text.saveThenExport}</button><button className="secondary" onClick={download} disabled={exporting}>{text.exportWithout}</button></div></div>}
+    {editing&&<Editor key={editing.entry?.id||'new'} table={table} text={text} lang={lang} value={editing} handle={editor} onNeedTitle={()=>setMessage(text.needTitle)} onClose={()=>{setEditing(null);setUnsavedAsk(false);}} onSaved={()=>{setEditing(null);setUnsavedAsk(false);query();}}/>}
     {page&&!page.items.length&&<p className="muted">{q||kind?text.noMatch:text.empty}</p>}
     <ul className="list notebook-list">{page?.items.map(entry=>{
       const shown=open===entry.id;
@@ -125,7 +136,7 @@ function origin(entry:Entry,text:typeof TEXT.fr){
 }
 
 /** Écrire ou dicter : le brouillon part au serveur dès qu'on s'arrête (CJ-6), la note n'existe qu'à « Enregistrer ». */
-function Editor({table,text,lang,value,onClose,onSaved}:{table:Table;text:typeof TEXT.fr;lang:'fr'|'en';value:{entry?:Entry;kind:Kind;title:string;content:string};onClose:()=>void;onSaved:()=>void}){
+function Editor({table,text,lang,value,handle,onNeedTitle,onClose,onSaved}:{table:Table;text:typeof TEXT.fr;lang:'fr'|'en';value:{entry?:Entry;kind:Kind;title:string;content:string};handle:MutableRefObject<{unsaved:()=>boolean;save:()=>Promise<boolean>}|null>;onNeedTitle:()=>void;onClose:()=>void;onSaved:()=>void}){
   const base=table.base+'/notebook',csrf=table.me!.csrf_token,entry=value.entry;
   const [kind,setKind]=useState<Kind>(value.kind),[title,setTitle]=useState(value.title),[content,setContent]=useState(value.content);
   const [state,setState]=useState<'idle'|'saving'|'saved'|'failed'>('idle'),[busy,setBusy]=useState(false),[failed,setFailed]=useState(false);
@@ -141,16 +152,19 @@ function Editor({table,text,lang,value,onClose,onSaved}:{table:Table;text:typeof
   const edit=<T,>(set:(v:T)=>void)=>(v:T)=>{changed.current=true;set(v);};
   /** SV-2 : la phrase dictée s'ajoute au texte, qu'on relit et corrige dans le champ avant « Enregistrer ». */
   const dictated=(said:string)=>{changed.current=true;setContent(old=>(old&&!/\s$/.test(old)?old+' ':old)+said);};
-  const save=async(event:React.FormEvent)=>{
-    event.preventDefault();setBusy(true);setFailed(false);
+  const save=async():Promise<boolean>=>{
+    if(!title.trim()){onNeedTitle();return false;}
+    setBusy(true);setFailed(false);
     try{
       if(entry)await api(`${base}/${entry.id.replace('notebook-entry/','')}`,{method:'PATCH',body:JSON.stringify({expected_version:entry.version,kind,title,content,from_draft:true})},csrf);
       else await api(base,{method:'POST',body:JSON.stringify({operation_id:operation.current,kind,title,content,from_draft:true})},csrf);
-      onSaved();
-    }catch{setFailed(true);setBusy(false);}
+      onSaved();return true;
+    }catch{setFailed(true);setBusy(false);return false;}
   };
+  handle.current={unsaved:()=>Boolean(title.trim()||content.trim())&&(changed.current||!entry),save};
+  useEffect(()=>()=>{handle.current=null;},[handle]);
   const discard=()=>{api(base+'/drafts'+(entry?'?entry_id='+encodeURIComponent(entry.id):''),{method:'DELETE'},csrf).catch(()=>{});onClose();};
-  return <form className="notebook-editor" onSubmit={save} aria-label={entry?text.edit:text.write}>
+  return <form className="notebook-editor" onSubmit={event=>{event.preventDefault();void save();}} aria-label={entry?text.edit:text.write}>
     <label>{text.noteTitle}<input value={title} maxLength={200} required onChange={e=>edit(setTitle)(e.target.value)}/></label>
     <label><span className="sr-only">{text.title}</span><select value={kind} onChange={e=>edit(setKind)(e.target.value as Kind)}>{KINDS.filter(k=>k!=='document'||entry?.kind==='document').map(k=><option key={k} value={k}>{text.kinds[k]}</option>)}</select></label>
     <label>{text.noteText}<textarea rows={6} maxLength={20000} value={content} lang={lang} autoCapitalize="sentences" enterKeyHint="enter" onChange={e=>edit(setContent)(e.target.value)}/></label>

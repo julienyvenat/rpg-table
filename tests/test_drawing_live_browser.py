@@ -7,7 +7,7 @@ jetons sont remplacés (voir test_hidden_tab_browser.py). TABLE_SCREENSHOTS=<dos
 from time import monotonic
 from uuid import uuid4
 
-from tests.test_hidden_tab_browser import open_as, seat
+from tests.test_hidden_tab_browser import BRUNHILD, open_as, seat
 from tests.test_modes_browser import HELP_SEEN_ANY, see_map
 from tests.test_tv_browser import browser, shot, table  # noqa: F401 (fixtures)
 from tests.test_zones_browser import cell_point
@@ -33,6 +33,10 @@ def test_a_stroke_drawn_while_the_gm_updates_the_game_reaches_the_gm_whole(table
     cookies, _ = seat(table)
     version = table.host.get('/state').json()['version']
     assert table.host.post('/mode', json={'operation_id': str(uuid4()), 'expected_version': version, 'mode': 'exploration'}).status_code == 200
+    # YVE-569 : une carte sans rien dessus n'est plus montrée aux joueurs ; le MJ pose un jeton visible.
+    version = table.host.get('/state').json()['version']
+    assert table.host.post('/tokens', json={'operation_id': str(uuid4()), 'expected_version': version, 'source_ref': BRUNHILD,
+                                            'name': {'fr': 'Brunhild'}, 'x': 2, 'y': 2, 'visibility': 'public'}).status_code == 200
     gm_context, gm = open_as(table, browser, cookies['gm'])
     gm.locator(GM_MAP).wait_for(timeout=15000)
     phone_context = browser.new_context(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True)

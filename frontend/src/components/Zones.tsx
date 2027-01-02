@@ -69,6 +69,12 @@ export function MapScreen({table,onClose,token,handle,fx=false}:{table:Table;onC
   // CDC Mesure des distances, lot 2 (MD-4, MD-6): the player drags their own token; the map shows the distance moved and
   // the movement left, and the table refuses a move beyond it.
   const move=useCallback((value:any)=>{table.game.send('token.move',value);},[table.game.send]);
+  // YVE-569 : rien à montrer (ni image, ni carte du monde, ni scène 3D, ni jeton ou indice) : on le dit plutôt que de dessiner la grille par défaut.
+  const nothing=!snapshot.map.asset_ref&&!snapshot.map.world_map&&!snapshot.scene3d&&!snapshot.tokens.length&&!snapshot.elements?.length;
+  if(nothing)return <div className="map-screen" role="dialog" aria-modal="true" aria-label="Carte de la table">
+    <header className="bar"><h2>Carte de la table</h2><button className="quiet" onClick={onClose}>Fermer la carte</button></header>
+    <p className="muted" style={{padding:16}}>Le MJ n’a pas encore montré de carte.</p>
+  </div>;
   return <div className="map-screen" role="dialog" aria-modal="true" aria-label="Carte de la table">
     <header className="bar"><h2>Carte de la table</h2><span className="muted small">{own?'Ce que voit votre personnage':'Même vue que la télé'}</span>{own&&<MyLight table={table} token={token}/>}<button className="quiet" onClick={onClose}>Fermer la carte</button></header>
     {snapshot.mode==='exploration'&&snapshot.map.world_map?<WorldMap table={table} base={table.base} lang={table.lang} shared={snapshot.map.world_map} snapshot={snapshot} csrf={table.me?.csrf_token}/>:<>{snapshot.mode==='exploration'&&<Breadcrumb map={snapshot.map}/>}

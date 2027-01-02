@@ -164,8 +164,8 @@ export function PlayerView({table}:{table:Table}){
         <WaitingLine events={game.events}/>
         <RecapPanel table={table} events={game.events}/><ObserverChatArchive table={table}/>
         <StoryStage events={game.events} scenes={table.publications.filter(item=>item.media?.kind==='scene').map(item=>({...item,payload:item.media}))} base={table.base} visual={staging.fx.visual} card={staging.sceneCard} pending={table.pending}/>
-        <PresentationView session={table.session}/>
-        <Feed table={table} title={mode==='narration'?'Échanger avec le MJ':'Récit'} names={choices.names} action={ai} writeToGm={writeToGm} onWriteToGm={()=>setWriteToGm(0)} composer={composer}/>
+        <PresentationView session={table.session} quietWhenEmpty/>
+        <Feed table={table} title={mode==='narration'?'Échanger avec le MJ':'Récit'} names={choices.names} action={ai} writeToGm={writeToGm} onWriteToGm={()=>setWriteToGm(0)} composer={composer} skipStaged/>
         <div className="story-cards">
           <TurnInOtherGame session={table.session} lang={table.lang}/>
           {weak&&!back&&<VoiceFallback table={table} chat={chat}/>}
