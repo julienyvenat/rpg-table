@@ -1245,9 +1245,9 @@ class Rooms:
         try:
             theme = await self.sources.theme(context, request_id())
         except Exception:
-            return  # le thème est un plus : la charte reste
-        if theme is not None:
-            await self.queue(peer, {'v': 1, 'type': 'session.theme', 'payload': theme})
+            theme = None  # le thème est un plus : la charte
+        # Toujours envoyé, `null` compris : une fiche retirée rend la charte à la reconnexion suivante.
+        await self.queue(peer, {'v': 1, 'type': 'session.theme', 'payload': theme})
 
     async def connect(self, socket, session_id):
         peer = None

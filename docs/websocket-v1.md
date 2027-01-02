@@ -99,11 +99,11 @@ Les événements `health.status` (page santé, lot 3) sont éphémères sans seq
 puis toutes les parties le reçoivent quand il change. Hub injoignable :
 `unknown`, jamais un faux vert.
 L'événement `session.theme` (CDC Direction artistique par univers, lot 6) est éphémère, sans seq, envoyé à la seule
-connexion qui entre, après `session.ready`, quand l'univers de la partie a un accent ou une police de titres : `accent`,
+connexion qui entre, après `session.ready` : `accent`,
 `accent_strong`, `accent_soft`, `on_accent` (couleurs `#rrggbb`, `#rrggbbaa` pour `accent_soft`, toutes ou aucune) et
 `title_font` (une police de la liste du codex, servie par la table), chaque valeur `null` gardant la charte. La table le
 lit au codex (`GET …/art-direction/theme`, jeton de service `codex:read`) et le garde 5 minutes ; le codex injoignable
-ou l'univers sans fiche : pas d'événement, la charte. L'entrée n'attend jamais cette lecture. Rien d'autre de la fiche
+ou l'univers sans fiche : `payload` à `null`, la charte. L'entrée n'attend jamais cette lecture. Rien d'autre de la fiche
 « direction artistique » n'arrive à la table.
 
 Les événements de tour IA sont encapsulés `agent.event` avec action_id,

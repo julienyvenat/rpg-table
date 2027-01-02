@@ -74,6 +74,10 @@ def test_a_half_theme_keeps_only_what_is_valid():
     assert clean_theme({**THEME, 'extra': 'gm secret'}) == THEME
 
 
+async def none():
+    return None
+
+
 def test_the_theme_reaches_the_screen_after_it_joins(live):  # noqa: F811
     """Bout en bout avec le vrai hub : la table lit le thème de l'univers de la partie et l'envoie à l'écran qui entre."""
     rooms, asked = live.app.state.rooms, []
@@ -85,5 +89,9 @@ def test_the_theme_reaches_the_screen_after_it_joins(live):  # noqa: F811
     with live.client.websocket_connect(path(live), headers=auth(live, 'alice'), subprotocols=['rpg-table.v1']) as alice:
         resume(alice)
         assert until(alice, 'session.theme')['payload'] == THEME
+    rooms.sources.theme = lambda context, rid: none()  # fiche retirée : la charte revient à la reconnexion
+    with live.client.websocket_connect(path(live), headers=auth(live, 'alice'), subprotocols=['rpg-table.v1']) as alice:
+        resume(alice)
+        assert until(alice, 'session.theme')['payload'] is None
     assert asked and asked[0]['universe_ref'].startswith('codex:universe/') and asked[0]['campaign_ref']
 
