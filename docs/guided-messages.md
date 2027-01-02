@@ -33,7 +33,8 @@ tutoiement quand ils seront retouchés.
   table était affichée (moins d’une seconde) ; il disparaît à la reconnexion automatique.
 - Console de l’hôte : quand le dernier événement du MJ IA est un `agent.error`, ou que le MJ IA tarde au-delà du délai
   (voir « MJ IA muet » ci-dessous), cas `gm_silent` avec « Réessayer », « Passer à la relève » et « Reprendre en MJ
-  humain ».
+  humain ». Depuis YVE-554, ce message et ses boutons sont sur l’écran de l’hôte (carte « Alertes du MJ IA »), la console
+  complète étant dans ☰ Outils.
 - Fil de la partie : `agent.error`, `action.failed` et `agent.media.failed` affichent le texte du catalogue, jamais
   celui de l’événement.
 
