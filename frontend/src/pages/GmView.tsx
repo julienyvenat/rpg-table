@@ -150,7 +150,7 @@ export function GmView({table}:{table:Table}){
     ...(host?[]:[
       {id:'des',group:'Règles',label:'Dés et jets de règles',icon:'⚀',render:()=><><CampaignDiceMode table={table}/><RulesRoll table={table} catalog={catalog} rollers={snapshot.tokens} targets={snapshot.tokens}/><Dice table={table}/></>},
       {id:'etats',group:'Règles',label:'Poser un état',icon:'◆',render:()=><PoseCondition table={table} catalog={catalog} gm/>}] as GmTool[]),
-    {id:'carte',group:'Règles',label:'Carte : brouillard, niveau, vision et zones',icon:'▦',render:()=><>{!host&&<><Fog snapshot={snapshot} send={send}/><MapLevel snapshot={snapshot} send={send}/></>}<HiddenZones snapshot={snapshot} send={send} readonly={host}/><GmZones table={table} readonly={host}/><ActiveZones table={table} zones={active.zones} gm readonly={host} onMove={setMoving}/><VisionControls table={table} readonly={host}/></>},
+    {id:'carte',group:'Règles',label:'Carte : brouillard, niveau, vision et zones',icon:'▦',render:()=><>{!host&&<><Fog snapshot={snapshot} send={send}/><MapLevel snapshot={snapshot} send={send}/></>}<HiddenZones snapshot={snapshot} send={send} readonly={host}/><VisionControls table={table} readonly={host}/></>},
     {id:'portees',group:'Règles',label:'Demandes d’exception de portée',icon:'⌖',render:()=><GmRangeRequests table={table} readonly={host}/>},
     {id:'temps',group:'Règles',label:'Temps et repos',icon:'⧗',sub:<GameClock table={table} gm/>,render:()=><><RulesPanel table={table} readonly={host} steps={mode!=='narration'}/>{!host&&<TimePanel table={table}/>}</>},
     {id:'butin',group:'Joueurs',label:'Butin',icon:'◈',render:()=><LootPanel table={table} loot={loot} gm nameOf={refName}/>},
@@ -216,12 +216,12 @@ export function GmView({table}:{table:Table}){
       </div>}
       {mode==='exploration'&&<div className="columns">
         <div className="column">{snapshot.map.world_map?<WorldMap table={table} base={table.base} lang={table.lang} gm shared={snapshot.map.world_map} snapshot={snapshot} onNavigate={host?undefined:goTo} csrf={host?undefined:table.me?.csrf_token}/>:<><Breadcrumb map={snapshot.map}/>{map}</>}</div>
-        <div className="column"><HiddenHere snapshot={snapshot} send={send} readonly={host}/><PlayersCard table={table} names={choices.names} audio={audio} chat={chat}/><LastMessage table={table} players={players}/></div>
+        <div className="column"><HiddenHere snapshot={snapshot} send={send} readonly={host}/><PlayersCard table={table} names={choices.names} audio={audio} chat={chat}/><LastMessage table={table} players={players}/><GmZones table={table} readonly={host}/><ActiveZones table={table} zones={active.zones} gm readonly={host} onMove={setMoving}/></div>
       </div>}
       {mode==='combat'&&<div className="columns">
         <div className="column">{map}</div>
         <div className="column">{snapshot.combat?<CombatCard table={table} module={module} readonly={host}/>:<PlayersCard table={table} names={choices.names} audio={audio} chat={chat}/>}
-          <RangeRequestCards table={table} readonly={host}/></div>
+          <RangeRequestCards table={table} readonly={host}/><GmZones table={table} readonly={host}/><ActiveZones table={table} zones={active.zones} gm readonly={host} onMove={setMoving}/></div>
       </div>}
     </main>
     {!open&&(host?<p className="gm-composer host-note" role="status">Le MJ IA mène la partie : vous observez. « Reprendre la main » est en tête de ☰ Outils.</p>

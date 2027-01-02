@@ -247,7 +247,7 @@ def test_with_an_ai_gm_the_host_sees_the_same_screen_read_only_and_takes_over_fr
 
 
 def test_exploration_and_combat_keep_their_tools_in_the_new_frame(server, browser):
-    for mode, marker in (('exploration', 'Éléments cachés'), ('combat', 'Initiative')):
+    for mode, marker in (('exploration', 'Caché ici'), ('combat', 'Initiative')):
         page, table = arrive(browser, server, mode)
         page.get_by_role('heading', name=marker, exact=True).wait_for()
         assert page.get_by_role('form', name='Raconter').is_visible()

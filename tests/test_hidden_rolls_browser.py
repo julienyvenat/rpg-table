@@ -121,6 +121,7 @@ def test_gm_secret_roll_request_reveal_and_cancel(server, browser):
     back_to_table(page)
     page.get_by_role('button', name='Combat', exact=True).click()
     table.push('state.updated', {'state': state('combat', gm=True, version=6), 'version': 6}, 16)
+    open_tool(page, 'Dés et jets de règles')  # YVE-555 : le bloc « Dés » du combat est dans ☰ Règles
     dice = page.locator('section', has=page.get_by_role('heading', name='Dés', exact=True))
     dice.get_by_label('Jet secret').uncheck()
     dice.get_by_role('button', name='Lancer').click()

@@ -7,7 +7,7 @@ only what the server let through.
 import json
 from copy import deepcopy
 
-from tests.test_modes_browser import back_to_story, open_entry, ALICE, COMBAT, GM, GOBLIN, HERO_TOKEN, SESSION, Table, browser, server, state  # noqa: F401
+from tests.test_modes_browser import back_to_story, open_entry, open_tool, ALICE, COMBAT, GM, GOBLIN, HERO_TOKEN, SESSION, Table, browser, server, state  # noqa: F401
 
 CATALOG = {'available': True, 'round_seconds': 6, 'catalog': {'version': '1.3.0'},
            'abilities': [{'id': 'dex', 'name': 'Dextérité'}, {'id': 'con', 'name': 'Constitution'}],
@@ -81,6 +81,7 @@ def test_gm_sees_every_condition_on_the_token_and_reveals_a_hidden_one(server, b
     assert url.endswith(f'/sessions/{SESSION}/conditions/reveal')
     assert body['token_id'] == GOBLIN['id'] and body['instance'] == 'condition/invisible' and body['expected_version'] == 5
     # The pose form: names and saves come from the rules catalog, the GM may hide the condition.
+    open_tool(page, 'Poser un état')  # YVE-555 : ☰ Règles
     form = page.get_by_role('region', name='Poser un état')
     form.get_by_label('Cible').select_option(label='Gobelin')
     form.get_by_label('État').select_option(label='Empoisonné')

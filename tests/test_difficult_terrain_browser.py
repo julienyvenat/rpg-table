@@ -1,7 +1,7 @@
 """Browser, 390 px (CDC Mesure des distances, lot 4, MD-15): the difficult cells are hatched on the map for the player and
 the GM; the GM draws a zone of difficult terrain with a finger and removes it from the list. The screens are scripted
 (test_modes_browser) with the snapshots the store projects (`difficult_terrain`, tested by role in test_difficult_terrain)."""
-from tests.test_modes_browser import see_map, ALICE, GM, SESSION, Table, browser, server, state  # noqa: F401 (fixtures)
+from tests.test_modes_browser import open_tool, see_map, ALICE, GM, SESSION, Table, browser, server, state  # noqa: F401 (fixtures)
 
 WIDTH, HEIGHT = 12, 8
 MUD = {(5, 2), (6, 2), (5, 3), (6, 3)}
@@ -52,6 +52,7 @@ def test_the_gm_draws_difficult_terrain_and_removes_it(server, browser):
     assert zones[0] == zone and len(zones) == 2 and drawn['payload']['expected_version'] == snapshot['version']
     assert zones[1]['c'] == [1 / 12, 5 / 8, 4 / 12, 5 / 8, 4 / 12, 7 / 8, 1 / 12, 7 / 8]
     # The GM panel lists the zones; « Retirer » sends the list without it.
+    open_tool(page, 'Carte : brouillard, niveau, vision et zones')  # YVE-555 : la liste des zones est dans ☰ Règles
     page.get_by_role('heading', name='Terrain difficile').scroll_into_view_if_needed()
     page.get_by_role('button', name='Retirer', exact=True).click()
     removed = [c for c in table.sent if c['type'] == 'terrain.update'][-1]
