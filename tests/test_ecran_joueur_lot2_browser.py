@@ -276,12 +276,19 @@ def test_a_spell_without_spell_attack_does_not_throw_the_weapon(server, browser)
     page, table, resolved = arrive(browser, server, options={**OPTIONS, 'attacks': [LONGSWORD]})
     page.route('**/zones/template', lambda route: route.fulfill(status=200, content_type='application/json', body=json.dumps(
         {'spell': 'spell/fire-bolt', 'available': True, 'area': None})))
+    band = {'target': GOBLIN['id'], 'band': 'out_of_range', 'disadvantage': False, 'distance_meters': 6, 'distance_cells': 4,
+            'normal_meters': 1.5, 'long_meters': None}
+    page.route('**/ranges', lambda route: route.fulfill(status=200, content_type='application/json', body=json.dumps({'approximate': False, 'targets': [band]})))
+    page.route('**/range-requests**', lambda route: route.fulfill(status=200, content_type='application/json', body=json.dumps({'items': []})))
     go(page, server)
     mine = card(page)
     mine.get_by_role('button', name='Autre…').click()
     mine.get_by_role('group', name='Sorts').get_by_role('button', name=re.compile('fire.?bolt', re.I)).click()
     mine.get_by_text('Ce sort ne demande pas de jet d’attaque').wait_for()
     assert mine.get_by_role('button', name='Attaquer Gobelin').is_disabled()
+    # Rien de l'épée ne reste : ni sa portée ni la demande d'exception.
+    assert mine.get_by_role('button', name='Demander au MJ').count() == 0
+    assert 'Portée 1,5 m' not in mine.inner_text()
     assert resolved == []
     page.close()
 

@@ -62,14 +62,14 @@ function MyTurn({table,character,catalog,own,onZone}:{table:Table;character?:Cha
   const spells=(character?.detail?.spells||[]).map(s=>s.replace(/^rules:/,'')).filter(s=>s.startsWith('spell/'));
   const first=weapons.find(w=>w.equipped)||weapons[0];
   // The roll the gold button throws: the weapon picked (the first one by default) or the spell attack with the spell's own range.
-  const roll=choice?.kind==='spell'&&spellAttack?{...spellAttack,label:pretty(choice.ref),title:pretty(choice.ref),range:{spell:choice.ref}}
+  const noSpellAttack=choice?.kind==='spell'&&!spellAttack;
+  const roll=noSpellAttack?undefined:choice?.kind==='spell'&&spellAttack?{...spellAttack,label:pretty(choice.ref),title:pretty(choice.ref),range:{spell:choice.ref}}
     :weapons.find(w=>choice?.kind==='weapon'&&w.key===choice.key)||first;
   const ranges=useRanges(table,own.id,roll?.range);
   const band=chosen?ranges.bands[chosen.id]:undefined,source=roll?.range,request=chosen&&source?latestRequest(requests,own.id,chosen.id,source):undefined;
   const blocked=band?.band==='out_of_range'&&request?.status!=='accepted';
-  const noSpellAttack=choice?.kind==='spell'&&!spellAttack;
   const manual=r.dice.mode==='manual',slots=character?.detail?.spell_slots||[];
-  const attack=()=>{if(!roll||!chosen)return;setSaid({weapon:roll.label,target:label(chosen.name)});void r.start(roll);};
+  const attack=()=>{if(!roll||!chosen||noSpellAttack)return;setSaid({weapon:roll.label,target:label(chosen.name)});void r.start(roll);};
   // MD-13 : l'exception accordée pendant que le joueur attend lance le jet tout de suite, comme s'il avait touché « Attaquer ».
   // Seul ce changement en direct : une exception déjà accordée (après un rechargement) attend le bouton.
   const seen=useRef<{id?:string;status?:string}>({});
@@ -93,7 +93,7 @@ function MyTurn({table,character,catalog,own,onZone}:{table:Table;character?:Cha
       <h3 className="step">{t.whoTarget}</h3>
       {targets.length?<div className="chips targets" role="radiogroup" aria-label="Cible">{targets.map(x=>{const b=ranges.bands[x.id],away=b?.band==='out_of_range';
         return <button key={x.id} type="button" role="radio" aria-checked={target===x.id} className={'chip target'+(target===x.id?' on chosen':'')+(away?' out-of-range':'')}
-          onClick={()=>setTarget(x.id)}>{label(x.name)}{b&&<small> · {rangeNote(b,ranges.approximate)}</small>}</button>;})}</div>
+          onClick={()=>setTarget(x.id)}>{label(x.name)}{b?.distance_meters!=null&&<small> · {rangeNote(b,ranges.approximate)}</small>}</button>;})}</div>
         :<p className="muted small">{t.noTarget}</p>}
       {chosen&&<ConditionList token={chosen} snapshot={snapshot} catalog={catalog}/>}
       <RangeLine weapon={roll?{label:roll.label,source}:undefined} ranges={ranges}/>

@@ -276,7 +276,7 @@ function DamageRoll({table,token,roll,attack,manual,busy,auto=false}:{table:Tabl
   // Engine down: the raw damage goes through `/rolls` (journal, GM), each real die typed.
   const rawRoll=async(entered?:number[])=>{
     const answer=await table.mutate('/rolls',{expression,reason:`${roll.label} · ${t.damage}`,lang:table.lang,...(entered?{entered}:{})});
-    if(answer)setRaw(answer.total);
+    if(answer)setRaw(answer.total);else setFailed(true);
   };
   const ask=(list:Ask[])=>{setAsks(list);setTyped(list.map(()=>0));};
   const dice=parts.flatMap(p=>{const [n,f]=p.dice.split('d').map(Number);return Array.from({length:n||0},()=>({id:'',dice:{count:1,faces:f}}));});
