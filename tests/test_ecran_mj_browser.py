@@ -76,7 +76,7 @@ def test_the_frame_on_top_in_every_mode(server, browser, mode, wide):
 
 def test_the_pill_says_when_a_tv_is_linked_and_a_red_dot_shows_a_recording(server, browser):
     page, table = arrive(browser, server, tv=[{'id': 'tv/1', 'paired_at': '2027-01-02T10:00:00Z', 'last_seen_at': None}], recording='on')
-    assert page.locator('.gm-bar').get_by_role('status').filter(has_text='Télé reliée').is_visible()
+    page.locator('.gm-bar').get_by_role('status').filter(has_text='Télé reliée').wait_for()
     page.get_by_role('status', name='Enregistrement en cours').wait_for()
     assert page.locator('.gm-bar .rec-dot').is_visible()
     page.close()
@@ -97,7 +97,7 @@ def test_a_card_x_played_alerts_the_gm_until_read_and_the_gm_can_play_one(server
 def test_tools_menu_holds_six_groups_and_each_entry_opens_its_tool(server, browser):
     page, table = arrive(browser, server)
     menu = open_tools(page)
-    assert menu.get_by_role('heading', level=2).all_inner_texts() == GROUPS
+    assert [t.strip() for t in menu.get_by_role('heading', level=2).all_text_contents()] == GROUPS
     assert menu.get_by_role('link', name='Ouvrir l’écran TV').get_attribute('href') == f'/sessions/{SESSION}/tv'
     assert menu.get_by_role('link', name='Écran de présentation').get_attribute('href') == f'/sessions/{SESSION}/screen'
     assert menu.get_by_role('button', name='Reprendre la main').count() == 0  # MJ humain : rien à reprendre
@@ -109,7 +109,7 @@ def test_tools_menu_holds_six_groups_and_each_entry_opens_its_tool(server, brows
         menu.get_by_role('button', name=entry).click()
         bar_title = page.locator('.gm-bar .screen-name')
         bar_title.wait_for()
-        assert bar_title.inner_text() == title
+        assert bar_title.text_content().strip() == title
         assert page.get_by_role('dialog', name='Outils').count() == 0
         page.get_by_role('button', name='Retour à la table').click()
         page.get_by_role('textbox', name='Raconter…').wait_for()
@@ -135,7 +135,7 @@ def test_narration_has_the_story_and_the_field_with_a_recipient_a_roll_and_publi
     page, table = arrive(browser, server)
     composer = page.get_by_role('form', name='Raconter')
     select = composer.get_by_role('combobox', name='À')
-    assert [o.strip().split(' · ')[0] for o in select.locator('option').all_inner_texts()] == ['À : toute la table', 'À : Joueur 1 (privé)', 'À : Joueur 2 (privé)']
+    assert [o.strip().split(' · ')[0] for o in select.locator('option').all_inner_texts()] == ['À : toute la table', 'À : Lyra (privé)', 'À : Bram (privé)']
     assert composer.get_by_role('button', name='⚄ Demander un jet').is_visible() and composer.get_by_role('button', name='Publier').is_visible()
     assert page.get_by_role('log', name='Fil de l’aventure').is_visible()
     # Le formulaire à part du message privé a quitté l'écran ; l'ancienne barre rapide aussi.
@@ -162,7 +162,7 @@ def test_a_private_message_goes_through_the_recipient_selector(server, browser):
 def test_ask_a_roll_opens_the_hidden_rolls_tool(server, browser):
     page, table = arrive(browser, server)
     page.get_by_role('button', name='⚄ Demander un jet').click()
-    assert page.locator('.gm-bar .screen-name').inner_text() == 'Jets cachés et demandes de jet'
+    assert page.locator('.gm-bar .screen-name').text_content().strip() == 'Jets cachés et demandes de jet'
     page.close()
 
 
@@ -177,8 +177,8 @@ def test_narration_right_column_scene_next_scene_players_and_edit(server, browse
     players = page.get_by_role('region', name='Joueurs')
     assert 'Lyra' in players.inner_text() and 'PV 9 / 24' in players.inner_text() and 'Bram' in players.inner_text()
     scene.get_by_role('button', name='Modifier').click()
-    assert page.locator('.gm-bar .screen-name').inner_text() == 'Scénario'
-    page.get_by_label('Scène en cours').fill('Les urnes sont ouvertes.')
+    assert page.locator('.gm-bar .screen-name').text_content().strip() == 'Scénario'
+    page.get_by_role('textbox', name='Scène en cours').fill('Les urnes sont ouvertes.')
     page.get_by_role('button', name='Enregistrer').click()
     assert table.command('notes.update')['payload']['notes']['current_scene'] == 'Les urnes sont ouvertes.'
     page.close()
@@ -192,7 +192,7 @@ def test_with_an_ai_gm_the_host_sees_the_same_screen_read_only_and_takes_over_fr
     assert page.get_by_text('Le MJ IA mène la partie : vous observez.').is_visible()
     menu = open_tools(page)
     first = menu.locator('ul').first.get_by_role('button')
-    assert first.inner_text().strip().endswith('Reprendre la main')
+    assert first.text_content().strip().endswith('Reprendre la main')
     page.once('dialog', lambda dialog: dialog.accept())
     first.click()
     assert table.command('take-over')
