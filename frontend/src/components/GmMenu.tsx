@@ -24,5 +24,5 @@ export function GmMenu({name,tools,takeOver,onOpen,onClose}:Props){
 
 /** Un outil ouvert depuis ☰ : écran à part, avec son retour. */
 export function GmToolScreen({title,children}:{title:string;children:ReactNode}){
-  return <section className="gm-tool" aria-label={title}>{children}</section>;
+  return <div className="gm-tool" data-tool={title}>{children}</div>;
 }

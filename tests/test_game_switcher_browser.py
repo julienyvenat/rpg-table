@@ -7,7 +7,7 @@ import json
 
 import pytest
 
-from tests.test_modes_browser import back_to_story, open_entry, ALICE, COMBAT, GM, SESSION, Table, browser, server, state  # noqa: F401 (fixtures)
+from tests.test_modes_browser import back_to_story, open_entry, open_tool, ALICE, COMBAT, GM, SESSION, Table, browser, server, state  # noqa: F401 (fixtures)
 
 pytest.importorskip('playwright.sync_api')
 
@@ -115,15 +115,14 @@ def test_gm_screen_has_the_switcher_and_keeps_its_narration_draft(server, browse
     games(page, your_turn=False)
     named(page, CONTEXT | {'role': 'gm', 'subject': GM, 'character_ref': None})
     page.goto(f'{server}/sessions/{SESSION}')
-    page.get_by_text('Le nécromancien attend au fond.').wait_for()
-    page.get_by_label('Récit officiel', exact=False).first.fill('La porte grince…')
-    page.get_by_role('button', name='Mes parties').click()
+    field = page.get_by_role('textbox', name='Raconter…')
+    field.fill('La porte grince…')
+    open_tool(page, 'Changer de partie')  # YVE-554 : le sélecteur est dans ☰ Outils
     page.get_by_role('navigation', name='Changer de partie').get_by_role('link', name='Le phare').click()
     page.wait_for_url(f'**/sessions/{OTHER}')
-    page.get_by_role('button', name='Mes parties').click()
+    open_tool(page, 'Changer de partie')
     page.get_by_role('navigation', name='Changer de partie').get_by_role('link', name='Tonight').click()
     page.wait_for_url(f'**/sessions/{SESSION}')
-    page.get_by_text('Le nécromancien attend au fond.').wait_for()
-    assert page.get_by_label('Récit officiel', exact=False).first.input_value() == 'La porte grince…'
+    assert page.get_by_role('textbox', name='Raconter…').input_value() == 'La porte grince…'
     assert not table.errors, table.errors
     page.close()

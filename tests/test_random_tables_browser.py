@@ -6,7 +6,7 @@ import json
 import pytest
 
 from tests.test_gm_views_v12_browser import gm_state
-from tests.test_modes_browser import ALICE, GM, SESSION, Table, browser, server, state, touch_targets_ok  # noqa: F401 (fixtures)
+from tests.test_modes_browser import open_tool, ALICE, GM, SESSION, Table, browser, server, state, touch_targets_ok  # noqa: F401 (fixtures)
 
 pytest.importorskip('playwright.sync_api')
 
@@ -63,6 +63,7 @@ def test_gm_draws_rerolls_chooses_and_shows_from_a_390px_phone(server, browser):
     table = Table(page, 'gm', GM, gm_state())
     panel = Panel(page)
     page.goto(f'{server}/sessions/{SESSION}')
+    open_tool(page, 'Tables aléatoires')  # YVE-554 : ☰ Outils
     region = page.get_by_role('region', name='Tables aléatoires')
     region.get_by_text('Groupe niveau 3 · 2 personnages').wait_for()
     region.get_by_text('Privé MJ').wait_for()

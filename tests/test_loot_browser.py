@@ -8,7 +8,7 @@ import json
 
 import pytest
 
-from tests.test_modes_browser import ALICE, GM, HERO, SESSION, Table, browser, server, state, touch_targets_ok  # noqa: F401
+from tests.test_modes_browser import open_tool, ALICE, GM, HERO, SESSION, Table, browser, server, state, touch_targets_ok  # noqa: F401
 
 pytest.importorskip('playwright.sync_api')
 
@@ -89,6 +89,7 @@ def test_gm_opens_a_loot_and_assigns_by_hand(server, browser):
     page.route('**/api/v1/sessions/*/loot-shares', lambda route: create(route) if route.request.method == 'POST'
                else route.fulfill(status=200, content_type='application/json', body='{"items":[],"total":0}'))
     page.goto(f'{server}/sessions/{SESSION}')
+    open_tool(page, 'Butin')  # YVE-554 : ☰ Outils
     panel = page.get_by_role('region', name='Butin')
     panel.get_by_text('Ouvrir un butin').click()
     entry = panel.locator('li', has_text='Gobelins du pont')
