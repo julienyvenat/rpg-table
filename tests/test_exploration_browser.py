@@ -107,7 +107,7 @@ def test_gm_sets_map_level_and_breadcrumb_and_sees_hidden_places(server, browser
     page = browser.new_page(viewport={'width': 1180, 'height': 820})
     table = Table(page, 'gm', GM, region(gm=True, kind=None, version=5) | {'map': state()['map']})
     page.goto(f'{server}/sessions/{SESSION}')
-    page.locator('.mode-pill', has_text='Exploration').wait_for()
+    page.locator('.gm-bar .mode-button.current', has_text='Exploration').wait_for()
     assert page.locator('nav.breadcrumb').count() == 0
     settings = page.locator('.map-level')
     settings.get_by_label('Type de carte').select_option('region')

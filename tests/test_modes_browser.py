@@ -7,6 +7,7 @@ Set TABLE_SCREENSHOTS=<dir> to keep the captures.
 """
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import re
 import os
 from pathlib import Path
 import threading
@@ -170,7 +171,8 @@ def open_entry(page, name):
 def open_tool(page, name):
     """YVE-554 : tout ce qui a quitté l'écran du MJ s'ouvre depuis ☰ Outils ; « Retour à la table » revient au récit."""
     page.get_by_role('button', name='Outils', exact=True).click()
-    page.get_by_role('dialog', name='Outils').get_by_role('button', name=name, exact=True).click()
+    menu = page.get_by_role('dialog', name='Outils')
+    menu.get_by_role('button').filter(has=page.locator('.menu-label', has_text=re.compile(f'^{re.escape(name)}$'))).click()
 
 
 def back_to_table(page):
