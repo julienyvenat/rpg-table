@@ -113,7 +113,7 @@ def test_out_of_range_target_is_greyed_and_the_gm_grants_an_exception(server, br
     # MD-7: with Fire Bolt (as Lyra's sheet says), the goblin is greyed, out of range, still selectable (MD-12).
     mine = fire_bolt(page)
     mine.locator('.target.out-of-range', has_text='Gobelin').wait_for()
-    assert '6 m' in mine.locator('.target', has_text='Gobelin').inner_text()
+    assert '6 m (4 cases) · hors de portée (1,5 m)' in mine.locator('.target', has_text='Gobelin').inner_text().replace('\n', ' ')
     assert ('ranges', {'user': HERO_TOKEN['id'], 'source': {'spell': 'spell/fire-bolt'}, 'lang': 'fr'}) in calls
     mine.get_by_role('radio', name='Gobelin').click()
     assert mine.get_by_role('button', name='Attaquer Gobelin').is_disabled()

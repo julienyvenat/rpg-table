@@ -197,7 +197,7 @@ def test_a_target_out_of_range_is_greyed_and_a_touch_offers_to_ask_the_gm(server
     mine = card(page)
     far = mine.get_by_role('radio', name=re.compile('Gobelin'))
     mine.locator('.target.out-of-range', has_text='Gobelin').wait_for()  # grisé dès l'arrivée, avec sa distance
-    assert '6 m' in far.inner_text()
+    assert '6 m (4 cases) · hors de portée (1,5 m)' in far.inner_text().replace('\n', ' ')
     assert asked[0] == {'item': 'equipment/longsword'}
     far.click()
     mine.get_by_role('button', name='Demander au MJ').wait_for()
@@ -245,6 +245,44 @@ def test_a_spell_that_is_not_an_area_becomes_the_attack_with_its_own_range(serve
     wait(page, resolved)
     assert resolved[0]['range'] == {'spell': 'spell/fire-bolt'} and resolved[0]['action']['rollers'][0]['modifier'] == 5
     assert not table.errors, table.errors
+    page.close()
+
+
+def test_a_damage_request_that_fails_after_a_hit_can_be_sent_again(server, browser):
+    """Revue : dés de la table, si la requête des dégâts échoue après « Touché », le bouton « Dégâts » revient."""
+    page, table, resolved = arrive(browser, server)
+    failed = []
+
+    def resolve(route):
+        body = route.request.post_data_json
+        if body['action']['kind'] == 'damage' and not failed:
+            failed.append(body)
+            return route.fulfill(status=500, content_type='application/json', body=json.dumps({'error': 'boom'}))
+        return route.fallback()
+    page.route('**/resolve', resolve)
+    go(page, server)
+    mine = card(page)
+    mine.get_by_role('button', name='Attaquer Gobelin').click()
+    result = page.get_by_role('region', name='Résultat de l’attaque')
+    result.get_by_text('Touché').wait_for()
+    result.get_by_role('button', name=re.compile('^Dégâts')).click()
+    result.get_by_text('Dégâts infligés :').wait_for()
+    assert result.locator('[data-field="damage"]').inner_text() == '9'
+    page.close()
+
+
+def test_a_spell_without_spell_attack_does_not_throw_the_weapon(server, browser):
+    """Revue : un sort sans jet d'attaque sur la fiche désactive « Attaquer » au lieu de lancer l'épée."""
+    page, table, resolved = arrive(browser, server, options={**OPTIONS, 'attacks': [LONGSWORD]})
+    page.route('**/zones/template', lambda route: route.fulfill(status=200, content_type='application/json', body=json.dumps(
+        {'spell': 'spell/fire-bolt', 'available': True, 'area': None})))
+    go(page, server)
+    mine = card(page)
+    mine.get_by_role('button', name='Autre…').click()
+    mine.get_by_role('group', name='Sorts').get_by_role('button', name=re.compile('fire.?bolt', re.I)).click()
+    mine.get_by_text('Ce sort ne demande pas de jet d’attaque').wait_for()
+    assert mine.get_by_role('button', name='Attaquer Gobelin').is_disabled()
+    assert resolved == []
     page.close()
 
 
@@ -318,7 +356,7 @@ def test_one_line_is_one_roll_trained_skills_first_and_the_rest_folded(server, b
     page, table, resolved = arrive(browser, server, snapshot=state('narration'))
     panel = fiche(page, server)
     lines = panel.locator('ul.roll-lines').first.get_by_role('button')
-    assert [b.inner_text().split('\n')[0] for b in lines.all()][:2] == ['Perception SAG', 'Athlétisme FOR'] or lines.count() == 2
+    assert [b.inner_text().split('\n')[0] for b in lines.all()][:2] == ['Perception SAG', 'Athlétisme FOR']
     assert panel.locator('details', has_text='Toutes les compétences').get_attribute('open') is None
     assert panel.get_by_text('Toutes les compétences (4)').is_visible()
     panel.get_by_text('Toutes les compétences (4)').click()

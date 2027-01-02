@@ -266,7 +266,7 @@ type Ask={id:string;dice:{count:number;faces:number}};
 function DamageRoll({table,token,roll,attack,manual,busy,auto=false}:{table:Table;token:Token;roll:Roll;attack:any;manual:boolean;busy:boolean;auto?:boolean}){
   const t=TEXT[table.lang];
   const [asks,setAsks]=useState<Ask[]|null>(null),[typed,setTyped]=useState<number[]>([]);
-  const [done,setDone]=useState<any>(null),[raw,setRaw]=useState<number|null>(null);
+  const [done,setDone]=useState<any>(null),[raw,setRaw]=useState<number|null>(null),[failed,setFailed]=useState(false);
   const critical=(attack.rules?.effects||[]).some((e:any)=>e.brick==='outcome.d20_test'&&e.critical);
   const parts=roll.damage||[],expression=parts.map(p=>p.dice+(p.bonus?signed(p.bonus).replace('−','-'):'')).join('+');
   const action={kind:'damage',user:token.id,label:roll.label,damage:parts};
@@ -281,9 +281,10 @@ function DamageRoll({table,token,roll,attack,manual,busy,auto=false}:{table:Tabl
   const ask=(list:Ask[])=>{setAsks(list);setTyped(list.map(()=>0));};
   const dice=parts.flatMap(p=>{const [n,f]=p.dice.split('d').map(Number);return Array.from({length:n||0},()=>({id:'',dice:{count:1,faces:f}}));});
   const start=async()=>{
-    if(!manual){const answer=await send({dice:'server'});if(!answer)return;return down(answer)?rawRoll():setDone(answer);}
+    setFailed(false);
+    if(!manual){const answer=await send({dice:'server'});if(!answer)return setFailed(true);return down(answer)?rawRoll():setDone(answer);}
     const preview=await send({dice:'manual',apply:false});
-    if(!preview)return;
+    if(!preview)return setFailed(true);
     const asked=(preview.rules?.rolls||[]).filter((r:any)=>r?.dice?.count&&r.dice.faces);
     if(preview.outcome==='roll_required'&&asked.length)return ask(asked.map((r:any)=>({id:r.id,dice:r.dice})));
     return down(preview)?ask(dice):setDone(preview);
@@ -297,7 +298,7 @@ function DamageRoll({table,token,roll,attack,manual,busy,auto=false}:{table:Tabl
   const started=useRef(false);
   useEffect(()=>{if(auto&&!started.current){started.current=true;void start();}},[]);// eslint-disable-line react-hooks/exhaustive-deps
   return <div className="damage-roll">
-    {!auto&&!asks&&!done&&raw===null&&<div className="controls"><button type="button" className="roll-button lit" disabled={busy} onClick={start}>
+    {(!auto||failed)&&!asks&&!done&&raw===null&&<div className="controls"><button type="button" className="roll-button lit" disabled={busy} onClick={start}>
       {t.damage} {parts.map(p=>p.dice).join(' + ')}</button></div>}
     {asks&&!done&&raw===null&&<form className="fields" onSubmit={async e=>{e.preventDefault();if(!ready)return;
         if(!engine)return rawRoll(typed);

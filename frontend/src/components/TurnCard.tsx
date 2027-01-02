@@ -12,9 +12,9 @@ import type {Catalog} from './Conditions';
 import {HpBar} from './Common';
 import {InitiativeBar,tokenName} from './InitiativeBar';
 import {RollFlow,useRoller} from './OneClick';
-import {AskGm,RangeLine,latestRequest,useRangeRequests,useRanges} from './Ranges';
+import {AskGm,RangeLine,latestRequest,rangeNote,useRangeRequests,useRanges} from './Ranges';
 import type {RangeSource} from './Ranges';
-import {TurnEconomy,reactionLeft,shown} from './TurnEconomy';
+import {TurnEconomy,reactionLeft} from './TurnEconomy';
 import {useRulesModule} from '../hooks/useRulesModule';
 
 type Choice={kind:'weapon';key:string}|{kind:'spell';ref:string};
@@ -67,6 +67,7 @@ function MyTurn({table,character,catalog,own,onZone}:{table:Table;character?:Cha
   const ranges=useRanges(table,own.id,roll?.range);
   const band=chosen?ranges.bands[chosen.id]:undefined,source=roll?.range,request=chosen&&source?latestRequest(requests,own.id,chosen.id,source):undefined;
   const blocked=band?.band==='out_of_range'&&request?.status!=='accepted';
+  const noSpellAttack=choice?.kind==='spell'&&!spellAttack;
   const manual=r.dice.mode==='manual',slots=character?.detail?.spell_slots||[];
   const attack=()=>{if(!roll||!chosen)return;setSaid({weapon:roll.label,target:label(chosen.name)});void r.start(roll);};
   // MD-13 : l'exception accordée pendant que le joueur attend lance le jet tout de suite, comme s'il avait touché « Attaquer ».
@@ -92,7 +93,7 @@ function MyTurn({table,character,catalog,own,onZone}:{table:Table;character?:Cha
       <h3 className="step">{t.whoTarget}</h3>
       {targets.length?<div className="chips targets" role="radiogroup" aria-label="Cible">{targets.map(x=>{const b=ranges.bands[x.id],away=b?.band==='out_of_range';
         return <button key={x.id} type="button" role="radio" aria-checked={target===x.id} className={'chip target'+(target===x.id?' on chosen':'')+(away?' out-of-range':'')}
-          onClick={()=>setTarget(x.id)}>{label(x.name)}{b?.distance_meters!=null&&<small> · {shown(b.distance_meters)}{away?' · hors de portée':''}</small>}</button>;})}</div>
+          onClick={()=>setTarget(x.id)}>{label(x.name)}{b&&<small> · {rangeNote(b,ranges.approximate)}</small>}</button>;})}</div>
         :<p className="muted small">{t.noTarget}</p>}
       {chosen&&<ConditionList token={chosen} snapshot={snapshot} catalog={catalog}/>}
       <RangeLine weapon={roll?{label:roll.label,source}:undefined} ranges={ranges}/>
@@ -106,8 +107,9 @@ function MyTurn({table,character,catalog,own,onZone}:{table:Table;character?:Cha
         {slots.length>0&&<p className="small slots">{t.slotsLeft} : {slots.map(s=>`Niv. ${s.level} : ${s.remaining??'?'} / ${s.max}`).join(' · ')}</p>}
         {spells.length?<div className="chips" role="group" aria-label="Sorts">{spells.map(s=><button key={s} type="button" className={'chip'+(choice?.kind==='spell'&&choice.ref===s?' on':'')}
           onClick={()=>void probe(s)}>{pretty(s.replace('spell/',''))}</button>)}</div>:<p className="muted small">{t.noSpell}</p>}</div>}
-      <button type="button" className="primary attack-button" disabled={r.busy||!chosen||!roll||blocked} onClick={attack}>
+      <button type="button" className="primary attack-button" disabled={r.busy||!chosen||!roll||blocked||noSpellAttack} onClick={attack}>
         {manual?t.tapMine:chosen?`${t.attack} ${label(chosen.name)}`:t.attack}</button>
+      {noSpellAttack&&<p className="small muted" role="status">Ce sort ne demande pas de jet d’attaque : décris-le au MJ.</p>}
       <TurnEconomy snapshot={snapshot} token={own} lang={table.lang} module={module} compact editable
         send={(type,payload)=>table.game.send(type,{operation_id:op(),expected_version:snapshot.version,...payload})}
         onEndTurn={()=>table.game.send('combat.end_turn',{operation_id:op(),expected_version:snapshot.version})}/>
