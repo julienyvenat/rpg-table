@@ -156,6 +156,7 @@ export function GmView({table}:{table:Table}){
     {id:'marche',group:'Joueurs',label:'Marché',icon:'⚖',render:()=><MarketPanel table={table} market={market} gm nameOf={refName}/>},
     ...(host?[]:[
       {id:'prive',group:'Joueurs',label:'Message privé',icon:'✉',render:()=><PrivateMessage table={table} players={players} audio={audio}/>},
+      {id:'discussion',group:'Joueurs',label:'Discussion de la partie (dont hors-jeu)',icon:'☷',render:()=><Feed table={table} recipients={players} names={choices.names} title="Discussion de la partie"/>},
       {id:'document',group:'Joueurs',label:'Remettre un document',icon:'▧',render:()=><Feed table={table} recipients={players} names={choices.names} formOnly/>},
       {id:'reveler',group:'Joueurs',label:'Élément caché à révéler',icon:'◉',render:()=><RevealHidden table={table} send={send}/>}] as GmTool[]),
     {id:'memoire',group:'Séance',label:'Mémoire de campagne',icon:'❖',render:()=><CampaignMemory table={table}/>},
@@ -172,8 +173,8 @@ export function GmView({table}:{table:Table}){
   const open=tools.find(t=>t.id===tool&&t.render);
   const go=(id:string)=>{const next=tools.find(t=>t.id===id);if(id==='signaler'){void report();return;}setMenuOpen(false);if(next?.render){setTool(id);window.scrollTo(0,0);}};
   // Une carte X jouée (anonyme) alerte le MJ jusqu'à ce qu'il l'ait lue ; celles d'avant l'ouverture de l'écran ne comptent pas.
-  const xPlayed=game.events.filter(e=>e.type==='x_card.played').length,xSeen=useRef(xPlayed),[xRead,setXRead]=useState(0);
-  const xAlert=xPlayed>xSeen.current+xRead;
+  const xLast=game.events.reduce((m,e)=>e.type==='x_card.played'?Math.max(m,e.seq||0):m,0),[xRead,setXRead]=useState(xLast);
+  const xAlert=xLast>xRead;
   const health=game.health,healthDue=Boolean(health&&(health.level!=='green'||(health.notice&&Date.parse(health.notice.ends_at)>Date.now())));
   return <div className={'screen gm mode-'+mode+(host?' host':'')+(staging.fx.visual?' fx':'')+(staging.reduced?' reduced-motion':'')+(combat?' in-combat':'')}>
     <Staging table={table} staging={staging}/>
@@ -194,7 +195,7 @@ export function GmView({table}:{table:Table}){
       <Notice table={table}/>
       <ConnectionLost table={table}/>
       {healthDue&&<HealthLight health={health} lang={table.lang}/>}
-      {xAlert&&<p className="x-alert" role="alert">✕ Une carte X a été jouée : la scène doit changer de direction. <button type="button" className="quiet small" onClick={()=>setXRead(xPlayed-xSeen.current)}>Compris</button></p>}
+      {xAlert&&<p className="x-alert" role="alert">✕ Une carte X a été jouée : la scène doit changer de direction. <button type="button" className="quiet small" onClick={()=>setXRead(xLast)}>Compris</button></p>}
       {aiTable&&<strong className="host-title">{host?'Console de l’hôte · lecture seule':'Console de l’hôte · vous menez la partie'}</strong>}
       {weak&&<VoiceFallback table={table} chat={chat}/>}
       {mode==='combat'&&!host&&<CombatLauncher table={table} previous={previous.current}/>}
@@ -236,20 +237,21 @@ type Player={subject:string;label:string};
 /** Le champ du bas : « À : toute la table / un joueur (privé) », « Raconter… », ⚄ Demander un jet et Publier. Publier à la table
  *  est le récit officiel (sous-titre de la TV) ; à un joueur, c'est un message privé que seul ce joueur reçoit. */
 function GmComposer({table,players,send,audio,chat,onAskRoll}:{table:Table;players:Player[];send:Send;audio:Set<string>;chat:VoiceChat;onAskRoll:()=>void}){
-  const [to,setTo]=useState(''),[text,setText]=useKept(keptScope(table),'gm.narration','',value=>typeof value==='string'),[sending,setSending]=useState(false);
-  const target=players.some(p=>p.subject===to)?to:'';
-  const publish=async(e:React.FormEvent)=>{e.preventDefault();if(!text.trim()||sending)return;setSending(true);
+  const [to,setTo]=useKept(keptScope(table),'gm.narration.to','',value=>typeof value==='string'),[text,setText]=useKept(keptScope(table),'gm.narration','',value=>typeof value==='string'),[sending,setSending]=useState(false);
+  // Un destinataire choisi qui a quitté la partie ne ramène jamais le texte à « toute la table » : Publier reste fermé.
+  const gone=Boolean(to)&&!players.some(p=>p.subject===to),target=gone?'':to;
+  const publish=async(e:React.FormEvent)=>{e.preventDefault();if(!text.trim()||sending||gone)return;setSending(true);
     try{if(target){if(table.game.send('chat.send',{operation_id:op(),text,to:target}))setText('');}
       else if(await table.mutate('/narrations',{text,visibility:'public',lang:table.lang}))setText('');}
     finally{setSending(false);}};
   return <form className={'gm-composer'+(target?' private-form':'')} aria-label="Raconter" onSubmit={publish}>
     <VoiceMicPill table={table} chat={chat}/>
-    <label className="composer-to"><span className="sr-only">À</span><select aria-label="À" value={target} onChange={e=>setTo(e.target.value)}>
-      <option value="">À : toute la table</option>{players.map(p=><option key={p.subject} value={p.subject}>À : {p.label} (privé){audio.has(p.subject)?' · 🎧 lu à l’oreille':' · texte seul'}</option>)}</select></label>
+    <label className="composer-to"><span className="sr-only">À</span><select aria-label="À" value={gone?to:target} onChange={e=>setTo(e.target.value)}>
+      <option value="">À : toute la table</option>{gone&&<option value={to}>À : joueur parti (privé)</option>}{players.map(p=><option key={p.subject} value={p.subject}>À : {p.label} (privé){audio.has(p.subject)?' · 🎧 lu à l’oreille':' · texte seul'}</option>)}</select></label>
     <textarea data-written-input rows={1} aria-label="Raconter…" placeholder={target?'Écrire à ce joueur, à lui seul…':'Raconter…'} maxLength={target?2000:16000} required value={text} onChange={e=>setText(e.target.value)}
       onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();e.currentTarget.form?.requestSubmit();}}}/>
     <button type="button" className="secondary" onClick={onAskRoll}>⚄ Demander un jet</button>
-    <button className="primary" disabled={table.busy||sending||!text.trim()}>Publier</button>
+    <button className="primary" disabled={table.busy||sending||gone||!text.trim()}>Publier</button>{gone&&<p className="muted small" role="status">Ce joueur a quitté la partie : choisissez un autre destinataire pour publier.</p>}
   </form>;
 }
 
@@ -309,7 +311,7 @@ function PlayersCard({table,names,audio,chat}:{table:Table;names:Record<string,s
   const inCall=new Set(chat.peers.map(p=>p.subject));
   return <section className="panel players-card" aria-label="Joueurs"><h2>Joueurs</h2>
     {characters.length?<ul className="list">{characters.map(c=><li key={c.ref}><span>{c.name||names[c.ref]||'Joueur'}</span>
-      <small>PV {c.hp?.current??'?'} / {c.hp?.max??'?'}{audio.has(c.owner_sub!)?' · 🎧':''}{inCall.has(c.owner_sub!)?' · ♫':''}</small></li>)}</ul>
+      <small>PV {c.hp?.current??'?'}{c.hp?.temp?` (+${c.hp.temp})`:''} / {c.hp?.max??'?'}{c.conditions?.length?' · '+c.conditions.map(x=>x.split('/').at(-1)).join(', '):''}{audio.has(c.owner_sub!)?' · 🎧':''}{inCall.has(c.owner_sub!)?' · ♫':''}</small></li>)}</ul>
       :<p className="muted small">Les fiches du groupe se chargent…</p>}
   </section>;
 }

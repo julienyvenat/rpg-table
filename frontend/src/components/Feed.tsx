@@ -27,7 +27,9 @@ export function Feed({table,title='Le fil de l’aventure',recipients=[],readonl
   const {game,me,context,base,lang}=table;
   const gm=context?.role==='gm';
   // ART-8 : canal et brouillons gardés pour cette partie (retour d'une autre partie).
-  const [channel,setChannel]=useKept<Channel>(keptScope(table),'feed.channel','adventure',value=>value==='adventure'||value==='ooc'),[drafts,setDrafts]=useKept<Record<Channel,string>>(keptScope(table),'feed.drafts',{adventure:'',ooc:''},value=>typeof value==='object'&&value!==null),[to,setTo]=useState(''),[sending,setSending]=useState(false),[document,setDocument]=useState(false),[documentTitle,setDocumentTitle]=useState('');
+  const [kept,setChannel]=useKept<Channel>(keptScope(table),'feed.channel','adventure',value=>value==='adventure'||value==='ooc'),[drafts,setDrafts]=useKept<Record<Channel,string>>(keptScope(table),'feed.drafts',{adventure:'',ooc:''},value=>typeof value==='object'&&value!==null),[to,setTo]=useState(''),[sending,setSending]=useState(false),[document,setDocument]=useState(false),[documentTitle,setDocumentTitle]=useState('');
+  // « Remettre un document » (formOnly) écrit toujours dans l'aventure, quel que soit le salon ouvert ailleurs.
+  const channel:Channel=formOnly?'adventure':kept;
   const [history,setHistory]=useState<Record<Channel,Event[]>>({adventure:[],ooc:[]});
   const [cursors,setCursors]=useState<Record<Channel,number|null>>({adventure:null,ooc:null}),[loading,setLoading]=useState(false),[historyError,setHistoryError]=useState(false);
   const [unread,setUnread]=useState<Record<Channel,number>>({adventure:0,ooc:0});

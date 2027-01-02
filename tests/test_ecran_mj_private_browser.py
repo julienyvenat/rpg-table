@@ -78,3 +78,44 @@ def test_a_message_to_brunhild_reaches_only_brunhild_and_a_public_one_reaches_bo
     finally:
         for context in contexts:
             context.close()
+
+
+DRAFT = 'Un mot à Brunhild seule, écrit avant d’ouvrir un outil.'
+OOC = 'Pause de cinq minutes, on reprend à la porte.'
+
+
+def test_a_private_draft_stays_private_after_a_tool_and_the_gm_still_writes_out_of_game(table, browser):
+    cookies = seat_three(table)
+    contexts = []
+    try:
+        gm_context, gm = open_as(table, browser, cookies['gm'])
+        contexts.append(gm_context)
+        brunhild_context, brunhild = open_as(table, browser, cookies['player'], viewport=(390, 844))
+        contexts.append(brunhild_context)
+        bram_context, bram = open_as(table, browser, cookies['bob'], viewport=(390, 844))
+        contexts.append(bram_context)
+        for page in (brunhild, bram):
+            page.get_by_role('button', name='Passer', exact=True).click(timeout=15000)
+        composer = gm.get_by_role('form', name='Raconter')
+        composer.get_by_role('combobox', name='À').select_option(label='À : Brunhild (privé) · texte seul')
+        composer.get_by_role('textbox', name='Raconter…').fill(DRAFT)
+        gm.get_by_role('button', name='⚄ Demander un jet').click()  # le champ est démonté pendant l'outil
+        gm.get_by_role('button', name='Retour à la table').click()
+        composer = gm.get_by_role('form', name='Raconter')
+        assert composer.get_by_role('combobox', name='À').input_value().startswith('user/')  # toujours Brunhild, pas « toute la table »
+        composer.get_by_role('button', name='Publier').click()
+        brunhild.get_by_text(DRAFT).first.wait_for(timeout=15000)
+        # Le MJ écrit aussi en hors-jeu, depuis ☰ Outils, et le second joueur le lit dans son salon.
+        gm.get_by_role('button', name='Outils', exact=True).click()
+        gm.get_by_role('dialog', name='Outils').get_by_role('button', name='Discussion de la partie (dont hors-jeu)').click()
+        gm.get_by_role('button', name='# Hors-jeu').click()
+        gm.get_by_role('textbox', name='Votre message').fill(OOC)
+        gm.get_by_role('button', name='Envoyer le message').click()
+        bram.wait_for_function("""async ([session, text]) => (await (await fetch(`/api/v1/sessions/${session}/chat?channel=ooc`)).text()).includes(text)""",
+                               arg=[table.session, OOC], timeout=15000)
+        rows = bram.evaluate(f"fetch('/api/v1/sessions/{table.session}/events?limit=200').then(r => r.text())")
+        assert DRAFT not in rows and DRAFT not in bram.content(), 'le brouillon privé est parti à toute la table'
+        assert not any(page.errors for page in (gm, brunhild, bram))
+    finally:
+        for context in contexts:
+            context.close()

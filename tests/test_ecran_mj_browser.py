@@ -4,13 +4,13 @@ de test_modes_browser.
 En haut : ☰ Outils, le nom de la partie, « Télé reliée », les trois modes, la carte X (et un point rouge pendant un
 enregistrement). En narration : le récit, le champ « Raconter… » (« À : … »), ⚄ Demander un jet et Publier ; à droite la scène
 en cours, la scène suivante, les joueurs et le conseil du MJ IA. Tout ce qui a quitté l'écran est dans ☰ Outils.
-Le message « À : Brunhild » ne part qu'à ce joueur : la preuve côté second joueur est test_private_message_reaches_only_its_player_real."""
+Le message « À : Brunhild » ne part qu'à ce joueur : la preuve côté second joueur est dans test_ecran_mj_private_browser.py."""
 import json
 
 import pytest
 
 from tests.test_hidden_rolls_browser import listing
-from tests.test_modes_browser import ALICE, COMBAT, GM, SESSION, Table, browser, server, state  # noqa: F401 (fixtures)
+from tests.test_modes_browser import ALICE, COMBAT, GM, SESSION, Table, back_to_table, open_tool, browser, server, state  # noqa: F401 (fixtures)
 
 pytest.importorskip('playwright.sync_api')
 
@@ -19,7 +19,7 @@ ENTRIES = {  # l'entrée de ☰ Outils → le titre de l'écran qu'elle ouvre (c
     'Relier une télé': 'Relier une télé', 'Présentation': 'Présentation', 'Pupitre d’ambiance et musique': 'Pupitre d’ambiance et musique',
     'Scénario': 'Scénario', 'Contenu préparé et à venir': 'Contenu préparé et à venir', 'Tables aléatoires': 'Tables aléatoires',
     'Jets cachés et demandes de jet': 'Jets cachés et demandes de jet', 'Dés et jets de règles': 'Dés et jets de règles', 'Poser un état': 'Poser un état',
-    'Temps et repos': 'Temps et repos', 'Butin': 'Butin', 'Marché': 'Marché', 'Message privé': 'Message privé', 'Remettre un document': 'Remettre un document',
+    'Temps et repos': 'Temps et repos', 'Butin': 'Butin', 'Marché': 'Marché', 'Message privé': 'Message privé', 'Discussion de la partie (dont hors-jeu)': 'Discussion de la partie (dont hors-jeu)', 'Remettre un document': 'Remettre un document',
     'Élément caché à révéler': 'Élément caché à révéler', 'Mémoire de campagne': 'Mémoire de campagne',
     'Enregistrement et transcriptions': 'Enregistrement et transcriptions', 'Résumé et observateurs': 'Résumé et observateurs',
     'Demander conseil': 'Demander conseil', 'Terminer la séance': 'Terminer la séance', 'Effets visuels': 'Effets visuels', 'Chat vocal': 'Chat vocal',
@@ -86,6 +86,10 @@ def test_a_card_x_played_alerts_the_gm_until_read_and_the_gm_can_play_one(server
     page, table = arrive(browser, server)
     table.push('x_card.played', {}, 4)
     alert = page.get_by_role('alert').filter(has_text='carte X')
+    alert.wait_for()
+    alert.get_by_role('button', name='Compris').click()
+    alert.wait_for(state='detached')
+    table.push('x_card.played', {}, 5)  # une autre carte, plus tard : elle alerte de nouveau
     alert.wait_for()
     alert.get_by_role('button', name='Compris').click()
     alert.wait_for(state='detached')
@@ -156,6 +160,47 @@ def test_a_private_message_goes_through_the_recipient_selector(server, browser):
     sent = table.command('chat.send')['payload']
     assert sent['text'] == 'Tu remarques une clé rouillée.' and sent['to'] == ALICE
     assert not [c for c in table.sent if c['type'] == 'narration'], table.sent  # jamais publié à toute la table
+    page.close()
+
+
+def test_a_chosen_recipient_survives_opening_a_tool_and_never_falls_back_to_the_whole_table(server, browser):
+    page, table = arrive(browser, server)
+    narrations = []
+    page.on('request', lambda r: narrations.append(r.url) if r.url.split('?')[0].endswith('/narrations') and r.method == 'POST' else None)
+    composer = page.get_by_role('form', name='Raconter')
+    composer.get_by_role('combobox', name='À').select_option(index=1)
+    composer.get_by_role('textbox', name='Raconter…').fill('SECRET pour Alice')
+    page.get_by_role('button', name='⚄ Demander un jet').click()
+    page.get_by_role('button', name='Retour à la table').click()
+    composer = page.get_by_role('form', name='Raconter')
+    assert composer.get_by_role('textbox', name='Raconter…').input_value() == 'SECRET pour Alice'
+    assert composer.get_by_role('combobox', name='À').input_value() == ALICE  # le destinataire revient avec le brouillon
+    composer.get_by_role('button', name='Publier').click()
+    sent = table.command('chat.send')['payload']
+    assert sent['text'] == 'SECRET pour Alice' and sent['to'] == ALICE
+    assert not narrations, narrations  # aucune narration publique
+    page.close()
+
+
+def test_the_gm_writes_in_out_of_game_and_hands_a_document_even_after_visiting_it(server, browser):
+    page, table = arrive(browser, server)
+    open_tool(page, 'Discussion de la partie (dont hors-jeu)')
+    page.get_by_role('button', name='# Hors-jeu').click()
+    page.get_by_role('textbox', name='Votre message').fill('Pause dans dix minutes ?')
+    page.get_by_role('button', name='Envoyer le message').click()
+    sent = table.command('chat.send')['payload']
+    assert sent['text'] == 'Pause dans dix minutes ?' and sent['channel'] == 'ooc' and not sent.get('to')
+    back_to_table(page)
+    # Le salon gardé est « Hors-jeu » : « Remettre un document » écrit quand même dans l'aventure, vers le joueur choisi.
+    open_tool(page, 'Remettre un document')
+    form = page.get_by_role('region', name='Chat de la partie')
+    form.get_by_label('Destinataire').select_option(ALICE)
+    form.get_by_label('Remettre comme document').check()
+    form.get_by_label('Titre du document').fill('La carte du baron')
+    page.get_by_role('textbox', name='🔒 Message privé').fill('Voici la carte.')
+    page.get_by_role('button', name='Envoyer en privé').click()
+    sent = [c for c in table.sent if c['type'] == 'chat.send'][-1]['payload']
+    assert sent['channel'] == 'adventure' and sent['to'] == ALICE and sent['document_title'] == 'La carte du baron'
     page.close()
 
 

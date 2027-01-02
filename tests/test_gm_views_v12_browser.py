@@ -136,7 +136,7 @@ def test_gm_narration_and_exploration_views_follow_the_validated_mockups(server,
     assert page.get_by_label('🔒 Message privé').count() == 1
     back_to_table(page)
     open_tool(page, 'Élément caché à révéler')
-    assert page.get_by_role('button', name='Révéler').count() >= 1
+    assert page.get_by_role('region', name='Élément caché à révéler').get_by_role('button', name='Révéler').count() == 1
     back_to_table(page)
     table.shot('gm-exploration-v12')
 

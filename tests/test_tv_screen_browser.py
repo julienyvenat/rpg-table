@@ -8,8 +8,6 @@ import json
 import struct
 import zlib
 
-import pytest
-
 from tests.test_modes_browser import open_tool, GM, SESSION, Table, browser, server, state, touch_targets_ok  # noqa: F401 (fixtures)
 
 LETTER = 'media:asset/00000000-0000-4000-8000-00000000a001'
@@ -120,15 +118,18 @@ def test_gm_phone_shows_a_letter_zooms_pauses_and_returns_the_tv_to_following(se
     console.get_by_role('status').filter(has_text='Image imposée').wait_for()
     console.get_by_role('button', name='×3').click()
     preview = console.locator('.screen-preview')
+    preview.scroll_into_view_if_needed()
+    phone.wait_for_timeout(200)
     box = preview.bounding_box()
-    preview.click(position={'x': box['width'] * .25, 'y': box['height'] * .75})
+    # Le toucher arrive au pixel entier : on vise le pixel du quart gauche, trois quarts bas, moins une demi-case pour que l'arrondi de l'écran tombe sur 25 % / 75 %.
+    preview.click(position={'x': round(box['x'] + box['width'] * .25) - box['x'], 'y': round(box['y'] + box['height'] * .75) - box['y'] + (-0.5)})
     phone.wait_for_timeout(200)
     body = sent[-1]
     assert body['mode'] == 'show' and body['content']['asset_ref'] == LETTER
-    assert body['zoom'] == pytest.approx({'x': .25, 'y': .75, 'scale': 3}, abs=.02)  # au pixel près : l'aperçu n'est plus au même endroit de l'écran
+    assert body['zoom'] == {'x': .25, 'y': .75, 'scale': 3}
     screen = relay(tv, body, 2, "document.querySelector('.tv-shown .tv-zoom')?.style.transform === 'scale(3)'")
     zoomed = tvpage.locator('.tv-shown .tv-zoom')
-    assert zoomed.evaluate('n => n.style.transformOrigin') == f"{round(body['zoom']['x'] * 100)}% {round(body['zoom']['y'] * 100)}%"
+    assert zoomed.evaluate('n => n.style.transformOrigin') == '25% 75%'
     gm.shot('screen-phone-zoom-390')
 
     # Pause sur une image d'ambiance (la taverne, publique), puis retour au suivi.
