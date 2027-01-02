@@ -7,7 +7,7 @@ import json
 
 import pytest
 
-from tests.test_modes_browser import ALICE, GM, SESSION, Table, browser, server, state, touch_targets_ok  # noqa: F401 (fixtures)
+from tests.test_modes_browser import back_to_table, open_tool, ALICE, GM, SESSION, Table, browser, server, state, touch_targets_ok  # noqa: F401 (fixtures)
 
 pytest.importorskip('playwright.sync_api')
 
@@ -75,6 +75,7 @@ def test_host_console_journal_commands_relief_and_settings(server, browser):
         status=200, content_type='application/json', body='{}')))
     page.goto(f'{server}/sessions/{SESSION}')
     page.get_by_text('Console de l’hôte · lecture seule').wait_for()
+    open_tool(page, 'Console de l’hôte et MJ IA')  # YVE-554 : la console est dans ☰ Outils
     root = page.get_by_role('region', name='Console de l’hôte')
     root.get_by_text('MJ IA actif').wait_for()
     # H-4: every AI GM action, hidden roll and rules referral, newest first, with filters.
@@ -107,17 +108,20 @@ def test_host_console_journal_commands_relief_and_settings(server, browser):
         page.wait_for_timeout(50)
     assert prepared and prepared[0]['lang'] == 'fr'  # OT-4: the idempotent "prépare-toi" point
     # Take over as human GM: the GM tools come back, the console stays to hand the game back.
-    assert page.locator('.quickbar').count() == 0
+    assert page.get_by_role('form', name='Raconter').count() == 0
     commands.get_by_role('button', name='✋ Reprendre la main (MJ humain)').click()
     console.last(page, '/ai/take-over')
     table.push('console.taken_over', {'suspended': True, 'controller': 'human'}, 7)
+    back_to_table(page)
     page.get_by_text('Console de l’hôte · vous menez la partie').wait_for()
-    page.locator('.quickbar').wait_for()
-    page.get_by_role('button', name='Publier la narration').wait_for()
+    page.get_by_role('form', name='Raconter').get_by_role('button', name='Publier').wait_for()
+    open_tool(page, 'Console de l’hôte et MJ IA')
     commands.get_by_role('button', name='▶ Rendre la main au MJ IA').click()
     console.last(page, '/ai/resume')
     table.push('console.resumed', {'suspended': False, 'controller': 'ai'}, 8)
+    back_to_table(page)
     page.get_by_text('Console de l’hôte · lecture seule').wait_for()
+    open_tool(page, 'Console de l’hôte et MJ IA')
 
     # H-6: relief order chosen by the host.
     relief = root.get_by_label('Relève des MJ')
@@ -161,6 +165,9 @@ def test_host_console_at_390_px_and_the_player_indicator(server, browser):
     table = host(page)
     Console(page, console_state())
     page.goto(f'{server}/sessions/{SESSION}')
+    page.get_by_text('Console de l’hôte · lecture seule').wait_for()
+    assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+    open_tool(page, 'Console de l’hôte et MJ IA')  # YVE-554 : ☰ Outils
     root = page.get_by_role('region', name='Console de l’hôte')
     root.get_by_text('Mode : Combat').wait_for()
     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
