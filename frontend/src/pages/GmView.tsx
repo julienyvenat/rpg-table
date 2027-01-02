@@ -6,7 +6,7 @@ import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import {api} from '../api';
 import {BattleMap} from '../components/BattleMap';
 import type {MapElement} from '../components/BattleMap';
-import {Feed,Initiative,ConnectionLost,Notice,PartyBar,RulesAbsent} from '../components/Common';
+import {Feed,ConnectionLost,Notice,RulesAbsent} from '../components/Common';
 import {AiIndicator,HostConsole,useAiControl} from '../components/HostConsole';
 import {ReportProblem} from '../components/ReportProblem';
 import {GmMenu,GmToolScreen} from '../components/GmMenu';
@@ -25,9 +25,7 @@ import {WorldMap} from '../components/WorldMap';
 import {GmHiddenRolls} from '../components/HiddenRolls';
 import {LootPanel} from '../components/Loot';
 import {MarketPanel} from '../components/Market';
-import {InitiativeBar} from '../components/InitiativeBar';
 import {CombatLauncher,RefusalNote,RemoveToken} from '../components/CombatLauncher';
-import {TurnEconomy} from '../components/TurnEconomy';
 import {useRulesModule} from '../hooks/useRulesModule';
 import {PresentationView} from '../components/PresentationView';
 import {PresentationConsole} from '../components/PresentationConsole';
@@ -42,7 +40,8 @@ import {DueConditions,PoseCondition,useConditionActions,useConditionCatalog} fro
 import {RulesRoll} from '../components/RulesRolls';
 import {GmRolls} from '../components/RollDisplay';
 import {CampaignDiceMode} from '../components/OneClick';
-import {GmRangeRequests} from '../components/Ranges';
+import {GmRangeRequests,RangeRequestCards} from '../components/Ranges';
+import {CombatCard} from '../components/GmCombat';
 import {VisionControls} from '../components/Vision';
 import {StoryStage} from '../components/StoryStage';
 import {TurnPause} from '../components/TurnPause';
@@ -63,7 +62,7 @@ import {MODES,ORDER,label,op} from '../modes';
 import {useNextView} from '../hooks/useNextView';
 import type {Table} from '../hooks/useTable';
 import {useViewTiming,viewRequested} from '../timings';
-import type {Element,Mode,Rect,Snapshot} from '../types';
+import type {Element,Event,Mode,Rect,Snapshot} from '../types';
 import {partyCells} from '../effects/cells';
 
 export function GmView({table}:{table:Table}){
@@ -114,11 +113,8 @@ export function GmView({table}:{table:Table}){
   const loot=useLoot(table);
   const market=useMarket(table);
   const catalog=useConditionCatalog(table),conditionActions=useConditionActions(table),module=useRulesModule(table);
-  const pose=host?null:<><PoseCondition table={table} catalog={catalog} gm/><CampaignDiceMode table={table}/><RulesRoll table={table} catalog={catalog} rollers={snapshot.tokens} targets={snapshot.tokens}/></>;
   const combat=snapshot.phase==='combat';
   const map=<section className="panel map-panel"><div className="section-title"><h2>Carte complète</h2><span className={'phase-tag '+(combat?'combat':'')}>{combat?'⚔ Combat · ':''}Vue MJ · tout est visible</span></div>
-    {snapshot.combat&&<InitiativeBar snapshot={snapshot} subject={me!.subject} lang={table.lang} session={session} gm/>}
-    <TurnEconomy snapshot={snapshot} token={snapshot.tokens.find(t=>t.id===snapshot.combat?.active_token_id)} lang={table.lang} module={module} editable={!host} titled send={send}/>
     <BattleMap snapshot={snapshot} session={session} subject={me!.subject} role="gm" lang={table.lang} move={move} readonly={host} fog={host?undefined:fogChange} terrain={host?undefined:terrainChange} fx={staging.fx.visual&&!staging.reduced} handle={mapHandle} zones={game.zones}
       conditions={catalog.byId} roundSeconds={catalog.roundSeconds} reveal={host?undefined:conditionActions.reveal} remove={host?undefined:conditionActions.remove} clouds={clouds}
       measures={game.measures} ruler={measure.ruler} onMeasure={measure.onMeasure} drawings={game.drawings} drawTool={draw.drawTool} onDraw={draw.onDraw}/>
@@ -144,13 +140,18 @@ export function GmView({table}:{table:Table}){
     {id:'tele',group:'Table',label:'Relier une télé',icon:'⇄',render:()=><><TvLink table={table}/><ScreenConsole table={table}/></>},
     {id:'presentation',group:'Table',label:'Présentation',icon:'◧',render:()=><><PresentationView session={session}/>{!host&&<PresentationConsole session={session} csrf={me!.csrf_token} npcs={choices.choices}/>}</>},
     {id:'ambiance',group:'Table',label:'Pupitre d’ambiance et musique',icon:'♪',render:()=><AmbianceConsole table={table}/>},
+    ...(host?[]:[{id:'lieu',group:'Table',label:'Image et ambiance du lieu',icon:'▨',render:()=><Publish table={table}/>} as GmTool]),
     {id:'scenario',group:'Préparation',label:'Scénario',icon:'✎',render:()=><Notes snapshot={snapshot} send={send} readonly={host}/>},
     {id:'prepare',group:'Préparation',label:'Contenu préparé et à venir',icon:'▤',render:()=><><Prepared table={table} readonly={host} offScript={Boolean(snapshot.notes?.off_script)}/><Upcoming table={table} readonly={host}/></>},
+    {id:'elements',group:'Préparation',label:'Éléments et lieux',icon:'◇',render:()=><><Elements snapshot={snapshot} send={send} readonly={host}/><Places snapshot={snapshot} send={send} readonly={host}/></>},
+    ...(host?[]:[{id:'pions',group:'Préparation',label:'Pions',icon:'♙',render:()=><Tokens table={table} choices={choices}/>} as GmTool]),
     ...(host?[]:[{id:'tables',group:'Préparation',label:'Tables aléatoires',icon:'⚅',render:()=><RandomTablesPanel table={table}/>} as GmTool]),
     {id:'jets',group:'Règles',label:'Jets cachés et demandes de jet',icon:'⚄',render:()=><>{!host&&<SecretRoll table={table}/>}<GmHiddenRolls table={table} rolls={rolls} players={players} host={host}/></>},
     ...(host?[]:[
       {id:'des',group:'Règles',label:'Dés et jets de règles',icon:'⚀',render:()=><><CampaignDiceMode table={table}/><RulesRoll table={table} catalog={catalog} rollers={snapshot.tokens} targets={snapshot.tokens}/><Dice table={table}/></>},
       {id:'etats',group:'Règles',label:'Poser un état',icon:'◆',render:()=><PoseCondition table={table} catalog={catalog} gm/>}] as GmTool[]),
+    {id:'carte',group:'Règles',label:'Carte : brouillard, niveau, vision et zones',icon:'▦',render:()=><>{!host&&<><Fog snapshot={snapshot} send={send}/><MapLevel snapshot={snapshot} send={send}/></>}<HiddenZones snapshot={snapshot} send={send} readonly={host}/><GmZones table={table} readonly={host}/><ActiveZones table={table} zones={active.zones} gm readonly={host} onMove={setMoving}/><VisionControls table={table} readonly={host}/></>},
+    {id:'portees',group:'Règles',label:'Demandes d’exception de portée',icon:'⌖',render:()=><GmRangeRequests table={table} readonly={host}/>},
     {id:'temps',group:'Règles',label:'Temps et repos',icon:'⧗',sub:<GameClock table={table} gm/>,render:()=><><RulesPanel table={table} readonly={host} steps={mode!=='narration'}/>{!host&&<TimePanel table={table}/>}</>},
     {id:'butin',group:'Joueurs',label:'Butin',icon:'◈',render:()=><LootPanel table={table} loot={loot} gm nameOf={refName}/>},
     {id:'marche',group:'Joueurs',label:'Marché',icon:'⚖',render:()=><MarketPanel table={table} market={market} gm nameOf={refName}/>},
@@ -205,7 +206,6 @@ export function GmView({table}:{table:Table}){
       {aiTable&&<AiIndicator control={control}/>}
       {aiTable&&<HostConsole table={table} players={players} members={members} alerts/>}
       <DueConditions table={table} catalog={catalog} remove={host?undefined:conditionActions.remove}/>
-      {mode==='combat'&&<GmRangeRequests table={table} readonly={host}/>}
       {mode==='narration'&&<div className="columns gm-narration">
         <div className="column story-column"><RecapPanel table={table} events={game.events} canRead={context!.gm_type==='human'}/>
           <StoryStage events={game.events} scenes={table.publications.filter(item=>item.media?.kind==='scene').map(item=>({...item,payload:item.media}))} base={table.base} visual={staging.fx.visual} card={staging.sceneCard} gm pending={table.pending}/>
@@ -215,15 +215,13 @@ export function GmView({table}:{table:Table}){
           <AdviceCard consult={consult} table={table}/></div>
       </div>}
       {mode==='exploration'&&<div className="columns">
-        <div className="column">{snapshot.map.world_map?<WorldMap table={table} base={table.base} lang={table.lang} gm shared={snapshot.map.world_map} snapshot={snapshot} onNavigate={host?undefined:goTo} csrf={host?undefined:table.me?.csrf_token}/>:<><Breadcrumb map={snapshot.map}/>{map}</>}<GmZones table={table} readonly={host}/><ActiveZones table={table} zones={active.zones} gm readonly={host} onMove={setMoving}/><VisionControls table={table} readonly={host}/>{!host&&<><MapLevel snapshot={snapshot} send={send}/><Fog snapshot={snapshot} send={send}/></>}</div>
-        <div className="column"><Elements snapshot={snapshot} send={send} readonly={host}/><Places snapshot={snapshot} send={send} readonly={host}/>{!host&&<><Tokens table={table} choices={choices}/><Publish table={table}/></>}{pose}{feed}</div>
+        <div className="column">{snapshot.map.world_map?<WorldMap table={table} base={table.base} lang={table.lang} gm shared={snapshot.map.world_map} snapshot={snapshot} onNavigate={host?undefined:goTo} csrf={host?undefined:table.me?.csrf_token}/>:<><Breadcrumb map={snapshot.map}/>{map}</>}</div>
+        <div className="column"><HiddenHere snapshot={snapshot} send={send} readonly={host}/><PlayersCard table={table} names={choices.names} audio={audio} chat={chat}/><LastMessage table={table} players={players}/></div>
       </div>}
       {mode==='combat'&&<div className="columns">
-        <div className="column">{map}<GmZones table={table} readonly={host}/><ActiveZones table={table} zones={active.zones} gm readonly={host} onMove={setMoving}/><VisionControls table={table} readonly={host}/></div>
-        <div className="column"><section className="panel"><div className="section-title"><h2>Initiative</h2><span>{snapshot.combat?`Round ${snapshot.combat.round}`:'Hors combat'}</span></div>
-          <Initiative snapshot={snapshot} party={table.party} gm/></section>
-          <section className="panel"><h2>Points de vie</h2><PartyBar table={table} compact/></section>
-          {pose}{!host&&<Dice table={table}/>}{feed}</div>
+        <div className="column">{map}</div>
+        <div className="column">{snapshot.combat?<CombatCard table={table} module={module} readonly={host}/>:<PlayersCard table={table} names={choices.names} audio={audio} chat={chat}/>}
+          <RangeRequestCards table={table} readonly={host}/></div>
       </div>}
     </main>
     {!open&&(host?<p className="gm-composer host-note" role="status">Le MJ IA mène la partie : vous observez. « Reprendre la main » est en tête de ☰ Outils.</p>
@@ -390,21 +388,27 @@ const KINDS:[Element['kind'],string][]=[['clue','Indice'],['item','Objet'],['tra
 function Elements({snapshot,send,readonly=false}:{snapshot:Snapshot;send:(type:string,payload:Record<string,unknown>)=>boolean;readonly?:boolean}){
   const [kind,setKind]=useState<Element['kind']>('clue'),[name,setName]=useState(''),[detail,setDetail]=useState(''),[x,setX]=useState(''),[y,setY]=useState('');
   const create=(e:React.FormEvent)=>{e.preventDefault();const placed=x!==''&&y!=='';if(send('element.create',{kind,label:{fr:name},detail,visibility:'gm',...(placed?{x:Number(x),y:Number(y)}:{})})){setName('');setDetail('');}};
-  const zones=snapshot.fog.hidden||[];
-  const terrain=snapshot.difficult_terrain?.zones||[];
   const order=[...snapshot.elements].sort((a,b)=>Number(b.kind==='trap')-Number(a.kind==='trap'));
-  return <section className="panel"><h2>Éléments cachés</h2>
+  return <section className="panel"><h2>Éléments préparés</h2>
     {order.length?<ul className="list">{order.map(e=><li key={e.id} className={e.visibility==='gm'?'hidden':''}><span>{label(e.label)} <small>{KINDS.find(k=>k[0]===e.kind)?.[1]}{e.x!=null?` · ${e.x},${e.y}`:''}{e.visibility==='gm'?' · caché':' · révélé'}</small></span>
       {!readonly&&<span className="row"><button className="secondary small" onClick={()=>send('element.update',{element_id:e.id,visibility:e.visibility==='gm'?'public':'gm'})}>{e.visibility==='gm'?'Révéler':'Recacher'}</button><button className="quiet small" aria-label={'Supprimer '+label(e.label)} onClick={()=>send('element.delete',{element_id:e.id})}>✕</button></span>}</li>)}</ul>:<p className="muted">Aucun élément préparé.</p>}
     {!readonly&&<form onSubmit={create}><div className="fields"><label>Type<select value={kind} onChange={e=>setKind(e.target.value as Element['kind'])}>{KINDS.map(([k,n])=><option key={k} value={k}>{n}</option>)}</select></label><label>Nom<input required maxLength={200} value={name} onChange={e=>setName(e.target.value)}/></label></div>
       <label>Détail révélé aux joueurs<input maxLength={1000} value={detail} onChange={e=>setDetail(e.target.value)}/></label>
       <div className="fields"><label>Colonne (option)<input type="number" min={0} max={snapshot.map.width-1} value={x} onChange={e=>setX(e.target.value)}/></label><label>Ligne (option)<input type="number" min={0} max={snapshot.map.height-1} value={y} onChange={e=>setY(e.target.value)}/></label></div>
       <button className="secondary">Ajouter (caché)</button></form>}
-    <h3>Zones cachées</h3>
+  </section>;
+}
+
+/** Zones cachées et terrain difficile tracés sur la carte : la liste, pour les révéler, les retirer ou les relire (☰ Règles). */
+function HiddenZones({snapshot,send,readonly=false}:{snapshot:Snapshot;send:(type:string,payload:Record<string,unknown>)=>boolean;readonly?:boolean}){
+  const zones=snapshot.fog.hidden||[];
+  const terrain=snapshot.difficult_terrain?.zones||[];
+  return <section className="panel">
+    <h2>Zones cachées</h2>
     {zones.length?<ul className="list">{zones.map((r,i)=><li key={i} className="hidden"><span>Zone cachée <small>{r.x},{r.y} · {r.w}×{r.h}</small></span>
       {!readonly&&<button className="secondary small" onClick={()=>send('fog.update',{fog:zones.filter((_,j)=>j!==i)})}>Révéler</button>}</li>)}</ul>
       :<p className="muted small">Aucune zone cachée. Sur la carte, « Cacher une zone » en trace une.</p>}
-    <h3>Terrain difficile</h3>
+    <h2>Terrain difficile</h2>
     {terrain.length?<ul className="list">{terrain.map((z,i)=><li key={z.id}><span>Terrain difficile {i+1} <small>compte double, ou selon la règle maison</small></span>
       {!readonly&&<button className="secondary small" onClick={()=>send('terrain.update',{difficult_terrain:terrain.filter(o=>o.id!==z.id)})}>Retirer</button>}</li>)}</ul>
       :<p className="muted small">Aucun terrain difficile. Sur la carte, « Terrain difficile » trace une zone de boue ou d’éboulis.</p>}
@@ -422,6 +426,37 @@ function Places({snapshot,send,readonly=false}:{snapshot:Snapshot;send:(type:str
     {!readonly&&places.length>left.length&&<details><summary className="small">Lieux visités</summary><ul className="list">{places.filter(e=>e.visited).map(e=><li key={e.id}><span>{label(e.label)}</span>
       <button className="quiet small" onClick={()=>send('element.update',{element_id:e.id,visited:false})}>Pas visité</button></li>)}</ul></details>}
   </section>;
+}
+
+/** Exploration, à droite : tout ce que les joueurs ne voient pas encore, un bouton « Révéler » chacun. Ajouter un élément ou un pion
+ *  se fait dans ☰ Préparation. Les lieux révélés mais pas visités, et « Recacher », restent dans ☰ Préparation › Éléments et lieux. */
+function HiddenHere({snapshot,send,readonly=false}:{snapshot:Snapshot;send:Send;readonly?:boolean}){
+  const kinds:Record<string,string>={clue:'indice',item:'objet',trap:'piège',door:'passage',place:'lieu non visité',note:'note'};
+  const items=[
+    ...snapshot.elements.filter(e=>e.visibility==='gm'&&!(e.kind==='place'&&e.visited)).sort((a,b)=>Number(b.kind==='trap')-Number(a.kind==='trap'))
+      .map(e=>({key:e.id,name:label(e.label),kind:kinds[e.kind]||'élément',reveal:()=>send('element.update',{element_id:e.id,visibility:'public'})})),
+    ...snapshot.tokens.filter(t=>t.visibility==='gm').map(t=>({key:t.id,name:label(t.name),kind:'pion',
+      reveal:()=>send('token.update',{token_id:t.id.slice(6),visibility:'public'})})),
+    ...(snapshot.fog.hidden||[]).map((r,i)=>({key:'zone-'+i,name:`Zone ${r.x},${r.y} · ${r.w}×${r.h}`,kind:'zone cachée',
+      reveal:()=>send('fog.update',{fog:(snapshot.fog.hidden||[]).filter((_,j)=>j!==i)})}))];
+  return <section className="panel hidden-here" aria-label="Caché ici"><h2>Caché ici</h2>
+    {items.length?<ul className="list">{items.map(item=><li key={item.key}><span>{item.name} <small>· {item.kind}</small></span>
+      {!readonly&&<button type="button" className="secondary small" aria-label={`Révéler ${item.name}`} onClick={item.reveal}>Révéler</button>}</li>)}</ul>
+      :<p className="muted small">Rien de caché pour le moment.</p>}
+    {!readonly&&<p className="muted small">+ Ajouter un élément ou un pion : <strong>☰ Outils › Préparation</strong></p>}
+  </section>;
+}
+
+/** Exploration, à droite : le dernier message d'un joueur à la table (relu au chargement, puis en direct). */
+function LastMessage({table,players}:{table:Table;players:Player[]}){
+  const [loaded,setLoaded]=useState<Event|null>(null);
+  useEffect(()=>{if(!table.ready)return;let live=true;
+    api(table.base+'/chat?channel=adventure').then(page=>{if(live)setLoaded([...(page?.items||[])].reverse().find((e:Event)=>e.type==='chat.message'&&e.payload?.actor_sub&&!e.payload.actor_sub.startsWith('service/'))||null);}).catch(()=>{});
+    return()=>{live=false;};},[table.ready,table.base]);
+  const fresh=[...table.game.events].reverse().find(e=>e.type==='chat.message'&&e.payload?.channel!=='ooc'&&e.payload?.actor_sub&&!e.payload.actor_sub.startsWith('service/')&&e.payload.actor_sub!==table.me?.subject);
+  const last=fresh||loaded,who=last?players.find(p=>p.subject===last.payload.actor_sub)?.label:undefined;
+  return <section className="panel last-message" aria-label="Dernier message"><h2>Dernier message</h2>
+    {last?<p className="small"><strong>{who||'Un joueur'} :</strong> {last.payload.text}{last.payload.to?' (privé)':''}</p>:<p className="muted small">Aucun message des joueurs pour l’instant.</p>}</section>;
 }
 
 function Tokens({table,choices}:{table:Table;choices:ReturnType<typeof useChoices>}){
