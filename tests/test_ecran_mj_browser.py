@@ -169,6 +169,7 @@ def test_ask_a_roll_opens_the_hidden_rolls_tool(server, browser):
 def test_narration_right_column_scene_next_scene_players_and_edit(server, browser):
     page, table = arrive(browser, server)
     scene = page.get_by_role('region', name='Scène en cours')
+    assert scene.evaluate('e => getComputedStyle(e).position') == 'static'  # la carte n'est pas l'encart « Nouvelle scène » superposé
     assert 'Les urnes sont scellées.' in scene.inner_text() and 'La salle des urnes' in scene.inner_text() and 'Récupérer la relique' in scene.inner_text()
     assert scene.get_by_role('button', name='Scène suivante : Le phare').is_visible()
     page.route('**/scenes/b/launch', lambda route: (table.sent.append({'type': 'launch', 'payload': route.request.post_data_json}), route.fulfill(status=200, content_type='application/json', body='{}')))
@@ -185,11 +186,12 @@ def test_narration_right_column_scene_next_scene_players_and_edit(server, browse
 
 
 def test_with_an_ai_gm_the_host_sees_the_same_screen_read_only_and_takes_over_from_the_menu(server, browser):
-    page, table = arrive(browser, server, gm_type='ai', agents_ready=True)
+    page, table = arrive(browser, server, wide=False, gm_type='ai', agents_ready=True)
     page.route('**/console/ai/take-over', lambda route: (table.sent.append({'type': 'take-over', 'payload': route.request.post_data_json}), route.fulfill(status=200, content_type='application/json', body='{}')))
     assert page.get_by_role('form', name='Raconter').count() == 0  # lecture seule : pas de champ
     assert page.get_by_role('region', name='Scène en cours').get_by_role('button', name='Modifier').count() == 0
     assert page.get_by_text('Le MJ IA mène la partie : vous observez.').is_visible()
+    assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')  # les trois modes de l'hôte tiennent en 390 px
     menu = open_tools(page)
     first = menu.locator('ul').first.get_by_role('button')
     assert first.text_content().strip().endswith('Reprendre la main')
