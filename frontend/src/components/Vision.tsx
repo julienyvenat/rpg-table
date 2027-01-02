@@ -4,6 +4,7 @@ import {useCallback,useEffect,useState} from 'react';
 import {api} from '../api';
 import {op} from '../modes';
 import type {Table} from '../hooks/useTable';
+import {metres,shown} from './TurnEconomy';
 import type {AmbianceSetting,Token} from '../types';
 
 const AMBIANCES:[AmbianceSetting|'',string][]=[['clock','Suivre l’horloge'],['day','Jour'],['dusk','Crépuscule'],['night','Nuit'],['underground','Souterrain'],['','Éclairage désactivé (tout est éclairé)']];
@@ -74,7 +75,7 @@ export function VisionControls({table,readonly=false}:{table:Table;readonly?:boo
       {AMBIANCES.map(([value,text])=><option key={value} value={value}>{text}</option>)}</select></label>
     {gm.ambiance&&<p className="muted small">En ce moment : {AMBIANCES.find(([v])=>v===gm.ambiance)?.[1]}</p>}
     {walls.lights.length>0&&<fieldset><legend>Lumières de la carte</legend>{walls.lights.map(light=><label key={light.id} className="check">
-      <input type="checkbox" checked={light.on} disabled={readonly} onChange={e=>post('/lights/toggle',{light_id:light.id,on:e.target.checked})}/>{light.id} ({light.bright} / {light.dim} ft)</label>)}</fieldset>}
+      <input type="checkbox" checked={light.on} disabled={readonly} onChange={e=>post('/lights/toggle',{light_id:light.id,on:e.target.checked})}/>{light.id} ({table.lang==='en'?`${light.bright} / ${light.dim} ft`:`${shown(metres(light.bright))} / ${shown(metres(light.dim))}`})</label>)}</fieldset>}
     {doors.length>0&&<fieldset><legend>Portes</legend>{doors.map(door=><div key={door.id} className="door-row">
       <span>{door.id}{door.secret?(door.discovered?' · secrète, découverte':' · secrète'):''}{door.dc!=null?` · DD ${door.dc}`:''}</span>
       <select aria-label={`État de la porte ${door.id}`} value={door.door||'closed'} disabled={readonly} onChange={e=>post('/doors',{wall_id:door.id,door:e.target.value})}>

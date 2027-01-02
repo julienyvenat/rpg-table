@@ -440,6 +440,22 @@ def test_states_slots_resources_hit_dice_and_initiative_are_folded_at_the_bottom
     page.close()
 
 
+def test_class_resources_are_named_in_french_and_an_unknown_one_stays_readable(server, browser, monkeypatch):
+    """YVE-568, critère 3 : « Second souffle : 1 » et non « second wind » ; une clé inconnue garde le repli lisible."""
+    from tests.test_modes_browser import PARTY
+    monkeypatch.setitem(PARTY['characters'][0]['detail'], 'class_resources', {
+        'class/fighter/second_wind': 1, 'class/fighter/action_surge': 0, 'class/warlock/mystic_arcanum_6': 1, 'class/mage/new-trick': 2})
+    page, table, resolved = arrive(browser, server, snapshot=state('narration'))
+    fiche(page, server)
+    more = page.locator('details.sheet-more')
+    more.get_by_text('États · Ressources · Initiative').click()
+    chips = more.get_by_role('heading', name='Ressources').locator('xpath=following-sibling::ul[1]/li')
+    assert [c.inner_text() for c in chips.all()] == ['Second souffle : 1', 'Fougue : 0', 'Arcanum mystique (niveau 6) : 1', 'new trick : 2']
+    assert 'second wind' not in more.inner_text()
+    assert not table.errors, table.errors
+    page.close()
+
+
 def test_a_secret_request_sends_the_roll_to_the_gm_and_the_player_never_sees_the_result(server, browser):
     """Critère 9 : jet secret décidé par le MJ ; le joueur voit « Jet secret envoyé au MJ », jamais le résultat (jdr-revue-fuites)."""
     page, table, resolved = arrive(browser, server, snapshot=state('narration'))

@@ -122,3 +122,41 @@ def test_lot3_round_tokens_rings_initials_hit_points_and_silhouette():
             browser.close()
     finally:
         server.shutdown(); server.server_close()
+
+
+def test_yve568_distances_are_metres_on_a_french_screen_and_feet_on_an_english_one():
+    """YVE-568, critère 2 : « 9 m (6 cases) » au lieu de « 30 ft (6 cases) » (5 ft = 1,5 m) ; une carte en mètres reste en mètres."""
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            raw = (MODULE.parent / self.path[1:]).read_bytes() if self.path in ('/battlemap.js', '/drawing.js') else b'<!doctype html><meta charset="utf-8">'
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/javascript' if self.path.endswith('.js') else 'text/html')
+            self.end_headers(); self.wfile.write(raw)
+        def log_message(self, *args):
+            pass
+    server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        with sync_playwright() as p:
+            browser = p.chromium.launch(headless=True)
+            page = browser.new_page()
+            page.goto(f'http://127.0.0.1:{server.server_port}/')
+            result = page.evaluate("""async () => {
+                const {moveBudget, distanceDisplay} = await import('/battlemap.js');
+                const token = {id: 't1'}, feet = {map: {unit: 'ft', distance_per_cell: 5}}, metres = {map: {unit: 'm', distance_per_cell: 1.5}};
+                const combat = {active_token_id: 't1', moved_ft: 5, order: [{token_id: 't1', walk_speed_ft: 30}]};
+                return {fr: moveBudget(token, 6, feet, 'fr').text, en: moveBudget(token, 6, feet, 'en').text, one: moveBudget(token, 1, feet, 'fr').text,
+                        turn: moveBudget(token, 2, {...feet, combat}, 'fr'), turnEn: moveBudget(token, 2, {...feet, combat}, 'en'),
+                        metric: moveBudget(token, 6, metres, 'fr').text, metricEn: moveBudget(token, 6, metres, 'en').text,
+                        units: [distanceDisplay(feet.map, 'fr'), distanceDisplay(feet.map, 'en'), distanceDisplay(metres.map, 'en')]};
+            }""")
+            browser.close()
+    finally:
+        server.shutdown()
+    assert result['fr'] == '9 m (6 cases)' and result['one'] == '1,5 m (1 case)'
+    assert result['en'] == '30 ft (6 squares)'
+    assert result['turn']['text'] == '3 m (2 cases) / reste 4,5 m' and result['turn']['over'] is False
+    assert result['turnEn']['text'] == '10 ft (2 squares) / 15 ft left'
+    assert result['metric'] == '9 m (6 cases)' and result['metricEn'] == '9 m (6 squares)'
+    assert 'ft' not in result['fr'] + result['turn']['text'] + result['metric']
+    assert result['units'] == [{'unit': 'm', 'factor': 0.3}, {'unit': 'ft', 'factor': 1}, {'unit': 'm', 'factor': 1}]

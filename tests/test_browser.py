@@ -262,6 +262,31 @@ def test_browser_context_says_whether_the_reader_already_has_a_seat(browser_app,
     assert (calls==[]) is (role=='gm')
 
 
+@pytest.mark.parametrize('query,name',[('','Démo · Le Phare des Brumes'),('?lang=fr','Démo · Le Phare des Brumes'),
+                                       ('?lang=en','Demo · The Mist Lighthouse')])
+def test_browser_context_asks_the_hub_for_the_name_in_the_screen_language(browser_app,query,name):
+    """YVE-568 : le hub répond en anglais sans `lang` ; la table le lui demande dans la langue de l'écran (français par
+    défaut) et recopie le nom reçu."""
+    app,origin,tokens=browser_app
+    cookie='local-main-cookie'
+    session=str(uuid4()); campaign=str(uuid4())
+    with app.state.browser.db() as db:
+        db.execute('INSERT INTO browser_session VALUES (?,?,?,?)',(digest(cookie),'secret-server-token','user/alice',time()+900))
+    async def authorize(actor,ident,rid,**kwargs):
+        names={'fr':'Démo · Le Phare des Brumes','en':'Demo · The Mist Lighthouse'}
+        return {'role':'gm','campaign_ref':'campaign/'+campaign,'gm_type':'ai','participants':[],
+                'session':{'id':'session/'+session,'state':'running','name':names[kwargs.get('lang','en')]}}
+    async def owners(value,ident,rid):
+        return {}
+    async def rules_notice(value,rid):
+        return None
+    app.state.hub.authorize,app.state.hub.owners,app.state.sources.rules_notice=authorize,owners,rules_notice
+    with TestClient(app,base_url=origin) as client:
+        client.cookies.set(app.state.browser.cookie,cookie)
+        response=client.get('/api/v1/sessions/'+session+'/browser-context'+query)
+    assert response.status_code==200 and response.json()['name']==name
+
+
 def test_static_bundle_is_cacheable_so_a_prefetch_from_the_hub_is_reused(browser_app):
     """ART-4 : le bundle public (aucun secret) est gardé par le navigateur ; la page de jeu et l'API restent en no-store."""
     app,origin,tokens=browser_app
