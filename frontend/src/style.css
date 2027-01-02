@@ -610,4 +610,5 @@ article.undone p{text-decoration:line-through;opacity:.65}
 .gm-composer .voice-pill{position:absolute;right:.8rem;top:-3.2rem}
 .scene-current .scene-now{font-size:1.05rem;margin:.2rem 0}.scene-current .controls{display:flex;flex-wrap:wrap;gap:.5rem}
 .players-card .list small{color:var(--muted)}.advice-card{border-color:var(--private)}
-@media(max-width:900px){.gm-composer{flex-wrap:wrap}.gm-composer textarea{flex-basis:100%;order:3}.gm>.bar{flex-wrap:wrap}}
+@media(max-width:900px){.gm-composer{flex-wrap:wrap}.gm-composer textarea{flex-basis:100%;order:-1}.gm-composer .composer-to{flex:1 1 7rem;min-width:0}.gm>.bar{flex-wrap:wrap}}
+@media(max-width:520px){.gm>.bar .mode-switch{order:9;flex:1 0 100%}.gm>.bar .mode-button{flex:1}.gm-composer button{padding:.5rem .7rem;letter-spacing:.04em;font-size:.72rem}}

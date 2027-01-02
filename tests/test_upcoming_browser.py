@@ -5,7 +5,7 @@ import json
 import pytest
 
 from tests.test_gm_views_v12_browser import gm_state
-from tests.test_modes_browser import GM, SESSION, Table, browser, server, state  # noqa: F401 (fixtures)
+from tests.test_modes_browser import open_tool, GM, SESSION, Table, browser, server, state  # noqa: F401 (fixtures)
 from tests.test_scenes_browser import CATALOG, Scenes
 
 pytest.importorskip('playwright.sync_api')
@@ -42,6 +42,7 @@ def test_gm_validates_and_corrects_what_is_coming_and_the_panel_follows_the_serv
     Scenes(page, json.loads(json.dumps(CATALOG)))
     panel = Panel(page, [json.loads(json.dumps(LINE)), json.loads(json.dumps(MAP))])
     page.goto(f'{server}/sessions/{SESSION}')
+    open_tool(page, 'Contenu préparé et à venir')  # YVE-554 : ☰ Outils
     region = page.get_by_role('region', name='À venir')
     region.get_by_text('Mara guette sur la falaise.').wait_for()
     region.get_by_text('Proposé par le MJ IA : à jouer en premier').wait_for()
