@@ -9,7 +9,7 @@ from uuid import uuid4
 
 from rpg_table.browser import digest
 from tests.test_hidden_tab_browser import BRUNHILD, PLAYER, open_as, seat
-from tests.test_tv_browser import HOST, browser, table  # noqa: F401 (fixtures)
+from tests.test_tv_browser import HOST, browser, shot, table  # noqa: F401 (fixtures)
 
 BOB = 'user/' + str(uuid4())
 BRAM = 'characters:character/' + str(uuid4())
@@ -115,6 +115,49 @@ def test_a_private_draft_stays_private_after_a_tool_and_the_gm_still_writes_out_
                                arg=[table.session, OOC], timeout=15000)
         rows = bram.evaluate(f"fetch('/api/v1/sessions/{table.session}/events?limit=200').then(r => r.text())")
         assert DRAFT not in rows and DRAFT not in bram.content(), 'le brouillon privé est parti à toute la table'
+        assert not any(page.errors for page in (gm, brunhild, bram))
+    finally:
+        for context in contexts:
+            context.close()
+
+
+HIDDEN = 'Trappe sous le varech'
+
+
+def test_a_hidden_element_reaches_no_player_before_reveal_and_reaches_both_after(table, browser):
+    """YVE-555, skill jdr-revue-fuites : « Caché ici » ne révèle qu'au clic de « Révéler ». Avant, ni la page ni l'API des évènements
+    des deux joueurs ne portent le nom de l'élément ; après, les deux le reçoivent."""
+    cookies = seat_three(table)
+    contexts = []
+    try:
+        gm_context, gm = open_as(table, browser, cookies['gm'])
+        contexts.append(gm_context)
+        brunhild_context, brunhild = open_as(table, browser, cookies['player'], viewport=(390, 844))
+        contexts.append(brunhild_context)
+        bram_context, bram = open_as(table, browser, cookies['bob'], viewport=(390, 844))
+        contexts.append(bram_context)
+        for page in (brunhild, bram):
+            page.get_by_role('button', name='Passer', exact=True).click(timeout=15000)
+        gm.get_by_role('group', name='Mode de la table').get_by_role('button', name='Exploration').click()
+        gm.get_by_role('button', name='Outils', exact=True).click()
+        gm.get_by_role('dialog', name='Outils').get_by_role('button', name='Éléments et lieux').click()
+        gm.get_by_label('Nom').fill(HIDDEN)
+        gm.get_by_role('button', name='Ajouter (caché)').click()
+        gm.get_by_role('button', name='Retour à la table').click()
+        hidden = gm.get_by_role('region', name='Caché ici')
+        hidden.get_by_text(HIDDEN).wait_for(timeout=15000)
+        for page in (brunhild, bram):
+            page.locator('.mode-pill, .bar').first.wait_for()
+        brunhild.wait_for_timeout(1500)  # le temps à la création cachée d'arriver, si elle fuyait
+        for page in (brunhild, bram):
+            assert HIDDEN not in page.content(), 'l’élément caché est arrivé au joueur avant « Révéler »'
+            rows = page.evaluate(f"fetch('/api/v1/sessions/{table.session}/events?limit=200').then(r => r.text())")
+            assert HIDDEN not in rows
+        hidden.get_by_role('button', name=f'Révéler {HIDDEN}').click()
+        shot(gm, 'yve555-reveal-1280')
+        for page in (brunhild, bram):
+            page.get_by_text(HIDDEN).first.wait_for(timeout=15000)
+        assert hidden.get_by_text(HIDDEN).count() == 0  # plus caché : il quitte la liste
         assert not any(page.errors for page in (gm, brunhild, bram))
     finally:
         for context in contexts:

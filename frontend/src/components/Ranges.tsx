@@ -101,6 +101,26 @@ export function AskGm({table,user,target,weapon,request}:{table:Table;user:strin
 
 function names(snapshot:Snapshot){return Object.fromEntries(snapshot.tokens.map(t=>[t.id,label(t.name)]));}
 
+/** YVE-555, écran du MJ en combat : une carte « Demande de X » par demande en attente, « Refuser / Accorder » d'un clic
+ *  (la raison reste facultative). Le réglage de séance et l'historique sont dans ☰ Règles (GmRangeRequests). L'hôte d'un MJ IA
+ *  voit la demande et ce que le MJ IA en a décidé, sans boutons. */
+export function RangeRequestCards({table,readonly=false}:{table:Table;readonly?:boolean}){
+  const snapshot=table.game.snapshot!,requests=useRangeRequests(table),who=names(snapshot);
+  const [reasons,setReasons]=useState<Record<string,string>>({});
+  const decide=(item:RangeRequest,accepted:boolean)=>table.mutate(`/range-requests/${item.id.replace('range-request/','')}/decision`,
+    {accepted,...(reasons[item.id]?.trim()?{reason:reasons[item.id].trim()}:{})});
+  const shown=requests.filter(r=>r.status==='pending').concat(readonly?requests.filter(r=>r.status!=='pending').slice(-3):[]);
+  return <>{shown.map(item=><section key={item.id} className="panel gold-card range-card" aria-label={`Demande de ${who[item.user]||'personnage'}`}>
+    <h2>Demande de {who[item.user]||'personnage'}</h2>
+    <p className="small">{item.label||'Attaque'} contre {who[item.target]||'cible'} : {rangeNote(item.range,item.range?.approximate)}.</p>
+    {item.status==='pending'&&!readonly?<>
+      <input aria-label="Raison (facultatif)" placeholder="Raison (facultatif)" maxLength={500} value={reasons[item.id]||''} onChange={event=>setReasons({...reasons,[item.id]:event.target.value})}/>
+      <div className="controls"><button type="button" className="quiet" disabled={table.busy} onClick={()=>decide(item,false)}>Refuser</button>
+        <button type="button" disabled={table.busy} onClick={()=>decide(item,true)}>Accorder</button></div></>
+      :<small>{{pending:'en attente',accepted:'accordée',refused:'refusée',used:'utilisée'}[item.status]}{item.decided_by==='ai'?' par le MJ IA':''}{item.reason?` : ${item.reason}`:''}</small>}
+  </section>)}</>;
+}
+
 /** MD-13 : le MJ humain accepte ou refuse d'un clic ; il peut couper les demandes pour la séance. Avec le MJ IA, l'hôte
  *  voit les demandes et ce que le MJ IA en a décidé (MD-14). */
 export function GmRangeRequests({table,readonly=false}:{table:Table;readonly?:boolean}){

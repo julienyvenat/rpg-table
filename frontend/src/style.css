@@ -612,3 +612,13 @@ article.undone p{text-decoration:line-through;opacity:.65}
 .players-card .list small{color:var(--muted)}.advice-card{border-color:var(--private)}
 @media(max-width:900px){.gm-composer{flex-wrap:wrap}.gm-composer textarea{flex-basis:100%;order:-1}.gm-composer .composer-to{flex:1 1 7rem;min-width:0}.gm>.bar{flex-wrap:wrap}}
 @media(max-width:520px){.gm>.bar .mode-switch{order:9;flex:1 0 100%}.gm>.bar .mode-button{flex:1}.gm-composer button{padding:.5rem .7rem;letter-spacing:.04em;font-size:.72rem}}
+/* YVE-555 : écran du MJ en exploration et en combat. */
+.hidden-here .list li,.combat-card .gm-initiative li{align-items:center}
+.combat-card .gm-initiative{display:grid;gap:.3rem;padding:0;margin:0 0 .6rem;list-style:none}
+.combat-card .gm-initiative li{display:flex;flex-wrap:wrap;gap:.5rem;padding:.2rem .5rem;border-radius:8px}
+.combat-card .gm-initiative li.foe .who strong{color:var(--danger)}
+.combat-card .gm-initiative .who{flex:1;min-width:0}
+.combat-card .hp-toggle{min-height:44px;margin-left:auto;white-space:nowrap}
+.combat-card .combatant-detail{flex-basis:100%;display:grid;gap:.2rem;padding:0 0 .3rem 2.5ch}
+.combat-card>.controls{margin:.6rem 0}.combat-card>.controls button:last-child{flex:1}
+.range-card{border-color:var(--gold)}.range-card .controls button{flex:1}.range-card input{width:100%;margin:.3rem 0}

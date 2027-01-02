@@ -13,7 +13,7 @@ import pytest
 from playwright.sync_api import expect, sync_playwright
 
 from tests.support.human_stack import human_world
-from tests.test_modes_browser import open_tool, see_map
+from tests.test_modes_browser import back_to_table, open_tool, see_map
 from tests.support.creation_choices import valid_choices
 
 
@@ -62,6 +62,7 @@ def test_real_sso_two_players_mobile_authority_replay_and_logout(tmp_path):
             # v1.2: the Pions panel only exists in Exploration; new tokens are secret by default.
             mode=gm.get_by_role('group',name='Mode de la table')
             mode.get_by_role('button',name='Exploration',exact=True).click()
+            open_tool(gm,'Pions')  # YVE-555 : le panneau des pions est dans ☰ Préparation
             pions=gm.locator('section',has=gm.get_by_role('heading',name='Pions',exact=True))
             pions.get_by_label('Caché aux joueurs').uncheck()
             pions.get_by_label('Personnage ou créature').select_option(world.ref)
@@ -69,13 +70,16 @@ def test_real_sso_two_players_mobile_authority_replay_and_logout(tmp_path):
             with gm.expect_response(lambda response:response.url.endswith('/tokens') and response.request.method=='POST') as created:
                 pions.get_by_role('button',name='Ajouter le pion').click()
             assert created.value.status==200,created.value.text()
+            back_to_table(gm)
             expect(gm.locator('rpg-battlemap').get_by_role('button',name='Elarion, 1, 1')).to_be_visible()
+            open_tool(gm,'Pions')
             pions.get_by_label('Personnage ou créature').select_option('characters:'+character['id'])
             pions.get_by_label('Nom',exact=True).fill('Liora')
             pions.get_by_label('Colonne',exact=True).fill('3')
             with gm.expect_response(lambda response:response.url.endswith('/tokens') and response.request.method=='POST') as created:
                 pions.get_by_role('button',name='Ajouter le pion').click()
             assert created.value.status==200,created.value.text()
+            back_to_table(gm)
             expect(gm.locator('rpg-battlemap').get_by_role('button',name='Liora, 3, 1')).to_be_visible()
             # v1.2 authority projection: players only watch the public map (read only); the GM moves tokens.
             dialog=alice.get_by_role('dialog',name='Carte de la table')
@@ -91,11 +95,13 @@ def test_real_sso_two_players_mobile_authority_replay_and_logout(tmp_path):
                 page.get_by_role('button',name='Fermer la carte').click()
             # Public roll from the GM in Combat mode (secret rolls stay in the GM journal).
             mode.get_by_role('button',name='Combat',exact=True).click()
+            open_tool(gm,'Dés et jets de règles')  # YVE-555 : le bloc « Dés » est dans ☰ Règles
             dice=gm.locator('section',has=gm.get_by_role('heading',name='Dés',exact=True))
             dice.get_by_label('Jet secret').uncheck()
             dice.get_by_label('Expression',exact=True).fill('1d20+2')
             dice.get_by_label('Raison',exact=True).fill('Observer le chemin')
             dice.get_by_role('button',name='Lancer',exact=True).click()
+            back_to_table(gm)
             # Live rolls are revealed in the dice tray after a short suspense; the total comes from the table.
             tray=alice.locator('.dice-tray')
             expect(tray).to_contain_text('1d20+2',timeout=5000)

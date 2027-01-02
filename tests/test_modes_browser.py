@@ -303,18 +303,22 @@ def test_gm_tablet_switches_modes_and_reveals_hidden_elements(server, browser):
     page.get_by_role('button', name='Exploration', exact=True).click()
     assert table.command('mode.set')['payload'] | {'operation_id': None} == {'operation_id': None, 'expected_version': 5, 'mode': 'exploration'}
     table.push('state.updated', {'state': state('exploration', gm=True), 'version': 6}, 4)
-    page.get_by_text('Brouillard de guerre').wait_for()
+    page.get_by_role('region', name='Caché ici').wait_for()
     # Omniscient map: the GM-only spy token is drawn for the GM.
     assert page.locator('rpg-battlemap .token', has_text='Espion caché').count() == 1
-    page.locator('.list li', has_text='Dalle piégée').get_by_role('button', name='Révéler').click()
+    page.get_by_role('region', name='Caché ici').get_by_role('button', name='Révéler Dalle piégée').click()
     reveal = table.command('element.update')['payload']
     assert reveal['visibility'] == 'public' and reveal['element_id'].endswith('e2')
+    open_tool(page, 'Carte : brouillard, niveau, vision et zones')  # YVE-555 : le brouillard fin est dans ☰ Règles
     page.get_by_role('button', name='Révéler autour du groupe').click()
     assert table.command('fog.update')['payload']['revealed'][-1] == {'x': 0, 'y': 0, 'w': 6, 'h': 7}
+    back_to_table(page)
     # CB-DA-4: the GM masks or reveals a creature's identity; players then get a silhouette or its name and portrait.
+    open_tool(page, 'Pions')  # YVE-555 : les réglages d'un pion sont dans ☰ Préparation
     page.locator('.list li', has_text='Gobelin').get_by_role('button', name='Masquer l’identité').click()
     change = table.command('token.update')['payload']
     assert change['identified'] is False and change['token_id'] == GOBLIN['id'][6:]
+    back_to_table(page)
     table.shot('gm-exploration')
     table.push('state.updated', {'state': state('combat', gm=True, combat=COMBAT), 'version': 7}, 5)
     page.get_by_role('button', name='Tour suivant').wait_for()

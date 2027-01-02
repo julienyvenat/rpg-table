@@ -11,7 +11,7 @@ from uuid import uuid4
 from rpg_table.errors import TableError
 from tests.test_drawing_live_browser import until
 from tests.test_hidden_tab_browser import BRUNHILD, open_as, seat
-from tests.test_modes_browser import HELP_SEEN_ANY, see_map
+from tests.test_modes_browser import HELP_SEEN_ANY, open_tool, see_map
 from tests.test_tv_browser import browser, shot, table  # noqa: F401 (fixtures)
 
 CORENTIN, GWEN = 'codex:npc/corentin', 'codex:npc/gwen'
@@ -91,12 +91,13 @@ def test_the_gm_leaves_out_a_token_without_stats_fights_then_removes_it_everywhe
     gm.get_by_role('button', name='Tour suivant').click()
     assert until(gm, lambda: (gm.evaluate(VERSION) or 0) > version)
     # Pendant le combat aussi, le MJ retire un pion : il quitte l'initiative, le combat continue.
-    launcher.locator('summary', has_text='Pions sur la carte').click()
+    card = gm.get_by_role('region', name='Combat en cours')  # YVE-555 : pendant le combat, la carte Initiative remplace le lanceur
+    card.locator('summary', has_text='Pions sur la carte').click()
     gm.once('dialog', lambda dialog: dialog.accept())
-    launcher.get_by_role('button', name='Retirer Gwen').click()
+    card.get_by_role('button', name='Retirer Gwen').click()
     assert until(gm, lambda: [e['token_id'] for e in table.host.get('/state').json()['combat']['order']] == [ids['Brunhild']])
-    assert until(gm, lambda: not launcher.get_by_role('button', name='Retirer Gwen').count())
-    gm.get_by_role('button', name='Terminer le combat').click()
+    assert until(gm, lambda: not card.get_by_role('button', name='Retirer Gwen').count())
+    gm.get_by_role('button', name='Fin du combat').click()
 
     # Après le combat : la table propose de revenir en exploration, en un clic.
     back = launcher.get_by_role('button', name='Revenir en exploration')
@@ -110,6 +111,7 @@ def test_the_gm_leaves_out_a_token_without_stats_fights_then_removes_it_everywhe
     see_map(phone)  # YVE-552 : ☰ Carte
     phone.locator('rpg-battlemap').wait_for(timeout=15000)
     assert until(phone, lambda: 'Corentin' in phone.evaluate(TOKENS))
+    open_tool(gm, 'Pions')  # YVE-555 : la liste des pions (et « Retirer ») est dans ☰ Préparation
     remove = gm.get_by_role('button', name='Retirer Corentin')
     gm.once('dialog', lambda dialog: dialog.dismiss())
     remove.click()

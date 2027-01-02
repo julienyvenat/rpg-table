@@ -1,5 +1,5 @@
 /** YVE-543 : le MJ choisit qui combat ; un pion sans statistiques est signalé avant et n'empêche pas les autres de combattre.
- *  Placé en haut de l'écran du MJ en mode combat, avec chaque refus en français sous le bouton utilisé. */
+ *  Placé en haut de l'écran du MJ en mode combat (hors combat lancé), avec chaque refus en français sous le bouton utilisé. */
 import {useEffect,useState} from 'react';
 import {api} from '../api';
 import {MODES,label,op} from '../modes';
@@ -63,14 +63,7 @@ export function CombatLauncher({table,previous}:{table:Table;previous:Mode}){
   const checked=(t:Token)=>chosen[t.id]??readiness?.[t.id]?.reason!=='insufficient_data';
   const selected=tokens.filter(checked);
   const back=<button className={ended?'':'secondary'} onClick={()=>send('mode.set',{mode:previous})}>Revenir en {MODES[previous].label.toLowerCase()}</button>;
-  if(fighting)return <section className="panel combat-launcher" aria-label="Combat">
-    <div className="section-title"><h2>Combat en cours</h2><span>Round {snapshot.combat?.round}</span></div>
-    <div className="controls"><button onClick={()=>send('combat.next',{})}>Tour suivant</button><button className="quiet" onClick={()=>send('combat.end',{})}>Terminer le combat</button></div>
-    <RefusalNote table={table} types={['combat.next','combat.end','token.delete']}/>
-    <details className="participants-fighting"><summary className="small">Pions sur la carte ({tokens.length})</summary>
-      <ul className="list participants">{tokens.map(t=><li key={t.id} className={t.visibility==='gm'?'hidden':''}><span>{label(t.name)} <small>{snapshot.combat?.order.some(e=>e.token_id===t.id)?'· au combat':'· hors combat'}{t.visibility==='gm'?' · caché':''}</small></span>
-        <RemoveToken table={table} token={t}/></li>)}</ul></details>
-  </section>;
+  if(fighting)return null;  // YVE-555 : pendant le combat, « Tour suivant », « Fin du combat » et les pions sont dans la carte Initiative (GmCombat.tsx)
   return <section className="panel combat-launcher" aria-label="Lancer le combat">
     <div className="section-title"><h2>{ended?'Combat terminé':'Qui combat ?'}</h2><span>{ended?'':'Cochez les participants'}</span></div>
     {ended&&<p role="status" className="controls">Le combat est fini. {back}</p>}

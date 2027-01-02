@@ -9,7 +9,7 @@ from uuid import uuid4
 
 import pytest
 
-from tests.test_modes_browser import see_map, ALICE, GM, HERO, SESSION, Table, browser, server, state  # noqa: F401 (fixtures)
+from tests.test_modes_browser import open_tool, see_map, ALICE, GM, HERO, SESSION, Table, browser, server, state  # noqa: F401 (fixtures)
 from tests.test_vision_browser import BRAM, BOB, piece
 
 WALLS = [{'id': 'east', 'kind': 'wall', 'c': [8 / 12, 0, 8 / 12, 3 / 8]},
@@ -117,6 +117,7 @@ def test_gm_sets_the_ambiance_the_doors_and_the_lights(server, browser, views):
     for path in ('**/ambiance', '**/doors', '**/lights/toggle'):
         page.route(path, record)
     page.goto(f'{server}/sessions/{SESSION}')
+    open_tool(page, 'Carte : brouillard, niveau, vision et zones')  # YVE-555 : la lumière et les portes sont dans ☰ Règles
     panel = page.locator('.vision-controls')
     panel.wait_for()
     assert 'DD 17' in panel.inner_text() and 'secrète' in panel.inner_text()

@@ -9,7 +9,7 @@ long range disadvantage, refusal, journal, AI GM) is covered by test_ranges.py.
 import json
 
 from tests.test_one_click_browser import CATALOG
-from tests.test_modes_browser import see_map, ALICE, COMBAT, GM, GOBLIN, HERO_TOKEN, SESSION, Table, browser, server, state  # noqa: F401
+from tests.test_modes_browser import open_tool, see_map, ALICE, COMBAT, GM, GOBLIN, HERO_TOKEN, SESSION, Table, browser, server, state  # noqa: F401
 from tests.test_zones_browser import cell_point
 
 MAP = '.map-screen rpg-battlemap'
@@ -187,8 +187,9 @@ def test_gm_accepts_or_refuses_in_one_click(server, browser):
         route.fulfill(status=200, content_type='application/json', body=json.dumps({'items': [pending()]}))
     page.route('**/range-requests**', requests)
     page.goto(f'{server}/sessions/{SESSION}')
-    panel = page.get_by_role('region', name='Demandes d’exception de portée')
-    panel.get_by_text('Lyra → Gobelin : fire bolt, 6 m (4 cases) · hors de portée (1,5 m)').wait_for()
+    # YVE-555 : la demande arrive en carte « Demande de Lyra » avec Refuser / Accorder ; le réglage de séance est dans ☰ Règles.
+    panel = page.get_by_role('region', name='Demande de Lyra')
+    panel.get_by_text('fire bolt contre Gobelin : 6 m (4 cases) · hors de portée (1,5 m)').wait_for()
     panel.get_by_label('Raison (facultatif)').fill('Trop loin pour ce sort.')
     panel.get_by_role('button', name='Refuser').click()
     page.wait_for_function('true')
@@ -198,7 +199,8 @@ def test_gm_accepts_or_refuses_in_one_click(server, browser):
         page.wait_for_timeout(50)
     assert decisions[0][0] == REQUEST.removeprefix('range-request/')
     assert decisions[0][1]['accepted'] is False and decisions[0][1]['reason'] == 'Trop loin pour ce sort.'
-    panel.get_by_label('Les joueurs peuvent demander une exception (séance)').click()  # the table's state decides the box
+    open_tool(page, 'Demandes d’exception de portée')
+    page.get_by_label('Les joueurs peuvent demander une exception (séance)').click()  # the table's state decides the box
     for _ in range(40):
         if len(decisions) > 1:
             break

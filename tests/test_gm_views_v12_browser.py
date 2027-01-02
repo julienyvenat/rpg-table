@@ -112,17 +112,22 @@ def test_gm_narration_and_exploration_views_follow_the_validated_mockups(server,
     # MJ-7: whole map, hidden elements and zones, unvisited places, quick actions.
     page.get_by_role('button', name='Exploration', exact=True).click()
     table.push('state.updated', {'state': gm_state('exploration', version=6), 'version': 6}, 4)
-    page.get_by_role('heading', name='Lieux non visités').wait_for()
+    page.get_by_role('region', name='Caché ici').wait_for()
     top_bar_ok(page, 'Exploration')
     assert page.locator('rpg-battlemap .token', has_text='Espion caché').count() == 1
+    # YVE-555 : les formulaires sont dans ☰ Préparation (éléments, lieux) ; « Caché ici » révèle d'un clic, pièges d'abord.
+    open_tool(page, 'Éléments et lieux')
     places = page.locator('section', has=page.get_by_role('heading', name='Lieux non visités'))
     assert places.locator('ul.list').first.locator('li').count() == 1 and places.get_by_text('1 / 2 visités').count() == 1
     places.locator('li', has_text='Tour du guet').get_by_role('button', name='Visité').click()
     visit = table.command('element.update')['payload']
     assert visit['visited'] is True and visit['element_id'].endswith('e3') and visit['expected_version'] == 6
-    hidden = page.locator('section', has=page.get_by_role('heading', name='Éléments cachés'))
+    hidden = page.locator('section', has=page.get_by_role('heading', name='Éléments préparés'))
     assert hidden.locator('li').first.inner_text().startswith('Dalle piégée')  # traps first
-    hidden.locator('li', has_text='Zone cachée').get_by_role('button', name='Révéler').click()
+    back_to_table(page)
+    here = page.get_by_role('region', name='Caché ici')
+    assert here.locator('li').first.inner_text().startswith('Dalle piégée')  # traps first
+    here.locator('li', has_text='zone cachée').get_by_role('button', name='Révéler').click()
     assert table.command('fog.update')['payload']['fog'] == []
     open_tool(page, 'Jets cachés et demandes de jet')
     quick = page.get_by_role('region', name='Jet caché rapide')

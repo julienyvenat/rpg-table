@@ -138,6 +138,7 @@ def test_the_gm_away_for_a_minute_is_never_announced_gone_and_comes_back_up_to_d
     gm.clock.install()
     gm.goto(f'{table.origin}/sessions/{table.session}')
     gm.locator('.mode-switch').wait_for(timeout=15000)
+    open_tool(gm, 'Pions')  # YVE-555 : le panneau des pions est dans ☰ Préparation
     choices = gm.get_by_label('Personnage ou créature')
     choices.locator('option', has_text='Gobelin').wait_for(state='attached', timeout=15000)
     assert 'Brunhild' not in choices.inner_text()

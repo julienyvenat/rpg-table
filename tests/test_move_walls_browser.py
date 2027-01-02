@@ -3,7 +3,7 @@ map with walls, the screen draws the path the table proposes around them, or say
 The table is scripted (test_modes_browser); the path itself is computed by the server (tests/test_move_walls.py)."""
 import json
 
-from tests.test_modes_browser import GM, SESSION, Table, browser, server  # noqa: F401 (fixtures)
+from tests.test_modes_browser import open_tool, GM, SESSION, Table, browser, server  # noqa: F401 (fixtures)
 from tests.test_vision_browser import views  # noqa: F401 (fixture)
 
 LYRA = 'token/00000000-0000-4000-8000-000000000101'
@@ -69,6 +69,7 @@ def test_the_gm_sees_the_proposed_path_and_the_refusal(server, browser, views):
     moves = [c for c in table.sent if c['type'] == 'token.move']
     assert moves[-1]['payload']['override_speed'] is True and moves[-1]['payload']['x'] == 9 and asked == []
     # MV-25: the GM lets a creature through walls from the list of tokens.
+    open_tool(page, 'Pions')  # YVE-555 : la liste des pions est dans ☰ Préparation
     page.get_by_role('button', name='Passe-muraille').first.click()
     updates = [c for c in table.sent if c['type'] == 'token.update']
     assert updates and updates[-1]['payload']['through_walls'] is True
