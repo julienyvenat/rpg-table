@@ -184,7 +184,7 @@ export function GmView({table}:{table:Table}){
         :<button className="menu-button" aria-label="Outils" aria-haspopup="dialog" aria-expanded={menuOpen} aria-controls="gm-menu" onClick={()=>setMenuOpen(true)}>☰ <span className="menu-word">Outils</span></button>}
       <div className="bar-title"><h1 className="table-name">{context!.name}</h1>{open&&<span className="screen-name">{open.label}</span>}</div>
       <span className={'tv-pill'+(linked?' linked':'')} role="status" data-linked={linked?'yes':'no'}><i aria-hidden="true"/>{linked?'Télé reliée':'Télé non reliée'}</span>
-      <div className="mode-switch" role="group" aria-label={host?'Forcer le mode de la table':'Mode de la table'}>{ORDER.map(m=><button key={m} className={'mode-button'+(m===mode?' current':'')} data-mode={m} aria-pressed={m===mode} title={host?'Forcer ce mode (le MJ IA garde la main ensuite)':undefined} onClick={()=>{if(m===mode)return;viewRequested(m);send('mode.set',{mode:m});}}>{host&&m!==mode?'Forcer : ':''}{MODES[m].label}</button>)}</div>
+      <div className="mode-switch" role="group" aria-label={host?'Forcer le mode de la table':'Mode de la table'}>{ORDER.map(m=><button key={m} className={'mode-button'+(m===mode?' current':'')} data-mode={m} aria-pressed={m===mode} aria-label={host&&m!==mode?'Forcer : '+MODES[m].label:undefined} title={host?'Forcer ce mode (le MJ IA garde la main ensuite)':undefined} onClick={()=>{if(m===mode)return;viewRequested(m);send('mode.set',{mode:m});}}>{MODES[m].label}</button>)}</div>
       {recording?.state==='on'&&<span className="rec-dot" role="status" aria-label="Enregistrement en cours" title="Enregistrement de la séance en cours"/>}
       <XCard table={table} compact/>
     </header>

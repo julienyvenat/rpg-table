@@ -167,6 +167,16 @@ def open_entry(page, name):
     page.get_by_role('dialog', name='Menu').get_by_role('button', name=name).click()
 
 
+def open_tool(page, name):
+    """YVE-554 : tout ce qui a quitté l'écran du MJ s'ouvre depuis ☰ Outils ; « Retour à la table » revient au récit."""
+    page.get_by_role('button', name='Outils', exact=True).click()
+    page.get_by_role('dialog', name='Outils').get_by_role('button', name=name, exact=True).click()
+
+
+def back_to_table(page):
+    page.get_by_role('button', name='Retour à la table').click()
+
+
 def see_map(page):
     """YVE-552 : « Voir la carte » est l'entrée ☰ Carte (et la pastille « ◈ Carte » en exploration et en combat)."""
     page.get_by_role('button', name='Menu', exact=True).click()
@@ -285,8 +295,8 @@ def test_gm_tablet_switches_modes_and_reveals_hidden_elements(server, browser):
     page = browser.new_page(viewport={'width': 1180, 'height': 820})
     table = Table(page, 'gm', GM, state(gm=True))
     page.goto(f'{server}/sessions/{SESSION}')
-    page.get_by_text('Le nécromancien attend au fond.').wait_for()
-    page.locator('.hp', has_text='Lyra').first.wait_for()
+    page.get_by_text('Ensuite : La salle des urnes').wait_for()
+    page.get_by_role('region', name='Joueurs').get_by_text('Lyra').wait_for()
     table.shot('gm-narration')
     page.get_by_role('button', name='Exploration', exact=True).click()
     assert table.command('mode.set')['payload'] | {'operation_id': None} == {'operation_id': None, 'expected_version': 5, 'mode': 'exploration'}
