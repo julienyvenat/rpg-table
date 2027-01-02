@@ -19,7 +19,8 @@ jobs:
   pytest:
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    # Deux moitiés en parallèle (un fichier de tests sur deux) : la suite complète d'un seul tenant dépassait 8 min
+    # Deux moitiés en parallèle (deux fichiers de tests consécutifs sur quatre : l'alternance fichier par fichier laissait
+    # la moitié 1 près de la limite, contre 5 min pour l'autre) ; la suite complète d'un seul tenant dépassait 8 min
     # sur les runners à 2 cœurs, trop près de la limite de 10 min du CDC.
     strategy:
       fail-fast: false
@@ -50,4 +51,4 @@ jobs:
           HTTP_PROXY: http://127.0.0.1:9
           HTTPS_PROXY: http://127.0.0.1:9
           NO_PROXY: localhost,127.0.0.1,::1
-        run: python -m pytest -q --durations=15 -rfEs $(ls tests/test_*.py | awk -v m=${{ matrix.moitie }} 'NR % 2 == m')
+        run: python -m pytest -q --durations=15 -rfEs $(ls tests/test_*.py | awk -v m=${{ matrix.moitie }} 'int((NR - 1) / 2) % 2 == m')
