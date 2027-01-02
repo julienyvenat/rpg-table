@@ -8,7 +8,7 @@ The leak tests of the real server live in test_hidden_group_rolls.py.
 import pytest
 
 from tests.test_hidden_rolls_browser import at, listing
-from tests.test_modes_browser import ALICE, GM, HERO, SESSION, Table, browser, server, state  # noqa: F401 (fixtures)
+from tests.test_modes_browser import open_tool, ALICE, GM, HERO, SESSION, Table, browser, server, state  # noqa: F401 (fixtures)
 
 pytest.importorskip('playwright.sync_api')
 
@@ -51,6 +51,7 @@ def test_gm_group_roll_detail_per_player_outcome_and_rule(server, browser):
     table = Table(page, 'gm', GM, state(gm=True))
     listing(page, [])
     page.goto(f'{server}/sessions/{SESSION}')
+    open_tool(page, 'Jets cachés et demandes de jet')  # YVE-554 : ☰ Outils
     panel = page.get_by_role('region', name='Jets cachés')
     panel.get_by_text('Aucun jet caché pour l’instant.').wait_for()
     panel.get_by_label('Jet de groupe').check()
@@ -115,6 +116,7 @@ def test_gm_goes_on_without_an_absent_player(server, browser):
     listing(page, [gm_group(), gm_member(LYRA_ROLL, ALICE, HERO, '1d20+4', 18, 'success'),
         gm_member(BRAM_ROLL, BOB, BRAM, '1d20+1')])
     page.goto(f'{server}/sessions/{SESSION}')
+    open_tool(page, 'Jets cachés et demandes de jet')  # YVE-554 : ☰ Outils
     entry = page.get_by_role('region', name='Jets cachés').locator('li.hidden-roll-entry', has_text='Jet de groupe')
     entry.get_by_text('1/2 jets').wait_for()
     entry.get_by_role('button', name='Avancer sans les absents').click()
@@ -130,6 +132,7 @@ def test_host_console_of_an_ai_gm_sees_the_group_and_may_only_reveal(server, bro
             rule_ref='rules:section/playing-the-game/d20-tests/ability-checks'),
         gm_member(LYRA_ROLL, ALICE, HERO, '1d20+4', 18, 'success'), gm_member(BRAM_ROLL, BOB, BRAM, '1d20+1', 6, 'failure')])
     page.goto(f'{server}/sessions/{SESSION}')
+    open_tool(page, 'Jets cachés et demandes de jet')  # YVE-554 : ☰ Outils
     entry = page.get_by_role('region', name='Jets cachés').locator('li.hidden-roll-entry', has_text='Jet de groupe')
     entry.get_by_text('1/2 réussites (requis 1)').wait_for()
     text = entry.inner_text()

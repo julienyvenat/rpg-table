@@ -73,7 +73,9 @@ export function useHostConsole(table:Table){
 
 function time(value:string){const date=new Date(value);return Number.isNaN(date.getTime())?'':date.toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit',second:'2-digit'});}
 
-export function HostConsole({table,players,members}:{table:Table;players:{subject:string;label:string}[];members:{subject:string;label:string;role:string}[]}){
+/** `alerts` (YVE-554) : sur l'écran du MJ, seulement ce qui demande une réponse de l'hôte (tour silencieux et ses boutons,
+ *  erreurs, Claude muet) ; la console complète est dans ☰ Outils. */
+export function HostConsole({table,players,members,alerts=false}:{table:Table;players:{subject:string;label:string}[];members:{subject:string;label:string;role:string}[];alerts?:boolean}){
   const hc=useHostConsole(table);
   const control=useAiControl(table);
   const {context}=table;
@@ -100,6 +102,14 @@ export function HostConsole({table,players,members}:{table:Table;players:{subjec
   const retryTurn=()=>hc.send('/ai/retry');
   // Relève faite, mais tour déjà commencé sur la table : il n'est pas rejoué, l'hôte lit pourquoi.
   const relieve=async()=>{const value=await hc.send('/ai/relieve');if(value?.refusal)hc.setError(value.refusal);};
+  const claudeMute=claude&&control.unresponsive&&!control.suspended;
+  if(alerts){if(!problem&&!silent&&!claudeMute&&!(silence&&silence!=='gm_silent'))return null;
+    return <section className="panel host-alerts" aria-label="Alertes du MJ IA">
+    {problem&&<p className="alert" role="alert">{problem}</p>}
+    {silence&&silence!=='gm_silent'&&!silent&&<GuidedMessage id={silence} lang={table.lang} host tone={context?.guided_tone}/>}
+    {silent&&<GuidedMessage id="gm_silent" lang={table.lang} host busy={hc.busy||table.busy} actions={{retry:retryTurn,relief:relieve,human_gm:takeOver}}/>}
+    {claudeMute&&<p className="alert" role="alert">Claude ne répond plus (limite d’usage, conversation fermée ou réseau) : reprenez la main, ou confiez la partie à un autre MJ IA.</p>}
+  </section>;}
   return <section className="panel host-console" aria-label="Console de l’hôte">
     <div className="section-title"><h2>Console de l’hôte</h2><span className={'ai-status '+(control.controller==='human'?'human':control.suspended?'paused':claude?(control.unresponsive?'ko':'ok'):ready?'ok':'ko')}>{status}</span></div>
     {problem&&<p className="alert" role="alert">{problem}</p>}

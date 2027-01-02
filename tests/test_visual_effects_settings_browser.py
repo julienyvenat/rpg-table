@@ -8,7 +8,7 @@
 import json
 
 from rpg_table.visual_effects import plan
-from tests.test_modes_browser import COMBAT, GM, SESSION, Table, browser, open_entry, server, state  # noqa: F401 (fixtures)
+from tests.test_modes_browser import back_to_table, open_tool, COMBAT, GM, SESSION, Table, browser, open_entry, server, state  # noqa: F401 (fixtures)
 from tests.test_visual_effects import CODEX, arrow, fireball
 from tests.test_visual_effects_browser import IDS, SETUP, cues, launch, serve
 
@@ -52,7 +52,7 @@ def test_the_gm_cuts_reduces_and_replays_the_effects_of_the_session(server, brow
     table = Table(page, 'gm', GM, fight({'enabled': True, 'reduced': False}))
     page.goto(f'{server}/sessions/{SESSION}')
     page.get_by_role('button', name='Tour suivant').wait_for()
-    page.locator('.fx-settings summary').click()
+    open_tool(page, 'Effets visuels')  # YVE-554 : ☰ Outils, réglages ouverts
     panel = page.locator('.session-effects')
     panel.get_by_role('button', name='Rejouer le dernier effet').click()
     assert table.command('effects.replay')['payload'] == {}
@@ -67,6 +67,7 @@ def test_the_gm_cuts_reduces_and_replays_the_effects_of_the_session(server, brow
         'operation_id': None, 'expected_version': 6, 'reduced': True}
     table.push('state.updated', {'state': fight({'enabled': False, 'reduced': True}), 'version': 7}, 5)
     page.locator('.screen.gm.reduced-motion').wait_for()
+    back_to_table(page)
     # The map's own animations (token shake on a hit, moves) stop too.
     page.wait_for_function("!document.querySelector('rpg-battlemap').hasAttribute('effects')")
     assert not table.errors, table.errors

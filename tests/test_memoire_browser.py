@@ -6,7 +6,7 @@ import json
 
 import pytest
 
-from tests.test_modes_browser import ALICE, GM, SESSION, Table, browser, server, state, touch_targets_ok  # noqa: F401 (fixtures)
+from tests.test_modes_browser import open_tool, ALICE, GM, SESSION, Table, browser, server, state, touch_targets_ok  # noqa: F401 (fixtures)
 
 pytest.importorskip('playwright.sync_api')
 
@@ -60,6 +60,7 @@ def test_memoire_du_mj_a_390_px(server, browser):
     memory = Memory(page)
     page.on('dialog', lambda dialog: dialog.accept())
     page.goto(f'{server}/sessions/{SESSION}')
+    open_tool(page, 'Mémoire de campagne')  # YVE-554 : ☰ Outils
     panel = page.get_by_role('group', name='Mémoire de campagne').or_(page.locator('details.memory'))
     panel.get_by_text('Privé MJ').wait_for()
     assert not memory.queries  # rien n'est lu tant que le volet est fermé
@@ -108,7 +109,7 @@ def test_memoire_du_mj_a_390_px(server, browser):
     memory.down = True
     panel.get_by_role('button', name='Faits').click()
     panel.get_by_role('alert').get_by_text('momentanément indisponible').wait_for()
-    assert page.locator('.gm-main').is_visible()
+    assert page.locator('.gm-main:visible').is_visible()  # la partie continue (le récit reste monté sous l'outil)
     memory.down = False
     panel.get_by_role('button', name='Réessayer').click()
     panel.get_by_text('Le pont est piégé').wait_for()

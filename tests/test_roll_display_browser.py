@@ -42,7 +42,7 @@ def test_the_gm_sees_a_player_roll_at_once_with_its_detail(server, browser):
     page = browser.new_page(viewport={'width': 1440, 'height': 900})
     table = Table(page, 'gm', GM, state(gm=True))
     page.goto(f'{server}/sessions/{SESSION}')
-    page.locator('.gm-bar .mode-pill', has_text='Narration').wait_for()
+    page.locator('.gm-bar .mode-button.current', has_text='Narration').wait_for()
     assert page.get_by_role('region', name='Derniers jets').count() == 0
     save = ROLL | {'reason': 'Sauvegarde de Force · Brunhild', 'expression': '1d20+5', 'source': 'server', 'dice': [14], 'kept': [14],
                    'terms': [{'sign': 1, 'count': 1, 'sides': 20, 'dice': [14], 'kept': [14]}, {'modifier': 5}], 'mode': 'normal'}

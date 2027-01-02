@@ -9,7 +9,7 @@ import json
 
 import pytest
 
-from tests.test_modes_browser import ALICE, GM, HERO, SESSION, Table, browser, server, state  # noqa: F401 (fixtures)
+from tests.test_modes_browser import back_to_table, open_tool, ALICE, GM, HERO, SESSION, Table, browser, server, state  # noqa: F401 (fixtures)
 
 pytest.importorskip('playwright.sync_api')
 
@@ -63,6 +63,7 @@ def test_gm_secret_roll_request_reveal_and_cancel(server, browser):
     table = Table(page, 'gm', GM, state(gm=True))
     listing(page, [])
     page.goto(f'{server}/sessions/{SESSION}')
+    open_tool(page, 'Jets cachés et demandes de jet')  # YVE-554 : ☰ Outils
     panel = page.get_by_role('region', name='Jets cachés')
     panel.get_by_text('Aucun jet caché pour l’instant.').wait_for()
     # Lot 1 — JC-1: secret roll with its type, hidden difficulty and reason.
@@ -117,6 +118,7 @@ def test_gm_secret_roll_request_reveal_and_cancel(server, browser):
     assert panel.locator('li', has_text='Remplace un jet annulé.').count() == 1
     assert cancelled.get_by_role('button').count() == 0
     # JC-7: the public roll stays available, the secret option of the dice panel goes through the hidden flow.
+    back_to_table(page)
     page.get_by_role('button', name='Combat', exact=True).click()
     table.push('state.updated', {'state': state('combat', gm=True, version=6), 'version': 6}, 16)
     dice = page.locator('section', has=page.get_by_role('heading', name='Dés', exact=True))
@@ -137,6 +139,7 @@ def test_host_console_sees_the_detail_and_may_only_reveal(server, browser):
     table = Table(page, 'gm', GM, state(gm=True), gm_type='ai')
     listing(page, [gm_roll(author_kind='ai', rule_ref='rules:rule/hiding')])
     page.goto(f'{server}/sessions/{SESSION}')
+    open_tool(page, 'Jets cachés et demandes de jet')  # YVE-554 : ☰ Outils
     panel = page.get_by_role('region', name='Jets cachés')
     entry = panel.locator('li', has_text='Discrétion du gobelin')
     entry.get_by_text('Règle : rules:rule/hiding', exact=False).wait_for()
@@ -192,6 +195,7 @@ def test_a_degree_the_module_does_not_name_reads_success_or_failure_and_only_a_r
     table = Table(page, 'gm', GM, state(gm=True))
     listing(page, [])
     page.goto(f'{server}/sessions/{SESSION}')
+    open_tool(page, 'Jets cachés et demandes de jet')  # YVE-554 : ☰ Outils
     panel = page.get_by_role('region', name='Jets cachés')
     panel.get_by_text('Aucun jet caché pour l’instant.').wait_for()
     unnamed = gm_roll(outcome='critical_success', result=RESULT | {'outcome_source': 'rules'})

@@ -13,7 +13,7 @@ import pytest
 from playwright.sync_api import expect, sync_playwright
 
 from tests.support.human_stack import human_world
-from tests.test_modes_browser import see_map
+from tests.test_modes_browser import open_tool, see_map
 from tests.support.creation_choices import valid_choices
 
 
@@ -54,7 +54,7 @@ def test_real_sso_two_players_mobile_authority_replay_and_logout(tmp_path):
             # A player's GET has not implicitly initialized any table.
             assert world.client.get(world.base+'/state',headers=world.gm).status_code == 404
             gm.get_by_role('button',name='Préparer la table',exact=True).click()
-            expect(gm.get_by_text('En direct',exact=True)).to_be_visible(timeout=15000)
+            expect(gm.get_by_role('form',name='Raconter')).to_be_visible(timeout=15000)  # YVE-554 : plus de « En direct » côté MJ ; le champ est monté
             for page in (alice,bob):  # YVE-552 : « En direct » ne s'affiche plus côté joueur quand tout va bien
                 expect(page.get_by_role('textbox',name='Que fais-tu ?')).to_be_visible(timeout=15000)
                 expect(page.get_by_text('En direct',exact=True)).to_have_count(0)
@@ -105,8 +105,8 @@ def test_real_sso_two_players_mobile_authority_replay_and_logout(tmp_path):
             alice.get_by_role('textbox',name='Que fais-tu ?').fill('Deux joueurs, une vraie table.')
             alice.get_by_role('button',name='Envoyer',exact=True).click()
             expect(bob.get_by_text('Deux joueurs, une vraie table.',exact=True)).to_be_visible()
-            gm.get_by_label('Récit officiel').fill('La porte s’ouvre sur la vallée.')
-            gm.get_by_role('button',name='Publier la narration').click()
+            gm.get_by_role('textbox',name='Raconter…').fill('La porte s’ouvre sur la vallée.')  # YVE-554 : champ « Raconter… », « À : toute la table »
+            gm.get_by_role('button',name='Publier',exact=True).click()
             expect(alice.get_by_role('log',name='Fil de l’aventure').get_by_text('La porte s’ouvre sur la vallée.',exact=True)).to_be_visible()
             # The same narration is staged like a visual novel, written out then complete.
             stage=alice.get_by_role('region',name='Le récit')
@@ -121,11 +121,13 @@ def test_real_sso_two_players_mobile_authority_replay_and_logout(tmp_path):
             for page in (alice,bob):
                 assert 'GM_SECRET_BROWSER' not in page.content()
                 overflow.append(page.evaluate('document.documentElement.scrollWidth-innerWidth'))
+            open_tool(gm,'Demander conseil')  # YVE-554 : ☰ Outils
             gm.get_by_role('button',name='Relier les agents pour les conseils').click()
             expect(gm.get_by_role('button',name='Demander',exact=True)).to_be_enabled(timeout=15000)
             world.llm(op='consult_script',kind='narrator')
             gm.get_by_label('Votre question').fill('Que se cache-t-il dans la cave ?')
             gm.get_by_role('button',name='Demander',exact=True).click()
+            gm.get_by_role('button',name='Retour à la table').click()  # la réponse est une carte à droite de l'écran
             expect(gm.get_by_text('GM_SECRET_ADVICE: Consider the concealed cellar.',exact=True)).to_be_visible(timeout=15000)
             assert 'GM_SECRET_ADVICE' not in alice.content()+bob.content()
             # Actual media jobs, actual GM publication and private proxy downloads.

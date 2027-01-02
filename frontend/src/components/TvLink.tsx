@@ -12,13 +12,22 @@ const ERRORS:Record<string,string>={
   validation_error:'Saisissez le code à six caractères affiché sur la télé.',
 };
 
+/** YVE-554 : la pastille « Télé reliée » du haut de l'écran du MJ, relue quand une télé est rattachée ou détachée. */
+export function useTvLinked(table:Table){
+  const [linked,setLinked]=useState<boolean|null>(null);
+  const load=useCallback(()=>api(table.base+'/tv-pairings').then(value=>setLinked(Array.isArray(value?.items)&&value.items.length>0)).catch(()=>{}),[table.base]);
+  useEffect(()=>{void load();for(const name of ['table-resync','tv-pairings-changed'])window.addEventListener(name,load);
+    return()=>{for(const name of ['table-resync','tv-pairings-changed'])window.removeEventListener(name,load);};},[load]);
+  return linked;
+}
+
 export function TvLink({table}:{table:Table}){
   const {base,me}=table;
   const [items,setItems]=useState<Pairing[]|null>(null),[listError,setListError]=useState(false),[code,setCode]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false);
   const load=useCallback(()=>api(base+'/tv-pairings').then(value=>{setItems(Array.isArray(value?.items)?value.items:[]);setListError(false);}).catch(()=>setListError(true)),[base]);
   useEffect(()=>{void load();window.addEventListener('table-resync',load);return()=>window.removeEventListener('table-resync',load);},[load]);
   const run=async(action:()=>Promise<unknown>)=>{setBusy(true);setError('');
-    try{await action();await load();return true;}
+    try{await action();await load();window.dispatchEvent(new Event('tv-pairings-changed'));return true;}
     catch(err){const reason=(err as Error).message;setError(ERRORS[reason]||'La télé n’a pas pu être rattachée. Réessayez.');return false;}
     finally{setBusy(false);}};
   const attach=async()=>{if(await run(()=>api(base+'/tv-pairings',{method:'POST',body:JSON.stringify({code:code.trim()})},me?.csrf_token)))setCode('');};

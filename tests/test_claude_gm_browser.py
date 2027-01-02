@@ -7,7 +7,7 @@ import json
 import pytest
 
 from tests.test_console_browser import Console, JOURNAL, console_state, host
-from tests.test_modes_browser import ALICE, GM, SESSION, Table, back_to_story, browser, open_entry, server, state, touch_targets_ok  # noqa: F401 (fixtures)
+from tests.test_modes_browser import back_to_table, open_tool, ALICE, GM, SESSION, Table, back_to_story, browser, open_entry, server, state, touch_targets_ok  # noqa: F401 (fixtures)
 
 pytest.importorskip('playwright.sync_api')
 
@@ -24,6 +24,7 @@ def test_host_hands_the_game_to_claude_and_follows_it(server, browser, monkeypat
     table = host(page)
     console = Console(page, console_state())
     page.goto(f'{server}/sessions/{SESSION}')
+    open_tool(page, 'Console de l’hôte et MJ IA')  # YVE-554 : ☰ Outils
     root = page.get_by_role('region', name='Console de l’hôte')
     root.get_by_text('MJ IA actif').wait_for()
     commands = root.get_by_label('Commandes')
@@ -37,7 +38,9 @@ def test_host_hands_the_game_to_claude_and_follows_it(server, browser, monkeypat
     # CM-14 : l'hôte voit lui aussi que Claude travaille.
     table.push('ai.status', {'thinking': True, 'unresponsive': False}, 7)
     root.get_by_text('Claude de vous (hôte) réfléchit').wait_for()
+    back_to_table(page)
     page.get_by_text('Le MJ réfléchit…').wait_for()
+    open_tool(page, 'Console de l’hôte et MJ IA')
     # CM-15 : Claude se tait en plein tour → alerte à l'hôte, qui garde la main sur la suite.
     table.push('ai.status', {'thinking': True, 'unresponsive': True}, 8)
     root.get_by_role('alert').filter(has_text='Claude ne répond plus').wait_for()
@@ -100,6 +103,7 @@ def test_host_names_an_assistant_and_follows_an_automatic_relief(server, browser
     value = console_state(driver='claude', claude={'operator_sub': GM, 'since': '2026-11-30T20:00:00Z'}, assistants=[])
     console = Console(page, value)
     page.goto(f'{server}/sessions/{SESSION}')
+    open_tool(page, 'Console de l’hôte et MJ IA')  # YVE-554 : ☰ Outils
     root = page.get_by_role('region', name='Console de l’hôte')
     assistants = root.get_by_role('group', name='MJ assistants (Claude)')
     assistants.get_by_label('Claude de MJ 2').click()  # case contrôlée : l'état vient du serveur scripté

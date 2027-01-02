@@ -5,7 +5,7 @@ covered by test_rules_engine_real.py against the real services.
 """
 import json
 
-from tests.test_modes_browser import ALICE, GM, SESSION, Table, browser, server, state  # noqa: F401 (fixtures)
+from tests.test_modes_browser import open_tool, ALICE, GM, SESSION, Table, browser, server, state  # noqa: F401 (fixtures)
 
 REFERRAL = {'id': 'referral/7c3f2a8e-6a51-4b0e-9a4f-1f0b9c2d4e11', 'seq': 1, 'status': 'open', 'reason': 'recipe_not_validated',
             'label': 'Sort non traduit', 'subject': 'alarm', 'action_kind': 'cast_spell', 'catalog': {'version': '1.3.0'},
@@ -32,13 +32,16 @@ def test_host_console_lists_referrals_read_only(server, browser):
     referrals(page, [REFERRAL], posted)
     page.goto(f'{server}/sessions/{SESSION}')
     page.get_by_text('Console de l’hôte · lecture seule').wait_for()
+    page.get_by_role('button', name='Outils', exact=True).click()  # YVE-554 : l'horloge est dans ☰ Outils, sous « Temps et repos »
+    assert page.get_by_role('dialog', name='Outils').locator('.game-clock').first.inner_text().endswith('Jour 1 · 01:02:05')
+    page.get_by_role('button', name='Fermer le menu').click()
+    open_tool(page, 'Temps et repos')
     panel = page.locator('.rules-panel')
     panel.get_by_text('Règle pas encore traduite').wait_for()
     panel.get_by_text('Sort non traduit').wait_for()
     panel.locator('summary', has_text='Alarme').click()
     panel.get_by_text('Vous mettez en place une alarme').wait_for()
     assert panel.get_by_role('button', name='Tranché').count() == 0 and panel.locator('input').count() == 0
-    assert page.locator('.game-clock').first.inner_text().endswith('Jour 1 · 01:02:05')
     table.push('rules.referral', REFERRAL | {'status': 'decided', 'decision': 'Une clochette tinte.'}, 4)
     table.shot('host-console-referrals')
     assert not table.errors, table.errors
@@ -53,6 +56,7 @@ def test_gm_decides_a_referral_and_hides_the_clock(server, browser):
     page.route('**/clock', lambda route: (clocks.append(route.request.post_data_json), route.fulfill(
         status=200, content_type='application/json', body=json.dumps({'ask_rest': True, 'expired': [], 'clock': {'seconds': 3600, 'visible': True}}))))
     page.goto(f'{server}/sessions/{SESSION}')
+    open_tool(page, 'Temps et repos')  # YVE-554 : ☰ Outils
     panel = page.locator('.rules-panel')
     panel.get_by_label('Décision du MJ').fill('Une clochette tinte.')
     panel.get_by_role('button', name='Tranché').click()

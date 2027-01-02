@@ -6,7 +6,7 @@ import json
 
 import pytest
 
-from tests.test_modes_browser import ALICE, SESSION, Table, browser, open_entry, server, state, touch_targets_ok  # noqa: F401
+from tests.test_modes_browser import open_tool, ALICE, SESSION, Table, browser, open_entry, server, state, touch_targets_ok  # noqa: F401
 
 pytest.importorskip('playwright.sync_api')
 from playwright.sync_api import expect  # noqa: E402
@@ -62,6 +62,7 @@ def open_screen(server, browser, role, subject, *, phone=True, **recording):
 
 def test_the_gm_offers_and_the_player_answers_on_the_phone(server, browser):
     context, page, table, service = open_screen(server, browser, 'gm', 'user/gm', phone=False)
+    open_tool(page, 'Enregistrement et transcriptions')  # YVE-554 : ☰ Outils
     page.get_by_role('button', name='Proposer la transcription de la séance').click()
     expect(page.get_by_text('Transcription de la séance : 0 joueur sur 2 a accepté')).to_be_visible()
     assert service.calls == [('POST', '/request', None)]

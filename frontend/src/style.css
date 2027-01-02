@@ -585,3 +585,30 @@ article.undone p{text-decoration:line-through;opacity:.65}
 .sheet-rolls details>summary{min-height:44px;display:flex;align-items:center;cursor:pointer;color:var(--muted)}
 .sheet-more>summary,.other-roll>summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font-weight:600}
 .sheet-head .sheet-line{margin:.4rem 0 0}
+
+/* Écrans simplifiés, lot 3 (YVE-547, maquette écran 6) : l'écran du MJ, ☰ Outils, le champ « Raconter… » en bas. */
+.gm [hidden]{display:none!important}
+.gm>.bar{flex-wrap:nowrap;justify-content:flex-start;gap:.7rem}
+.gm>.bar .bar-title{flex:1}.gm>.bar .table-name{max-width:none;font:600 1.05rem/1.2 var(--da-font-title);letter-spacing:.04em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.gm>.bar .mode-switch{flex:0 0 auto;flex-wrap:nowrap}.gm>.bar .mode-button{padding:.45rem .8rem;font-size:.75rem;white-space:nowrap}
+.gm>.bar .menu-word{font-size:.8rem;letter-spacing:.08em;text-transform:uppercase;font-weight:600}
+.gm>.bar .x-card{flex:0 0 auto;position:relative}.gm>.bar .x-card button{min-width:44px;border-color:var(--danger);color:var(--danger);background:transparent;font-weight:700}
+.gm>.bar .x-card .x-sent{position:absolute;top:calc(100% + .5rem);right:0;width:15rem;padding:.5rem .7rem;border:1px solid var(--line);border-radius:8px;background:#29292f;color:#ecebf1;z-index:6}
+.tv-pill{flex:0 0 auto;display:inline-flex;align-items:center;gap:.4rem;padding:.3rem .7rem;border:1px solid var(--line);border-radius:999px;font-size:.78rem;color:var(--muted);white-space:nowrap}
+.tv-pill i{width:.55rem;height:.55rem;border-radius:50%;background:var(--muted)}.tv-pill.linked{color:#ecebf1}.tv-pill.linked i{background:var(--ok)}
+.rec-dot{flex:0 0 auto;width:.8rem;height:.8rem;border-radius:50%;background:var(--danger);box-shadow:0 0 0 3px #e5484d44}
+.gm-main{padding-bottom:7rem}
+.gm-tool{display:flex;flex-direction:column;gap:.8rem}.gm-tool>.panel{margin:0}
+.x-alert{border:1px solid var(--danger);border-radius:8px;padding:.6rem .8rem;color:var(--danger);display:flex;gap:.6rem;align-items:center;flex-wrap:wrap}
+.gm-menu .take-over li button{border:1px solid var(--gold);color:var(--gold);font-weight:650;text-transform:uppercase;letter-spacing:.08em}
+.gm-menu section{margin:0}.player-menu li a.menu-link{display:flex;align-items:center;gap:.8rem;min-height:48px;padding:.6rem 1rem;color:#ecebf1;text-decoration:none;border-radius:8px}.player-menu li a.menu-link:hover{background:#29292f}
+.gm-composer{position:fixed;left:0;right:0;bottom:0;z-index:5;display:flex;gap:.5rem;align-items:flex-start;padding:.5rem .8rem calc(.6rem + env(safe-area-inset-bottom));background:#1f1f25;border-top:1px solid var(--line)}
+.gm-composer>*{margin:0}.gm-composer .composer-to{flex:0 0 auto;max-width:15rem}.gm-composer select{min-height:48px;max-width:15rem}
+.gm-composer textarea{flex:1;min-width:0;min-height:48px;max-height:7rem;resize:none;margin:0;border-radius:10px}
+.gm-composer button{min-height:48px;text-transform:uppercase;letter-spacing:.08em;font-size:.8rem;white-space:nowrap}
+.gm-composer.private-form{border-left:3px solid var(--private)}.gm-composer.host-note{display:block;color:var(--muted);text-align:center}
+.gm-composer .voice-pill{position:absolute;right:.8rem;top:-3.2rem}
+.scene-current .scene-now{font-size:1.05rem;margin:.2rem 0}.scene-current .controls{display:flex;flex-wrap:wrap;gap:.5rem}
+.players-card .list small{color:var(--muted)}.advice-card{border-color:var(--private)}
+@media(max-width:900px){.gm-composer{flex-wrap:wrap}.gm-composer textarea{flex-basis:100%;order:-1}.gm-composer .composer-to{flex:1 1 7rem;min-width:0}.gm>.bar{flex-wrap:wrap}}
+@media(max-width:520px){.gm>.bar .mode-switch{order:9;flex:1 0 100%}.gm>.bar .mode-button{flex:1}.gm-composer button{padding:.5rem .7rem;letter-spacing:.04em;font-size:.72rem}}

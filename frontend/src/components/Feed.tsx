@@ -23,11 +23,13 @@ type Body={operation_id:string;text:string;channel:Channel;to?:string;document_t
 const merge=(events:Event[])=>[...new Map(events.filter(e=>e.event_id).map(e=>[e.event_id,e])).values()].sort((a,b)=>(a.seq||0)-(b.seq||0));
 const channelOf=(event:Event):Channel=>event.type==='chat.message'&&event.payload?.channel==='ooc'?'ooc':'adventure';
 
-export function Feed({table,title='Le fil de l’aventure',recipients=[],readonly=false,names={},action,writeToGm=0,onWriteToGm,composer}:{table:Table;title?:string;recipients?:{subject:string;label:string}[];readonly?:boolean;names?:Record<string,string>;action?:AiAction;writeToGm?:number;onWriteToGm?:()=>void;composer?:Composer}){
+export function Feed({table,title='Le fil de l’aventure',recipients=[],readonly=false,names={},action,writeToGm=0,onWriteToGm,composer,formOnly=false}:{table:Table;title?:string;recipients?:{subject:string;label:string}[];readonly?:boolean;names?:Record<string,string>;action?:AiAction;writeToGm?:number;onWriteToGm?:()=>void;composer?:Composer;formOnly?:boolean}){
   const {game,me,context,base,lang}=table;
   const gm=context?.role==='gm';
   // ART-8 : canal et brouillons gardés pour cette partie (retour d'une autre partie).
-  const [channel,setChannel]=useKept<Channel>(keptScope(table),'feed.channel','adventure',value=>value==='adventure'||value==='ooc'),[drafts,setDrafts]=useKept<Record<Channel,string>>(keptScope(table),'feed.drafts',{adventure:'',ooc:''},value=>typeof value==='object'&&value!==null),[to,setTo]=useState(''),[sending,setSending]=useState(false),[document,setDocument]=useState(false),[documentTitle,setDocumentTitle]=useState('');
+  const [kept,setChannel]=useKept<Channel>(keptScope(table),'feed.channel','adventure',value=>value==='adventure'||value==='ooc'),[drafts,setDrafts]=useKept<Record<Channel,string>>(keptScope(table),'feed.drafts',{adventure:'',ooc:''},value=>typeof value==='object'&&value!==null),[to,setTo]=useState(''),[sending,setSending]=useState(false),[document,setDocument]=useState(false),[documentTitle,setDocumentTitle]=useState('');
+  // « Remettre un document » (formOnly) écrit toujours dans l'aventure, quel que soit le salon ouvert ailleurs.
+  const channel:Channel=formOnly?'adventure':kept;
   const [history,setHistory]=useState<Record<Channel,Event[]>>({adventure:[],ooc:[]});
   const [cursors,setCursors]=useState<Record<Channel,number|null>>({adventure:null,ooc:null}),[loading,setLoading]=useState(false),[historyError,setHistoryError]=useState(false);
   const [unread,setUnread]=useState<Record<Channel,number>>({adventure:0,ooc:0});
@@ -78,7 +80,8 @@ export function Feed({table,title='Le fil de l’aventure',recipients=[],readonl
   const dockSend=async(event:React.FormEvent)=>{event.preventDefault();if(aiRoute){if(await action!.submit(text))setDrafts(old=>({...old,adventure:''}));}else await post(text);};
   const nameOf=(event:Event)=>{const actor=event.payload.actor_sub;const person=context?.participants.find(item=>item.subject===actor);
     return actor===me?.subject?'Vous':names[event.payload.character_ref||person?.character_ref||'']||(event.payload.author_role==='gm'||person?.role==='gm'?'Maître de jeu':'Compagnon');};
-  return <section className="panel story party-chat" aria-label="Chat de la partie"><div className="section-title"><h2>{title}</h2>{!(composer&&game.connected)&&<span>{game.connected?'Discussion en direct':'Reconnexion…'}</span>}</div>
+  return <section className="panel story party-chat" aria-label="Chat de la partie">{!formOnly&&<div className="section-title"><h2>{title}</h2>{!(composer&&game.connected)&&<span>{game.connected?'Discussion en direct':'Reconnexion…'}</span>}</div>}
+    {!formOnly&&<>
     <nav className="chat-channels" aria-label="Salons de discussion">{(['adventure','ooc'] as Channel[]).map(value=><button type="button" key={value} className={channel===value?'selected':'quiet'} aria-pressed={channel===value} onClick={()=>setChannel(value)}># {value==='adventure'?'Aventure':'Hors-jeu'}{unread[value]>0&&<span className="unread">{unread[value]}</span>}</button>)}</nav>
     <p className="chat-description">{channel==='adventure'?'Le récit, les actions et les paroles de votre groupe et du MJ.':'Pour discuter entre joueurs et MJ, en dehors du récit. Ces messages ne sollicitent pas le MJ IA.'}</p>
     <div className="chat-members" aria-label="Participants au chat">{(context?.participants||[]).map((person,index)=><span className="tag" key={person.subject}><i className={game.online.includes(person.subject)?'online-dot':'offline-dot'}/>{person.subject===me?.subject?'Vous':names[person.character_ref||'']||(person.role==='gm'?'MJ':'Joueur '+(index+1))}{person.role==='gm'?' · MJ':''}</span>)}</div>
@@ -90,6 +93,7 @@ export function Feed({table,title='Le fil de l’aventure',recipients=[],readonl
         return <div key={event.event_id}>{event.type==='chat.message'||event.type==='action.queued'?<article className={'event chat-message '+(actor===me?.subject?'own':'')}><div className="message-heading"><strong>{nameOf(event)}</strong>{lead&&<span className="role-badge">MJ</span>}{event.created_at&&<time dateTime={event.created_at}>{new Date(event.created_at).toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'})}</time>}</div><p>{event.payload.text}</p>{event.type==='action.queued'&&<small>Au MJ IA</small>}</article>:<GameEvent event={event} subject={me!.subject} host={gm} lang={table.lang} tone={context?.guided_tone} table={table}/>}</div>;})}
       {!items.length&&!loading&&<p className="muted">{channel==='adventure'?'Le premier chapitre reste à écrire.':'Commencez la discussion hors-jeu.'}</p>}
     </div>
+    </>}
     {!readonly&&composer&&<form onSubmit={dockSend} className={'composer'+(recipient?' private-form':'')} aria-label="Écrire">
       {composer.pill}
       <div className="composer-chips">{composer.chips}{channel==='adventure'&&!gm&&<button type="button" className="chip" aria-pressed={to==='gm'} onClick={()=>setTo(to==='gm'?'':'gm')}>🔒 Au MJ seulement</button>}</div>

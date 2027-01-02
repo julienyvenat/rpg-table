@@ -12,7 +12,7 @@ import pytest
 
 from tests.test_console_browser import Console, console_state, host
 from tests.test_guided_messages_browser import nothing_technical, scripted
-from tests.test_modes_browser import ALICE, COMBAT, HERO_TOKEN, SESSION, Table, browser, server, state  # noqa: F401 (fixtures)
+from tests.test_modes_browser import back_to_table, open_tool, ALICE, COMBAT, HERO_TOKEN, SESSION, Table, browser, server, state  # noqa: F401 (fixtures)
 
 pytest.importorskip('playwright.sync_api')
 
@@ -144,11 +144,15 @@ def test_turn_pause_by_role_and_the_host_alone_sets_the_delay(server, browser):
     console = Console(page, console_state() | {'settings': console_state()['settings'] | {'turn_pause_seconds': 60}})
     Media(page)
     page.goto(f'{server}/sessions/{SESSION}')
+    page.get_by_text('Console de l’hôte · lecture seule').wait_for()
+    open_tool(page, 'Console de l’hôte et MJ IA')  # YVE-554 : ☰ Outils
     root = page.get_by_role('region', name='Console de l’hôte')
     root.get_by_text('MJ IA actif').wait_for()
     gm.push('state.updated', {'state': state('combat', gm=True, combat=COMBAT), 'version': 7, 'change': {'type': 'combat.start'}}, 5)
     gm.socket.send(json.dumps({'v': 1, 'type': 'turn.paused', 'payload': {'token_id': HERO_TOKEN['id'], 'seconds': 60, 'remaining': 42}}))
+    back_to_table(page)
     page.locator('.turn-pause').get_by_text('Un joueur s’est déconnecté pendant son tour : le tour attend son retour, puis passe tout seul.').wait_for()
+    open_tool(page, 'Console de l’hôte et MJ IA')
     delay = root.get_by_label('Tour d’un joueur déconnecté : passé après (secondes)')
     delay.fill('90')
     root.get_by_role('button', name='Enregistrer le délai du tour').click()

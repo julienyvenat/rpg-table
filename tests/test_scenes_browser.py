@@ -9,7 +9,7 @@ import json
 import pytest
 
 from tests.test_gm_views_v12_browser import gm_state
-from tests.test_modes_browser import GM, SESSION, Table, browser, server, state  # noqa: F401 (fixtures)
+from tests.test_modes_browser import open_tool, GM, SESSION, Table, browser, server, state  # noqa: F401 (fixtures)
 
 pytest.importorskip('playwright.sync_api')
 
@@ -66,6 +66,7 @@ def test_gm_launches_the_prepared_scene_and_improvises_off_script(server, browse
     table = Table(page, 'gm', GM, gm_state())
     scenes = Scenes(page, json.loads(json.dumps(CATALOG)))
     page.goto(f'{server}/sessions/{SESSION}')
+    open_tool(page, 'Contenu préparé et à venir')  # YVE-554 : ☰ Outils
     panel = page.get_by_role('region', name='Contenu préparé')
     panel.get_by_text('Restez près de moi.').wait_for()
     assert panel.get_by_label('Scène du scénario').input_value() == 'scene/dock'

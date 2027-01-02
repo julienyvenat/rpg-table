@@ -11,7 +11,7 @@ import pytest
 
 from tests.test_conditions_browser import wait
 from tests.test_hidden_rolls_browser import at, gm_roll, listing
-from tests.test_modes_browser import open_entry, ALICE, GM, HERO, SESSION, Table, browser, server, state  # noqa: F401 (fixtures)
+from tests.test_modes_browser import open_tool, open_entry, ALICE, GM, HERO, SESSION, Table, browser, server, state  # noqa: F401 (fixtures)
 from tests.test_one_click_browser import ASK, routes
 
 pytest.importorskip('playwright.sync_api')
@@ -119,6 +119,7 @@ def test_gm_asks_everyone_for_the_sheet_roll_and_types_a_secret_die(server, brow
     table = Table(page, 'gm', GM, state(gm=True))
     listing(page, [])
     page.goto(f'{server}/sessions/{SESSION}')
+    open_tool(page, 'Jets cachés et demandes de jet')  # YVE-554 : ☰ Outils
     panel = page.get_by_role('region', name='Jets cachés')
     panel.get_by_label('Jet de groupe').check()
     panel.get_by_label('Jet de la fiche').select_option('skill/perception')

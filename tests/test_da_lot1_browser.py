@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from tests.test_console_browser import Console, console_state, host
-from tests.test_modes_browser import back_to_story, open_entry, ALICE, COMBAT, GM, SESSION, Table, browser, server, state  # noqa: F401 (fixtures)
+from tests.test_modes_browser import back_to_story, back_to_table, open_entry, open_tool, ALICE, COMBAT, GM, SESSION, Table, browser, server, state  # noqa: F401 (fixtures)
 
 pytest.importorskip('playwright.sync_api')
 
@@ -33,13 +33,18 @@ def overflow(page, where, found):
         found.append(f'{where} : défilement horizontal {width[0]} px pour {width[1]} px')
 
 
+def current(page, gm, name):
+    """Le mode affiché : la pastille du joueur, ou (YVE-554) le mode en cours des trois boutons du haut de l'écran du MJ."""
+    page.locator('.gm-bar .mode-button.current' if gm else '.mode-pill', has_text=name).wait_for()
+
+
 def modes(table, page, gm=False):
     """Passe la table en exploration puis en combat ; rend la main après chaque mode."""
     table.push('state.updated', {'state': state('exploration', gm=gm), 'version': 6, 'change': {'type': 'mode.set', 'mode': 'exploration'}}, 10)
-    page.locator('.mode-pill', has_text='Exploration').wait_for()
+    current(page, gm, 'Exploration')
     yield 'exploration'
     table.push('state.updated', {'state': state('combat', gm=gm, combat=COMBAT), 'version': 7, 'change': {'type': 'mode.set', 'mode': 'combat'}}, 11)
-    page.locator('.mode-pill', has_text='Combat').wait_for()
+    current(page, gm, 'Combat')
     yield 'combat'
 
 
@@ -90,7 +95,7 @@ def test_gm_view_every_mode(server, browser, size):
     page = browser.new_page(**size)
     table = Table(page, 'gm', GM, state(gm=True))
     page.goto(f'{server}/sessions/{SESSION}')
-    page.get_by_text('Le nécromancien attend au fond.').wait_for()
+    page.get_by_text('Ensuite : La salle des urnes').wait_for()
     check = audit if size is PHONE else overflow
     found = []
     check(page, 'MJ narration', found)
@@ -109,6 +114,8 @@ def test_host_console(server, browser, size):
     table = host(page)
     Console(page, console_state())
     page.goto(f'{server}/sessions/{SESSION}')
+    page.get_by_text('Console de l’hôte · lecture seule').wait_for()
+    open_tool(page, 'Console de l’hôte et MJ IA')  # YVE-554 : la console est dans ☰ Outils
     root = page.get_by_role('region', name='Console de l’hôte')
     root.get_by_text('Mode : Combat').wait_for()
     check = audit if size is PHONE else overflow
@@ -117,6 +124,7 @@ def test_host_console(server, browser, size):
     if size is PHONE:
         table.shot('table-console')
     table.push('console.taken_over', {'suspended': True, 'controller': 'human'}, 6)
+    back_to_table(page)
     page.get_by_text('Console de l’hôte · vous menez la partie').wait_for()
     check(page, 'console reprise en main', found)
     for mode in modes(table, page, gm=True):

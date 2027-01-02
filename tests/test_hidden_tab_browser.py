@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 from rpg_table.browser import digest
+from tests.test_modes_browser import open_tool
 from tests.test_ambiance_browser import LIBRARY, STUBS, library, probe
 from tests.test_tv_browser import CAMPAIGN, HOST, browser, shot, table  # noqa: F401 (fixtures)
 
@@ -106,6 +107,7 @@ def test_hidden_tv_plays_the_mode_and_the_music_the_gm_chooses(table, browser):
     library(gm, catalog=catalog)
     gm.locator('.mode-button[data-mode=combat]').click()
     gm.locator('.mode-button.current[data-mode=combat]').wait_for(timeout=15000)
+    open_tool(gm, 'Pupitre d’ambiance et musique')  # YVE-554 : ☰ Outils
     gm.locator('.ambiance-console').get_by_role('button', name='♪ Taverne animée').click()
     tv.locator('.tv-bar .mode-pill', has_text='Combat').wait_for(timeout=15000)
     deadline = monotonic() + 15  # pas de wait_for_function : la CSP de la table refuse l'évaluation d'une chaîne
@@ -248,6 +250,7 @@ def test_the_gm_attaches_and_detaches_a_tv_from_the_table(table, browser):
     tv.goto(table.origin + '/tv')
     code = tv.locator('.tv-code').inner_text()
     gm_context, gm = open_as(table, browser, cookies['gm'])
+    open_tool(gm, 'Relier une télé')  # YVE-554 : ☰ Outils
     panel = gm.locator('.tv-link')
     panel.get_by_label('Code affiché sur la télé').fill('zzzzzz')
     panel.get_by_role('button', name='Rattacher la télé').click()

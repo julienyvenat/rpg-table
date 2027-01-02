@@ -8,7 +8,7 @@ import json
 
 import pytest
 
-from tests.test_modes_browser import ALICE, COMBAT, GM, GOBLIN, SESSION, Table, browser, server, state  # noqa: F401 (fixtures)
+from tests.test_modes_browser import back_to_table, open_tool, ALICE, COMBAT, GM, GOBLIN, SESSION, Table, browser, server, state  # noqa: F401 (fixtures)
 
 pytest.importorskip('playwright.sync_api')
 
@@ -50,7 +50,11 @@ def top_bar_ok(page, mode):
     bar = page.locator('.gm-bar')
     assert bar.get_by_role('button', name=mode, exact=True).get_attribute('aria-pressed') == 'true'
     assert bar.get_by_role('group', name='Mode de la table').get_by_role('button').count() == 3
-    assert 'cachée aux joueurs' in bar.locator('.game-clock').inner_text()
+    assert bar.locator('.game-clock').count() == 0  # YVE-554 : l'horloge est dans ☰ Outils, sous « Temps et repos »
+    page.get_by_role('button', name='Outils', exact=True).click()
+    entry = page.get_by_role('dialog', name='Outils').get_by_role('button', name='Temps et repos')
+    assert 'cachée aux joueurs' in entry.inner_text()
+    page.get_by_role('button', name='Fermer le menu').click()
 
 
 def test_gm_narration_and_exploration_views_follow_the_validated_mockups(server, browser):
@@ -58,21 +62,33 @@ def test_gm_narration_and_exploration_views_follow_the_validated_mockups(server,
     table = Table(page, 'gm', GM, gm_state())
     clock = Clock(page)
     page.goto(f'{server}/sessions/{SESSION}')
-    page.get_by_label('Scène en cours').wait_for()
+    page.get_by_role('region', name='Scène en cours').wait_for()
     top_bar_ok(page, 'Narration')
-    assert page.locator('.gm-bar .game-clock').inner_text().startswith('🕰 Jour 1 · 08:00:00')
-    # MJ-6: scenario with the current scene and next step, prepared content and campaign memory slots.
-    assert page.get_by_label('Scène en cours').input_value() == 'Acte 2 · La salle des urnes'
-    assert page.get_by_label('Prochaine étape').input_value() == 'La salle des urnes'
+    page.get_by_role('button', name='Outils', exact=True).click()
+    assert page.get_by_role('dialog', name='Outils').get_by_role('button', name='Temps et repos').inner_text().count('Jour 1 · 08:00:00') == 1
+    page.get_by_role('button', name='Fermer le menu').click()
+    # MJ-6: scenario with the current scene and next step, prepared content and campaign memory slots (☰ Outils).
+    assert 'Acte 2 · La salle des urnes' in page.get_by_role('region', name='Scène en cours').inner_text()
+    open_tool(page, 'Scénario')
+    assert page.get_by_role('textbox', name='Scène en cours').input_value() == 'Acte 2 · La salle des urnes'
+    assert page.get_by_role('textbox', name='Prochaine étape').input_value() == 'La salle des urnes'
+    back_to_table(page)
+    open_tool(page, 'Contenu préparé et à venir')
     page.get_by_role('region', name='Contenu préparé').get_by_text('momentanément indisponible', exact=False).wait_for()  # voir test_scenes_browser
-    # La mémoire est désormais le volet repliable du lot 3 (tests/test_memoire_browser.py).
+    back_to_table(page)
+    # La mémoire est le volet repliable du lot 3 (tests/test_memoire_browser.py).
+    open_tool(page, 'Mémoire de campagne')
     memory = page.locator('details.memory')
     memory.get_by_text('Mémoire de campagne').wait_for(); memory.get_by_text('Privé MJ').wait_for()
-    page.locator('.hp', has_text='Lyra').first.wait_for()
+    back_to_table(page)
+    page.get_by_role('region', name='Joueurs').get_by_text('Lyra').wait_for()
+    open_tool(page, 'Scénario')
     page.get_by_role('button', name='Hors scénario').click()
     notes = table.command('notes.update')['payload']['notes']
     assert notes['off_script'] is True and notes['current_scene'] == 'Acte 2 · La salle des urnes'
+    back_to_table(page)
     # PI-9: ellipse and rest are GM actions in narration; the view lists the expired states.
+    open_tool(page, 'Temps et repos')
     time = page.get_by_role('region', name='Repos et ellipse')
     clock.answers.append({'outcome': 'effects', 'expired': [{'brick': 'effect.remove_condition', 'creature': GOBLIN['id'],
         'condition': 'condition/prone'}], 'ended': [], 'ask_rest': True, 'clock': {'seconds': 16 * 3600, 'visible': False}, 'version': 6})
@@ -91,6 +107,7 @@ def test_gm_narration_and_exploration_views_follow_the_validated_mockups(server,
     page.wait_for_function('true')
     assert clock.last(page) | {'operation_id': None} == {'operation_id': None, 'expected_version': 5, 'lang': 'fr', 'rest': 'long'}
     table.shot('gm-narration-v12')
+    back_to_table(page)
 
     # MJ-7: whole map, hidden elements and zones, unvisited places, quick actions.
     page.get_by_role('button', name='Exploration', exact=True).click()
@@ -107,13 +124,20 @@ def test_gm_narration_and_exploration_views_follow_the_validated_mockups(server,
     assert hidden.locator('li').first.inner_text().startswith('Dalle piégée')  # traps first
     hidden.locator('li', has_text='Zone cachée').get_by_role('button', name='Révéler').click()
     assert table.command('fog.update')['payload']['fog'] == []
-    quick = page.get_by_role('region', name='Actions rapides du MJ')
+    open_tool(page, 'Jets cachés et demandes de jet')
+    quick = page.get_by_role('region', name='Jet caché rapide')
     quick.get_by_label('Raison').fill('Perception passive')
     quick.get_by_role('button', name='Lancer en secret').click()
     # Jets cachés: the quick secret roll goes through the hidden-roll flow (indicator for the table, GM journal).
     roll = table.command('hidden_roll.create')['payload']
     assert roll['kind'] == 'secret' and roll['expression'] == '1d20' and roll['reason'] == 'Perception passive'
-    assert quick.get_by_label('🔒 Message privé').count() == 1 and quick.get_by_role('button', name='Révéler').count() == 1
+    back_to_table(page)
+    open_tool(page, 'Message privé')
+    assert page.get_by_label('🔒 Message privé').count() == 1
+    back_to_table(page)
+    open_tool(page, 'Élément caché à révéler')
+    assert page.get_by_role('region', name='Élément caché à révéler').get_by_role('button', name='Révéler').count() == 1
+    back_to_table(page)
     table.shot('gm-exploration-v12')
 
     table.push('state.updated', {'state': gm_state('combat', combat=COMBAT, version=7), 'version': 7}, 5)
@@ -127,10 +151,13 @@ def test_gm_view_and_player_phone_at_390_px(server, browser):
     page = browser.new_page(viewport={'width': 390, 'height': 844})
     table = Table(page, 'gm', GM, gm_state())
     page.goto(f'{server}/sessions/{SESSION}')
-    page.get_by_role('region', name='Repos et ellipse').wait_for()
+    page.get_by_role('region', name='Scène en cours').wait_for()
     top_bar_ok(page, 'Narration')
     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
     table.shot('gm-narration-390')
+    open_tool(page, 'Temps et repos')  # YVE-554 : ☰ Outils
+    page.get_by_role('region', name='Repos et ellipse').wait_for()
+    assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
     assert not table.errors, table.errors
     page.close()
     # The player phone in narration gets none of the GM panels (its snapshot has no notes or hidden places).

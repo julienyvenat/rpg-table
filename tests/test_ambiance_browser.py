@@ -8,7 +8,7 @@ import json
 
 import pytest
 
-from tests.test_modes_browser import ALICE, GM, SESSION, Table, browser, server, state  # noqa: F401 (fixtures)
+from tests.test_modes_browser import back_to_table, open_tool, ALICE, GM, SESSION, Table, browser, server, state  # noqa: F401 (fixtures)
 from tests.test_voice_browser import Voice, wav
 
 STUBS = '''
@@ -180,6 +180,7 @@ def test_gm_console_drives_the_ambiance_and_the_tv_sliders(server, browser):
     table = Table(page, 'gm', GM, state(gm=True) | {'ambiance': ambiance()})
     library(page)
     page.goto(f'{server}/sessions/{SESSION}')
+    open_tool(page, 'Pupitre d’ambiance et musique')  # YVE-554 : ☰ Outils
     console = page.locator('.ambiance-console')
     console.get_by_role('button', name='♪ Taverne animée').click()
     assert table.command('ambiance.audio')['payload'] | {'operation_id': None} == {
@@ -288,9 +289,11 @@ def test_the_human_gm_applies_the_ambiance_suggested_by_the_ai_gm(server, browse
     page.route('**/consult/scene', consult)
     page.route('**/actions/a1', consult)
     page.goto(f'{server}/sessions/{SESSION}')
+    open_tool(page, 'Demander conseil')  # YVE-554 : ☰ Outils
     page.get_by_label('Conseil privé').select_option('scene')
     page.get_by_label('Votre question').fill('Comment rendre le quai inquiétant ?')
     page.get_by_role('button', name='Demander', exact=True).click()
+    back_to_table(page)  # la réponse est une carte du conseil, à droite de l'écran
     page.get_by_text('Ambiance suggérée : ♪ Tension').wait_for()
     assert not [c for c in table.sent if c['type'] == 'ambiance.audio']  # suggestion seulement
     page.get_by_role('button', name='Appliquer l’ambiance suggérée').click()
@@ -363,6 +366,7 @@ def test_only_the_host_console_offers_the_music_source(server, browser):
     library(page, sources={'sources': [{'id': 'library', 'available': True}, {'id': 'music_assistant', 'available': True}],
                            'players': [{'id': 'media_player.salon', 'name': 'Salon', 'available': True}]})
     page.goto(f'{server}/sessions/{SESSION}')
+    open_tool(page, 'Pupitre d’ambiance et musique')  # YVE-554 : ☰ Outils
     select = page.locator('.ambiance-console').get_by_label('Source musicale')
     select.wait_for()
     assert 'Deezer' not in select.inner_text()
@@ -479,6 +483,7 @@ def test_the_console_offers_the_universe_music_and_the_tv_plays_it(server, brows
     page.route('**/ambiance/universe-music', lambda route: route.fulfill(status=200, content_type='application/json',
                                                                          body=json.dumps(UNIVERSE)))
     page.goto(f'{server}/sessions/{SESSION}')
+    open_tool(page, 'Pupitre d’ambiance et musique')  # YVE-554 : ☰ Outils
     console = page.locator('.ambiance-console')
     piste = console.get_by_label('Piste')
     piste.locator('option', has_text='Taverne — version 1 · à écouter').wait_for(state='attached')
