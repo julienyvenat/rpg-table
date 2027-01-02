@@ -35,6 +35,10 @@ X_CARD_RECHECK = 60
 # YVE-543 : commands whose button shows its refusal (see the WebSocket handler).
 REFUSED_IN_PLACE = {'combat.start', 'combat.next', 'combat.end', 'token.delete'}
 
+# Lectures du thème en cours (direction artistique, lot 6) : gardées jusqu'à leur fin.
+THEME_TASKS: set = set()
+
+
 class Command(Strict):
     v: StrictInt = Field(ge=1, le=1)
     type: Literal['resume', 'ping', 'chat.send', 'state.replace', 'roll.request', 'map.update', 'token.create', 'token.update', 'token.delete', 'token.move', 'combat.start', 'combat.next', 'combat.end', 'combat.end_turn', 'combat.spend', 'mode.set', 'fog.update', 'element.create', 'element.update', 'element.delete', 'notes.update', 'action.submit', 'action.cancel', 'narration.publish', 'consult.request', 'hidden_roll.create', 'hidden_roll.roll', 'hidden_roll.resolve', 'hidden_roll.reveal', 'hidden_roll.cancel', 'zone.preview', 'timing', 'x_card.play', 'walls.update', 'vision.explore', 'ambiance.set', 'terrain.update', 'light.toggle', 'door.update', 'scene3d.prop', 'door.use', 'loot.open', 'loot.claim', 'loot.coins', 'loot.ready', 'loot.resolve', 'loot.assign', 'market.open', 'market.set', 'market.close', 'market.haggle', 'market.trade', 'effects.set', 'effects.replay', 'ambiance.audio', 'ambiance.sfx', 'pointer.show', 'drawing.stroke', 'drawing.create', 'drawing.pin', 'drawing.delete', 'drawing.show', 'drawing.clear', 'screen.set', 'voice.join', 'voice.leave', 'voice.signal', 'voice.quality', 'voice.mute', 'observer_chat.send']
@@ -1237,6 +1241,14 @@ class Rooms:
             self.rate(actor['sub'])
         return command
 
+    async def send_theme(self, peer, context):
+        try:
+            theme = await self.sources.theme(context, request_id())
+        except Exception:
+            return  # le thème est un plus : la charte reste
+        if theme is not None:
+            await self.queue(peer, {'v': 1, 'type': 'session.theme', 'payload': theme})
+
     async def connect(self, socket, session_id):
         peer = None
         room = None
@@ -1290,6 +1302,11 @@ class Rooms:
                     ready['drawing_color'] = self.drawings.color(session_id, actor['sub'])
                 await self.queue(peer, {'v': 1, 'type': 'session.ready', 'request_id': str(command.request_id), 'payload': ready})
                 await self.queue(peer, {'v': 1, 'type': 'state.snapshot', 'payload': snapshot})
+                if self.sources:
+                    # Thème de l'univers (direction artistique, lot 6) : envoyé dès qu'il est lu, l'entrée n'attend pas le codex.
+                    task = asyncio.create_task(self.send_theme(peer, context))
+                    THEME_TASKS.add(task)
+                    task.add_done_callback(THEME_TASKS.discard)
                 # Requests still awaiting a die survive a reconnection (JC-9); projected per audience by the sender.
                 from rpg_table.hidden_rolls import OPEN
                 hidden = [item for item in self.store.hidden_recent(session_id)

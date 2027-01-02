@@ -4,6 +4,7 @@ import type {Event,Snapshot} from '../types';
 import type {HealthStatus} from '../components/HealthLight';
 import {stateReceived} from '../timings';
 import {noteError,noteEvent} from '../bugReport';
+import {applyTheme} from '../theme';
 /** Display fields postdate older servers (and test doubles): a snapshot always carries them. */
 export function withDisplayDefaults(state:any):Snapshot{
   const fog=Array.isArray(state?.fog)?{enabled:false,revealed:[],hidden:state.fog}:{enabled:false,revealed:[],hidden:[],...(state?.fog||{})};
@@ -155,6 +156,7 @@ export function useGameWebSocket(session:string,enabled:boolean,onExpire:()=>boo
           if(event.type==='error')noteError(`${event.payload?.error?.code||'request_failed'} ${event.request_id||''}`.trim());else if(event.type!=='pong')noteEvent(String(event.type));
           if(event.v!==1)return;
           if(event.type==='state.snapshot'){stateReceived();drawings.current.replace(Array.isArray(event.payload?.drawings)?event.payload.drawings:[]);setSnapshot(withDisplayDefaults(event.payload));return;}
+          if(event.type==='session.theme'){applyTheme(event.payload);return;}
           if(event.type==='session.ready'){drawings.current.color=typeof event.payload?.drawing_color==='string'?event.payload.drawing_color:null;for(const command of pending.current.values())ws.send(JSON.stringify(command));voice.current.emit('ready',null);return;}
           if(voice.current.owns(event.request_id)){if(event.type==='error')voice.current.emit('error',event.payload?.error?.code||'request_failed');return;}
           if(event.type.startsWith('voice.')){voice.current.emit(event.type,event.payload);return;}
@@ -199,7 +201,7 @@ export function useGameWebSocket(session:string,enabled:boolean,onExpire:()=>boo
     // Messages guidés, lot 2 (ME-13) : dès que le réseau revient, on reconnecte sans attendre la fin du délai.
     const online=()=>{if(stopped||parked)return;if(!socket.current||socket.current.readyState>WebSocket.OPEN){if(retry)clearTimeout(retry);backoff=1000;connect();}};
     document.addEventListener('visibilitychange',visibility);window.addEventListener('online',online);connect();if(document.visibilityState!=='visible')visibility();
-    return()=>{document.removeEventListener('visibilitychange',visibility);window.removeEventListener('online',online);stopped=true;if(retry)clearTimeout(retry);if(grace)clearTimeout(grace);if(heartbeat)clearInterval(heartbeat);socket.current?.close();socket.current=null;setConnected(false);};
+    return()=>{applyTheme(null);document.removeEventListener('visibilitychange',visibility);window.removeEventListener('online',online);stopped=true;if(retry)clearTimeout(retry);if(grace)clearTimeout(grace);if(heartbeat)clearInterval(heartbeat);socket.current?.close();socket.current=null;setConnected(false);};
   },[session,enabled,lang,view,subject]);
   const send=useCallback((type:string,payload:Record<string,unknown>)=>{const ws=socket.current;if(!ws||ws.readyState!==WebSocket.OPEN){setError('connection_required');return false;}if(pending.current.size>=100){setError('connection_required');return false;}const command={v:1,type,request_id:crypto.randomUUID(),payload};pending.current.set(command.request_id,command);if(LOCAL_REFUSALS.has(type))setRefusal(null);ws.send(JSON.stringify(command));return true;},[]);
   // Fire-and-forget frames (live zone templates): never queued for replay, never acknowledged by the table.
