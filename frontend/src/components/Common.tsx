@@ -75,8 +75,7 @@ export function Initiative({snapshot,party,gm=false}:{snapshot:Snapshot;party?:T
     const npc=party?.npcs.find(n=>n.token_id===entry.token_id);
     return <li key={entry.token_id} className={(entry.token_id===snapshot.combat!.active_token_id?'active ':'')+(token?.visibility==='gm'?'hidden':'')}>
       <span className="score">{entry.initiative}</span>
-      <span className="who"><strong>{token?label(token.name):'?'}</strong><small>{pc?'Personnage joueur':'Ennemi / PNJ'}{token?.visibility==='gm'?' · caché':''}</small>
-        {gm&&npc?.stats&&<small className="stats">{Object.entries(npc.stats).slice(0,4).map(([k,v])=>`${k.replaceAll('_',' ')} ${typeof v==='object'?JSON.stringify(v):v}`).join(' · ')}</small>}</span>
+      <span className="who"><strong>{token?label(token.name):'?'}</strong><small>{pc?'Personnage joueur':'Ennemi / PNJ'}{token?.visibility==='gm'?' · caché':''}</small></span>
       {entry.token_id===snapshot.combat!.active_token_id&&<span className="turn">Joue</span>}
     </li>;})}</ol>;
 }
