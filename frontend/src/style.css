@@ -608,6 +608,6 @@ article.undone p{text-decoration:line-through;opacity:.65}
 .gm-composer button{min-height:48px;text-transform:uppercase;letter-spacing:.08em;font-size:.8rem;white-space:nowrap}
 .gm-composer.private-form{border-left:3px solid var(--private)}.gm-composer.host-note{display:block;color:var(--muted);text-align:center}
 .gm-composer .voice-pill{position:absolute;right:.8rem;top:-3.2rem}
-.scene-card .scene-now{font-size:1.05rem;margin:.2rem 0}.scene-card .controls{display:flex;flex-wrap:wrap;gap:.5rem}
+.scene-current .scene-now{font-size:1.05rem;margin:.2rem 0}.scene-current .controls{display:flex;flex-wrap:wrap;gap:.5rem}
 .players-card .list small{color:var(--muted)}.advice-card{border-color:var(--private)}
 @media(max-width:900px){.gm-composer{flex-wrap:wrap}.gm-composer textarea{flex-basis:100%;order:3}.gm>.bar{flex-wrap:wrap}}

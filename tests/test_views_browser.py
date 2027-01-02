@@ -46,7 +46,7 @@ def sockets(page):
 def switch(table, page, mode, version, **kw):
     """Pousse le changement de mode et mesure, dans le navigateur, le temps jusqu'à l'écran du nouveau mode."""
     page.evaluate('''mode => { window.__switch = new Promise(done => {
-        const start = performance.now(), look = () => document.querySelector('.mode-pill')?.textContent.toLowerCase().includes(mode) ? done(performance.now() - start) : requestAnimationFrame(look);
+        const start = performance.now(), look = () => document.querySelector('.mode-pill, .gm-bar .mode-button.current')?.textContent.toLowerCase().includes(mode) ? done(performance.now() - start) : requestAnimationFrame(look);
         window.__start = start; requestAnimationFrame(look); }); }''', {'narration': 'narration', 'exploration': 'exploration', 'combat': 'combat'}[mode])
     table.push('state.updated', {'state': with_map(state(mode, **kw)), 'version': version, 'change': {'type': 'mode.set', 'mode': mode}}, version)
     return page.evaluate('window.__switch')
@@ -57,7 +57,7 @@ def test_gm_views_follow_one_another_without_reload_or_new_connection(server, br
     table = Table(page, 'gm', GM, with_map(state(gm=True)))
     seen = watch(page)
     page.goto(f'{server}/sessions/{SESSION}')
-    page.get_by_text('Le nécromancien attend au fond.').wait_for()
+    page.get_by_role('region', name='Scène en cours').wait_for()
     page.evaluate('window.__same_page = true')
     opened = sockets(page)
     assert opened == 1
@@ -77,7 +77,7 @@ def test_gm_next_view_map_is_prepared_before_the_switch(server, browser):
     table = Table(page, 'gm', GM, with_map(state(gm=True), spy_face=True))
     seen = watch(page)
     page.goto(f'{server}/sessions/{SESSION}')
-    page.get_by_text('Le nécromancien attend au fond.').wait_for()
+    page.get_by_role('region', name='Scène en cours').wait_for()
     assert page.locator('rpg-battlemap').count() == 0, 'la narration du MJ n\'affiche pas la carte'
     page.wait_for_function('true')
     for _ in range(40):

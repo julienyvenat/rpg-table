@@ -67,8 +67,8 @@ def test_signals_every_few_seconds_do_not_delay_the_clear_message(server, browse
     table = scripted(host(page))
     Console(page, console_state())
     page.goto(f'{server}/sessions/{SESSION}')
-    root = page.get_by_role('region', name='Console de l’hôte')
-    root.get_by_text('MJ IA actif').wait_for()
+    page.get_by_text('Console de l’hôte · lecture seule').wait_for()
+    root = page.get_by_role('region', name='Alertes du MJ IA')  # YVE-554 : sur l'écran, sans ouvrir ☰ Outils
 
     table.push('action.running', {'action_id': 'action/a1'}, 4)
     signal(table, 'agent.provider.waiting', 5)
@@ -110,8 +110,8 @@ def test_host_gets_the_three_buttons_once_the_gm_stays_silent(server, browser):
     table = scripted(host(page))
     console = Console(page, console_state())
     page.goto(f'{server}/sessions/{SESSION}')
-    root = page.get_by_role('region', name='Console de l’hôte')
-    root.get_by_text('MJ IA actif').wait_for()
+    page.get_by_text('Console de l’hôte · lecture seule').wait_for()
+    root = page.get_by_role('region', name='Alertes du MJ IA')  # YVE-554 : sur l'écran, sans ouvrir ☰ Outils
 
     table.push('action.running', {'action_id': 'action/a1'}, 4)
     signal(table, 'agent.provider.waiting', 5)

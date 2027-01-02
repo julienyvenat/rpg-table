@@ -11,7 +11,7 @@ import wave
 
 import pytest
 
-from tests.test_modes_browser import back_to_story, open_entry, ALICE, GM, SESSION, Table, browser, server, state  # noqa: F401 (fixtures)
+from tests.test_modes_browser import back_to_table, open_tool, back_to_story, open_entry, ALICE, GM, SESSION, Table, browser, server, state  # noqa: F401 (fixtures)
 
 STUBS = '''
 window.__spoken = []; window.__played = [];
@@ -176,9 +176,13 @@ def test_host_console_is_the_gm_view_read_only_with_retry_and_forced_mode(server
     page.goto(f'{server}/sessions/{SESSION}')
     page.get_by_text('Console de l’hôte · lecture seule').wait_for()
     # H-2: same omniscient content (GM notes, hidden elements), no editing tools.
+    open_tool(page, 'Scénario')  # YVE-554 : ☰ Outils
     page.get_by_text('Le nécromancien attend au fond.').wait_for()
     assert page.locator('textarea').count() == 0 and page.locator('.quickbar').count() == 0
     assert page.get_by_role('button', name='Publier la narration').count() == 0
+    back_to_table(page)
+    assert page.get_by_role('form', name='Raconter').count() == 0
+    open_tool(page, 'Console de l’hôte et MJ IA')
     page.locator('.host-console', has_text='Liaison en cours').wait_for()
     # H-3: unblock the AI GM (OT-4: the idempotent "prépare-toi" point), force a mode.
     page.get_by_role('button', name='↻ Réessayer le lancement de la partie').click()
@@ -191,10 +195,12 @@ def test_host_console_is_the_gm_view_read_only_with_retry_and_forced_mode(server
     page.get_by_role('button', name='Forcer : Exploration').click()
     assert table.command('mode.set')['payload']['mode'] == 'exploration'
     table.push('state.updated', {'state': state('exploration', gm=True), 'version': 6}, 4)
+    back_to_table(page)
     page.locator('.list li', has_text='Dalle piégée').wait_for()
     assert page.locator('.list li', has_text='Dalle piégée').get_by_role('button').count() == 0
     assert page.get_by_text('Brouillard de guerre').count() == 0
     table.push('agent.error', {'data': {'code': 'service_unavailable', 'message': 'Agent turn failed'}}, 5)
+    open_tool(page, 'Console de l’hôte et MJ IA')
     page.locator('.host-console', has_text='Derniers blocages').wait_for()
     table.shot('host-console')
     assert not table.errors, table.errors

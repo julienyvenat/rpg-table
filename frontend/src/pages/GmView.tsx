@@ -202,6 +202,7 @@ export function GmView({table}:{table:Table}){
       <RulesAbsent table={table} gm/>
       <GmRolls events={game.events} lang={table.lang} subject={me!.subject} since={snapshot.last_seq} nameOf={subject=>players.find(p=>p.subject===subject)?.label||(subject.startsWith('service/')?'MJ IA':table.lang==='en'?'A player':'Un joueur')}/>
       {aiTable&&<AiIndicator control={control}/>}
+      {aiTable&&<HostConsole table={table} players={players} members={members} alerts/>}
       <DueConditions table={table} catalog={catalog} remove={host?undefined:conditionActions.remove}/>
       {mode==='combat'&&<GmRangeRequests table={table} readonly={host}/>}
       {mode==='narration'&&<div className="columns gm-narration">
@@ -294,7 +295,7 @@ function useNextScene(table:Table){
 /** Narration, à droite : la scène en cours en lecture, « Modifier » ouvre le formulaire Scénario complet. */
 function SceneCard({snapshot,next,readonly,busy,onEdit,onNext}:{snapshot:Snapshot;next:{id:string;title:string}|null;readonly:boolean;busy:boolean;onEdit:()=>void;onNext:()=>void}){
   const notes=snapshot.notes||{scenario:'',next_step:'',goal:'',current_scene:''};
-  return <section className="panel scene-card" aria-label="Scène en cours"><h2>Scène en cours</h2>
+  return <section className="panel scene-current" aria-label="Scène en cours"><h2>Scène en cours</h2>
     <p className="scene-now">{notes.current_scene||snapshot.scene.title||'—'}</p>
     {(notes.next_step||notes.goal)&&<p className="muted small">{notes.next_step&&<>Ensuite : {notes.next_step}</>}{notes.next_step&&notes.goal&&' · '}{notes.goal&&<>But : {notes.goal}</>}</p>}
     {!readonly&&<div className="controls"><button className="secondary" onClick={onEdit}>Modifier</button>
