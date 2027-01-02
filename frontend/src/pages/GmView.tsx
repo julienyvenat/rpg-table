@@ -1,17 +1,22 @@
 /** GM tablet: the same three modes, omniscient (whole map, hidden elements, every statistic). */
 import {HealthLight} from '../components/HealthLight';
-import {VoiceChatButton} from '../components/VoiceChat';
 import {GameSwitcher} from '../components/GameSwitcher';
 import {keptScope,useKept,useKeptScroll} from '../hooks/useKept';
 import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import {api} from '../api';
 import {BattleMap} from '../components/BattleMap';
 import type {MapElement} from '../components/BattleMap';
-import {Feed,Initiative,ModePill,ConnectionLost,Notice,PartyBar,RulesAbsent} from '../components/Common';
+import {Feed,Initiative,ConnectionLost,Notice,PartyBar,RulesAbsent} from '../components/Common';
 import {AiIndicator,HostConsole,useAiControl} from '../components/HostConsole';
 import {ReportProblem} from '../components/ReportProblem';
+import {GmMenu,GmToolScreen} from '../components/GmMenu';
+import type {GmTool} from '../components/GmMenu';
+import {XCard} from '../components/TableGuard';
+import {captureScreen} from '../bugReport';
+import {VoiceChatPanel,VoiceFallback,VoiceMicPill,useVoiceChat,voiceFallback} from '../components/VoiceChat';
+import type {VoiceChat} from '../voice/voiceChat';
 import {CampaignMemory} from '../components/CampaignMemory';
-import {SessionRecordingBar,SessionTranscripts} from '../components/SessionRecording';
+import {SessionRecordingBar,SessionTranscripts,useSessionRecording} from '../components/SessionRecording';
 import {AmbianceConsole} from '../components/Ambiance';
 import {AMBIANCE_LABELS} from '../hooks/useAmbiance';
 import {GameEvent} from '../components/GameEvent';
@@ -27,7 +32,7 @@ import {useRulesModule} from '../hooks/useRulesModule';
 import {PresentationView} from '../components/PresentationView';
 import {PresentationConsole} from '../components/PresentationConsole';
 import {ScreenConsole} from '../components/RoomScreen';
-import {TvLink} from '../components/TvLink';
+import {TvLink,useTvLinked} from '../components/TvLink';
 import {EndSession} from '../components/SessionEnd';
 import {Prepared} from '../components/PreparedScenes';
 import {Upcoming} from '../components/Upcoming';
@@ -121,56 +126,91 @@ export function GmView({table}:{table:Table}){
     {fogged&&<label className="check"><input type="checkbox" checked={clouds} onChange={e=>setClouds(e.target.checked)}/>Nuages des joueurs (ce que voit le groupe)</label>}
     {!host&&<div className="controls"><button className="secondary" onClick={()=>setPlacing(true)}>Placer une zone</button>
       <label className="check"><input type="checkbox" checked={snapshot.map.grid!==false} onChange={e=>send('map.update',{map:{...snapshot.map,grid:e.target.checked}})}/>Carte quadrillée (gabarits aimantés)</label></div>}</section>;
-  const feed=<Feed table={table} recipients={players} readonly={host} names={choices.names}/>;
+  const feed=<Feed table={table} recipients={players} readonly names={choices.names}/>;
+  // YVE-547, lot 3 : ☰ Outils. Le récit (ou la carte) reste monté sous l'outil ouvert : brouillon et position ne se perdent pas.
+  const [menuOpen,setMenuOpen]=useState(false),[tool,setTool]=useState<string|null>(null),[shot,setShot]=useState<string>();
+  const linked=useTvLinked(table),[recording]=useSessionRecording(table),chat=useVoiceChat(table),weak=voiceFallback(chat);
+  const consult=useConsult(table),scenes=useNextScene(table);
+  const askRoll=()=>{setMenuOpen(false);setTool('jets');window.scrollTo(0,0);};
+  const takeOver=host?async()=>{if(!me||!window.confirm('Reprendre la main en MJ humain ? Le MJ IA est suspendu et les joueurs s’adressent à vous.'))return;
+    setMenuOpen(false);try{await api(table.base+'/console/ai/take-over',{method:'POST',body:JSON.stringify({operation_id:crypto.randomUUID()})},me.csrf_token);}catch(err){table.setError((err as Error).message);}}:undefined;
+  const report=async()=>{setMenuOpen(false);await new Promise<void>(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done())));setShot(await captureScreen());setTool('signaler');};
+  useEffect(()=>{if(!menuOpen)return;const close=(event:KeyboardEvent)=>{if(event.key==='Escape')setMenuOpen(false);};
+    window.addEventListener('keydown',close);return()=>window.removeEventListener('keydown',close);},[menuOpen]);
+  const refName=(ref:string)=>table.party?.characters.find(c=>c.ref===ref)?.name||choices.names[ref]||ref.slice(-8);
+  const tools:GmTool[]=[
+    {id:'tv',group:'Table',label:'Ouvrir l’écran TV',icon:'▭',href:`/sessions/${session}/tv`},
+    {id:'screen',group:'Table',label:'Écran de présentation',icon:'▣',href:`/sessions/${session}/screen`},
+    {id:'tele',group:'Table',label:'Relier une télé',icon:'⇄',render:()=><><TvLink table={table}/><ScreenConsole table={table}/></>},
+    {id:'presentation',group:'Table',label:'Présentation',icon:'◧',render:()=><><PresentationView session={session}/>{!host&&<PresentationConsole session={session} csrf={me!.csrf_token} npcs={choices.choices}/>}</>},
+    {id:'ambiance',group:'Table',label:'Pupitre d’ambiance et musique',icon:'♪',render:()=><AmbianceConsole table={table}/>},
+    {id:'scenario',group:'Préparation',label:'Scénario',icon:'✎',render:()=><Notes snapshot={snapshot} send={send} readonly={host}/>},
+    {id:'prepare',group:'Préparation',label:'Contenu préparé et à venir',icon:'▤',render:()=><><Prepared table={table} readonly={host} offScript={Boolean(snapshot.notes?.off_script)}/><Upcoming table={table} readonly={host}/></>},
+    ...(host?[]:[{id:'tables',group:'Préparation',label:'Tables aléatoires',icon:'⚅',render:()=><RandomTablesPanel table={table}/>} as GmTool]),
+    {id:'jets',group:'Règles',label:'Jets cachés et demandes de jet',icon:'⚄',render:()=><>{!host&&<SecretRoll table={table}/>}<GmHiddenRolls table={table} rolls={rolls} players={players} host={host}/></>},
+    ...(host?[]:[
+      {id:'des',group:'Règles',label:'Dés et jets de règles',icon:'⚀',render:()=><><CampaignDiceMode table={table}/><RulesRoll table={table} catalog={catalog} rollers={snapshot.tokens} targets={snapshot.tokens}/><Dice table={table}/></>},
+      {id:'etats',group:'Règles',label:'Poser un état',icon:'◆',render:()=><PoseCondition table={table} catalog={catalog} gm/>}] as GmTool[]),
+    {id:'temps',group:'Règles',label:'Temps et repos',icon:'⧗',sub:<GameClock table={table} gm/>,render:()=><><RulesPanel table={table} readonly={host} steps={mode!=='narration'}/>{!host&&<TimePanel table={table}/>}</>},
+    {id:'butin',group:'Joueurs',label:'Butin',icon:'◈',render:()=><LootPanel table={table} loot={loot} gm nameOf={refName}/>},
+    {id:'marche',group:'Joueurs',label:'Marché',icon:'⚖',render:()=><MarketPanel table={table} market={market} gm nameOf={refName}/>},
+    ...(host?[]:[
+      {id:'prive',group:'Joueurs',label:'Message privé',icon:'✉',render:()=><PrivateMessage table={table} players={players} audio={audio}/>},
+      {id:'document',group:'Joueurs',label:'Remettre un document',icon:'▧',render:()=><Feed table={table} recipients={players} names={choices.names} formOnly/>},
+      {id:'reveler',group:'Joueurs',label:'Élément caché à révéler',icon:'◉',render:()=><RevealHidden table={table} send={send}/>}] as GmTool[]),
+    {id:'memoire',group:'Séance',label:'Mémoire de campagne',icon:'❖',render:()=><CampaignMemory table={table}/>},
+    {id:'transcriptions',group:'Séance',label:'Enregistrement et transcriptions',icon:'●',render:()=><><SessionRecordingBar table={table}/><SessionTranscripts table={table}/></>},
+    {id:'resume',group:'Séance',label:'Résumé et observateurs',icon:'≡',render:()=><><RecapPanel table={table} events={game.events} canRead={context!.gm_type==='human'} open/><ObserverChatArchive table={table}/></>},
+    ...(consult.available&&!host?[{id:'conseil',group:'Séance',label:'Demander conseil',icon:'✧',render:()=><ConsultForm table={table} consult={consult}/>} as GmTool]:[]),
+    ...(aiTable?[{id:'hote',group:'Séance',label:'Console de l’hôte et MJ IA',icon:'♜',render:()=><HostConsole table={table} players={players} members={members}/>} as GmTool]:[]),
+    {id:'fin',group:'Séance',label:'Terminer la séance',icon:'■',render:()=><section className="panel"><h2>Terminer la séance</h2><EndSession table={table}/></section>},
+    {id:'effets',group:'Réglages',label:'Effets visuels',icon:'✦',render:()=><section className="panel"><h2>Effets visuels</h2><FxSettings fx={staging.fx} open><SessionEffects table={table}/></FxSettings></section>},
+    {id:'voix',group:'Réglages',label:'Chat vocal',icon:'◉',render:()=><section className="panel voice-screen"><h2>Chat vocal</h2><VoiceChatPanel table={table} chat={chat} hideFallback={tool!=='voix'} refocus={tool}/></section>},
+    {id:'signaler',group:'Réglages',label:'Signaler un problème',icon:'⚠',render:()=><section className="panel"><h2>Signaler un problème</h2><ReportProblem table={table} screen={aiTable?'host':'gm'} auto initialCapture={shot}/></section>},
+    {id:'changer',group:'Réglages',label:'Changer de partie',icon:'⇄',render:()=><section className="panel"><h2>Changer de partie</h2><GameSwitcher session={session} lang={table.lang} inline/></section>},
+  ];
+  const open=tools.find(t=>t.id===tool&&t.render);
+  const go=(id:string)=>{const next=tools.find(t=>t.id===id);if(id==='signaler'){void report();return;}setMenuOpen(false);if(next?.render){setTool(id);window.scrollTo(0,0);}};
+  // Une carte X jouée (anonyme) alerte le MJ jusqu'à ce qu'il l'ait lue ; celles d'avant l'ouverture de l'écran ne comptent pas.
+  const xPlayed=game.events.filter(e=>e.type==='x_card.played').length,xSeen=useRef(xPlayed),[xRead,setXRead]=useState(0);
+  const xAlert=xPlayed>xSeen.current+xRead;
+  const health=game.health,healthDue=Boolean(health&&(health.level!=='green'||(health.notice&&Date.parse(health.notice.ends_at)>Date.now())));
   return <div className={'screen gm mode-'+mode+(host?' host':'')+(staging.fx.visual?' fx':'')+(staging.reduced?' reduced-motion':'')+(combat?' in-combat':'')}>
     <Staging table={table} staging={staging}/>
     {placing&&<ZonePad table={table} caster={null} spells={[]} gm onClose={()=>setPlacing(false)}/>}
     {moving&&<ZonePad table={table} caster={moving.user} spells={moving.spell?[moving.spell]:[]} gm moving={moving} onClose={()=>setMoving(null)}/>}
     <header className="bar gm-bar">
-      <GameSwitcher session={session} lang={table.lang}/>
-      {aiTable&&<strong className="host-title">{host?'Console de l’hôte · lecture seule':'Console de l’hôte · vous menez la partie'}</strong>}
+      {open?<button className="menu-button" aria-label="Retour à la table" onClick={()=>setTool(null)}>←</button>
+        :<button className="menu-button" aria-label="Outils" aria-haspopup="dialog" aria-expanded={menuOpen} aria-controls="gm-menu" onClick={()=>setMenuOpen(true)}>☰ <span className="menu-word">Outils</span></button>}
+      <div className="bar-title"><h1 className="table-name">{context!.name}</h1>{open&&<span className="screen-name">{open.label}</span>}</div>
+      <span className={'tv-pill'+(linked?' linked':'')} role="status" data-linked={linked?'yes':'no'}><i aria-hidden="true"/>{linked?'Télé reliée':'Télé non reliée'}</span>
       <div className="mode-switch" role="group" aria-label={host?'Forcer le mode de la table':'Mode de la table'}>{ORDER.map(m=><button key={m} className={'mode-button'+(m===mode?' current':'')} data-mode={m} aria-pressed={m===mode} title={host?'Forcer ce mode (le MJ IA garde la main ensuite)':undefined} onClick={()=>{if(m===mode)return;viewRequested(m);send('mode.set',{mode:m});}}>{host&&m!==mode?'Forcer : ':''}{MODES[m].label}</button>)}</div>
-      <ModePill mode={mode}/><GameClock table={table} gm/>
-      <a className="quiet link" href={`/sessions/${session}/tv`} target="_blank" rel="noopener">Ouvrir l’écran TV</a>
-      <a className="quiet link" href={`/sessions/${session}/screen`} target="_blank" rel="noopener">Écran de présentation</a>
-      <FxSettings fx={staging.fx}><SessionEffects table={table}/></FxSettings>
-      <VoiceChatButton table={table}/>
-      <span className={'connection '+(game.connected?'live':'')}>{game.connected?'En direct':'En attente'}</span>
-      <HealthLight health={game.health} lang={table.lang}/>
+      {recording?.state==='on'&&<span className="rec-dot" role="status" aria-label="Enregistrement en cours" title="Enregistrement de la séance en cours"/>}
+      <XCard table={table} compact/>
     </header>
-    <main className="gm-main">
+    {menuOpen&&<GmMenu name={context!.name||'La partie'} tools={tools} takeOver={takeOver} onOpen={go} onClose={()=>setMenuOpen(false)}/>}
+    {open&&<main className="gm-main"><GmToolScreen title={open.label}>{open.render!()}</GmToolScreen></main>}
+    <main className="gm-main" hidden={Boolean(open)}>
       <Notice table={table}/>
       <ConnectionLost table={table}/>
+      {healthDue&&<HealthLight health={health} lang={table.lang}/>}
+      {xAlert&&<p className="x-alert" role="alert">✕ Une carte X a été jouée : la scène doit changer de direction. <button type="button" className="quiet small" onClick={()=>setXRead(xPlayed-xSeen.current)}>Compris</button></p>}
+      {aiTable&&<strong className="host-title">{host?'Console de l’hôte · lecture seule':'Console de l’hôte · vous menez la partie'}</strong>}
+      {weak&&<VoiceFallback table={table} chat={chat}/>}
       {mode==='combat'&&!host&&<CombatLauncher table={table} previous={previous.current}/>}
       <TurnPause events={game.events} snapshot={game.snapshot} lang={table.lang} host/>
       <RulesAbsent table={table} gm/>
       <GmRolls events={game.events} lang={table.lang} subject={me!.subject} since={snapshot.last_seq} nameOf={subject=>players.find(p=>p.subject===subject)?.label||(subject.startsWith('service/')?'MJ IA':table.lang==='en'?'A player':'Un joueur')}/>
       {aiTable&&<AiIndicator control={control}/>}
-      {aiTable&&<HostConsole table={table} players={players} members={members}/>}
-      <SessionRecordingBar table={table}/>
-      <EndSession table={table}/>{/* YVE-544 : hors de la barre du haut, déjà pleine à 1280 px (elle passerait sur deux lignes et couvrirait la carte). */}
-      <CampaignMemory table={table}/>
-      <SessionTranscripts table={table}/>
-      {!host&&<QuickBar table={table} players={players} send={send} audio={audio}/>}
-      <AmbianceConsole table={table}/>
-      <ScreenConsole table={table}/>
-      <TvLink table={table}/>
-      <GmHiddenRolls table={table} rolls={rolls} players={players} host={host}/>
-      {!host&&<RandomTablesPanel table={table}/>}
-      <LootPanel table={table} loot={loot} gm nameOf={ref=>table.party?.characters.find(c=>c.ref===ref)?.name||choices.names[ref]||ref.slice(-8)}/>
-      <MarketPanel table={table} market={market} gm nameOf={ref=>table.party?.characters.find(c=>c.ref===ref)?.name||choices.names[ref]||ref.slice(-8)}/>
-      <RulesPanel table={table} readonly={host} steps={mode!=='narration'}/>
-      {mode==='combat'&&<GmRangeRequests table={table} readonly={host}/>}
       <DueConditions table={table} catalog={catalog} remove={host?undefined:conditionActions.remove}/>
-      <RecapPanel table={table} events={game.events} canRead={context!.gm_type==='human'}/>
-      <ObserverChatArchive table={table}/>
-      {mode==='narration'&&<div className="columns">
-        <div className="column"><Notes snapshot={snapshot} send={send} readonly={host}/><Prepared table={table} readonly={host} offScript={Boolean(snapshot.notes?.off_script)}/><Upcoming table={table} readonly={host}/>
+      {mode==='combat'&&<GmRangeRequests table={table} readonly={host}/>}
+      {mode==='narration'&&<div className="columns gm-narration">
+        <div className="column story-column"><RecapPanel table={table} events={game.events} canRead={context!.gm_type==='human'}/>
           <StoryStage events={game.events} scenes={table.publications.filter(item=>item.media?.kind==='scene').map(item=>({...item,payload:item.media}))} base={table.base} visual={staging.fx.visual} card={staging.sceneCard} gm pending={table.pending}/>
-          <PendingImages table={table}/>
-          {!host&&<Storyteller table={table} takenOver={aiTable}/>}
-          <PresentationView session={session}/>{!host&&<PresentationConsole session={session} csrf={me!.csrf_token} npcs={choices.choices}/>}</div>
-        <div className="column"><section className="panel"><h2>État des joueurs</h2><PartyBar table={table}/></section>{!host&&<TimePanel table={table}/>}{pose}{feed}</div>
+          <PendingImages table={table}/>{feed}</div>
+        <div className="column"><SceneCard snapshot={snapshot} next={scenes.next} readonly={host} busy={table.busy} onEdit={()=>setTool('scenario')} onNext={()=>scenes.launch()}/>
+          <PlayersCard table={table} names={choices.names} audio={audio} chat={chat}/>
+          <AdviceCard consult={consult} table={table}/></div>
       </div>}
       {mode==='exploration'&&<div className="columns">
         <div className="column">{snapshot.map.world_map?<WorldMap table={table} base={table.base} lang={table.lang} gm shared={snapshot.map.world_map} snapshot={snapshot} onNavigate={host?undefined:goTo} csrf={host?undefined:table.me?.csrf_token}/>:<><Breadcrumb map={snapshot.map}/>{map}</>}<GmZones table={table} readonly={host}/><ActiveZones table={table} zones={active.zones} gm readonly={host} onMove={setMoving}/><VisionControls table={table} readonly={host}/>{!host&&<><MapLevel snapshot={snapshot} send={send}/><Fog snapshot={snapshot} send={send}/></>}</div>
@@ -183,26 +223,93 @@ export function GmView({table}:{table:Table}){
           <section className="panel"><h2>Points de vie</h2><PartyBar table={table} compact/></section>
           {pose}{!host&&<Dice table={table}/>}{feed}</div>
       </div>}
-      <footer className="screen-footer"><ReportProblem table={table} screen={aiTable?'host':'gm'}/></footer>
     </main>
+    {!open&&(host?<p className="gm-composer host-note" role="status">Le MJ IA mène la partie : vous observez. « Reprendre la main » est en tête de ☰ Outils.</p>
+      :<GmComposer table={table} players={players} send={send} audio={audio} chat={chat} onAskRoll={askRoll}/>)}
   </div>;
 }
 
-function QuickBar({table,players,send,audio}:{table:Table;players:{subject:string;label:string}[];send:(type:string,payload:Record<string,unknown>)=>boolean;audio:Set<string>}){
+type Send=(type:string,payload:Record<string,unknown>)=>boolean;
+type Player={subject:string;label:string};
+
+/** Le champ du bas : « À : toute la table / un joueur (privé) », « Raconter… », ⚄ Demander un jet et Publier. Publier à la table
+ *  est le récit officiel (sous-titre de la TV) ; à un joueur, c'est un message privé que seul ce joueur reçoit. */
+function GmComposer({table,players,send,audio,chat,onAskRoll}:{table:Table;players:Player[];send:Send;audio:Set<string>;chat:VoiceChat;onAskRoll:()=>void}){
+  const [to,setTo]=useState(''),[text,setText]=useKept(keptScope(table),'gm.narration','',value=>typeof value==='string'),[sending,setSending]=useState(false);
+  const target=players.some(p=>p.subject===to)?to:'';
+  const publish=async(e:React.FormEvent)=>{e.preventDefault();if(!text.trim()||sending)return;setSending(true);
+    try{if(target){if(table.game.send('chat.send',{operation_id:op(),text,to:target}))setText('');}
+      else if(await table.mutate('/narrations',{text,visibility:'public',lang:table.lang}))setText('');}
+    finally{setSending(false);}};
+  return <form className={'gm-composer'+(target?' private-form':'')} aria-label="Raconter" onSubmit={publish}>
+    <VoiceMicPill table={table} chat={chat}/>
+    <label className="composer-to"><span className="sr-only">À</span><select aria-label="À" value={target} onChange={e=>setTo(e.target.value)}>
+      <option value="">À : toute la table</option>{players.map(p=><option key={p.subject} value={p.subject}>À : {p.label} (privé){audio.has(p.subject)?' · 🎧 lu à l’oreille':' · texte seul'}</option>)}</select></label>
+    <textarea data-written-input rows={1} aria-label="Raconter…" placeholder={target?'Écrire à ce joueur, à lui seul…':'Raconter…'} maxLength={target?2000:16000} required value={text} onChange={e=>setText(e.target.value)}
+      onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();e.currentTarget.form?.requestSubmit();}}}/>
+    <button type="button" className="secondary" onClick={onAskRoll}>⚄ Demander un jet</button>
+    <button className="primary" disabled={table.busy||sending||!text.trim()}>Publier</button>
+  </form>;
+}
+
+/** ☰ Joueurs : le message privé à un joueur (le même chemin que le sélecteur « À : » du champ), avec son audio. */
+function PrivateMessage({table,players,audio}:{table:Table;players:Player[];audio:Set<string>}){
+  const [to,setTo]=useState(''),[text,setText]=useKept(keptScope(table),'gm.whisper','',value=>typeof value==='string');
+  const whisper=(e:React.FormEvent)=>{e.preventDefault();const recipient=to||players[0]?.subject;if(recipient&&table.game.send('chat.send',{operation_id:op(),text,to:recipient}))setText('');};
+  return <section className="panel quickbar" aria-label="Message privé"><h2>Message privé</h2>
+    <form className="private-form" onSubmit={whisper}><label>🔒 Message privé<select value={to} onChange={e=>setTo(e.target.value)}>{players.map(p=><option key={p.subject} value={p.subject}>{p.label}{audio.has(p.subject)?' · 🎧 lu à l’oreille':' · texte seul'}</option>)}</select></label><label>Texte<input value={text} maxLength={2000} required onChange={e=>setText(e.target.value)}/></label><button disabled={!players.length||!text.trim()}>Envoyer</button></form></section>;
+}
+
+/** ☰ Joueurs : rendre public un élément ou un pion caché (« Caché ici » le fera sur l'écran d'exploration, lot 4). */
+function RevealHidden({table,send}:{table:Table;send:Send}){
   const snapshot=table.game.snapshot!;
   const hidden=[...snapshot.elements.filter(e=>e.visibility==='gm').map(e=>({id:e.id,kind:'element',name:label(e.label)})),
     ...snapshot.tokens.filter(t=>t.visibility==='gm').map(t=>({id:t.id,kind:'token',name:label(t.name)}))];
-  const [target,setTarget]=useState(''),[to,setTo]=useState(''),[text,setText]=useKept(keptScope(table),'gm.whisper','',value=>typeof value==='string');
+  const [target,setTarget]=useState('');
   const reveal=()=>{const item=hidden.find(h=>h.id===target)||hidden[0];if(!item)return;
     if(item.kind==='element')send('element.update',{element_id:item.id,visibility:'public'});else send('token.update',{token_id:item.id.slice(6),visibility:'public'});setTarget('');};
+  return <section className="panel quickbar" aria-label="Élément caché à révéler"><h2>Élément caché à révéler</h2>
+    <div className="reveal"><label>Élément caché<select value={target} onChange={e=>setTarget(e.target.value)}>{hidden.length?hidden.map(h=><option key={h.id} value={h.id}>{h.name} ({h.kind==='token'?'pion':'élément'})</option>):<option value="">Rien de caché</option>}</select></label><button className="secondary" disabled={!hidden.length} onClick={reveal}>Révéler</button></div></section>;
+}
+
+/** MJ-7: secret roll drawn by the server; the table only sees « Le MJ lance les dés… » (JC-1). */
+function SecretRoll({table}:{table:Table}){
   const [expression,setExpression]=useState('1d20'),[reason,setReason]=useState('');
-  const whisper=(e:React.FormEvent)=>{e.preventDefault();const recipient=to||players[0]?.subject;if(recipient&&table.game.send('chat.send',{operation_id:op(),text,to:recipient}))setText('');};
-  // MJ-7: secret roll drawn by the server; the table only sees « Le MJ lance les dés… » (JC-1).
   const roll=(e:React.FormEvent)=>{e.preventDefault();if(table.game.send('hidden_roll.create',{operation_id:op(),kind:'secret',expression,reason,lang:table.lang}))setReason('');};
-  return <section className="panel quickbar" aria-label="Actions rapides du MJ">
-    <form className="private-form" onSubmit={whisper}><label>🔒 Message privé<select value={to} onChange={e=>setTo(e.target.value)}>{players.map(p=><option key={p.subject} value={p.subject}>{p.label}{audio.has(p.subject)?' · 🎧 lu à l’oreille':' · texte seul'}</option>)}</select></label><label>Texte<input value={text} maxLength={2000} required onChange={e=>setText(e.target.value)}/></label><button disabled={!players.length||!text.trim()}>Envoyer</button></form>
-    <div className="reveal"><label>Élément caché<select value={target} onChange={e=>setTarget(e.target.value)}>{hidden.length?hidden.map(h=><option key={h.id} value={h.id}>{h.name} ({h.kind==='token'?'pion':'élément'})</option>):<option value="">Rien de caché</option>}</select></label><button className="secondary" disabled={!hidden.length} onClick={reveal}>Révéler</button></div>
-    <form className="hidden-roll" onSubmit={roll}><label>🎲 Jet caché<input value={expression} maxLength={128} required onChange={e=>setExpression(e.target.value)}/></label><label>Raison<input value={reason} maxLength={200} placeholder="Perception passive…" onChange={e=>setReason(e.target.value)}/></label><button className="secondary">Lancer en secret</button></form>
+  return <section className="panel quickbar" aria-label="Jet caché rapide"><form className="hidden-roll" onSubmit={roll}><label>🎲 Jet caché<input value={expression} maxLength={128} required onChange={e=>setExpression(e.target.value)}/></label><label>Raison<input value={reason} maxLength={200} placeholder="Perception passive…" onChange={e=>setReason(e.target.value)}/></label><button className="secondary">Lancer en secret</button></form></section>;
+}
+
+/** Scène suivante : la scène qui suit la scène en cours dans le scénario préparé (même catalogue que « Contenu préparé »). */
+function useNextScene(table:Table){
+  const [catalog,setCatalog]=useState<{current:{scene_id:string}|null;scenes:{id:string;title:string}[]}|null>(null);
+  const load=useCallback(()=>api(`${table.base}/scenes?lang=${table.lang}`).then(value=>setCatalog(Array.isArray(value?.scenes)?value:null)).catch(()=>setCatalog(null)),[table.base,table.lang]);
+  useEffect(()=>{if(table.ready)load();},[table.ready,load]);
+  const last=table.game.events.at(-1);
+  useEffect(()=>{if(last&&['scene.stage','scenario.off','scenario.back','narration.published'].includes(last.type))load();},[last,load]);
+  const index=catalog?catalog.scenes.findIndex(s=>s.id===catalog.current?.scene_id):-1;
+  const next=catalog&&catalog.scenes[index+1]?catalog.scenes[index+1]:null;
+  return {next,launch:async()=>{if(next&&await table.mutate(`/scenes/${next.id.replace('scene/','')}/launch`,{lang:table.lang}))load();}};
+}
+
+/** Narration, à droite : la scène en cours en lecture, « Modifier » ouvre le formulaire Scénario complet. */
+function SceneCard({snapshot,next,readonly,busy,onEdit,onNext}:{snapshot:Snapshot;next:{id:string;title:string}|null;readonly:boolean;busy:boolean;onEdit:()=>void;onNext:()=>void}){
+  const notes=snapshot.notes||{scenario:'',next_step:'',goal:'',current_scene:''};
+  return <section className="panel scene-card" aria-label="Scène en cours"><h2>Scène en cours</h2>
+    <p className="scene-now">{notes.current_scene||snapshot.scene.title||'—'}</p>
+    {(notes.next_step||notes.goal)&&<p className="muted small">{notes.next_step&&<>Ensuite : {notes.next_step}</>}{notes.next_step&&notes.goal&&' · '}{notes.goal&&<>But : {notes.goal}</>}</p>}
+    {!readonly&&<div className="controls"><button className="secondary" onClick={onEdit}>Modifier</button>
+      {next&&<button className="primary" disabled={busy} onClick={onNext}>Scène suivante : {next.title}</button>}</div>}
+  </section>;
+}
+
+/** Narration, à droite : les joueurs avec leurs PV, et leur voix (audio privé déclaré, chat vocal). */
+function PlayersCard({table,names,audio,chat}:{table:Table;names:Record<string,string>;audio:Set<string>;chat:VoiceChat}){
+  const characters=(table.party?.characters||[]).filter(c=>!c.unavailable&&c.owner_sub);
+  const inCall=new Set(chat.peers.map(p=>p.subject));
+  return <section className="panel players-card" aria-label="Joueurs"><h2>Joueurs</h2>
+    {characters.length?<ul className="list">{characters.map(c=><li key={c.ref}><span>{c.name||names[c.ref]||'Joueur'}</span>
+      <small>PV {c.hp?.current??'?'} / {c.hp?.max??'?'}{audio.has(c.owner_sub!)?' · 🎧':''}{inCall.has(c.owner_sub!)?' · ♫':''}</small></li>)}</ul>
+      :<p className="muted small">Les fiches du groupe se chargent…</p>}
   </section>;
 }
 
@@ -228,23 +335,34 @@ function Notes({snapshot,send,readonly=false}:{snapshot:Snapshot;send:(type:stri
     </form></section>;
 }
 
-function Storyteller({table,takenOver=false}:{table:Table;takenOver?:boolean}){
+/** Conseil privé du MJ IA (Narrateur, Arbitre, Scène) : demandé depuis ☰ « Demander conseil », la réponse arrive en carte violette à droite. */
+function useConsult(table:Table){
   const {context}=table;
-  const [narration,setNarration]=useKept(keptScope(table),'gm.narration','',value=>typeof value==='string'),[advice,setAdvice]=useState(''),[kind,setKind]=useState('narrator'),[pending,setPending]=useState<string|null>(null),[advisory,setAdvisory]=useState(''),[suggested,setSuggested]=useState<string|null>(null);
+  const [advice,setAdvice]=useState(''),[kind,setKind]=useState('narrator'),[pending,setPending]=useState<string|null>(null),[advisory,setAdvisory]=useState(''),[suggested,setSuggested]=useState<string|null>(null);
   useEffect(()=>{if(!pending)return;let stopped=false;const poll=async()=>{try{const result=await api(table.base+'/actions/'+pending);if(stopped)return;if(['completed','failed','cancelled','indeterminate','uncertain'].includes(result.status)){setPending(null);const value=result.result||{};const music=value.suggestion?.music;setSuggested(typeof music==='string'&&AMBIANCE_LABELS[music]?music:null);setAdvisory(value.narrative||value.text||value.summary||value.message||(value.suggestion?[value.suggestion.ambiance,value.suggestion.gm_tip].filter(Boolean).join('\n\n'):'')||'Consultation terminée.');}}catch{if(!stopped)setPending(null);}};const timer=setInterval(poll,1000);poll();return()=>{stopped=true;clearInterval(timer);};},[pending,table.base]);
+  return {available:context!.gm_type==='human',advice,setAdvice,kind,setKind,pending,setPending,advisory,suggested,setSuggested};
+}
+type Consult=ReturnType<typeof useConsult>;
+
+function ConsultForm({table,consult}:{table:Table;consult:Consult}){
+  const {context}=table;
   const link=async()=>{await table.mutate(context!.agents_pending?'/agent-session/reconcile':'/agent-session',context!.agents_pending?{}:{lang:table.lang});await table.refresh().catch(()=>{});};
-  if(takenOver)return <section className="panel"><h2>Raconter</h2><p className="muted small">Vous avez repris la main : votre récit remplace celui du MJ IA jusqu’à ce que vous lui rendiez la main.</p>
-    <form onSubmit={async e=>{e.preventDefault();if(await table.mutate('/narrations',{text:narration,visibility:'public',lang:table.lang}))setNarration('');}}><label>Récit officiel (affiché en sous-titre sur la TV)<textarea rows={3} maxLength={16000} required value={narration} onChange={e=>setNarration(e.target.value)}/></label><button disabled={table.busy}>Publier la narration</button></form></section>;
-  if(context!.gm_type!=='human')return <section className="panel"><h2>MJ IA</h2><p className="muted">Le MJ IA mène la partie et change lui-même de mode. Vous gardez la main sur ces boutons.</p>{!context!.agents_ready&&<button className="secondary" disabled={table.busy} onClick={link}>{context!.agents_pending?'Reprendre la liaison des agents':'Relier les agents à la table'}</button>}</section>;
-  return <section className="panel"><h2>Raconter</h2>
-    <form onSubmit={async e=>{e.preventDefault();if(await table.mutate('/narrations',{text:narration,visibility:'public',lang:table.lang}))setNarration('');}}><label>Récit officiel (affiché en sous-titre sur la TV)<textarea rows={3} maxLength={16000} required value={narration} onChange={e=>setNarration(e.target.value)}/></label><button disabled={table.busy}>Publier la narration</button></form>
+  return <section className="panel"><h2>Demander conseil</h2>
     {!context!.agents_ready?<button className="secondary" disabled={table.busy} onClick={link}>{context!.agents_pending?'Reprendre la liaison des agents':'Relier les agents pour les conseils'}</button>:
-    <form className="private-form" onSubmit={async e=>{e.preventDefault();const result=await table.mutate('/consult/'+kind,{text:advice,lang:table.lang,...(kind==='arbiter'?{character_ref:context!.participants.find(p=>p.character_ref)?.character_ref}:{})});if(result)setPending(result.action_id.replace('action/',''));}}>
-      <label>Conseil privé<select value={kind} onChange={e=>setKind(e.target.value)}><option value="narrator">Narrateur</option><option value="arbiter">Arbitre</option><option value="scene">Scène</option></select></label>
-      <label>Votre question<textarea rows={2} maxLength={2000} required value={advice} onChange={e=>setAdvice(e.target.value)}/></label><button className="secondary" disabled={table.busy||Boolean(pending)}>Demander</button></form>}
-    {pending&&<p role="status">Le conseil se prépare…</p>}{advisory&&<aside className="advice"><strong>Conseil privé · aucune application automatique</strong><p>{advisory}</p>
+    <form className="private-form" onSubmit={async e=>{e.preventDefault();const result=await table.mutate('/consult/'+consult.kind,{text:consult.advice,lang:table.lang,...(consult.kind==='arbiter'?{character_ref:context!.participants.find(p=>p.character_ref)?.character_ref}:{})});if(result)consult.setPending(result.action_id.replace('action/',''));}}>
+      <label>Conseil privé<select value={consult.kind} onChange={e=>consult.setKind(e.target.value)}><option value="narrator">Narrateur</option><option value="arbiter">Arbitre</option><option value="scene">Scène</option></select></label>
+      <label>Votre question<textarea rows={2} maxLength={2000} required value={consult.advice} onChange={e=>consult.setAdvice(e.target.value)}/></label><button className="secondary" disabled={table.busy||Boolean(consult.pending)}>Demander</button></form>}
+    {consult.pending&&<p role="status">Le conseil se prépare…</p>}
+    <p className="muted small">La réponse arrive en carte violette à droite de l’écran de narration.</p>
+  </section>;
+}
+
+function AdviceCard({consult,table}:{consult:Consult;table:Table}){
+  if(!consult.pending&&!consult.advisory)return null;
+  return <section className="panel advice-card" aria-label="Conseil du MJ IA">{consult.pending&&<p role="status">Le conseil se prépare…</p>}
+    {consult.advisory&&<aside className="advice"><strong>Conseil privé · aucune application automatique</strong><p>{consult.advisory}</p>
       {/* Pupitre d'ambiance, lot 2 : devant un MJ humain, le MJ IA suggère l'ambiance ; le MJ décide. */}
-      {suggested&&<p>Ambiance suggérée : ♪ {AMBIANCE_LABELS[suggested]} <button className="secondary small" disabled={!table.game.snapshot} onClick={()=>{if(table.game.send('ambiance.audio',{operation_id:op(),expected_version:table.game.snapshot!.version,ambiance:suggested}))setSuggested(null);}}>Appliquer l’ambiance suggérée</button></p>}</aside>}
+      {consult.suggested&&<p>Ambiance suggérée : ♪ {AMBIANCE_LABELS[consult.suggested]} <button className="secondary small" disabled={!table.game.snapshot} onClick={()=>{if(table.game.send('ambiance.audio',{operation_id:op(),expected_version:table.game.snapshot!.version,ambiance:consult.suggested}))consult.setSuggested(null);}}>Appliquer l’ambiance suggérée</button></p>}</aside>}
   </section>;
 }
 
