@@ -167,11 +167,11 @@ def test_socket_1008_context_503_recovers_without_a_new_presence_authorization()
             prepare(page,authority)
             authority.context_failures=1
             prior=authority.context_calls
-            with page.expect_response(lambda r:r.url.endswith('/browser-context') and r.status==503):
+            with page.expect_response(lambda r:r.url.split('?')[0].endswith('/browser-context') and r.status==503):
                 page.evaluate('window.testSockets.at(-1).drop(1008)')
             page.wait_for_function('() => window.testSockets.at(-1).readyState === 3')
             assert_presence_kept(page)
-            with page.expect_response(lambda r:r.url.endswith('/browser-context') and r.status==200):
+            with page.expect_response(lambda r:r.url.split('?')[0].endswith('/browser-context') and r.status==200):
                 page.clock.fast_forward(31000)
             assert authority.context_calls>prior+1
             assert_presence_kept(page)

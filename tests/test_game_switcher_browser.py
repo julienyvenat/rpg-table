@@ -30,7 +30,7 @@ def named(page, table_context):
         ident = route.request.url.split('/sessions/')[1].split('/')[0]
         route.fulfill(status=200, content_type='application/json', body=json.dumps(table_context | {
             'session_id': ident, 'name': NAMES[ident]}))
-    page.route('**/api/v1/sessions/*/browser-context', serve)
+    page.route('**/api/v1/sessions/*/browser-context*', serve)
 
 
 CONTEXT = {'table_ready': True, 'agents_ready': False, 'agents_pending': False, 'role': 'player', 'subject': ALICE,
