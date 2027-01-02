@@ -37,7 +37,7 @@ def test_gm_screen_has_no_tips(server, browser):
     page = browser.new_page(viewport={'width': 820, 'height': 1180})
     Table(page, 'gm', GM, state(gm=True))
     page.goto(f'{server}/sessions/{SESSION}')
-    page.locator('.mode-pill', has_text='Narration').wait_for()
+    page.locator('.gm-bar .mode-button.current', has_text='Narration').wait_for()
     page.wait_for_timeout(200)
     assert page.get_by_role('dialog', name='Tutoriel').count() == 0 and page.locator('.help-tip').count() == 0
     page.close()

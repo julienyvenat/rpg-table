@@ -8,7 +8,7 @@ import unicodedata
 
 import pytest
 
-from tests.test_modes_browser import back_to_story, open_entry, ALICE, GM, SESSION, Table, browser, server, state, touch_targets_ok  # noqa: F401
+from tests.test_modes_browser import open_tool, back_to_story, open_entry, ALICE, GM, SESSION, Table, browser, server, state, touch_targets_ok  # noqa: F401
 
 pytest.importorskip('playwright.sync_api')
 from playwright.sync_api import expect  # noqa: E402
@@ -198,6 +198,7 @@ def test_the_human_gm_hands_a_private_message_over_as_a_document(server, browser
     page = browser.new_page(viewport={'width': 1180, 'height': 900})
     table = Table(page, 'gm', GM, state(gm=True))
     page.goto(f'{server}/sessions/{SESSION}')
+    open_tool(page, 'Remettre un document')  # YVE-554 : ☰ Outils
     form = page.get_by_role('region', name='Chat de la partie')
     form.get_by_label('Destinataire').select_option(index=1)
     assert form.get_by_label('Titre du document').count() == 0

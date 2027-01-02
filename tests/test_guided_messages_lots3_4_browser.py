@@ -9,7 +9,7 @@ import json
 import pytest
 
 from tests.test_guided_messages_browser import agent_error, nothing_technical, scripted
-from tests.test_modes_browser import ALICE, GM, SESSION, Table, browser, open_entry, server, state  # noqa: F401 (fixtures)
+from tests.test_modes_browser import open_tool, ALICE, GM, SESSION, Table, browser, open_entry, server, state  # noqa: F401 (fixtures)
 
 pytest.importorskip('playwright.sync_api')
 
@@ -118,7 +118,7 @@ def test_report_a_problem_from_the_player_and_the_host_screens(server, browser):
     numbered(host, 43)
     real_csp(host)
     host.goto(f'{server}/sessions/{SESSION}')
-    host.get_by_role('button', name='Signaler un problème').click()
+    open_tool(host, 'Signaler un problème')  # YVE-554 : ☰ Outils
     host.get_by_role('checkbox', name='Joindre une capture de mon écran').uncheck()  # ME-18
     assert host.get_by_role('img', name='Capture qui sera jointe').count() == 0
     host.get_by_role('button', name='Envoyer', exact=True).click()  # sans phrase
