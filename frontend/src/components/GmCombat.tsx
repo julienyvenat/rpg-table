@@ -6,16 +6,24 @@ import type {Table} from '../hooks/useTable';
 import type {RulesModule} from '../hooks/useRulesModule';
 import type {Character,Npc,Token} from '../types';
 import {label,op} from '../modes';
-import {TurnEconomy} from './TurnEconomy';
+import {TurnEconomy,metres,shown} from './TurnEconomy';
 import {RefusalNote,RemoveToken} from './CombatLauncher';
 
 const plain=(value:unknown)=>typeof value==='number'||typeof value==='string'?String(value):null;
+const average=(value:unknown)=>plain(value)??(value&&typeof value==='object'?plain((value as {average?:unknown}).average):null);
+
+/** Le bloc de statistiques d'un monstre (forme de rpg-rules : hp {average, formula}, ac, speed {walk…} en pieds) en une ligne lisible. */
+export function statLine(stats:Record<string,any>|undefined,lang:'en'|'fr'){
+  if(!stats)return '';
+  const hp=average(stats.hp)??average(stats.hit_points),ac=plain(stats.ac)??plain(stats.armor_class),walk=Number(typeof stats.speed==='object'&&stats.speed?stats.speed.walk:stats.speed);
+  return [hp&&`PV ${hp}`,ac&&`CA ${ac}`,walk>0&&`vitesse ${lang==='en'?`${walk} ft`:shown(metres(walk))}`].filter(Boolean).join(' · ');
+}
 
 /** Les PV d'un combattant : la fiche d'un personnage, ou le bloc de statistiques d'un ennemi (s'il en donne). */
 function hitPoints(entry:{source_ref:string;token_id:string},characters:Character[],npcs:Npc[]){
   const pc=characters.find(c=>c.ref===entry.source_ref);
   if(pc?.hp)return pc.hp.current===null||pc.hp.current===undefined?'PV ?':`PV ${pc.hp.current}${pc.hp.temp?` (+${pc.hp.temp})`:''} / ${pc.hp.max??'?'}`;
-  const stats=npcs.find(n=>n.token_id===entry.token_id)?.stats,value=stats?plain(stats.hit_points)??plain(stats.hp):null;
+  const stats=npcs.find(n=>n.token_id===entry.token_id)?.stats,value=stats?average(stats.hit_points)??average(stats.hp):null;
   return value?`PV ${value}`:'PV ?';
 }
 
@@ -37,8 +45,8 @@ export function CombatCard({table,module,readonly=false}:{table:Table;module:Rul
           onClick={()=>setOpen(details?null:entry.token_id)}>{hitPoints(entry,characters,npcs)} ▾</button>
         {details&&<div className="combatant-detail small muted" role="group" aria-label="Détail du combattant">
           {character?.conditions?.length?<span>États : {character.conditions.map(c=>c.split('/').at(-1)).join(', ')}</span>:null}
-          {npc?.stats&&<span>{Object.entries(npc.stats).slice(0,5).map(([k,v])=>`${k.replaceAll('_',' ')} ${typeof v==='object'?JSON.stringify(v):v}`).join(' · ')}</span>}
-          {!character?.conditions?.length&&!npc?.stats&&<span>Aucun détail de plus.</span>}</div>}
+          {statLine(npc?.stats,table.lang)&&<span>{statLine(npc?.stats,table.lang)}</span>}
+          {!character?.conditions?.length&&!statLine(npc?.stats,table.lang)&&<span>Aucun détail de plus.</span>}</div>}
       </li>;})}</ol>
     <TurnEconomy snapshot={snapshot} token={active} lang={table.lang} module={module} editable={!readonly} titled send={send}/>
     {!readonly&&<div className="controls"><button type="button" className="quiet" onClick={()=>send('combat.end',{})}>Fin du combat</button>

@@ -12,7 +12,7 @@ import pytest
 
 from tests.test_ecran_mj_browser import SCENES, gm_state, open_tools
 from tests.test_hidden_rolls_browser import listing
-from tests.test_modes_browser import COMBAT, GM, GOBLIN, HERO_TOKEN, SESSION, Table, back_to_table, open_tool, browser, server  # noqa: F401 (fixtures)
+from tests.test_modes_browser import COMBAT, GM, GOBLIN, HERO_TOKEN, PARTY, SESSION, Table, back_to_table, open_tool, browser, server  # noqa: F401 (fixtures)
 
 pytest.importorskip('playwright.sync_api')
 
@@ -27,10 +27,12 @@ def pending(status='pending'):
                       'normal_feet': 5, 'normal_meters': 1.5, 'long_feet': None, 'long_meters': None}}
 
 
-def arrive(browser, server, mode, *, wide=True, requests=()):
+def arrive(browser, server, mode, *, wide=True, requests=(), lang='fr', unidentified=False):
     page = browser.new_page(viewport={'width': 1280, 'height': 800} if wide else {'width': 390, 'height': 844}, is_mobile=not wide, has_touch=not wide)
     value = gm_state(mode, combat=COMBAT if mode == 'combat' else None)
     value['elements'] = value['elements'] + [PLACE]
+    if unidentified:
+        value['tokens'] = [t | ({'identified': False} if t['id'] == GOBLIN['id'] else {}) for t in value['tokens']]
     value['fog'] = value['fog'] | {'hidden': [ZONE]}
     table = Table(page, 'gm', GM, value)
     decisions = []
@@ -45,7 +47,7 @@ def arrive(browser, server, mode, *, wide=True, requests=()):
     page.route('**/recording', lambda route: route.fulfill(status=200, content_type='application/json', body=json.dumps({'state': 'off', 'mine': None, 'accepted': 0, 'expected': 2, 'role': 'gm'})))
     page.route('**/scenes?*', lambda route: route.fulfill(status=200, content_type='application/json', body=json.dumps(SCENES)))
     listing(page, [])
-    page.goto(f'{server}/sessions/{SESSION}')
+    page.goto(f'{server}/sessions/{SESSION}' + ('?lang=en' if lang == 'en' else ''))
     page.locator('.gm-bar').wait_for()
     return page, table, decisions
 
@@ -143,6 +145,37 @@ def test_combat_has_the_initiative_with_hit_points_the_economy_and_the_two_butto
     table.shot(f'mj-combat-lot4-{"1280" if wide else "390"}')
     assert not table.errors, table.errors
     page.close()
+
+
+# YVE-567 : le bloc de statistiques d'un monstre SRD tel que rpg-rules le donne (et que la table le copie dans npc.stats).
+SRD_STATS = {'hp': {'average': 32, 'formula': '5d8 + 10'}, 'ac': 12, 'speed': {'walk': 30, 'swim': 30}, 'initiative': {'mod': 1, 'score': 11}}
+
+
+@pytest.mark.parametrize('lang, speed', [('fr', 'vitesse 9 m'), ('en', 'vitesse 30 ft')], ids=['fr', 'en'])
+def test_the_creature_detail_reads_hit_points_armor_and_speed_not_raw_data(server, browser, monkeypatch, lang, speed):
+    monkeypatch.setitem(PARTY, 'npcs', [{'token_id': GOBLIN['id'], 'ref': GOBLIN['source_ref'], 'visibility': 'public', 'stats': SRD_STATS}])
+    page, table, _ = arrive(browser, server, 'combat', lang=lang)
+    card = page.get_by_role('region', name='Combat en cours')
+    card.wait_for()
+    toggle = card.get_by_role('button', name=re.compile('Gobelin.*détail'))
+    assert toggle.inner_text().startswith('PV 32'), toggle.inner_text()
+    toggle.click()
+    detail = card.get_by_role('group', name='Détail du combattant').inner_text()
+    assert f'PV 32 · CA 12 · {speed}' in detail, detail
+    assert not any(raw in detail for raw in ('{', '}', 'average', 'formula', '_')), detail
+    table.shot(f'mj-combat-stats-{lang}')
+    assert not table.errors, table.errors
+    page.close()
+
+
+def test_the_gm_is_told_what_players_see_of_an_unidentified_creature(server, browser):
+    hint = 'Les joueurs voient « Créature inconnue » : identifiez-la pour leur révéler son nom'
+    for unidentified in (False, True):
+        page, table, _ = arrive(browser, server, 'combat', unidentified=unidentified)
+        open_tool(page, 'Pions')
+        assert page.get_by_role('button', name='Identifier' if unidentified else 'Masquer l’identité').first.is_visible()
+        assert page.get_by_text(hint).count() == (1 if unidentified else 0), page.locator('main').inner_text()
+        page.close()
 
 
 def test_a_range_request_arrives_as_a_card_and_is_granted_in_one_click(server, browser):

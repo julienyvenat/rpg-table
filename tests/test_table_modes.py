@@ -277,14 +277,14 @@ def test_party_summary_projects_hit_points_and_details_per_audience(live, monkey
             'combat': {'walk_speed_ft': 30, 'initiative_bonus': 2}}
 
     async def npc(ref, context, rid, *, resolve_rules=False):
-        return {'resolved_rules': {'data': {'hit_points': {'average': 11}, 'armor_class': 12, 'lore': 'ignored'}}}
+        return {'resolved_rules': {'data': {'hp': {'average': 11, 'formula': '2d6 + 4'}, 'ac': 12, 'speed': {'walk': 30}, 'lore': 'ignored'}}}
 
     monkeypatch.setattr(sources, 'character', character, raising=False)
     monkeypatch.setattr(sources, 'npc', npc, raising=False)
     gm = live.client.get(path(live, 'party'), headers=auth(live)).json()
     assert len(gm['characters']) == 2 and all('detail' in c for c in gm['characters'])
     assert {n['visibility'] for n in gm['npcs']} == {'public', 'gm'}
-    assert gm['npcs'][0]['stats'] == {'hit_points': {'average': 11}, 'armor_class': 12}
+    assert gm['npcs'][0]['stats'] == {'hp': {'average': 11, 'formula': '2d6 + 4'}, 'ac': 12, 'speed': {'walk': 30}}
     alice = live.client.get(path(live, 'party'), headers=auth(live, 'alice')).json()
     assert alice['npcs'] == []
     mine = [c for c in alice['characters'] if c['owner_sub'] == live.alice.id]

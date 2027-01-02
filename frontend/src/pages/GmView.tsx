@@ -469,6 +469,7 @@ function Tokens({table,choices}:{table:Table;choices:ReturnType<typeof useChoice
       return <li key={t.id} className={t.visibility==='gm'?'hidden':''}><span>{label(t.name)} <small>{t.x},{t.y}{t.altitude_m?` · ${t.altitude_m.toLocaleString('fr')} m`:''}{t.visibility==='gm'?' · caché':''}{unknown?' · silhouette (non identifié)':''}</small></span>
         <button className="secondary small" onClick={()=>update({visibility:t.visibility==='gm'?'public':'gm'})}>{t.visibility==='gm'?'Révéler':'Cacher'}</button>
         {!t.source_ref.startsWith('characters:')&&<button className="secondary small" aria-pressed={!unknown} onClick={()=>update({identified:unknown})}>{unknown?'Identifier':'Masquer l’identité'}</button>}
+        {unknown&&<small className="muted">Les joueurs voient « Créature inconnue » : identifiez-la pour leur révéler son nom</small>}
         <label className="small">Altitude (m)<input key={`${t.id}:${t.altitude_m||0}`} type="number" step={1.5} min={-10000} max={10000} defaultValue={t.altitude_m||0}
           title="Corriger l’altitude du pion, sans règle de déplacement (0 = au sol)"
           onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();e.currentTarget.blur();}}}
